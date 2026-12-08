@@ -224,6 +224,15 @@ public final class MainActivity extends Activity {
             UiPrefs.secondary(this)));
         home.addView(protection);
 
+        LinearLayout browser = card();
+        Button protectedBrowser = actionButton("Navigazione protetta (beta)", false);
+        protectedBrowser.setOnClickListener(v -> startActivity(
+            new Intent(this, ProtectedBrowserActivity.class)));
+        browser.addView(protectedBrowser);
+        browser.addView(label("Per siti che aprono popup o ti portano su altre pagine.",
+            11, false, UiPrefs.secondary(this)));
+        home.addView(browser);
+
         LinearLayout numbers = new LinearLayout(this);
         numbers.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout left = card(), right = card();

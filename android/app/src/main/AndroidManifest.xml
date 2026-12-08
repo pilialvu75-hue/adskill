@@ -21,6 +21,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".ProtectedBrowserActivity" android:exported="false"/>
         <provider
             android:name=".UpdateApkProvider"
             android:authorities="dev.aivexus.adskill.updates"
