@@ -1,0 +1,163 @@
+name: ADS Kill - one-time 0.1.17-beta1 promotion
+on:
+  push:
+    branches: [main]
+    paths: ['android/release/publish-beta-0.1.17-beta1.json']
+
+concurrency:
+  group: ads-kill-signed-beta-ota
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  approval:
+    if: github.repository == 'pilialvu75-hue/adskill' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate exact approval and run promotion boundary tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B android/signing/promote_0_1_17.py marker android/release/publish-beta-0.1.17-beta1.json
+          (cd android/signing && python -B -m unittest -v test_promote_0_1_17)
+
+  publish:
+    needs: approval
+    if: github.repository == 'pilialvu75-hue/adskill' && github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.approval.result == 'success'
+    environment: android-beta-publication
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android verification tools (no build or signing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" "build-tools;35.0.0"
+      - name: Promote the exact pre-signed installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          REPO=pilialvu75-hue/adskill
+          RUN=48168416541
+          SOURCE_SHA=36edc47953c8f6ff68d9da9e7a504c35f403dd62
+          VERSION=0.1.17-beta1
+          CODE=19
+          TAG=adskill-android-beta-v0.1.17-beta1
+          APK=AdsKill-Android-Beta-v0.1.17-beta1-signed.apk
+          RECEIPT=ads-kill-ota-receipt.json
+          CERT=9829fc7063c41fd108a2c908e40e783c4675cff91141cfd0cc80f81a7b43759b
+          EXPECTED_APK_SHA=88626108aacff8b445bde2ecaa8e6c3cb5d191e856cba04e6bde747bb5d85bbb
+          EXPECTED_APK_SIZE=163048
+          CHECK=android/signing/promote_0_1_17.py
+          DIR=$(mktemp -d "$RUNNER_TEMP/adskill-promote.XXXXXX")
+          python -B "$CHECK" marker android/release/publish-beta-0.1.17-beta1.json
+          [[ "$GITHUB_REPOSITORY" == "$REPO" ]]
+          [[ "$(gh api "repos/$REPO" --jq .private)" == false ]]
+          [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+
+          gh api "repos/$REPO/actions/runs/$RUN" > "$DIR/run.json"
+          gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100&name=adskill-signed-ota-beta" > "$DIR/artifacts.json"
+          ARTIFACT_ID=$(python -B "$CHECK" source "$DIR/run.json" "$DIR/artifacts.json")
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID/zip" > "$DIR/signed.zip"
+          python -B "$CHECK" extract "$DIR/signed.zip" "$DIR/artifacts.json" "$DIR/signed"
+          [[ "$(stat -c %s "$DIR/signed/$APK")" == "$EXPECTED_APK_SIZE" ]]
+          printf '%s  %s\n' "$EXPECTED_APK_SHA" "$DIR/signed/$APK" | sha256sum --check --strict
+
+          gh api "repos/$REPO/releases?per_page=100" --paginate --slurp > "$DIR/releases.json"
+          python -B "$CHECK" absent "$DIR/releases.json"
+          if git ls-remote --exit-code origin "refs/tags/$TAG"; then
+            echo "Target tag already exists; refusing to replace it" >&2
+            exit 1
+          else
+            [[ "$?" == 2 ]]
+          fi
+          OLD=$(python -B android/signing/beta_ota.py previous-tag "$DIR/releases.json" "$VERSION")
+          PREVIOUS="$DIR/previous/$RECEIPT"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ -n "$OLD" ]]; then
+            gh release download "$OLD" --repo "$REPO" --pattern "$RECEIPT" --dir "$DIR/previous"
+          else
+            # Initial OTA publication: validate the exact manually installed signed beta.
+            BASELINE_RUN=48108852122
+            BASELINE_APK=AdsKill-Android-Beta-v0.1.15-beta1-signed.apk
+            BASELINE_SHA256=50a819fb0fa3ae6b695a396961a48e180b7ff50dcc869a92bfeb957f32bcd0ef
+            gh api "repos/$REPO/actions/runs/$BASELINE_RUN" > "$DIR/baseline-run.json"
+            gh api "repos/$REPO/actions/runs/$BASELINE_RUN/artifacts?per_page=100&name=adskill-signed-ota-beta" > "$DIR/baseline-artifacts.json"
+            BASELINE_ID=$(python -B "$CHECK" source-baseline "$DIR/baseline-run.json" "$DIR/baseline-artifacts.json")
+            gh api "repos/$REPO/actions/artifacts/$BASELINE_ID/zip" > "$DIR/baseline.zip"
+            python -B "$CHECK" extract-baseline "$DIR/baseline.zip" "$DIR/baseline-artifacts.json" "$DIR/previous"
+            [[ "$(stat -c %s "$DIR/previous/$BASELINE_APK")" == 136252 ]]
+            printf '%s  %s\n' "$BASELINE_SHA256" "$DIR/previous/$BASELINE_APK" | sha256sum --check --strict
+            python -B android/signing/verify_apk.py \
+              --apk "$DIR/previous/$BASELINE_APK" --aapt "$AAPT" --apksigner "$APKSIGNER" \
+              --package-id dev.aivexus.adskill.beta --version-code 17 --previous-code 0 \
+              --certificate "$CERT" --receipt "$DIR/verified-baseline.json"
+            "$AAPT" dump badging "$DIR/previous/$BASELINE_APK" > "$DIR/baseline-badging.txt"
+            grep -F "package: name='dev.aivexus.adskill.beta' versionCode='17' versionName='0.1.15-beta1'" "$DIR/baseline-badging.txt"
+            cmp <(jq -S . "$DIR/verified-baseline.json") <(jq -S . "$PREVIOUS")
+          fi
+          PREVIOUS_CODE=$(jq -er .version_code "$PREVIOUS")
+          python -B android/signing/verify_apk.py \
+            --apk "$DIR/signed/$APK" --aapt "$AAPT" --apksigner "$APKSIGNER" \
+            --package-id dev.aivexus.adskill.beta --version-code "$CODE" --previous-code "$PREVIOUS_CODE" \
+            --certificate "$CERT" --receipt "$DIR/verified.json"
+          "$AAPT" dump badging "$DIR/signed/$APK" > "$DIR/badging.txt"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='19' versionName='0.1.17-beta1'" "$DIR/badging.txt"
+          cmp <(jq -S . "$DIR/verified.json") <(jq -S . "$DIR/signed/$RECEIPT")
+          python -B android/signing/beta_ota.py verify "$DIR/signed/$RECEIPT" "$DIR/signed/$APK" "$CODE" "$CERT" "$PREVIOUS"
+
+          [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gh release create "$TAG" --repo "$REPO" --target "$SOURCE_SHA" \
+            --draft --prerelease --title "ADS Kill Android Beta $VERSION" \
+            --notes "Rinomina i link salvati e cercali per nome o indirizzo, anche senza accenti. Mantiene i link e gli indirizzi originali." \
+            "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"
+          DRAFT_READY=false
+          for attempt in {1..5}; do
+            if gh api "repos/$REPO/releases?per_page=100" --paginate --slurp > "$DIR/draft-metadata.json" &&
+               python -B "$CHECK" draft-assets "$DIR/draft-metadata.json" "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"; then
+              DRAFT_READY=true
+              break
+            fi
+            sleep 3
+          done
+          [[ "$DRAFT_READY" == true ]]
+          gh release download "$TAG" --repo "$REPO" --pattern "$APK" --pattern "$RECEIPT" --dir "$DIR/draft"
+          cmp "$DIR/signed/$RECEIPT" "$DIR/draft/$RECEIPT"
+          python -B android/signing/beta_ota.py verify "$DIR/draft/$RECEIPT" "$DIR/draft/$APK" "$CODE" "$CERT" "$PREVIOUS"
+          [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease
+          curl --retry 4 --retry-all-errors --max-time 60 --fail --silent --show-error \
+            --proto '=https' "https://api.github.com/repos/$REPO/releases/tags/$TAG" -o "$DIR/public-release.json"
+          python -B "$CHECK" public-assets "$DIR/public-release.json" "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"
+          mkdir "$DIR/public"
+          for name in "$APK" "$RECEIPT"; do
+            curl --retry 4 --retry-all-errors --max-time 60 --fail --silent --show-error \
+              --location --proto '=https' --proto-redir '=https' \
+              "https://github.com/$REPO/releases/download/$TAG/$name" -o "$DIR/public/$name"
+          done
+          cmp "$DIR/signed/$RECEIPT" "$DIR/public/$RECEIPT"
+          python -B android/signing/beta_ota.py verify "$DIR/public/$RECEIPT" "$DIR/public/$APK" "$CODE" "$CERT" "$PREVIOUS"
