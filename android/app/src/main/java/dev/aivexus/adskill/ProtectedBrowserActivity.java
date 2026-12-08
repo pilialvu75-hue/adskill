@@ -1,6 +1,10 @@
 package dev.aivexus.adskill;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.text.InputType;
@@ -24,8 +28,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.net.URI;
+import java.util.List;
 
 public final class ProtectedBrowserActivity extends Activity {
+    private static final String SAVED_LINKS = "saved_links";
+    private SharedPreferences bookmarkPrefs;
     private volatile String approvedOrigin;
     private URI pending;
     private WebView web;
@@ -38,6 +45,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        bookmarkPrefs = getSharedPreferences("protected_browser", MODE_PRIVATE);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
@@ -63,6 +71,16 @@ public final class ProtectedBrowserActivity extends Activity {
         tools.addView(zoomOut, new LinearLayout.LayoutParams(compact, -2));
         tools.addView(zoomIn, new LinearLayout.LayoutParams(compact, -2));
         shell.addView(tools);
+        LinearLayout bookmarkTools = new LinearLayout(this);
+        Button saveCopied = new Button(this);
+        saveCopied.setText("Salva link copiato");
+        saveCopied.setOnClickListener(v -> saveCopiedLink());
+        bookmarkTools.addView(saveCopied, new LinearLayout.LayoutParams(0, -2, 1));
+        Button savedLinks = new Button(this);
+        savedLinks.setText("Link salvati");
+        savedLinks.setOnClickListener(v -> showSavedLinks());
+        bookmarkTools.addView(savedLinks, new LinearLayout.LayoutParams(0, -2, 1));
+        shell.addView(bookmarkTools);
         status = new TextView(this);
         status.setText("Browser protetto beta · solo HTTPS · popup bloccati");
         shell.addView(status);
@@ -190,6 +208,80 @@ public final class ProtectedBrowserActivity extends Activity {
             }
         });
         approve.setOnClickListener(v -> { if (pending != null) open(pending); });
+    }
+
+    private void saveCopiedLink() {
+        // Only the explicit button tap reads the clipboard; never coerce or dereference content.
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            status.setText("Nessun link copiato negli appunti");
+            return;
+        }
+        if (clip.getItemCount() != 1) {
+            status.setText("Copia un solo link HTTPS");
+            return;
+        }
+        ClipData.Item item = clip.getItemAt(0);
+        CharSequence plainText = item.getText();
+        String input = plainText != null ? plainText.toString()
+            : item.getUri() == null ? null : item.getUri().toString();
+        BrowserBookmarks bookmarks = loadSavedLinks();
+        switch (bookmarks.save(input)) {
+            case SAVED:
+                persistSavedLinks(bookmarks);
+                status.setText("Link copiato salvato");
+                break;
+            case DUPLICATE:
+                status.setText("Link già salvato");
+                break;
+            case FULL:
+                status.setText("Hai 50 link salvati. Elimina un link per aggiungerne un altro.");
+                break;
+            case INVALID:
+                status.setText("Copia un indirizzo HTTPS valido, senza altro testo");
+                break;
+        }
+    }
+
+    private BrowserBookmarks loadSavedLinks() {
+        return new BrowserBookmarks(bookmarkPrefs.getString(SAVED_LINKS, ""));
+    }
+
+    private void persistSavedLinks(BrowserBookmarks bookmarks) {
+        bookmarkPrefs.edit().putString(SAVED_LINKS, bookmarks.serialize()).apply();
+    }
+
+    private void showSavedLinks() {
+        List<String> links = loadSavedLinks().links();
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Link salvati");
+        if (links.isEmpty()) {
+            dialog.setMessage("Nessun link salvato. Copia un indirizzo HTTPS e tocca Salva link copiato.");
+        } else {
+            dialog.setItems(links.toArray(new String[0]),
+                (list, index) -> showSavedLinkActions(links.get(index)));
+        }
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void showSavedLinkActions(String link) {
+        new AlertDialog.Builder(this)
+            .setTitle("Link salvato")
+            .setMessage(link)
+            .setPositiveButton("Apri nella lettura protetta", (dialog, which) -> {
+                URI target = BrowserGuard.https(link);
+                if (target != null) open(target);
+            })
+            .setNeutralButton("Elimina", (dialog, which) -> {
+                BrowserBookmarks bookmarks = loadSavedLinks();
+                if (bookmarks.remove(link)) {
+                    persistSavedLinks(bookmarks);
+                    status.setText("Link eliminato");
+                }
+                showSavedLinks();
+            })
+            .setNegativeButton("Indietro", (dialog, which) -> showSavedLinks())
+            .show();
     }
 
     private void blockedNavigation(URI target, boolean directClick) {
