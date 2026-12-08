@@ -95,12 +95,32 @@ jobs:
             [[ "$?" == 2 ]]
           fi
           OLD=$(python -B android/signing/beta_ota.py previous-tag "$DIR/releases.json" "$VERSION")
-          [[ -n "$OLD" ]]
-          gh release download "$OLD" --repo "$REPO" --pattern "$RECEIPT" --dir "$DIR/previous"
           PREVIOUS="$DIR/previous/$RECEIPT"
-          PREVIOUS_CODE=$(jq -er .version_code "$PREVIOUS")
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ -n "$OLD" ]]; then
+            gh release download "$OLD" --repo "$REPO" --pattern "$RECEIPT" --dir "$DIR/previous"
+          else
+            # Initial OTA publication: validate the exact manually installed signed beta.
+            BASELINE_RUN=48108852122
+            BASELINE_APK=AdsKill-Android-Beta-v0.1.15-beta1-signed.apk
+            BASELINE_SHA256=50a819fb0fa3ae6b695a396961a48e180b7ff50dcc869a92bfeb957f32bcd0ef
+            gh api "repos/$REPO/actions/runs/$BASELINE_RUN" > "$DIR/baseline-run.json"
+            gh api "repos/$REPO/actions/runs/$BASELINE_RUN/artifacts?per_page=100&name=adskill-signed-ota-beta" > "$DIR/baseline-artifacts.json"
+            BASELINE_ID=$(python -B "$CHECK" source-baseline "$DIR/baseline-run.json" "$DIR/baseline-artifacts.json")
+            gh api "repos/$REPO/actions/artifacts/$BASELINE_ID/zip" > "$DIR/baseline.zip"
+            python -B "$CHECK" extract-baseline "$DIR/baseline.zip" "$DIR/baseline-artifacts.json" "$DIR/previous"
+            [[ "$(stat -c %s "$DIR/previous/$BASELINE_APK")" == 136252 ]]
+            printf '%s  %s\n' "$BASELINE_SHA256" "$DIR/previous/$BASELINE_APK" | sha256sum --check --strict
+            python -B android/signing/verify_apk.py \
+              --apk "$DIR/previous/$BASELINE_APK" --aapt "$AAPT" --apksigner "$APKSIGNER" \
+              --package-id dev.aivexus.adskill.beta --version-code 17 --previous-code 0 \
+              --certificate "$CERT" --receipt "$DIR/verified-baseline.json"
+            "$AAPT" dump badging "$DIR/previous/$BASELINE_APK" > "$DIR/baseline-badging.txt"
+            grep -F "package: name='dev.aivexus.adskill.beta' versionCode='17' versionName='0.1.15-beta1'" "$DIR/baseline-badging.txt"
+            cmp <(jq -S . "$DIR/verified-baseline.json") <(jq -S . "$PREVIOUS")
+          fi
+          PREVIOUS_CODE=$(jq -er .version_code "$PREVIOUS")
           python -B android/signing/verify_apk.py \
             --apk "$DIR/signed/$APK" --aapt "$AAPT" --apksigner "$APKSIGNER" \
             --package-id dev.aivexus.adskill.beta --version-code "$CODE" --previous-code "$PREVIOUS_CODE" \
@@ -115,14 +135,24 @@ jobs:
             --draft --prerelease --title "ADS Kill Android Beta $VERSION" \
             --notes "Rinomina i link salvati e cercali per nome o indirizzo, anche senza accenti. Mantiene i link e gli indirizzi originali." \
             "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"
-          gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,tagName,assets |
-            jq -e --arg tag "$TAG" --arg apk "$APK" --arg receipt "$RECEIPT" \
-              '.isDraft and .isPrerelease and .tagName == $tag and (([.assets[].name]|sort) == ([$apk,$receipt]|sort))'
+          DRAFT_READY=false
+          for attempt in {1..5}; do
+            if gh api "repos/$REPO/releases?per_page=100" --paginate --slurp > "$DIR/draft-metadata.json" &&
+               python -B "$CHECK" draft-assets "$DIR/draft-metadata.json" "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"; then
+              DRAFT_READY=true
+              break
+            fi
+            sleep 3
+          done
+          [[ "$DRAFT_READY" == true ]]
           gh release download "$TAG" --repo "$REPO" --pattern "$APK" --pattern "$RECEIPT" --dir "$DIR/draft"
           cmp "$DIR/signed/$RECEIPT" "$DIR/draft/$RECEIPT"
           python -B android/signing/beta_ota.py verify "$DIR/draft/$RECEIPT" "$DIR/draft/$APK" "$CODE" "$CERT" "$PREVIOUS"
           [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease
+          curl --retry 4 --retry-all-errors --max-time 60 --fail --silent --show-error \
+            --proto '=https' "https://api.github.com/repos/$REPO/releases/tags/$TAG" -o "$DIR/public-release.json"
+          python -B "$CHECK" public-assets "$DIR/public-release.json" "$DIR/signed/$APK" "$DIR/signed/$RECEIPT"
           mkdir "$DIR/public"
           for name in "$APK" "$RECEIPT"; do
             curl --retry 4 --retry-all-errors --max-time 60 --fail --silent --show-error \
