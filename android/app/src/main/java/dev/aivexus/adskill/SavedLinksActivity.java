@@ -61,7 +61,7 @@ public final class SavedLinksActivity extends Activity {
         shell.addView(save);
         search = new EditText(this);
         search.setSingleLine(true);
-        search.setHint("Cerca per indirizzo o dominio");
+        search.setHint("Cerca per nome o indirizzo");
         search.setContentDescription("Cerca nei link salvati");
         search.setFilters(new InputFilter[] { new InputFilter.LengthFilter(256) });
         if (state != null) search.setText(state.getString("search", ""));
@@ -164,12 +164,20 @@ public final class SavedLinksActivity extends Activity {
         status.setText(feedback.isEmpty() ? info : feedback + " · " + info);
         feedback = "";
         list.setAdapter(new ArrayAdapter<SavedLinkDatabase.Entry>(this,
-                android.R.layout.simple_list_item_1, links) {
+                android.R.layout.simple_list_item_2, android.R.id.text1, links) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
-                TextView text = (TextView) super.getView(position, recycled, parent);
-                text.setMaxLines(2);
-                text.setEllipsize(TextUtils.TruncateAt.END);
-                return text;
+                View row = super.getView(position, recycled, parent);
+                SavedLinkDatabase.Entry entry = getItem(position);
+                TextView primary = row.findViewById(android.R.id.text1);
+                TextView secondary = row.findViewById(android.R.id.text2);
+                primary.setText(entry.label());
+                primary.setMaxLines(2);
+                primary.setEllipsize(TextUtils.TruncateAt.END);
+                secondary.setText(entry.title.isEmpty() ? "" : entry.url);
+                secondary.setVisibility(entry.title.isEmpty() ? View.GONE : View.VISIBLE);
+                secondary.setMaxLines(2);
+                secondary.setEllipsize(TextUtils.TruncateAt.END);
+                return row;
             }
         });
         list.setOnItemClickListener((parent, row, index, id) -> actions(links.get(index)));
@@ -186,10 +194,51 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void actions(SavedLinkDatabase.Entry entry) {
-        new AlertDialog.Builder(this).setTitle("Link salvato").setMessage(entry.url)
-            .setPositiveButton("Apri nella navigazione protetta", (dialog, which) -> open(entry.url))
-            .setNeutralButton("Elimina…", (dialog, which) -> confirmDelete(entry))
+        new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
+            .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
+                (dialog, which) -> {
+                    if (which == 0) open(entry.url);
+                    else if (which == 1) rename(entry);
+                    else if (which == 2) confirmDelete(entry);
+                })
             .setNegativeButton("Annulla", null).show();
+    }
+
+    private void rename(SavedLinkDatabase.Entry entry) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, 0, padding, 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Nome del link");
+        name.setContentDescription("Nome del link");
+        name.setFilters(new InputFilter[] { new InputFilter.LengthFilter(SavedLinkDatabase.TITLE_LIMIT) });
+        name.setText(entry.title);
+        name.setSelection(name.length());
+        form.addView(name);
+        TextView note = new TextView(this);
+        note.setText("Lascia vuoto per mostrare di nuovo l’indirizzo.");
+        form.addView(note);
+        new AlertDialog.Builder(this).setTitle("Rinomina link salvato").setView(form)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Salva", (dialog, which) -> {
+                String title = name.getText().toString();
+                SavedLinkDatabase.IO.execute(() -> {
+                    String result;
+                    try {
+                        result = store.rename(entry.id, title) ? "Nome aggiornato" : "Link già rimosso";
+                    } catch (RuntimeException error) {
+                        result = "Modifica del nome non riuscita";
+                    }
+                    String message = result;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        feedback = message;
+                        refresh();
+                    });
+                });
+            }).show();
     }
 
     private void open(String url) {

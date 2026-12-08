@@ -6,8 +6,11 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -15,14 +18,18 @@ import java.util.concurrent.Executors;
 final class SavedLinkDatabase extends SQLiteOpenHelper {
     static final ExecutorService IO = Executors.newSingleThreadExecutor();
     static final int PAGE_SIZE = 50;
+    static final int TITLE_LIMIT = 120;
+    private static final Pattern DIACRITICS = Pattern.compile("\\p{M}+");
     private static SavedLinkDatabase singleton;
     private final Context app;
     enum SaveResult { SAVED, DUPLICATE, INVALID }
     static final class Entry {
         final long id;
         final String url;
-        Entry(long id, String url) { this.id = id; this.url = url; }
-        @Override public String toString() { return url; }
+        final String title;
+        Entry(long id, String url, String title) { this.id = id; this.url = url; this.title = title; }
+        String label() { return title.isEmpty() ? url : title; }
+        @Override public String toString() { return label(); }
     }
     static final class Page {
         final List<Entry> links;
@@ -36,16 +43,22 @@ final class SavedLinkDatabase extends SQLiteOpenHelper {
     }
 
     SavedLinkDatabase(Context app) {
-        super(app, "saved_links.db", null, 1);
+        super(app, "saved_links.db", null, 2);
         this.app = app;
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE)");
+        db.execSQL("CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE,"
+                + " title TEXT NOT NULL DEFAULT '', title_search TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("ALTER TABLE bookmarks ADD COLUMN title TEXT NOT NULL DEFAULT ''");
+            db.execSQL("ALTER TABLE bookmarks ADD COLUMN title_search TEXT NOT NULL DEFAULT ''");
+            return;
+        }
         throw new IllegalStateException("Unsupported saved links database version");
     }
 
@@ -101,18 +114,39 @@ final class SavedLinkDatabase extends SQLiteOpenHelper {
         List<String> args = new ArrayList<>();
         if (before > 0) args.add(Long.toString(before));
         if (!query.isEmpty()) {
-            where += " AND instr(lower(url), lower(?)) > 0";
-            args.add(query);
+            String titleQuery = foldTitle(query);
+            if (titleQuery.isEmpty()) {
+                where += " AND instr(lower(url), lower(?)) > 0";
+                args.add(query);
+            } else {
+                where += " AND (instr(lower(url), lower(?)) > 0 OR instr(title_search, ?) > 0)";
+                args.add(query);
+                args.add(titleQuery);
+            }
         }
-        try (Cursor rows = db.query("bookmarks", new String[] {"id", "url"},
+        try (Cursor rows = db.query("bookmarks", new String[] {"id", "url", "title"},
                 where, args.toArray(new String[0]), null, null, "id DESC",
                 Integer.toString(PAGE_SIZE + 1))) {
             while (rows.moveToNext()) {
                 if (entries.size() == PAGE_SIZE) return new Page(entries, true);
-                entries.add(new Entry(rows.getLong(0), rows.getString(1)));
+                entries.add(new Entry(rows.getLong(0), rows.getString(1), rows.getString(2)));
             }
         }
         return new Page(entries, false);
+    }
+
+    boolean rename(long id, String input) {
+        String title = input.trim();
+        if (title.length() > TITLE_LIMIT) throw new IllegalArgumentException("Saved link title too long");
+        ContentValues changes = new ContentValues();
+        changes.put("title", title);
+        changes.put("title_search", foldTitle(title));
+        return migrated().update("bookmarks", changes, "id = ?", new String[] {Long.toString(id)}) != 0;
+    }
+
+    private static String foldTitle(String title) {
+        return DIACRITICS.matcher(Normalizer.normalize(title.toLowerCase(Locale.ROOT),
+                Normalizer.Form.NFD)).replaceAll("");
     }
 
     boolean delete(long id) {
