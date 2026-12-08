@@ -2,6 +2,7 @@ package dev.aivexus.adskill;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -13,12 +14,13 @@ import java.io.FileNotFoundException;
 
 /** Non-exported provider, read-only APK; OS grants installer one temporary URI. */
 public final class UpdateApkProvider extends ContentProvider {
-    static final String AUTHORITY = "dev.aivexus.adskill.updates";
-    static final Uri APK_URI = Uri.parse("content://" + AUTHORITY + "/apk");
+    static Uri apkUri(Context context) {
+        return Uri.parse("content://" + UpdateChannel.authority(context.getPackageName()) + "/apk");
+    }
     static final String MIME = "application/vnd.android.package-archive";
 
     private File file(Uri uri) throws FileNotFoundException {
-        if (!"/apk".equals(uri.getPath()) || getContext() == null)
+        if (getContext() == null || !apkUri(getContext()).equals(uri))
             throw new FileNotFoundException("Unknown update path");
         File file = new File(getContext().getCacheDir(), "adskill_update.apk");
         if (!file.isFile()) throw new FileNotFoundException("No verified update available");

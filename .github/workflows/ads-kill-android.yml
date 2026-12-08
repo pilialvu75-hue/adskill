@@ -9,7 +9,7 @@ on:
       - '.github/workflows/ads-kill-android.yml'
       - 'scripts/ads-kill-signing-setup.ps1'
   pull_request:
-    branches: [main, fix/android-bounded-dns, feature/android-protected-browser, feature/android-starter-pack]
+    branches: [main, fix/android-bounded-dns, feature/android-protected-browser, feature/android-starter-pack, fix/reader-zoom-auto-overlays]
     paths:
       - 'android/**'
       - '.github/workflows/ads-kill-android.yml'
@@ -75,12 +75,26 @@ jobs:
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
-          printf '%s\n' "$BADGING" | grep -F "package: name='dev.aivexus.adskill' versionCode='15' versionName='0.1.13-beta1'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='dev.aivexus.adskill' versionCode='16' versionName='0.1.14-beta1'"
           printf '%s\n' "$BADGING" | grep -F "application-icon"
           grep -F 'android.net.VpnService.SUPPORTS_ALWAYS_ON' android/app/src/main/AndroidManifest.xml
           grep -F 'android:value="false"' android/app/src/main/AndroidManifest.xml
           grep -F 'PREF_VPN_REQUESTED' android/app/src/main/java/dev/aivexus/adskill/AdsVpnService.java
           grep -F 'https://api.github.com/repos/pilialvu75-hue/adskill' android/app/src/main/java/dev/aivexus/adskill/UpdateClient.java
+      - name: Test separation of the two update channels
+        shell: bash
+        run: |
+          javac -d "$RUNNER_TEMP/adskill-tests" \
+            android/app/src/main/java/dev/aivexus/adskill/UpdateChannel.java \
+            android/tests/UpdateChannelTest.java
+          java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.UpdateChannelTest
+          (cd android/signing && python -B -m unittest -v test_beta_ota)
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/adskill-standard.apk"
+          (cd android && gradle --no-daemon assembleDebug -PadskillOtaBeta=true)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/beta-badging.txt"
+          grep -F "package: name='dev.aivexus.adskill.beta'" "$RUNNER_TEMP/beta-badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree android/app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml > "$RUNNER_TEMP/beta-manifest.txt"
+          grep -F '"dev.aivexus.adskill.beta.updates"' "$RUNNER_TEMP/beta-manifest.txt"
       - name: Build stable-signed Android APK when dedicated key is configured
         if: github.ref == 'refs/heads/main'
         id: signing
@@ -111,19 +125,19 @@ jobs:
             --apk app/build/outputs/apk/release/app-release.apk \
             --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
             --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
-            --package-id dev.aivexus.adskill --version-code 15 --previous-code 14 \
+            --package-id dev.aivexus.adskill --version-code 16 --previous-code 15 \
             --certificate "$ADS_KILL_CERT_SHA256" --receipt "$RUNNER_TEMP/ads-kill-signing-receipt.json"
-          cp app/build/outputs/apk/release/app-release.apk ../AdsKill-Android-v0.1.13-beta1-signed.apk
+          cp app/build/outputs/apk/release/app-release.apk ../AdsKill-Android-v0.1.14-beta1-signed.apk
           echo 'signed=true' >> "$GITHUB_OUTPUT"
       - name: Package debug APK
         shell: bash
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk AdsKill-Android-v0.1.13-beta1-debug.apk
+        run: cp "$RUNNER_TEMP/adskill-standard.apk" AdsKill-Android-v0.1.14-beta1-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: AdsKill-Android-v0.1.13-beta1
+          name: AdsKill-Android-v0.1.14-beta1
           path: |
-            AdsKill-Android-v0.1.13-beta1-debug.apk
-            AdsKill-Android-v0.1.13-beta1-signed.apk
+            AdsKill-Android-v0.1.14-beta1-debug.apk
+            AdsKill-Android-v0.1.14-beta1-signed.apk
           if-no-files-found: warn
           retention-days: 30
       - name: Publish prerelease in independent ADS Kill repository
@@ -132,17 +146,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG=adskill-android-v0.1.13-beta1
-          assets=(AdsKill-Android-v0.1.13-beta1-debug.apk)
-          if [[ -f AdsKill-Android-v0.1.13-beta1-signed.apk ]]; then
-            assets+=(AdsKill-Android-v0.1.13-beta1-signed.apk)
-            notes='ADS Kill Android 0.1.13 Beta 1 adds reader zoom and automatic handling of identified floating ads on ManhuaPlus. STABLY SIGNED APK is available. Future in-place upgrades require the SAME signing key and a higher Android versionCode. Earlier debug-signed betas from AIVEXUS require a one-time uninstall after stopping VPN. Manual and optional daily update checks use this standalone repository. Physical-device VPN shutdown not yet verified.'
+          TAG=adskill-android-v0.1.14-beta1
+          assets=(AdsKill-Android-v0.1.14-beta1-debug.apk)
+          if [[ -f AdsKill-Android-v0.1.14-beta1-signed.apk ]]; then
+            assets+=(AdsKill-Android-v0.1.14-beta1-signed.apk)
+            notes='ADS Kill Android 0.1.14 Beta 1 adds reader zoom and automatic handling of identified floating ads on ManhuaPlus. STABLY SIGNED APK is available. Future in-place upgrades require the SAME signing key and a higher Android versionCode. Earlier debug-signed betas from AIVEXUS require a one-time uninstall after stopping VPN. Manual and optional daily update checks use this standalone repository. Physical-device VPN shutdown not yet verified.'
           else
-            notes='ADS Kill Android 0.1.13 Beta 1 adds reader zoom and automatic handling of identified floating ads on ManhuaPlus. DEBUG APK ONLY: this build CANNOT update an installed beta with a different signature. Do not uninstall solely to test the updater. Configure permanent ADS_KILL_* repository secrets to publish the first stably signed APK; physical-device VPN shutdown not yet verified.'
+            notes='ADS Kill Android 0.1.14 Beta 1 adds reader zoom and automatic handling of identified floating ads on ManhuaPlus. DEBUG APK ONLY: this build CANNOT update an installed beta with a different signature. Do not uninstall solely to test the updater. Configure permanent ADS_KILL_* repository secrets to publish the first stably signed APK; physical-device VPN shutdown not yet verified.'
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" --prerelease \
-              --title 'ADS Kill Android 0.1.13 Beta 1 - improved protected reader' --notes "$notes"
+              --title 'ADS Kill Android 0.1.14 Beta 1 - improved protected reader' --notes "$notes"
           else
             gh release upload "$TAG" "${assets[@]}" --clobber
             gh release edit "$TAG" --notes "$notes" --prerelease
