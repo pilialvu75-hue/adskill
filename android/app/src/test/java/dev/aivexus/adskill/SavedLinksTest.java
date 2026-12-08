@@ -87,6 +87,8 @@ public class SavedLinksTest {
             button(reader, "Link salvati").performClick();
             Intent menuIntent = shadowOf(reader).getNextStartedActivityForResult().intent;
             assertEquals(SavedLinksActivity.class.getName(), menuIntent.getComponent().getClassName());
+            // Robolectric also enqueues startActivityForResult in its shared launch queue.
+            shadowOf(reader).getNextStartedActivity();
         }
         try (var controller = Robolectric.buildActivity(SavedLinksActivity.class).setup()) {
             SavedLinksActivity menu = controller.get();
@@ -106,18 +108,23 @@ public class SavedLinksTest {
             list.performItemClick(null, 0, 0);
             AlertDialog actions = ShadowAlertDialog.getLatestAlertDialog();
             assertNull(shadowOf(menu).getNextStartedActivity());
-            actions.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            press(actions, AlertDialog.BUTTON_POSITIVE);
             Intent reopened = shadowOf(menu).getNextStartedActivity();
             assertEquals(ProtectedBrowserActivity.class.getName(), reopened.getComponent().getClassName());
             assertEquals(url, reopened.getStringExtra(SavedLinksActivity.LINK));
 
             list.performItemClick(null, 0, 0);
-            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
-            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            press(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_NEUTRAL);
+            press(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
             drainIo();
             drainIo();
             assertEquals(0, list.getCount());
         }
+    }
+
+    private static void press(AlertDialog dialog, int action) {
+        dialog.getButton(action).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
     }
 
     private static Button button(Activity activity, String text) {
