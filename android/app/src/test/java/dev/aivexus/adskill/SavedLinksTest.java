@@ -9,12 +9,14 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ListView;
+import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -74,6 +76,37 @@ public class SavedLinksTest {
         }
     }
 
+    @Test public void upgradesV1WithoutChangingUrlAndPersistsRenamesAcrossRestart() {
+        Context app = RuntimeEnvironment.getApplication();
+        app.deleteDatabase("saved_links.db");
+        String url = "https://books.example/old%20chapter?q=1#last";
+        try (SQLiteDatabase v1 = app.openOrCreateDatabase("saved_links.db", Context.MODE_PRIVATE, null)) {
+            v1.execSQL("CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE)");
+            v1.execSQL("CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL)");
+            v1.execSQL("INSERT INTO bookmarks(id, url) VALUES(7, ?)", new String[] {url});
+            v1.execSQL("INSERT INTO migrations(name) VALUES('legacy_preferences')");
+            v1.setVersion(1);
+        }
+        try (SavedLinkDatabase db = new SavedLinkDatabase(app)) {
+            var old = db.page("", 0).links.get(0);
+            assertEquals(7, old.id);
+            assertEquals(url, old.label());
+            assertEquals("", old.title);
+            assertTrue(db.rename(old.id, "  Épisode – Città  "));
+            assertEquals(SavedLinkDatabase.SaveResult.DUPLICATE, db.save(url));
+            assertEquals(1, db.page("BOOKS.EXAMPLE", 0).links.size());
+        }
+        try (SavedLinkDatabase db = new SavedLinkDatabase(app)) {
+            var renamed = db.page("EPISODE – CITTA", 0).links.get(0);
+            assertEquals("Épisode – Città", renamed.title);
+            assertEquals(url, renamed.url);
+            assertTrue(db.rename(renamed.id, "  "));
+            assertTrue(db.page("episode", 0).links.isEmpty());
+            assertEquals(url, db.page("old%20chapter", 0).links.get(0).label());
+            assertFalse(db.rename(1000, "Inesistente"));
+        }
+    }
+
     @Test public void readerCopyMenuSearchExplicitOpenAndDelete() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         app.deleteDatabase("saved_links.db");
@@ -105,21 +138,38 @@ public class SavedLinksTest {
             shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
             drainIo();
             assertEquals(1, list.getCount());
-            list.performItemClick(null, 0, 0);
-            AlertDialog actions = ShadowAlertDialog.getLatestAlertDialog();
+            chooseAction(list, 1);
+            AlertDialog rename = ShadowAlertDialog.getLatestAlertDialog();
+            EditText name = find(rename.getWindow().getDecorView(), EditText.class, null);
+            name.setText("Épisode dei fumetti");
+            press(rename, AlertDialog.BUTTON_POSITIVE);
+            drainIo();
+            drainIo();
+            search.setText("EPISODE");
+            shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS);
+            drainIo();
+            assertEquals(1, list.getCount());
+            View row = list.getAdapter().getView(0, null, list);
+            assertEquals("Épisode dei fumetti", ((TextView)row.findViewById(android.R.id.text1)).getText().toString());
+            assertEquals(url, ((TextView)row.findViewById(android.R.id.text2)).getText().toString());
             assertNull(shadowOf(menu).getNextStartedActivity());
-            press(actions, AlertDialog.BUTTON_POSITIVE);
+            chooseAction(list, 0);
             Intent reopened = shadowOf(menu).getNextStartedActivity();
             assertEquals(ProtectedBrowserActivity.class.getName(), reopened.getComponent().getClassName());
             assertEquals(url, reopened.getStringExtra(SavedLinksActivity.LINK));
 
-            list.performItemClick(null, 0, 0);
-            press(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_NEUTRAL);
+            chooseAction(list, 2);
             press(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
             drainIo();
             drainIo();
             assertEquals(0, list.getCount());
         }
+    }
+
+    private static void chooseAction(ListView list, int action) {
+        list.performItemClick(null, 0, 0);
+        ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null, action, 0);
+        shadowOf(Looper.getMainLooper()).idle();
     }
 
     private static void press(AlertDialog dialog, int action) {
