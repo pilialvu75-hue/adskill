@@ -19,6 +19,10 @@ final class UiPrefs {
     static {
         // Each entry: IT, FR, EN, ES
         put("app", "Ads Kill", "Ads Kill", "Ads Kill", "Ads Kill");
+        put("diag_title", "Diagnostica locale", "Diagnostic local", "Local diagnostics", "Diagnóstico local");
+        put("diag_storage", "Spazio libero", "Espace libre", "Free storage", "Espacio libre");
+        put("diag_events", "Eventi registrati sul dispositivo", "Événements enregistrés sur l’appareil", "Events recorded on this device", "Eventos registrados en el dispositivo");
+        put("diag_exit_history", "Uscite precedenti secondo Android", "Arrêts précédents selon Android", "Previous exits reported by Android", "Salidas previas según Android");
         put("subtitle", "Protezione intelligente, controllo semplice", "Protection intelligente, contrôle simple", "Smart protection, simple control", "Protección inteligente, control sencillo");
         put("home", "Home", "Accueil", "Home", "Inicio");
         put("settings", "Impostazioni", "Paramètres", "Settings", "Ajustes");
