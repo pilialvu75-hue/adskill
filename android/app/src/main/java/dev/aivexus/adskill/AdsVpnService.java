@@ -20,7 +20,6 @@ import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -41,7 +40,10 @@ public final class AdsVpnService extends VpnService {
     private static final String PREFS = "ads_kill";
     static final String PREF_VPN_REQUESTED = "vpn_user_requested_on";
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private ExecutorService workers;
+    private static final int DNS_WORKERS = 6;
+    private static final int DNS_PENDING_LIMIT = 48;
+    private final Object statsLock = new Object();
+    private volatile ExecutorService workers;
     private ParcelFileDescriptor tun;
     private FileOutputStream out;
     private RewardAdvisor rewardAdvisor;
@@ -129,8 +131,10 @@ public final class AdsVpnService extends VpnService {
             tun = builder.establish();
             if (tun == null) throw new IOException("VPN authorization not granted");
             out = new FileOutputStream(tun.getFileDescriptor());
-            workers = Executors.newFixedThreadPool(6);
-            new Thread(this::serve, "ads-kill-dns").start();
+            ParcelFileDescriptor sessionTun = tun;
+            ExecutorService sessionWorkers = DnsWorkQueue.create(DNS_WORKERS, DNS_PENDING_LIMIT);
+            workers = sessionWorkers;
+            new Thread(() -> serve(sessionTun, sessionWorkers), "ads-kill-dns").start();
             notifyStatus();
         } catch (Exception e) {
             Log.e("AdsKill", "Could not start DNS VPN", e);
@@ -142,27 +146,28 @@ public final class AdsVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    private void serve() {
+    private void serve(ParcelFileDescriptor sessionTun, ExecutorService sessionWorkers) {
         try {
-            FileInputStream in = new FileInputStream(tun.getFileDescriptor());
+            FileInputStream in = new FileInputStream(sessionTun.getFileDescriptor());
             byte[] buf = new byte[8192];
-            while (running.get()) {
+            while (running.get() && workers == sessionWorkers) {
                 int n = in.read(buf);
                 if (n <= 0) continue;
                 DnsPackets request = DnsPackets.decode(buf, n);
                 if (request == null) continue;
                 // Drop under saturation; do not block Android's TUN reader.
-                workers.execute(() -> respond(request));
+                sessionWorkers.execute(() -> respond(request, sessionWorkers));
             }
         } catch (Exception e) {
-            if (running.get()) Log.e("AdsKill", "DNS tunnel reader terminated", e);
+            if (running.get() && workers == sessionWorkers)
+                Log.e("AdsKill", "DNS tunnel reader terminated", e);
         } finally {
-            if (running.get()) stopSelf();
+            if (running.get() && workers == sessionWorkers) stopSelf();
         }
     }
 
-    private void respond(DnsPackets p) {
-        if (!running.get()) return;
+    private void respond(DnsPackets p, ExecutorService sessionWorkers) {
+        if (!running.get() || workers != sessionWorkers) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean adDomain = BlockRules.shouldBlock(p.domain);
         boolean allow = System.currentTimeMillis() < prefs.getLong("allow_until", 0L);
@@ -176,17 +181,21 @@ public final class AdsVpnService extends VpnService {
             if (reply != null) {
                 try {
                     synchronized (this) {
-                        if (running.get() && out != null) out.write(reply);
+                        if (running.get() && workers == sessionWorkers && out != null)
+                            out.write(reply);
                     }
                 } catch (IOException e) {
                     Log.w("AdsKill", "VPN response write failed", e);
                 }
             }
         }
-        prefs.edit()
-            .putLong("queries", prefs.getLong("queries", 0) + 1)
-            .putLong("blocked", prefs.getLong("blocked", 0) + (block ? 1 : 0))
-            .apply();
+        synchronized (statsLock) {
+            if (!running.get() || workers != sessionWorkers) return;
+            prefs.edit()
+                .putLong("queries", prefs.getLong("queries", 0) + 1)
+                .putLong("blocked", prefs.getLong("blocked", 0) + (block ? 1 : 0))
+                .apply();
+        }
         notifyStatus();
         if (block && rewardAdvisor != null) rewardAdvisor.onBlockedAdvertisingDomain(p.domain);
     }

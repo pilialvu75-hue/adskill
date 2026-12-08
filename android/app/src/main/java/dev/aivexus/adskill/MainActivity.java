@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private boolean preferencesVisible = false;
     private boolean receiverActive = false;
     private int vpnCommandEpoch = 0;
+    private final StarterDiagnostics.HiddenEntry diagnosticsEntry = new StarterDiagnostics.HiddenEntry();
 
     private final Runnable refreshTask = new Runnable() {
         @Override public void run() {
@@ -84,6 +85,7 @@ public final class MainActivity extends Activity {
             ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(stateBundle);
+        NativeStarterPack.start(this);
         getWindow().setStatusBarColor(UiPrefs.background(this));
         getWindow().setNavigationBarColor(UiPrefs.background(this));
         if (!UiPrefs.dark(this)) {
@@ -107,7 +109,12 @@ public final class MainActivity extends Activity {
         glyph.setPadding(0, 0, dp(12), 0);
         title.addView(glyph);
         LinearLayout heading = column();
-        heading.addView(label(t("app"), 29, true, UiPrefs.textColor(this)));
+        TextView appTitle = label(t("app"), 29, true, UiPrefs.textColor(this));
+        appTitle.setOnClickListener(v -> {
+            if (diagnosticsEntry.tap(android.os.SystemClock.elapsedRealtime()))
+                NativeStarterPack.show(this, installedVersion());
+        });
+        heading.addView(appTitle);
         heading.addView(label(t("subtitle"), 12, false, UiPrefs.secondary(this)));
         heading.addView(label(installedVersion(), 12, true, UiPrefs.accent(this)));
         title.addView(heading);
@@ -223,6 +230,15 @@ public final class MainActivity extends Activity {
         protection.addView(label(t("emergency_info"), 11, false,
             UiPrefs.secondary(this)));
         home.addView(protection);
+
+        LinearLayout browser = card();
+        Button protectedBrowser = actionButton("Navigazione protetta (beta)", false);
+        protectedBrowser.setOnClickListener(v -> startActivity(
+            new Intent(this, ProtectedBrowserActivity.class)));
+        browser.addView(protectedBrowser);
+        browser.addView(label("Per siti che aprono popup o ti portano su altre pagine.",
+            11, false, UiPrefs.secondary(this)));
+        home.addView(browser);
 
         LinearLayout numbers = new LinearLayout(this);
         numbers.setOrientation(LinearLayout.HORIZONTAL);
@@ -548,16 +564,23 @@ public final class MainActivity extends Activity {
             UiPrefs.format(this, "choices_count", RewardAdvisor.rememberedCount(this)));
     }
 
+    private void diagnostic(StarterDiagnostics.Event event) {
+        NativeStarterPack.record(this, event);
+    }
+
     private void checkUpdates() {
+        diagnostic(StarterDiagnostics.Event.UPDATE_CHECK);
         checkUpdates.setEnabled(false);
         updateStatus.setText(t("checking"));
         UpdateClient.check(this, new UpdateClient.Result() {
             @Override public void ready(UpdateClient.Release version) {
                 checkUpdates.setEnabled(true);
                 if (version == null) {
+                    diagnostic(StarterDiagnostics.Event.UPDATE_CURRENT);
                     updateStatus.setText(t("no_updates"));
                     return;
                 }
+                diagnostic(StarterDiagnostics.Event.UPDATE_OFFERED);
                 updateStatus.setText(UiPrefs.format(MainActivity.this, "new_version", version.version()));
                 new AlertDialog.Builder(MainActivity.this)
                     .setTitle(t("install_title"))
@@ -567,6 +590,7 @@ public final class MainActivity extends Activity {
                     .setNegativeButton(t("cancel"), null).show();
             }
             @Override public void error(String message) {
+                diagnostic(StarterDiagnostics.Event.UPDATE_CHECK_UNAVAILABLE);
                 checkUpdates.setEnabled(true);
                 updateStatus.setText(message);
             }
@@ -574,11 +598,13 @@ public final class MainActivity extends Activity {
     }
 
     private void downloadUpdate(UpdateClient.Release release) {
+        diagnostic(StarterDiagnostics.Event.UPDATE_DOWNLOAD);
         checkUpdates.setEnabled(false);
         updateStatus.setText(t("download_progress"));
         UpdateClient.download(this, release, new UpdateClient.DownloadResult() {
             @Override public void ready() {
                 checkUpdates.setEnabled(true);
+                diagnostic(StarterDiagnostics.Event.UPDATE_STAGED);
                 updateStatus.setText(t("download_ready"));
                 new AlertDialog.Builder(MainActivity.this)
                     .setTitle(t("install_title"))
@@ -588,6 +614,7 @@ public final class MainActivity extends Activity {
                     .setNegativeButton(t("cancel"), null).show();
             }
             @Override public void error(String message) {
+                diagnostic(StarterDiagnostics.Event.UPDATE_DOWNLOAD_FAILED);
                 checkUpdates.setEnabled(true);
                 updateStatus.setText(message);
             }

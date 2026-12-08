@@ -57,7 +57,6 @@ final class UpdateClient {
     }
 
     private static final String BASE = "https://api.github.com/repos/pilialvu75-hue/adskill";
-    private static final String TAG_PREFIX = "adskill-android-v";
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)-beta(\\d+)");
     private static final int MAX_DOWNLOAD = 120 * 1024 * 1024;
 
@@ -66,22 +65,24 @@ final class UpdateClient {
     static void check(Activity activity, Result listener) {
         new Thread(() -> {
             try {
+                UpdateChannel channel = UpdateChannel.forPackage(activity.getPackageName());
+                String tagPrefix = channel.tagPrefix;
                 String current = activity.getPackageManager().getPackageInfo(
                     activity.getPackageName(), 0).versionName;
                 long installed = versionNumber(current);
                 JSONArray tags = new JSONArray(fetchText(
-                    BASE + "/git/matching-refs/tags/" + TAG_PREFIX, 512 * 1024));
+                    BASE + "/git/matching-refs/tags/" + tagPrefix, 512 * 1024));
                 String selectedTag = null;
                 long selectedVersion = installed;
                 for (int i = 0; i < tags.length(); i++) {
                     String ref = tags.getJSONObject(i).optString("ref");
-                    String prefix = "refs/tags/" + TAG_PREFIX;
+                    String prefix = "refs/tags/" + tagPrefix;
                     if (!ref.startsWith(prefix)) continue;
                     String version = ref.substring(prefix.length());
                     long n = versionNumber(version);
                     if (n > selectedVersion) {
                         selectedVersion = n;
-                        selectedTag = TAG_PREFIX + version;
+                        selectedTag = tagPrefix + version;
                     }
                 }
                 // Debug APKs published by CI may use a different certificate on
@@ -91,7 +92,7 @@ final class UpdateClient {
                     final String notice = selectedTag == null
                         ? UiPrefs.text(activity, "debug_no_inplace")
                         : UiPrefs.format(activity, "debug_newer",
-                            selectedTag.substring(TAG_PREFIX.length()));
+                            selectedTag.substring(tagPrefix.length()));
                     activity.runOnUiThread(() -> listener.error(notice));
                     return;
                 }
@@ -104,8 +105,8 @@ final class UpdateClient {
                     BASE + "/releases/tags/" + selectedTag, 256 * 1024));
                 JSONArray assets = release.getJSONArray("assets");
                 Release found = null;
-                String version = selectedTag.substring(TAG_PREFIX.length());
-                String exactName = "AdsKill-Android-v" + version + "-signed.apk";
+                String version = selectedTag.substring(tagPrefix.length());
+                String exactName = channel.assetName(version);
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.getJSONObject(i);
                     if (!exactName.equals(asset.optString("name"))) continue;
@@ -224,10 +225,11 @@ final class UpdateClient {
             return;
         }
         Intent install = new Intent(Intent.ACTION_VIEW);
-        install.setDataAndType(UpdateApkProvider.APK_URI, UpdateApkProvider.MIME);
+        Uri apk = UpdateApkProvider.apkUri(activity);
+        install.setDataAndType(apk, UpdateApkProvider.MIME);
         install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         install.setClipData(android.content.ClipData.newUri(
-            activity.getContentResolver(), "Ads Kill update", UpdateApkProvider.APK_URI));
+            activity.getContentResolver(), "Ads Kill update", apk));
         try {
             activity.startActivity(install);
         } catch (ActivityNotFoundException e) {

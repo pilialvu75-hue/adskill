@@ -1,16 +1,19 @@
 plugins {
     id 'com.android.application'
 }
+def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
+
 android {
     namespace 'dev.aivexus.adskill'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'dev.aivexus.adskill'
+        applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
+        resValue('string', 'adskill_launcher_name', otaBeta ? 'Ads Kill Beta' : 'Ads Kill')
         minSdk 29
         targetSdk 35
-        versionCode 11
-        versionName '0.1.9-beta1'
+        versionCode 17
+        versionName '0.1.15-beta1'
     }
 
     // Dedicated Ads Kill key supplied through GitHub repository secrets.
