@@ -18,8 +18,11 @@ public static class HostsStore
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "AdsKill", "backups");
 
-    public static bool IsProtected() =>
-        HostsSections.IsEnabled(HostsSections.Decode(File.ReadAllBytes(HostsPath)));
+    public static (bool Present, int Complete) ReadState()
+    {
+        var hosts = HostsSections.Decode(File.ReadAllBytes(HostsPath));
+        return (HostsSections.IsEnabled(hosts), HostsSections.ConfiguredDomains(hosts).Count);
+    }
 
     public static ChangeResult SetProtected(bool enable)
     {

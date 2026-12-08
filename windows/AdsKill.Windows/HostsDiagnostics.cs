@@ -18,32 +18,8 @@ public static class HostsDiagnostics
         "ads.applovin.com"
     ];
 
-    public static bool HasBlockRows(string hosts, string domain)
-    {
-        if (!HostsSections.IsEnabled(hosts) ||
-            !HostsSections.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase))
-            return false;
-        var start = hosts.IndexOf(HostsSections.StartMarker, StringComparison.Ordinal);
-        var end = hosts.IndexOf(HostsSections.EndMarker, start + HostsSections.StartMarker.Length, StringComparison.Ordinal);
-        if (start < 0 || end < 0) return false;
-        var section = hosts.Substring(start, end - start);
-        var v4 = false;
-        var v6 = false;
-        foreach (var line in section.Split('\n'))
-        {
-            var trimmed = line.Split('#', 2)[0].Trim();
-            if (trimmed.Length == 0) continue;
-            var fields = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length < 2) continue;
-            for (var i = 1; i < fields.Length; i++)
-            {
-                if (!fields[i].Equals(domain, StringComparison.OrdinalIgnoreCase)) continue;
-                if (fields[0] == "0.0.0.0") v4 = true;
-                if (fields[0] == "::") v6 = true;
-            }
-        }
-        return v4 && v6;
-    }
+    public static bool HasBlockRows(string hosts, string domain) =>
+        HostsSections.ConfiguredDomains(hosts).Contains(domain);
 
     public static async Task<string> RunAsync(CancellationToken cancel = default)
     {
@@ -54,10 +30,11 @@ public static class HostsDiagnostics
         if (!HostsSections.IsEnabled(hosts))
             return "Regole ADS Kill non attive nel file HOSTS. Il filtro Windows e disattivato.";
 
-        var configured = SampleDomains.Count(d => HasBlockRows(hosts, d));
-        if (configured != SampleDomains.Length)
-            return $"Regole HOSTS incomplete: {configured}/{SampleDomains.Length} domini campione. " +
-                "Disattiva e riattiva il filtro, senza modificare manualmente altre righe.";
+        var installed = HostsSections.ConfiguredDomains(hosts);
+        if (installed.Count != HostsSections.Domains.Length)
+            return $"Regole HOSTS incomplete: {installed.Count}/{HostsSections.Domains.Length} domini. " +
+                "Premi Ripara regole per ricostruire solo il blocco ADS Kill.";
+        var configured = SampleDomains.Count(installed.Contains);
 
         var blocked = 0;
         var bypassed = 0;
