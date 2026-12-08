@@ -1,8 +1,14 @@
-# ADS Kill Windows 0.2.1 Beta 1
+# ADS Kill Windows 0.2.2 Beta 1
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
 ## What's new
+
+### 0.2.2 — riparare le regole mancanti
+
+- Controlla tutte le 30 coppie IPv4/IPv6 nel blocco gestito, non solo i marcatori.
+- Con regole incomplete, **Ripara regole** rigenera il blocco ADS Kill conservando le righe esterne e creando un backup.
+- Il controllo della risoluzione di Windows resta distinto dal blocco nel browser o nell'emulatore.
 
 ### 0.2.1 — verificare se il blocco raggiunge davvero il programma
 
@@ -24,9 +30,10 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 
 ## How to test
 
-1. Download the ZIP from the `adskill-windows-v0.2.0-beta1` release and extract it.
+1. Download the ZIP from the current Windows beta and extract it.
 2. Exit the old Ads Kill Windows app, and then run this version's `AdsKill.Windows.exe`. If required, accept standard UAC, but **do not disable Windows Defender or Smart App Control**.
-3. Premi **Verifica regole HOSTS e DNS** per verificare la risoluzione Windows e annotare il risultato. In caso di WeWard in emulatore, non equiparare il test HOSTS di Windows al blocco all'interno dell'emulatore.\n4. At launch the app queries GitHub for new beta releases; if none is newer it should report none, then click **Controlla aggiornamenti** to test manually. The first beta tests the *checking infrastructure*; future beta releases test actual download and version comparison.
+3. Premi **Verifica regole HOSTS e DNS** per verificare la risoluzione Windows e annotare il risultato. In caso di WeWard in emulatore, non equiparare il test HOSTS di Windows al blocco all'interno dell'emulatore.
+4. At launch the app queries GitHub for new beta releases; if none is newer it should report none, then click **Controlla aggiornamenti** to test manually. The first beta tests the *checking infrastructure*; future beta releases test actual download and version comparison.
 4. Test **Attiva blocco** then **Disattiva blocco**. HOSTS should be returned to its prior contents except for external changes.
 5. Use the `browser_adblock` extension separately if testing website banners, since this app still filters only 30 exact DNS names.
 
