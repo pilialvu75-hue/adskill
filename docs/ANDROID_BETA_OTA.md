@@ -29,6 +29,19 @@ preferenze. Usa una sola VPN ADS Kill alla volta.
    usare **Impostazioni → Controlla nuove beta**, poi confermare download e
    installazione. Verificare che le preferenze della Beta restino presenti.
 
+## Richiesta firmata nel repository (solo artefatto Actions)
+
+In alternativa al passaggio 3, una PR può aggiornare
+`android/release/sign-beta-request.json` con `schema: 1`, versione e codice
+uguali a quelli in `android/app/build.gradle` e `publish: false`.
+Il push o merge su **main** che modifica questo file avvia la verifica
+senza segreti. La firma parte solo se la verifica riesce e dopo qualsiasi
+approvazione prevista da **android-beta-signing**. I push su altri rami,
+le PR e i push su main che non cambiano la richiesta non avviano questa firma.
+Una richiesta solo-firma produce lo ZIP Actions, non una GitHub Release e
+non un'offerta in **Controlla nuove beta**. Per pubblicare, resta necessario
+l'avvio manuale descritto nel passaggio 4 e il relativo ambiente protetto.
+
 Il canale originale e i suoi segreti non vengono modificati. La CI verifica
 entrambi i pacchetti e il rifiuto di firma, versione o contenuto incompatibili;
 non equivale a un aggiornamento fisico sul S24.

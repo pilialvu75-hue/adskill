@@ -29,6 +29,32 @@ def app_build(gradle):
     return name[0], int(code[0])
 
 
+def _unique_request_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate signing request field")
+        result[key] = value
+    return result
+
+
+def validate_sign_request(request_path, gradle):
+    request = json.loads(Path(request_path).read_text(encoding="utf-8"),
+                         object_pairs_hook=_unique_request_object)
+    if type(request) is not dict or set(request) != {"schema", "version", "versionCode", "publish"}:
+        raise ValueError("Signing request must contain only schema, version, versionCode and publish")
+    if type(request["schema"]) is not int or request["schema"] != 1:
+        raise ValueError("Unsupported signing request schema")
+    if request["publish"] is not False:
+        raise ValueError("Push requests must explicitly set publish to false")
+    if type(request["version"]) is not str or type(request["versionCode"]) is not int:
+        raise ValueError("Signing request version fields have invalid types")
+    expected = app_build(gradle)
+    if (request["version"], request["versionCode"]) != expected:
+        raise ValueError("Signing request does not match the Gradle version and code")
+    return expected
+
+
 def previous_release(pages, current):
     current_order = version(current)
     seen = []
@@ -74,6 +100,9 @@ if __name__ == "__main__":
     task, *args = sys.argv[1:]
     if task == "read-build":
         print(*app_build(args[0]))
+    elif task == "sign-request":
+        app_version, app_code = validate_sign_request(*args)
+        print(f"Sign only: validated Android beta {app_version} ({app_code}); publish=false")
     elif task == "previous-tag":
         print(previous_release(load(args[0]), args[1]))
     elif task == "verify":
