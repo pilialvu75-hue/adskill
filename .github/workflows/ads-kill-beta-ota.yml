@@ -1,0 +1,131 @@
+name: ADS Kill - signed Android beta
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a public GitHub prerelease (otherwise Actions build artifact only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ads-kill-signed-beta-ota
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    environment: android-beta-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      version_code: ${{ steps.package.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build and verify signed APK
+        id: package
+        shell: bash
+        env:
+          BETA_KEY_B64: ${{ secrets.ADS_KILL_BETA_KEYSTORE_BASE64 }}
+          ADS_KILL_STORE_PASSWORD: ${{ secrets.ADS_KILL_BETA_STORE_PASSWORD }}
+          ADS_KILL_KEY_ALIAS: ${{ secrets.ADS_KILL_BETA_KEY_ALIAS }}
+          ADS_KILL_KEY_PASSWORD: ${{ secrets.ADS_KILL_BETA_KEY_PASSWORD }}
+          CERT: ${{ vars.ADS_KILL_BETA_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in BETA_KEY_B64 ADS_KILL_STORE_PASSWORD ADS_KILL_KEY_ALIAS ADS_KILL_KEY_PASSWORD CERT; do
+            if [[ -z "${!name}" ]]; then echo "Missing beta configuration: $name" >&2; exit 1; fi
+          done
+          read -r VERSION CODE < <(python -B android/signing/beta_ota.py read-build android/app/build.gradle)
+          [[ -n "$VERSION" && -n "$CODE" ]]
+          export ADS_KILL_KEYSTORE_PATH="$RUNNER_TEMP/adskill-beta.p12"
+          umask 077
+          trap 'rm -f "$ADS_KILL_KEYSTORE_PATH"' EXIT
+          printf '%s' "$BETA_KEY_B64" | base64 --decode > "$ADS_KILL_KEYSTORE_PATH"
+          unset BETA_KEY_B64
+          (cd android && gradle --no-daemon assembleRelease -PadskillOtaBeta=true)
+          mkdir -p signed
+          APK="signed/AdsKill-Android-Beta-v${VERSION}-signed.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          python -B android/signing/verify_apk.py \
+            --apk "$APK" --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            --package-id dev.aivexus.adskill.beta --version-code "$CODE" --previous-code 0 \
+            --certificate "$CERT" --receipt signed/ads-kill-ota-receipt.json
+          printf 'version=%s\nversion_code=%s\n' "$VERSION" "$CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adskill-signed-ota-beta
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: signed
+    if: github.ref == 'refs/heads/main' && inputs.publish
+    environment: android-beta-publication
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: adskill-signed-ota-beta
+          path: signed
+      - name: Validate continuity and publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.signed.outputs.version }}
+          CODE: ${{ needs.signed.outputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == false ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          APK="AdsKill-Android-Beta-v${VERSION}-signed.apk"
+          RECEIPT="ads-kill-ota-receipt.json"
+          TAG="adskill-android-beta-v$VERSION"
+          CERT="$(jq -er .certificate_sha256 "signed/$RECEIPT")"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp > "$RUNNER_TEMP/releases.json"
+          OLD="$(python -B android/signing/beta_ota.py previous-tag "$RUNNER_TEMP/releases.json" "$VERSION")"
+          previous=()
+          if [[ -n "$OLD" ]]; then
+            gh release download "$OLD" --repo "$GITHUB_REPOSITORY" --pattern "$RECEIPT" --dir "$RUNNER_TEMP/previous"
+            previous+=("$RUNNER_TEMP/previous/$RECEIPT")
+          fi
+          python -B android/signing/beta_ota.py verify "signed/$RECEIPT" "signed/$APK" "$CODE" "$CERT" "${previous[@]}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --title "ADS Kill Android Beta $VERSION" \
+            --notes "Signed ADS Kill Beta channel. First install is separate from the previous debug app." \
+            "signed/$APK" "signed/$RECEIPT"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$APK" --dir "$RUNNER_TEMP/draft"
+          python -B android/signing/beta_ota.py verify "signed/$RECEIPT" "$RUNNER_TEMP/draft/$APK" "$CODE" "$CERT" "${previous[@]}"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          curl --retry 4 --retry-all-errors --max-time 60 --fail --silent --show-error \
+            --location --proto '=https' --proto-redir '=https' "$URL" -o "$RUNNER_TEMP/public.apk"
+          python -B android/signing/beta_ota.py verify "signed/$RECEIPT" "$RUNNER_TEMP/public.apk" "$CODE" "$CERT" "${previous[@]}"
