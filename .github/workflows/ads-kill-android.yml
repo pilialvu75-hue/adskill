@@ -14,6 +14,11 @@ on:
       - 'android/**'
       - '.github/workflows/ads-kill-android.yml'
   workflow_dispatch:
+    inputs:
+      publish_legacy:
+        description: Explicitly publish the legacy Android prerelease (not ADS Kill Beta OTA)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -100,7 +105,7 @@ jobs:
           grep -F '"dev.aivexus.adskill.beta.updates"' "$RUNNER_TEMP/beta-manifest.txt"
           cp android/app/build/outputs/apk/debug/app-debug.apk AdsKill-Android-Beta-v0.1.15-beta1-debug.apk
       - name: Build stable-signed Android APK when dedicated key is configured
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_legacy
         id: signing
         working-directory: android
         shell: bash
@@ -151,7 +156,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish prerelease in independent ADS Kill repository
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_legacy
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
