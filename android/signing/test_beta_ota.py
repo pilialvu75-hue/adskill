@@ -1,13 +1,39 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
-from beta_ota import PACKAGE, RECEIPT, TAG, previous_release, validate_artifact, version
+from beta_ota import (PACKAGE, RECEIPT, TAG, previous_release, validate_artifact,
+                      validate_sign_request, version)
 
 
 class BetaOtaTests(unittest.TestCase):
     def item(self, tag, draft=False, assets=(RECEIPT,)):
         return {"tag_name": tag, "draft": draft, "assets": [{"name": n} for n in assets]}
+
+    def test_sign_request_matches_gradle_and_never_enables_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "sign-beta-request.json")
+            gradle = Path(temp, "build.gradle")
+            gradle.write_text("versionName '0.1.16-beta1'\nversionCode 18\n")
+            valid = {"schema": 1, "version": "0.1.16-beta1", "versionCode": 18, "publish": False}
+            path.write_text(json.dumps(valid))
+            self.assertEqual(validate_sign_request(path, gradle), ("0.1.16-beta1", 18))
+            for invalid in (
+                    dict(valid, publish=True), dict(valid, publish=0), dict(valid, publish="false"),
+                    dict(valid, schema=True), dict(valid, schema=2), dict(valid, extra=None),
+                    dict(valid, version="0.1.15-beta1"), dict(valid, versionCode=17),
+                    dict(valid, versionCode="18"), {k: v for k, v in valid.items() if k != "publish"}, []):
+                with self.subTest(invalid=invalid):
+                    path.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        validate_sign_request(path, gradle)
+            path.write_text(json.dumps(valid).replace('"publish": false', '"publish": true, "publish": false'))
+            with self.assertRaises(ValueError):
+                validate_sign_request(path, gradle)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                validate_sign_request(path, gradle)
 
     def test_only_dedicated_published_channel_counts(self):
         pages = [[self.item("adskill-android-v9.0.0-beta1", assets=[]),

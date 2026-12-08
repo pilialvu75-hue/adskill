@@ -1,5 +1,8 @@
 name: ADS Kill - signed Android beta
 on:
+  push:
+    branches: [main]
+    paths: ['android/release/sign-beta-request.json']
   workflow_dispatch:
     inputs:
       publish:
@@ -15,8 +18,25 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate main-push sign-only request before accessing signing environment
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B android/signing/beta_ota.py sign-request \
+            android/release/sign-beta-request.json android/app/build.gradle
+
   signed:
-    if: github.ref == 'refs/heads/main'
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && needs.preflight.result == 'success'
     environment: android-beta-signing
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -81,7 +101,7 @@ jobs:
 
   publish:
     needs: signed
-    if: github.ref == 'refs/heads/main' && inputs.publish
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
     environment: android-beta-publication
     permissions:
       contents: write
