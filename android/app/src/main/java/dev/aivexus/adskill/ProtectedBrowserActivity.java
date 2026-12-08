@@ -1,6 +1,7 @@
 package dev.aivexus.adskill;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Bundle;
@@ -20,6 +21,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -37,9 +42,13 @@ public final class ProtectedBrowserActivity extends Activity {
     private boolean picking;
     private boolean autoHide = true;
     private String readerScript;
+    private ReaderOverlayRules overlayRules;
+    private long readerNavigation;
+    private long overlayReset;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        overlayRules = new ReaderOverlayRules(this);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
@@ -85,7 +94,12 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         Button hide = new Button(this);
         hide.setText("Nascondi un riquadro");
-        shell.addView(hide);
+        LinearLayout overlayTools = new LinearLayout(this);
+        overlayTools.addView(hide, new LinearLayout.LayoutParams(0, -2, 1));
+        Button remembered = new Button(this);
+        remembered.setText("Regole ricordate");
+        overlayTools.addView(remembered, new LinearLayout.LayoutParams(0, -2, 1));
+        shell.addView(overlayTools);
         CheckBox autoOverlays = new CheckBox(this);
         autoOverlays.setText("Nascondi annunci flottanti su ManhuaPlus");
         autoOverlays.setChecked(autoHide);
@@ -107,9 +121,11 @@ public final class ProtectedBrowserActivity extends Activity {
             web.evaluateJavascript("window.__adsKillReader?.setAuto(" + checked + ")", null);
         });
         hide.setEnabled(readerScript != null);
+        remembered.setEnabled(readerScript != null);
+        remembered.setOnClickListener(v -> showRememberedRules());
         hide.setOnClickListener(v -> {
             picking = !picking;
-            status.setText(picking ? "Tocca il riquadro da nascondere (non aprirà il link)"
+            status.setText(picking ? "Tocca il riquadro da nascondere: sarà ricordato solo se riconoscibile"
                 : "Selezione annullata");
         });
         web.setOnTouchListener((v, event) -> {
@@ -117,12 +133,7 @@ public final class ProtectedBrowserActivity extends Activity {
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) picking = false;
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 picking = false;
-                String pick = "window.__adsKillReader ? window.__adsKillReader.pick("
-                    + event.getX() + "," + event.getY() + "," + Math.max(1, web.getWidth())
-                    + ") : false";
-                web.evaluateJavascript(pick, result -> status.setText("true".equals(result)
-                    ? "Riquadro nascosto fino al prossimo caricamento"
-                    : "Nessun riquadro flottante selezionato"));
+                hidePickedOverlay(event.getX(), event.getY());
             }
             return true;
         });
@@ -171,12 +182,24 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (readerScript != null && BrowserGuard.allowNavigation(
                         approvedOrigin, BrowserGuard.https(url))
                     && url.equals(view.getUrl())) {
+                    URI page = BrowserGuard.https(url);
                     view.evaluateJavascript(readerScript + "\nwindow.__adsKillReader?.setAuto("
-                        + autoHide + ");", null);
+                        + autoHide + ");" + rememberedScript(page, null), null);
+                }
+            }
+
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                super.doUpdateVisitedHistory(view, url, reload);
+                readerNavigation++;
+                URI page = BrowserGuard.https(url);
+                if (readerScript != null && BrowserGuard.allowNavigation(approvedOrigin, page)
+                        && url.equals(view.getUrl())) {
+                    view.evaluateJavascript(rememberedScript(page, null), null);
                 }
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                readerNavigation++;
                 picking = false;
                 URI target = BrowserGuard.https(url);
                 if (!BrowserGuard.allowNavigation(approvedOrigin, target)) {
@@ -217,6 +240,70 @@ public final class ProtectedBrowserActivity extends Activity {
         if (target != null) open(target);
     }
 
+    private URI activeReaderPage() {
+        URI page = BrowserGuard.https(web == null ? null : web.getUrl());
+        return BrowserGuard.allowNavigation(approvedOrigin, page) ? page : null;
+    }
+
+    private String rememberedScript(URI page, JSONArray acceptedRule) {
+        return "window.__adsKillReader?.setRemembered("
+            + JSONObject.quote(ReaderOverlayRules.pageOrigin(page)) + ","
+            + JSONObject.quote(ReaderOverlayRules.pagePath(page)) + ","
+            + overlayRules.read(page).toString() + "," + (acceptedRule == null ? "null" : acceptedRule.toString()) + ");";
+    }
+
+    private void hidePickedOverlay(float x, float y) {
+        URI page = activeReaderPage();
+        if (page == null) return;
+        String url = web.getUrl();
+        long navigation = readerNavigation;
+        long reset = overlayReset;
+        String pick = "window.__adsKillReader?.pick(" + x + "," + y + ","
+            + Math.max(1, web.getWidth()) + ")";
+        web.evaluateJavascript(pick, raw -> {
+            if (web == null || navigation != readerNavigation || reset != overlayReset ||
+                    !url.equals(web.getUrl()) || activeReaderPage() == null) return;
+            try {
+                if (raw != null && raw.length() <= 1500 && raw.startsWith("{")) {
+                    JSONObject result = new JSONObject(raw);
+                    if (!ReaderOverlayRules.pageOrigin(page).equals(result.optString("origin")) ||
+                            !ReaderOverlayRules.pagePath(page).equals(result.optString("path"))) return;
+                    JSONArray rule = result.optJSONArray("rule");
+                    boolean saved = overlayRules.remember(page, rule);
+                    if (saved) web.evaluateJavascript(rememberedScript(page, rule), null);
+                    status.setText(saved ? "Riquadro nascosto e ricordato"
+                        : "Riquadro nascosto solo per questa visita: regola non salvabile");
+                    return;
+                }
+            } catch (JSONException ignored) { }
+            status.setText("Nessun riquadro flottante selezionato");
+        });
+    }
+
+    private void showRememberedRules() {
+        picking = false;
+        URI page = activeReaderPage();
+        if (page == null) {
+            status.setText("Apri prima il sito da gestire");
+            return;
+        }
+        String site = ReaderOverlayRules.pageOrigin(page);
+        new AlertDialog.Builder(this)
+            .setTitle("Regole ricordate")
+            .setMessage("Elimina i riquadri ricordati manualmente per " + site
+                + "? Il filtro automatico di ManhuaPlus non cambia.")
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Elimina per questo sito", (dialog, button) -> {
+                overlayReset++;
+                overlayRules.resetSite(page);
+                URI current = activeReaderPage();
+                if (current != null && site.equals(ReaderOverlayRules.pageOrigin(current)))
+                    web.evaluateJavascript(rememberedScript(current, null), null);
+                status.setText("Regole ricordate eliminate per " + site);
+            })
+            .show();
+    }
+
     private void blockedNavigation(URI target, boolean directClick) {
         pending = directClick ? target : null;
         approve.setVisibility(pending != null ? Button.VISIBLE : Button.GONE);
@@ -225,6 +312,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void open(URI target) {
+        readerNavigation++;
         pending = null;
         picking = false;
         approve.setVisibility(Button.GONE);

@@ -86,3 +86,99 @@ win.__adsKillReader.setAuto(false);
 assert.equal(overlay.hidden,false);
 assert.deepEqual(overlay.style.args,['display','grid','']);
 console.log('PASS: pinch viewport, zoom coordinates, ad classification, dynamic overlay and restoration');
+
+const { validRule } = require('../app/src/main/assets/reader-overlay.js');
+const originalRule = ['DIV', 'fixed', 'id', 'dadanews-ad-tray'];
+assert.equal(validRule(originalRule), true);
+for (const token of ['#ad-tray, main', 'ad-overlay', 'newsletter', 'reader-footer-overlay', 'login-popup-overlay']) {
+  assert.equal(validRule(['DIV', 'fixed', 'id', token]), false);
+}
+
+function fixture() {
+  const pageBody = elem('BODY','static',null);
+  function node(id, parent = pageBody, tag = 'DIV', position = 'fixed', unsafe = false) {
+    const box = elem(tag,position,parent);
+    Object.assign(box, {id, isConnected:true, classList:Object.assign([], {contains:() => false}),
+      closest:() => unsafe ? parent : null, querySelector:() => null});
+    let display = 'flex';
+    let priority = '';
+    box.style = {
+      getPropertyValue: () => display, getPropertyPriority: () => priority,
+      setProperty: (_, value, level) => { display = value; priority = level; },
+      removeProperty: () => { display = ''; priority = ''; }
+    };
+    return box;
+  }
+  const ad = node('dadanews-ad-tray');
+  const other = node('site-controls-overlay');
+  const main = node('chapter',pageBody,'MAIN','static');
+  const unsafe = node('dadanews-article-ad',main,'DIV','fixed',true);
+  const unidentified = node('unidentified');
+  const nodes = [ad, other, main, unsafe, unidentified];
+  let hit = ad, onMutation, timer;
+  const local = {
+    ...win,
+    location:{ origin:'https://manhuaplus.com', hostname:'manhuaplus.com', pathname:'/series/chapter-1/' },
+    document:{
+      ...win.document, body:pageBody,
+      querySelectorAll: selector => selector === 'DIV[id]' ?
+        nodes.filter(n => n.isConnected && n.tagName === 'DIV' && n.id) : [],
+      getElementsByClassName: () => [],
+      elementFromPoint: () => hit
+    },
+    MutationObserver: class { constructor(cb) { onMutation = cb; } observe() {} },
+    setTimeout: cb => { timer = cb; }
+  };
+  delete local.__adsKillReader;
+  install(local);
+  return { local, api:local.__adsKillReader, node, ad, other, main, unsafe, unidentified, nodes,
+    pick(box) { hit = box; return this.api.pick(5, 5, 400); },
+    mutate() { onMutation(); if (timer) { const callback = timer; timer = null; callback(); } },
+    load(rules, accepted = null) {
+      this.api.setRemembered(local.location.origin, local.location.pathname, rules, accepted);
+    }
+  };
+}
+const before = fixture();
+before.load([]);
+const result = before.pick(before.ad);
+assert.deepEqual(result, {origin:'https://manhuaplus.com', path:'/series/chapter-1/', rule:originalRule});
+before.load([result.rule], result.rule);
+assert.equal(before.ad.hidden, true);
+before.load([]);
+assert.equal(before.ad.hidden, false);
+assert.equal(before.ad.style.getPropertyValue(), 'flex');
+assert.equal(before.unidentified.hidden, false);
+assert.equal(before.pick(before.unidentified).rule, null);
+before.load([]);
+assert.equal(before.unidentified.hidden, true); // one-time hiding is not part of the rule reset
+assert.equal(before.pick(before.unsafe).rule, null);
+assert.equal(before.main.hidden, false);
+
+const reopened = fixture();
+reopened.local.location.pathname = '/series/chapter-2/';
+reopened.api.setRemembered('https://different.example', '/series/chapter-2/', [originalRule]);
+reopened.api.setRemembered('https://manhuaplus.com', '/another/chapter-2/', [originalRule]);
+assert.equal(reopened.ad.hidden, false);
+reopened.load([originalRule]);
+assert.equal(reopened.ad.hidden, true);
+assert.equal(reopened.other.hidden, false);
+assert.equal(reopened.main.hidden, false);
+const duplicate = reopened.node('dadanews-ad-tray');
+reopened.nodes.push(duplicate);
+reopened.mutate();
+assert.equal(reopened.ad.hidden, false);
+assert.equal(duplicate.hidden, false);
+reopened.ad.isConnected = false;
+reopened.mutate();
+assert.equal(duplicate.hidden, true);
+duplicate.id = 'not-an-identified-ad';
+reopened.mutate();
+assert.equal(duplicate.hidden, false);
+duplicate.id = 'dadanews-ad-tray';
+reopened.mutate();
+assert.equal(duplicate.hidden, true);
+reopened.local.location.pathname = '/another/chapter-3/';
+reopened.mutate();
+assert.equal(duplicate.hidden, false);
+console.log('PASS: manual capture and confirmation, one-time fallback, page/origin isolation, reopen, duplicate protection, mutation, reset');
