@@ -14,6 +14,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -32,6 +33,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private TextView status;
     private Button approve;
     private boolean picking;
+    private boolean autoHide = true;
     private String readerScript;
 
     @Override public void onCreate(Bundle state) {
@@ -49,6 +51,17 @@ public final class ProtectedBrowserActivity extends Activity {
         Button open = new Button(this);
         open.setText("Apri");
         tools.addView(open);
+        Button zoomOut = new Button(this);
+        zoomOut.setText("−");
+        zoomOut.setContentDescription("Riduci zoom");
+        zoomOut.setMinWidth(0);
+        Button zoomIn = new Button(this);
+        zoomIn.setText("+");
+        zoomIn.setContentDescription("Aumenta zoom");
+        zoomIn.setMinWidth(0);
+        int compact = Math.round(44 * getResources().getDisplayMetrics().density);
+        tools.addView(zoomOut, new LinearLayout.LayoutParams(compact, -2));
+        tools.addView(zoomIn, new LinearLayout.LayoutParams(compact, -2));
         shell.addView(tools);
         status = new TextView(this);
         status.setText("Browser protetto beta · solo HTTPS · popup bloccati");
@@ -60,6 +73,10 @@ public final class ProtectedBrowserActivity extends Activity {
         Button hide = new Button(this);
         hide.setText("Nascondi un riquadro");
         shell.addView(hide);
+        CheckBox autoOverlays = new CheckBox(this);
+        autoOverlays.setText("Nascondi annunci flottanti su ManhuaPlus");
+        autoOverlays.setChecked(autoHide);
+        shell.addView(autoOverlays);
         web = new WebView(this);
         shell.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(shell);
@@ -69,6 +86,13 @@ public final class ProtectedBrowserActivity extends Activity {
             for (int n; (n = asset.read(buffer)) != -1; ) bytes.write(buffer, 0, n);
             readerScript = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException ignored) { readerScript = null; }
+        zoomOut.setOnClickListener(v -> web.zoomOut());
+        zoomIn.setOnClickListener(v -> web.zoomIn());
+        autoOverlays.setEnabled(readerScript != null);
+        autoOverlays.setOnCheckedChangeListener((v, checked) -> {
+            autoHide = checked;
+            web.evaluateJavascript("window.__adsKillReader?.setAuto(" + checked + ")", null);
+        });
         hide.setEnabled(readerScript != null);
         hide.setOnClickListener(v -> {
             picking = !picking;
@@ -93,6 +117,11 @@ public final class ProtectedBrowserActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -128,7 +157,10 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 if (readerScript != null && BrowserGuard.allowNavigation(
                         approvedOrigin, BrowserGuard.https(url))
-                    && url.equals(view.getUrl())) view.evaluateJavascript(readerScript, null);
+                    && url.equals(view.getUrl())) {
+                    view.evaluateJavascript(readerScript + "\nwindow.__adsKillReader?.setAuto("
+                        + autoHide + ");", null);
+                }
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
