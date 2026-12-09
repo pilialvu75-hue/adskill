@@ -38,7 +38,14 @@ android {
         }
     }
 
-    testOptions.unitTests.includeAndroidResources = true
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Use Maven Central's canonical endpoint for Robolectric's separate SDK download.
+            systemProperty "robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2"
+            testLogging.exceptionFormat = 'full'
+        }
+    }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
