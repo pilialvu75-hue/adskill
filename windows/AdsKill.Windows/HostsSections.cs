@@ -72,20 +72,58 @@ public static class HostsSections
         return start >= 0 && end >= 0;
     }
 
+    public static HashSet<string> ConfiguredDomains(string contents)
+    {
+        GetMarkerBounds(contents, out var start, out var end);
+        var ipv4 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ipv6 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (start < 0) return ipv4;
+
+        foreach (var line in contents[start..end].Split('\n'))
+        {
+            var fields = line.Split('#', 2)[0]
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 2) continue;
+            var addresses = fields[0] switch
+            {
+                "0.0.0.0" => ipv4,
+                "::" => ipv6,
+                _ => null
+            };
+            if (addresses is not null)
+                for (var i = 1; i < fields.Length; i++) addresses.Add(fields[i]);
+        }
+
+        ipv4.IntersectWith(ipv6);
+        ipv4.IntersectWith(Domains);
+        return ipv4;
+    }
+
     public static string Enable(string contents)
     {
-        if (IsEnabled(contents)) return contents;
+        GetMarkerBounds(contents, out var start, out var end);
+        if (start >= 0 && ConfiguredDomains(contents).Count == Domains.Length)
+            return contents;
+
         var eol = contents.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var text = contents;
-        if (text.Length > 0 && !text.EndsWith("\n", StringComparison.Ordinal)) text += eol;
-        text += StartMarker + eol;
+        var section = new StringBuilder().Append(StartMarker).Append(eol);
         foreach (var domain in Domains)
         {
-            text += "0.0.0.0 " + domain + eol;
-            text += ":: " + domain + eol;
+            section.Append("0.0.0.0 ").Append(domain).Append(eol);
+            section.Append(":: ").Append(domain).Append(eol);
         }
-        text += EndMarker + eol;
-        return text;
+        section.Append(EndMarker);
+
+        // Replace only our managed block; the original trailing newline and
+        // all external rows (including ones after the block) remain untouched.
+        if (start >= 0)
+        {
+            if (end > start && contents[end - 1] == '\r') section.Append('\r');
+            return contents[..start] + section.ToString() + contents[end..];
+        }
+
+        var separator = contents.Length > 0 && !contents.EndsWith('\n') ? eol : "";
+        return contents + separator + section.ToString() + eol;
     }
 
     public static string Disable(string contents)

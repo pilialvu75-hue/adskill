@@ -1,0 +1,3 @@
+# Local Windows builds
+/windows/**/bin/
+/windows/**/obj/

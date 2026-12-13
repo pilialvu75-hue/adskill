@@ -23,7 +23,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "Ads Kill — Windows 0.2.1 beta";
+        Text = "Ads Kill — Windows 0.2.2 beta";
         Width = 635;
         Height = 835;
         MinimumSize = new Size(580, 465);
@@ -57,7 +57,7 @@ public sealed class MainForm : Form
         }
 
         AddLabel("Ads Kill", 25, true, 49);
-        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.1", 11, false, 34);
+        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.2", 11, false, 34);
         _status = AddLabel("Verifica protezione...", 17, true, 39);
         _rules = AddLabel("Regole: " + HostsSections.Domains.Length + " domini", 11, false, 32);
 
@@ -293,14 +293,18 @@ public sealed class MainForm : Form
     {
         try
         {
-            bool enabled = HostsStore.IsProtected();
-            _status.Text = enabled ? "● Regole HOSTS installate" : "○ Regole HOSTS disattivate";
-            _status.ForeColor = enabled ? Color.DarkGreen : Color.DarkRed;
-            _rules.Text = enabled
-                ? HostsSections.Domains.Length + " domini pubblicitari nel file HOSTS"
+            var (present, complete) = HostsStore.ReadState();
+            bool enabled = present && complete == HostsSections.Domains.Length;
+            bool incomplete = present && !enabled;
+            _status.Text = enabled ? "● Regole HOSTS installate" :
+                incomplete ? "◐ Regole HOSTS incomplete" : "○ Regole HOSTS disattivate";
+            _status.ForeColor = enabled ? Color.DarkGreen : incomplete ? Color.DarkOrange : Color.DarkRed;
+            _rules.Text = present
+                ? $"{complete}/{HostsSections.Domains.Length} domini con regole IPv4 e IPv6."
                 : "Regole Ads Kill non presenti nel file HOSTS";
+            _enable.Text = incomplete ? "Ripara regole" : "Attiva blocco";
             _enable.Enabled = !enabled && _rewardDeadline is null;
-            _disable.Enabled = enabled || _rewardDeadline is not null;
+            _disable.Enabled = present || _rewardDeadline is not null;
             _reward.Enabled = enabled && _rewardDeadline is null;
         }
         catch (Exception ex)
