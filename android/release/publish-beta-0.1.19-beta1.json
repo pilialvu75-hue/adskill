@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "version": "0.1.19-beta1",
+  "versionCode": 21,
+  "publish": true,
+  "sourceSha": "e56130ad24b1a5c959cb176827b9e435840eaa6f",
+  "sourceRunId": 49377455908,
+  "artifactId": 16802632296,
+  "artifactDigest": "sha256:e4f07730378490ff7002754e7499e740eee78ae4bc7c2a3cf4896586af63cb8b",
+  "tag": "adskill-android-beta-v0.1.19-beta1",
+  "package": "dev.aivexus.adskill.beta",
+  "apkSha256": "cfc69e8f296f1f6ae8f5130f26493bb407ad4a54978dbbb127bed04a311bcda5",
+  "apkSize": 181956,
+  "certificateSha256": "9829fc7063c41fd108a2c908e40e783c4675cff91141cfd0cc80f81a7b43759b"
+}
