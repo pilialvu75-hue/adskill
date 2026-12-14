@@ -92,6 +92,36 @@ jobs:
             --package-id dev.aivexus.adskill.beta --version-code "$CODE" --previous-code 0 \
             --certificate "$CERT" --receipt signed/ads-kill-ota-receipt.json
           printf 'version=%s\nversion_code=%s\n' "$VERSION" "$CODE" >> "$GITHUB_OUTPUT"
+      - name: Verify the signed candidate can upgrade the previous public beta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          CODE: ${{ steps.package.outputs.version_code }}
+          CERT: ${{ vars.ADS_KILL_BETA_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp > "$RUNNER_TEMP/ads-kill-releases.json"
+          OLD="$(python -B android/signing/beta_ota.py previous-tag "$RUNNER_TEMP/ads-kill-releases.json" "$VERSION")"
+          if [[ -z "$OLD" ]]; then
+            echo "Previous public Android Beta is required to prove signing continuity." >&2
+            exit 1
+          fi
+          RECEIPT=ads-kill-ota-receipt.json
+          OLD_VERSION="${OLD#adskill-android-beta-v}"
+          OLD_APK="AdsKill-Android-Beta-v${OLD_VERSION}-signed.apk"
+          OLD_DIR="$RUNNER_TEMP/ads-kill-previous-signed"
+          gh release download "$OLD" --repo "$GITHUB_REPOSITORY" --pattern "$RECEIPT" --pattern "$OLD_APK" --dir "$OLD_DIR"
+          PREVIOUS_CODE="$(jq -er .version_code "$OLD_DIR/$RECEIPT")"
+          python -B android/signing/verify_apk.py \
+            --apk "$OLD_DIR/$OLD_APK" \
+            --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            --package-id dev.aivexus.adskill.beta --version-code "$PREVIOUS_CODE" --previous-code 0 \
+            --certificate "$CERT" --receipt "$RUNNER_TEMP/ads-kill-previous-verified.json"
+          python -B android/signing/beta_ota.py verify "$OLD_DIR/$RECEIPT" "$OLD_DIR/$OLD_APK" "$PREVIOUS_CODE" "$CERT"
+          python -B android/signing/beta_ota.py verify "signed/$RECEIPT" \
+            "signed/AdsKill-Android-Beta-v${VERSION}-signed.apk" "$CODE" "$CERT" "$OLD_DIR/$RECEIPT"
       - uses: actions/upload-artifact@v4
         with:
           name: adskill-signed-ota-beta
@@ -139,7 +169,7 @@ jobs:
           python -B android/signing/beta_ota.py verify "signed/$RECEIPT" "signed/$APK" "$CODE" "$CERT" "${previous[@]}"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --draft --prerelease --title "ADS Kill Android Beta $VERSION" \
-            --notes "Signed ADS Kill Beta channel. First install is separate from the previous debug app." \
+            --notes "Signed ADS Kill Beta channel. Existing same-signed Beta installations update in place via Aggiorna; standard/debug editions remain separate. See docs/ANDROID_BROWSER_BETA.md for browser scope." \
             "signed/$APK" "signed/$RECEIPT"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$APK" --dir "$RUNNER_TEMP/draft"
           python -B android/signing/beta_ota.py verify "signed/$RECEIPT" "$RUNNER_TEMP/draft/$APK" "$CODE" "$CERT" "${previous[@]}"
