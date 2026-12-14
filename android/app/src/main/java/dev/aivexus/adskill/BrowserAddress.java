@@ -12,6 +12,15 @@ final class BrowserAddress {
 
     private BrowserAddress() {}
 
+    static String historyUrl(String url, String approvedOrigin) {
+        if (url == null || url.length() > 2048) return null;
+        URI clean = BrowserGuard.https(url.split("[?#]", 2)[0]);
+        if (!BrowserGuard.allowNavigation(approvedOrigin, clean)) return null;
+        if ("duckduckgo.com".equalsIgnoreCase(clean.getHost())
+                && (clean.getPath().isEmpty() || "/".equals(clean.getPath()))) return null;
+        return clean.toASCIIString();
+    }
+
     static URI resolve(String value) {
         String input = value.trim();
         if (input.isEmpty()) return null;

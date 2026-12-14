@@ -312,13 +312,9 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void recordVisit(String url) {
-        if (!visits.getBoolean(HISTORY_ENABLED, false) || url.length() > 2048) return;
-        // Don't persist query terms, login codes or fragment tokens in the history.
-        URI clean = BrowserGuard.https(url.split("[?#]", 2)[0]);
-        if (!BrowserGuard.allowNavigation(approvedOrigin, clean)) return;
-        if ("duckduckgo.com".equalsIgnoreCase(clean.getHost())
-                && (clean.getPath().isEmpty() || "/".equals(clean.getPath()))) return;
-        String link = clean.toASCIIString();
+        if (!visits.getBoolean(HISTORY_ENABLED, false)) return;
+        String link = BrowserAddress.historyUrl(url, approvedOrigin);
+        if (link == null) return;
         JSONArray current = readHistory();
         if (link.equals(current.optString(0))) return;
         JSONArray next = new JSONArray().put(link);
