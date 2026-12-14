@@ -1,0 +1,54 @@
+name: ADS Kill - Android browser tab validation
+on:
+  pull_request:
+    branches: [main, 'dot/android-browser-history-favorites']
+    paths:
+      - 'android/**'
+      - '.github/workflows/ads-kill-browser-tabs.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adskill-browser-tabs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android API 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Test tab policy, browser UI and saved links; compile debug
+        working-directory: android
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+      - name: Test inherited DNS, HTTPS, bookmarks and overlay behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/adskill-tests"
+          pkg=android/app/src/main/java/dev/aivexus/adskill
+          javac -d "$RUNNER_TEMP/adskill-tests" \
+            "$pkg/BlockRules.java" "$pkg/BrowserGuard.java" "$pkg/BrowserBookmarks.java" \
+            "$pkg/DnsWorkQueue.java" android/tests/BrowserGuardTest.java \
+            android/tests/BrowserBookmarksTest.java android/tests/DnsWorkQueueTest.java
+          for test in BrowserGuardTest BrowserBookmarksTest DnsWorkQueueTest; do
+            java -cp "$RUNNER_TEMP/adskill-tests" "dev.aivexus.adskill.$test"
+          done
+          node android/tests/reader-overlay.test.cjs
