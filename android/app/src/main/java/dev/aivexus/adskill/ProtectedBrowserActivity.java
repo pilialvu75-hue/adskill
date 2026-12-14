@@ -39,6 +39,15 @@ public final class ProtectedBrowserActivity extends Activity {
     private EditText address;
     private TextView status;
     private Button approve;
+    private Button backPage;
+    private Button forwardPage;
+    private Button reloadPage;
+    private android.widget.ProgressBar loading;
+    private android.content.SharedPreferences visits;
+    private boolean mainFrameFailed;
+    private static final String HISTORY_ENABLED = "enabled";
+    private static final String HISTORY_ENTRIES = "entries";
+    private static final int MAX_HISTORY = 100;
     private boolean picking;
     private boolean autoHide = true;
     private String readerScript;
@@ -49,6 +58,7 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         overlayRules = new ReaderOverlayRules(this);
+        visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
@@ -57,7 +67,8 @@ public final class ProtectedBrowserActivity extends Activity {
         address = new EditText(this);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
-        address.setHint("https://");
+        address.setHint("Cerca sul web o inserisci un indirizzo");
+        address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
         tools.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
         Button open = new Button(this);
         open.setText("Apri");
@@ -74,6 +85,20 @@ public final class ProtectedBrowserActivity extends Activity {
         tools.addView(zoomOut, new LinearLayout.LayoutParams(compact, -2));
         tools.addView(zoomIn, new LinearLayout.LayoutParams(compact, -2));
         shell.addView(tools);
+        LinearLayout navigation = new LinearLayout(this);
+        backPage = navigationButton(navigation, "Indietro", () -> visitHistory(-1));
+        forwardPage = navigationButton(navigation, "Avanti", () -> visitHistory(1));
+        reloadPage = navigationButton(navigation, "Ricarica", () -> {
+            if (activeReaderPage() != null) {
+                pending = null;
+                approve.setVisibility(Button.GONE);
+                web.reload();
+            }
+        });
+        shell.addView(navigation);
+        loading = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loading.setVisibility(android.view.View.GONE);
+        shell.addView(loading);
         LinearLayout bookmarkTools = new LinearLayout(this);
         Button saveCopied = new Button(this);
         saveCopied.setText("Salva link copiato");
@@ -85,6 +110,10 @@ public final class ProtectedBrowserActivity extends Activity {
             new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK));
         bookmarkTools.addView(savedLinks, new LinearLayout.LayoutParams(0, -2, 1));
         shell.addView(bookmarkTools);
+        LinearLayout pageTools = new LinearLayout(this);
+        navigationButton(pageTools, "Salva pagina", this::saveCurrentPage);
+        navigationButton(pageTools, "Cronologia", this::showHistory);
+        shell.addView(pageTools);
         status = new TextView(this);
         status.setText("Browser protetto beta · solo HTTPS · popup bloccati");
         shell.addView(status);
@@ -154,6 +183,11 @@ public final class ProtectedBrowserActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int progress) {
+                loading.setProgress(progress);
+                loading.setVisibility(progress < 100 ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+
             @Override public boolean onCreateWindow(WebView view, boolean dialog,
                     boolean userGesture, android.os.Message resultMsg) {
                 status.setText("Finestra aggiuntiva bloccata");
@@ -178,7 +212,19 @@ public final class ProtectedBrowserActivity extends Activity {
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
 
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) mainFrameFailed = true;
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    WebResourceResponse error) {
+                if (request.isForMainFrame()) mainFrameFailed = true;
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
+                if (!mainFrameFailed && url.equals(view.getUrl())) recordVisit(url);
+                refreshNavigation();
                 if (readerScript != null && BrowserGuard.allowNavigation(
                         approvedOrigin, BrowserGuard.https(url))
                     && url.equals(view.getUrl())) {
@@ -190,6 +236,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 super.doUpdateVisitedHistory(view, url, reload);
+                refreshNavigation();
                 readerNavigation++;
                 URI page = BrowserGuard.https(url);
                 if (readerScript != null && BrowserGuard.allowNavigation(approvedOrigin, page)
@@ -207,24 +254,21 @@ public final class ProtectedBrowserActivity extends Activity {
                     blockedNavigation(target, false);
                     return;
                 }
+                mainFrameFailed = false;
                 address.setText(url);
             }
         });
-        open.setOnClickListener(v -> {
-            String input = address.getText().toString().trim();
-            URI target = BrowserGuard.https(input.contains("://") ? input : "https://" + input);
-            if (target == null) {
-                pending = null;
-                approve.setVisibility(Button.GONE);
-                status.setText("Inserisci un indirizzo HTTPS valido");
-            } else {
-                open(target);
-                ((android.view.inputmethod.InputMethodManager)
-                    getSystemService(INPUT_METHOD_SERVICE))
-                    .hideSoftInputFromWindow(address.getWindowToken(), 0);
-                address.clearFocus();
+        open.setOnClickListener(v -> submitAddress());
+        address.setOnEditorActionListener((v, action, event) -> {
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_GO
+                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == android.view.KeyEvent.ACTION_UP)) {
+                submitAddress();
+                return true;
             }
+            return false;
         });
+        refreshNavigation();
         approve.setOnClickListener(v -> { if (pending != null) open(pending); });
         if (state == null) openSavedLink(getIntent());
     }
@@ -232,6 +276,140 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == OPEN_SAVED_LINK && resultCode == RESULT_OK) openSavedLink(data);
+    }
+
+    private void saveCurrentPage() {
+        URI page = activeReaderPage();
+        if (page == null) {
+            status.setText("Apri prima una pagina da salvare");
+            return;
+        }
+        final String url = page.toASCIIString();
+        SavedLinkDatabase.IO.execute(() -> {
+            String result;
+            try {
+                switch (SavedLinkDatabase.get(this).save(url)) {
+                    case SAVED: result = "Pagina salvata nei preferiti"; break;
+                    case DUPLICATE: result = "Pagina già salvata"; break;
+                    default: result = "Indirizzo non salvabile";
+                }
+            } catch (RuntimeException error) {
+                result = "Salvataggio non riuscito";
+            }
+            final String feedback = result;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) status.setText(feedback);
+            });
+        });
+    }
+
+    private JSONArray readHistory() {
+        try {
+            return new JSONArray(visits.getString(HISTORY_ENTRIES, "[]"));
+        } catch (JSONException ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void recordVisit(String url) {
+        if (!visits.getBoolean(HISTORY_ENABLED, false)) return;
+        String link = BrowserAddress.historyUrl(url, approvedOrigin);
+        if (link == null) return;
+        JSONArray current = readHistory();
+        if (link.equals(current.optString(0))) return;
+        JSONArray next = new JSONArray().put(link);
+        for (int i = 0; i < current.length() && next.length() < MAX_HISTORY; i++) {
+            String prior = current.optString(i);
+            if (!link.equals(prior) && BrowserGuard.https(prior) != null) next.put(prior);
+        }
+        visits.edit().putString(HISTORY_ENTRIES, next.toString()).apply();
+    }
+
+    private void showHistory() {
+        boolean enabled = visits.getBoolean(HISTORY_ENABLED, false);
+        JSONArray history = readHistory();
+        java.util.ArrayList<String> links = new java.util.ArrayList<>();
+        for (int i = 0; i < history.length() && i < MAX_HISTORY; i++) {
+            String link = history.optString(i);
+            if (BrowserGuard.https(link) != null) links.add(link);
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Cronologia locale")
+            .setNegativeButton("Chiudi", null)
+            .setNeutralButton(enabled ? "Disattiva" : "Attiva", (d, which) -> {
+                visits.edit().putBoolean(HISTORY_ENABLED, !enabled).apply();
+                status.setText(enabled ? "Cronologia disattivata" : "Cronologia attivata");
+            });
+        if (links.isEmpty()) {
+            dialog.setMessage(enabled
+                ? "Nessuna pagina salvata. Gli indirizzi sono registrati senza parametri di ricerca."
+                : "La cronologia è disattivata. Puoi attivarla da qui.");
+        } else {
+            dialog.setItems(links.toArray(new String[0]), (d, which) -> {
+                URI target = BrowserGuard.https(links.get(which));
+                if (target != null) open(target);
+            });
+            dialog.setPositiveButton("Cancella", (d, which) ->
+                new AlertDialog.Builder(this).setTitle("Cancellare tutta la cronologia?")
+                    .setMessage("I preferiti non saranno cancellati.")
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Cancella", (confirm, button) -> {
+                        visits.edit().remove(HISTORY_ENTRIES).apply();
+                        status.setText("Cronologia cancellata");
+                    }).show());
+        }
+        dialog.show();
+    }
+
+    private Button navigationButton(LinearLayout row, String title, Runnable action) {
+        Button button = new Button(this);
+        button.setText(title);
+        button.setOnClickListener(v -> action.run());
+        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+        return button;
+    }
+
+    private void submitAddress() {
+        String input = address.getText().toString();
+        if (input.trim().isEmpty()) return;
+        URI target = BrowserAddress.resolve(input);
+        if (target == null) {
+            pending = null;
+            approve.setVisibility(Button.GONE);
+            status.setText("Inserisci una ricerca o un indirizzo HTTPS valido");
+            return;
+        }
+        open(target);
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        address.clearFocus();
+    }
+
+    private URI historyTarget(int offset) {
+        if (web == null) return null;
+        android.webkit.WebBackForwardList history = web.copyBackForwardList();
+        int index = history.getCurrentIndex() + offset;
+        return index >= 0 && index < history.getSize()
+            ? BrowserGuard.https(history.getItemAtIndex(index).getUrl()) : null;
+    }
+
+    private void refreshNavigation() {
+        backPage.setEnabled(historyTarget(-1) != null);
+        forwardPage.setEnabled(historyTarget(1) != null);
+        reloadPage.setEnabled(activeReaderPage() != null);
+    }
+
+    private void visitHistory(int offset) {
+        URI target = historyTarget(offset);
+        if (target == null) return;
+        web.stopLoading();
+        readerNavigation++;
+        picking = false;
+        pending = null;
+        approve.setVisibility(Button.GONE);
+        approvedOrigin = BrowserGuard.origin(target);
+        address.setText(target.toASCIIString());
+        status.setText("Browser protetto · " + approvedOrigin);
+        web.goBackOrForward(offset);
     }
 
     private void openSavedLink(Intent data) {
