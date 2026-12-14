@@ -265,22 +265,9 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void submitAddress() {
-        String input = address.getText().toString().trim();
-        if (input.isEmpty()) return;
-        URI target = BrowserGuard.https(input);
-        if (target == null && !input.contains("://") && !input.matches("(?s).*\\s.*")) {
-            URI host = BrowserGuard.https("https://" + input);
-            if (host != null && (host.getHost().contains(".") || host.getHost().contains(":"))) {
-                target = host;
-            }
-        }
-        // Never send explicit URLs, credentials or unsupported schemes to a search provider.
-        if (target == null && !input.contains("://") && !input.contains("@")
-                && !input.contains("/") && !input.contains("\\")
-                && !input.matches("(?is)^[a-z][a-z0-9+.-]*:.*")) {
-            target = BrowserGuard.https("https://duckduckgo.com/?q="
-                + android.net.Uri.encode(input));
-        }
+        String input = address.getText().toString();
+        if (input.trim().isEmpty()) return;
+        URI target = BrowserAddress.resolve(input);
         if (target == null) {
             pending = null;
             approve.setVisibility(Button.GONE);
