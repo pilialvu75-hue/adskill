@@ -43,6 +43,11 @@ public final class ProtectedBrowserActivity extends Activity {
     private Button forwardPage;
     private Button reloadPage;
     private android.widget.ProgressBar loading;
+    private android.content.SharedPreferences visits;
+    private boolean mainFrameFailed;
+    private static final String HISTORY_ENABLED = "enabled";
+    private static final String HISTORY_ENTRIES = "entries";
+    private static final int MAX_HISTORY = 100;
     private boolean picking;
     private boolean autoHide = true;
     private String readerScript;
@@ -53,6 +58,7 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         overlayRules = new ReaderOverlayRules(this);
+        visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
@@ -104,6 +110,10 @@ public final class ProtectedBrowserActivity extends Activity {
             new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK));
         bookmarkTools.addView(savedLinks, new LinearLayout.LayoutParams(0, -2, 1));
         shell.addView(bookmarkTools);
+        LinearLayout pageTools = new LinearLayout(this);
+        navigationButton(pageTools, "Salva pagina", this::saveCurrentPage);
+        navigationButton(pageTools, "Cronologia", this::showHistory);
+        shell.addView(pageTools);
         status = new TextView(this);
         status.setText("Browser protetto beta · solo HTTPS · popup bloccati");
         shell.addView(status);
@@ -202,7 +212,18 @@ public final class ProtectedBrowserActivity extends Activity {
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
 
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) mainFrameFailed = true;
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    WebResourceResponse error) {
+                if (request.isForMainFrame()) mainFrameFailed = true;
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
+                if (!mainFrameFailed && url.equals(view.getUrl())) recordVisit(url);
                 refreshNavigation();
                 if (readerScript != null && BrowserGuard.allowNavigation(
                         approvedOrigin, BrowserGuard.https(url))
@@ -233,6 +254,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     blockedNavigation(target, false);
                     return;
                 }
+                mainFrameFailed = false;
                 address.setText(url);
             }
         });
@@ -254,6 +276,92 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == OPEN_SAVED_LINK && resultCode == RESULT_OK) openSavedLink(data);
+    }
+
+    private void saveCurrentPage() {
+        URI page = activeReaderPage();
+        if (page == null) {
+            status.setText("Apri prima una pagina da salvare");
+            return;
+        }
+        final String url = page.toASCIIString();
+        SavedLinkDatabase.IO.execute(() -> {
+            String result;
+            try {
+                switch (SavedLinkDatabase.get(this).save(url)) {
+                    case SAVED: result = "Pagina salvata nei preferiti"; break;
+                    case DUPLICATE: result = "Pagina già salvata"; break;
+                    default: result = "Indirizzo non salvabile";
+                }
+            } catch (RuntimeException error) {
+                result = "Salvataggio non riuscito";
+            }
+            final String feedback = result;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) status.setText(feedback);
+            });
+        });
+    }
+
+    private JSONArray readHistory() {
+        try {
+            return new JSONArray(visits.getString(HISTORY_ENTRIES, "[]"));
+        } catch (JSONException ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void recordVisit(String url) {
+        if (!visits.getBoolean(HISTORY_ENABLED, false) || url.length() > 2048) return;
+        // Don't persist query terms, login codes or fragment tokens in the history.
+        URI clean = BrowserGuard.https(url.split("[?#]", 2)[0]);
+        if (!BrowserGuard.allowNavigation(approvedOrigin, clean)) return;
+        if ("duckduckgo.com".equalsIgnoreCase(clean.getHost())
+                && (clean.getPath().isEmpty() || "/".equals(clean.getPath()))) return;
+        String link = clean.toASCIIString();
+        JSONArray current = readHistory();
+        if (link.equals(current.optString(0))) return;
+        JSONArray next = new JSONArray().put(link);
+        for (int i = 0; i < current.length() && next.length() < MAX_HISTORY; i++) {
+            String prior = current.optString(i);
+            if (!link.equals(prior) && BrowserGuard.https(prior) != null) next.put(prior);
+        }
+        visits.edit().putString(HISTORY_ENTRIES, next.toString()).apply();
+    }
+
+    private void showHistory() {
+        boolean enabled = visits.getBoolean(HISTORY_ENABLED, false);
+        JSONArray history = readHistory();
+        java.util.ArrayList<String> links = new java.util.ArrayList<>();
+        for (int i = 0; i < history.length() && i < MAX_HISTORY; i++) {
+            String link = history.optString(i);
+            if (BrowserGuard.https(link) != null) links.add(link);
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Cronologia locale")
+            .setNegativeButton("Chiudi", null)
+            .setNeutralButton(enabled ? "Disattiva" : "Attiva", (d, which) -> {
+                visits.edit().putBoolean(HISTORY_ENABLED, !enabled).apply();
+                status.setText(enabled ? "Cronologia disattivata" : "Cronologia attivata");
+            });
+        if (links.isEmpty()) {
+            dialog.setMessage(enabled
+                ? "Nessuna pagina salvata. Gli indirizzi sono registrati senza parametri di ricerca."
+                : "La cronologia è disattivata. Puoi attivarla da qui.");
+        } else {
+            dialog.setItems(links.toArray(new String[0]), (d, which) -> {
+                URI target = BrowserGuard.https(links.get(which));
+                if (target != null) open(target);
+            });
+            dialog.setPositiveButton("Cancella", (d, which) ->
+                new AlertDialog.Builder(this).setTitle("Cancellare tutta la cronologia?")
+                    .setMessage("I preferiti non saranno cancellati.")
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Cancella", (confirm, button) -> {
+                        visits.edit().remove(HISTORY_ENTRIES).apply();
+                        status.setText("Cronologia cancellata");
+                    }).show());
+        }
+        dialog.show();
     }
 
     private Button navigationButton(LinearLayout row, String title, Runnable action) {
