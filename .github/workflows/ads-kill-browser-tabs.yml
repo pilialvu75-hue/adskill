@@ -35,9 +35,9 @@ jobs:
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
           test -n "$SDKMANAGER"
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
-      - name: Test tab policy, browser UI and saved links; compile debug
+      - name: Compile Android debug without publishing
         working-directory: android
-        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        run: gradle --no-daemon --stacktrace assembleDebug
       - name: Test inherited DNS, HTTPS, bookmarks and overlay behavior
         shell: bash
         run: |
@@ -52,3 +52,8 @@ jobs:
             java -cp "$RUNNER_TEMP/adskill-tests" "dev.aivexus.adskill.$test"
           done
           node android/tests/reader-overlay.test.cjs
+      - name: Test tab policy, browser UI and saved links
+        working-directory: android
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+        run: gradle --no-daemon --stacktrace testDebugUnitTest
