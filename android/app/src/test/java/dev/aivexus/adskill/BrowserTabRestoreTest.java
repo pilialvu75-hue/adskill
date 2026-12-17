@@ -33,7 +33,8 @@ public final class BrowserTabRestoreTest {
             assertEquals("", preferences.getString("sites_v1", ""));
             choose(frame, "Ripristino schede normali");
             confirm();
-            assertTrue(preferences.getString("sites_v1", "").contains("https://first.example/"));
+            assertEquals(List.of("https://first.example/"),
+                RestoredBrowserTabs.decode(preferences.getString("sites_v1", "")).homes());
             choose(frame, "Nuova scheda");
             commit(frame, "https://sensitive.example/%6cogin");
             choose(frame, "Nuova scheda");
