@@ -36,7 +36,10 @@ public final class BrowserTrackerShieldActivityTest {
             String clarity = "https://www.clarity.ms/collect";
             assertTrue(blockedResource(web, clarity, "POST", false));
             assertFalse(blockedResource(web, clarity, "GET", false));
-            assertFalse(blockedResource(web, clarity, "POST", true));
+            // The navigation guard still rejects an unapproved main-frame origin.
+            assertTrue(blockedResource(web, clarity, "POST", true));
+            assertFalse(new BrowserTrackerShield("reader.example:443", true)
+                    .intercept(BrowserGuard.https(clarity), true, "POST"));
             assertFalse(blockedResource(web, "https://www.clarity.ms/tag/test", "POST", false));
             assertFalse(blockedResource(web, "https://www.clarity.ms:444/collect", "POST", false));
             assertFalse(blockedResource(web, "https://www.clarity.ms.example/collect", "POST", false));
