@@ -3,6 +3,8 @@ import pathlib, sys, json, re
 
 video = pathlib.Path(sys.argv[3]).read_bytes()
 assert 0 < len(video) <= 1024 * 1024
+burst_armed = threading.Event()
+burst_lock = threading.Lock()
 player = """<button type="button" id="start-video" hidden>Riproduci video di prova</button>
 <video width="160" height="90" muted playsinline preload="none"></video>
 <script>
@@ -80,6 +82,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
             print(self.path, flush=True)
             self.send_response(204)
             self.end_headers()
+            return
+        if self.path == "/burst-arm":
+            burst_armed.set()
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == "/burst-finished":
+            print("BURST_FINISHED", flush=True)
+            self.send_response(204)
+            self.end_headers()
+            return
+        with burst_lock:
+            burst = self.path == "/page" and burst_armed.is_set()
+            if burst:
+                burst_armed.clear()
+        if burst:
+            burst_page = """<body>ADS Kill controlled bounded burst<script>
+            setTimeout(async () => {
+                await Promise.all(["/denied.js", "/denied-exception.js", "/script.js", "/image"].map(path =>
+                    new Promise(resolve => {
+                        const node = document.createElement(path === "/image" ? "img" : "script");
+                        node.onload = node.onerror = resolve;
+                        node.src = "https://localhost:18444" + path;
+                        document.body.append(node);
+                    })));
+                fetch("/burst-finished");
+            }, 2300);
+            </script></body>""".encode()
+            self.send_response(200)
+            self.send_header("Content-Type","text/html")
+            self.send_header("Content-Length",str(len(burst_page)))
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            self.wfile.write(burst_page)
             return
         collector = "https://localhost:18444"
         snippets = {

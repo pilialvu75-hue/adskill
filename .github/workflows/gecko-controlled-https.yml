@@ -1,4 +1,4 @@
-name: ADS Kill internal Brave toolbar HTTPS probe
+name: ADS Kill bounded native Brave burst observation
 on:
   pull_request:
     paths:
@@ -201,3 +201,42 @@ jobs:
           test "$(grep -Fxc /page "$d/server.log")" = 2
           if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
           echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Separate fresh-tab observation after the strict sequential test above.
+          denied_before="$(grep -Fxc /denied.js "$d/server.log")"
+          exception_before="$(grep -Fxc /denied-exception.js "$d/server.log")"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          adb -s emulator-5554 logcat -c
+          curl -fsS --noproxy '*' --cacert "$d/ca.pem" https://localhost:18443/burst-arm
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://localhost:18443/page'
+          tap_label 'Apri indirizzo'
+          for i in {1..25}; do
+            if grep -Fxq BURST_FINISHED "$d/server.log"; then break; fi
+            sleep 1
+          done
+          grep -Fx BURST_FINISHED "$d/server.log"
+          adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/burst.log"
+          grep -F 'COMMITTED_TOOLBAR_DOCUMENT tab=1 filtered=true' "$d/burst.log"
+          python3 - "$d/burst.log" <<'PY'
+          import json, pathlib, sys
+          cases = set()
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              payload = line.split("ADSKILL_GECKO: ", 1)[-1]
+              if payload.startswith("{"):
+                  cases.add(json.loads(payload)["case"])
+          assert {"/denied.js", "/denied-exception.js", "/script.js", "/image"} <= cases, cases
+          PY
+          deny_result="$(sed -nE 's/.*matcher fixture=1 result=(-?[0-9]+).*/\1/p' "$d/burst.log")"
+          exception_result="$(sed -nE 's/.*matcher fixture=2 result=(-?[0-9]+).*/\1/p' "$d/burst.log")"
+          denied_after="$(grep -Fxc /denied.js "$d/server.log")"
+          exception_after="$(grep -Fxc /denied-exception.js "$d/server.log")"
+          [[ "$exception_result" == 0 || "$exception_result" == -1 ]]
+          [[ "$exception_after" -eq $((exception_before + 1)) ]]
+          case "$deny_result" in
+            1) [[ "$denied_after" -eq "$denied_before" ]];;
+            -1) [[ "$denied_after" -eq $((denied_before + 1)) ]];;
+            *) echo "Unexpected blocked-case result: $deny_result" >&2; exit 1;;
+          esac
+          grep -F 'matcher fixture=' "$d/burst.log"
+          echo "Four-resource burst: blocked candidate result=$deny_result, exception result=$exception_result (1 block, 0 pass, -1 unavailable/fail open). This is one controlled sample, not throughput." | tee -a "$GITHUB_STEP_SUMMARY"
