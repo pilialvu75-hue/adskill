@@ -81,7 +81,10 @@ jobs:
           adb -s emulator-5554 shell am start -n dev.aivexus.geckoprobe/.Probe
           for i in {1..60}; do
             adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/observed.log"
-            if grep -Fq 'matcher fixture=2 result=' "$d/observed.log"; then break; fi
+            if grep -Fq 'matcher fixture=2 result=' "$d/observed.log" &&
+               grep -Fq 'frame.js' "$d/observed.log" &&
+               grep -Fq 'final.js' "$d/observed.log" &&
+               grep -Fxq /denied-exception.js "$d/server.log"; then break; fi
             sleep 1
           done
           python3 check.py "$d/observed.log"
