@@ -13,6 +13,7 @@ public final class Probe extends Activity {
     private WebExtension extension;
     private final java.util.ArrayList<Tab> tabs = new java.util.ArrayList<>();
     private Tab selected;
+    private long visibleEpoch;
     private int serial;
     private android.widget.Button tabButton, backButton, forwardButton;
     private android.app.AlertDialog consent;
@@ -217,7 +218,7 @@ public final class Probe extends Activity {
         }, "bind");
         tab.session.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onContextMenu(GeckoSession source, int x, int y, ContextElement element) {
-                var lease = new DownloadLease(tab, tab.epoch);
+                var lease = new DownloadLease(tab, tab.epoch, visibleEpoch);
                 if (source != tab.session || !canDownload(lease)) return;
                 var link = downloadTarget(element.linkUri);
                 if (link == null || downloadBusy) return;
@@ -307,6 +308,7 @@ public final class Probe extends Activity {
             view.releaseSession();
         }
         selected = tab;
+        visibleEpoch++;
         view.setSession(tab.session);
         if (consent != null) consent.dismiss();
         address.setText(tab.location);
@@ -446,11 +448,11 @@ public final class Probe extends Activity {
     private java.io.File stagedDownload;
     private boolean downloadBusy;
     private DownloadLease stagedLease;
-    private record DownloadLease(Tab tab, long epoch) {}
+    private record DownloadLease(Tab tab, long epoch, long visibleEpoch) {}
     private boolean canDownload(DownloadLease lease) {
         if (lease == null || isDestroyed() || isFinishing()) return false;
         var tab = lease.tab();
-        return selected == tab && tabs.contains(tab) && view.getSession() == tab.session
+        return visibleEpoch == lease.visibleEpoch() && selected == tab && tabs.contains(tab) && view.getSession() == tab.session
                 && tab.committed && tab.engineTab >= 0 && TOP.equals(tab.loading)
                 && TOP.equals(tab.location) && tab.approvedFixtureEpoch == lease.epoch() && tab.epoch == lease.epoch();
     }

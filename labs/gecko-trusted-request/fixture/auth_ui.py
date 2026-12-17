@@ -63,8 +63,12 @@ def typed(control, synthetic):
         raise AssertionError("missing redacted " + expected)
     await_status("focus", 1)
     time.sleep(.8) # wait for connection to Gecko's Android InputConnection
-    enter(synthetic)
-    await_status("length", len(synthetic))
+    # Keep real Android key input, but do not let slow emulator input batching
+    # reorder key events across a Gecko input-connection handoff.
+    for length, digit in enumerate(synthetic, 1):
+        assert digit in "0123456789"
+        adb("shell", "input", "keyevent", "KEYCODE_" + digit)
+        await_status("length", length)
 
 def checked_provider():
     assert adb("shell", "settings", "get", "secure", "autofill_service").strip() == COMPONENT
