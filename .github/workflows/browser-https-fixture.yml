@@ -18,7 +18,9 @@ jobs:
           - mode: approved-navigation
             source: 94d19e8882ea77740862caee7f2cbbe4ca4e993a
           - mode: system-autofill
-            source: 825cb13caa6510931e83d1d22bb44f708b6beaae
+            source: 61a9a5c428cfa331c12f724124ca8f3596c22b15
+          - mode: system-autofill-lab-control
+            source: 61a9a5c428cfa331c12f724124ca8f3596c22b15
     env:
       ADS_APP_SOURCE: ${{ matrix.source }}
       ADS_FIXTURE_MODE: ${{ matrix.mode }}
@@ -49,6 +51,9 @@ jobs:
           cp -a "$GITHUB_WORKSPACE/candidate-source/android" "$app"
           touch "$app/.ads-kill-ephemeral-fixture-copy"
           python3 "$fixture/overlay_debug.py" "$app" "$tls/ca.pem"
+          if [[ "$ADS_FIXTURE_MODE" == system-autofill-lab-control ]]; then
+            python3 "$fixture/autofill_control.py" "$app"
+          fi
           PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/server.py" --cert "$tls/server.pem" --key "$tls/server.key" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -96,7 +101,7 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid" "$emu_pid" 2>/dev/null || true; tail -n 25 "$RUNNER_TEMP/adskill-auth-emulator.log"' EXIT
           tasks=(assembleDebug)
-          if [[ "$ADS_FIXTURE_MODE" == system-autofill ]]; then tasks+=(assembleDebugAndroidTest); fi
+          if [[ "$ADS_FIXTURE_MODE" == system-autofill* ]]; then tasks+=(assembleDebugAndroidTest); fi
           (cd "$app" && gradle --no-daemon --stacktrace "${tasks[@]}")
           for attempt in {1..100}; do
             kill -0 "$emu_pid" "$server_pid"
@@ -113,5 +118,8 @@ jobs:
           else
             adb -s emulator-5554 install -t "$app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
             adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.test/dev.aivexus.adskill.FixtureWebAutofillService
-            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_autofill.py"
+            result=0
+            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_autofill.py" || result=$?
+            adb -s emulator-5554 logcat -d -s AdsKillFixtureAutofill:I | grep -Eo 'fixture_service_connected|fill_request|fill_response_returned|save_offered|save_request|fixture_saved|fill_offered|reject_[a-z_]+' || true
+            exit "$result"
           fi
