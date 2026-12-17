@@ -33,10 +33,12 @@ public final class ProtectedBrowserTabsTest {
             address.setText(loaded);
             find(root, Button.class, "Apri indirizzo", false).performClick();
             view.getWebViewClient().onPageCommitVisible(view, loaded);
-            var listener = org.robolectric.Shadows.shadowOf(view).getDownloadListener();
+            org.robolectric.shadows.ShadowWebView webShadow = org.robolectric.shadow.api.Shadow.extract(view);
+            var listener = webShadow.getDownloadListener();
             listener.onDownloadStart("https://reader.example/notes.txt", null, null, "text/plain", 5);
             var dialog = ShadowAlertDialog.getLatestAlertDialog();
-            assertEquals("Scarica questo file", org.robolectric.Shadows.shadowOf(dialog).getTitle().toString());
+            ShadowAlertDialog dialogShadow = org.robolectric.shadow.api.Shadow.extract(dialog);
+            assertEquals("Scarica questo file", dialogShadow.getTitle().toString());
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
