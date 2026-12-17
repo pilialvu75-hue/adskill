@@ -216,17 +216,10 @@ public final class EverydayBrowser extends Activity {
                 policy.committed(browserCommit);
                 if (!browserCommit.ordinary()) browserCommit = null;
                 tabs.get(candidate).proof = browserCommit;
-                if (current.equals("https://support.mozilla.org/qa") && controlledFixture())
-                    android.util.Log.i("ADSKILL_PIXEL_INTERNAL", browserCommit == null ? "B_NATIVE_REJECTED" : "B_NATIVE_READY");
                 renderShield();
                 return GeckoResult.fromValue(browserCommit != null);
             }
         }, "pixelproof");
-    }
-
-    private boolean controlledFixture() {
-        return "ranchu".equals(android.os.Build.HARDWARE)
-            && new java.io.File(getFilesDir(), "everyday-controlled-https/run-controlled").isFile();
     }
 
     private void connectFilter(GeckoRuntime runtime) {
@@ -239,15 +232,8 @@ public final class EverydayBrowser extends Activity {
                 for (GeckoSession tab : tabs.keySet()) bindContent(installed, tab);
                 installed.setMessageDelegate(new WebExtension.MessageDelegate() {
                     @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
-                        if (!"pixelfilter".equals(app) || sender.session != null
+                        if (!"pixelfilter".equals(app) || sender.session != null || !visible || !ready || !on
                                 || !(message instanceof org.json.JSONObject obj)) return GeckoResult.fromValue(false);
-                        String diagnostic = obj.optString("instrumentation");
-                        if (controlledFixture() && java.util.Set.of("COMPLETED_RECOVERED", "ON_COMMIT",
-                                "SENDER_MISMATCH", "NO_COMMIT", "FRAME_MISMATCH", "PROOF_SENT", "SCRIPT_INJECTED", "SCRIPT_INJECTION_FAILED").contains(diagnostic)) {
-                            android.util.Log.i("ADSKILL_PIXEL_INTERNAL", "B_" + diagnostic);
-                            return GeckoResult.fromValue(false);
-                        }
-                        if (!visible || !ready || !on) return GeckoResult.fromValue(false);
                         var e = new PublicTrackerGrant.Event(obj.optInt("tab", -1), obj.optString("id"),
                                 obj.optString("doc"), obj.optString("origin"), obj.optString("url"),
                                 obj.optString("method"), obj.optString("kind"), obj.optInt("frame", -2),

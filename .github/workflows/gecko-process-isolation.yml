@@ -39,7 +39,7 @@ jobs:
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
-          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
           openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
           certutil -N -d "sql:$d/nss" --empty-password
           certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
@@ -299,3 +299,12 @@ jobs:
           wait_pixel COLLECTOR_GET 6
           test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 4
           echo 'Everyday browser: same-origin tab has no inherited grant, returning to prior tab has no stale grant or reload.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Firefox's documented restricted domain must remain fail-open.
+          tap_label 'Sito riservato QA'
+          wait_pixel RESTRICTED_PAGE_GET 1
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 7
+          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+          python3 -c 'import sys,xml.etree.ElementTree as E; labels=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("text","").casefold()=="attiva filtro pixel per questo sito"]; assert len(labels)==1 and labels[0].get("enabled")=="false"' "$d/tabs.xml"
+          echo 'Restricted-domain guard retained: Mozilla Support page did not issue a content proof or expose an activatable filter.' | tee -a "$GITHUB_STEP_SUMMARY"

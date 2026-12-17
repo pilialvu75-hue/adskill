@@ -1,7 +1,5 @@
 "use strict";
 (() => {
-    if (globalThis.__adsKillPixelProofInstalled) return;
-    globalThis.__adsKillPixelProofInstalled = true;
     let attempt = 0;
     async function prove() {
         if (++attempt > 8) return;

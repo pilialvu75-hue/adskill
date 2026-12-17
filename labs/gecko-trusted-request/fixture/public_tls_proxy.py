@@ -5,7 +5,7 @@ import ssl
 import sys
 from urllib.parse import urlsplit
 
-HOSTS = {"www.mozilla.org", "support.mozilla.org", "www.google-analytics.com"}
+HOSTS = {"www.mozilla.org", "www.iana.org", "support.mozilla.org", "www.google-analytics.com"}
 PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Pixel QA</title><h1>Pixel QA</h1>
 <style>button{display:block;margin:10px;padding:13px;font-size:18px}</style>
@@ -20,7 +20,8 @@ function probe() {
 }</script>
 <button onclick="probe()">Invia sonda</button>
 <button onclick="location.reload()">Ricarica pagina QA</button>
-<a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Altro sito QA</a>
+<a href="https://www.iana.org/qa" style="display:block;padding:14px">Altro sito QA</a>
+<a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Sito riservato QA</a>
 """
 CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
@@ -52,8 +53,8 @@ class Proxy(socketserver.StreamRequestHandler):
             if host == "www.google-analytics.com" and path in {"/collect","/neutral.png"}:
                 print("COLLECTOR_GET" if path == "/collect" else "NEUTRAL_GET", flush=True)
                 body, content_type = PNG, "image/png"
-            elif host in {"www.mozilla.org","support.mozilla.org"} and path == "/qa":
-                print("A_PAGE_GET" if host == "www.mozilla.org" else "B_PAGE_GET", flush=True)
+            elif host in {"www.mozilla.org","www.iana.org","support.mozilla.org"} and path == "/qa":
+                print({"www.mozilla.org":"A_PAGE_GET","www.iana.org":"B_PAGE_GET","support.mozilla.org":"RESTRICTED_PAGE_GET"}[host], flush=True)
                 body, content_type = PAGE, "text/html"
             else:
                 body, content_type = b"", "text/plain"
