@@ -1,4 +1,4 @@
-name: ADS Kill HTTPS fixture and signed-out browser login lab
+name: ADS Kill HTTPS download SAF emulator
 on:
   pull_request:
     paths:
@@ -16,9 +16,7 @@ jobs:
       matrix:
         include:
           - mode: approved-navigation
-            source: 99c6989de78f6be5ef5443349a2580eaced784a5
-          - mode: system-autofill
-            source: 99c6989de78f6be5ef5443349a2580eaced784a5
+            source: f13522328af95cc025cd6de7200636b0e9fa5e2b
     env:
       ADS_APP_SOURCE: ${{ matrix.source }}
       ADS_FIXTURE_MODE: ${{ matrix.mode }}
@@ -34,10 +32,12 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: |
+            17
+            25
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.6.0'
       - name: Scope fixture trust to the temporary debug APK and verify the host fixture
         shell: bash
         run: |
@@ -75,7 +75,7 @@ jobs:
           sdk_ready=false
           for delay in 0 5 10; do
             sleep "$delay"
-            if timeout 160 "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" emulator platform-tools "$image"; then
+            if timeout 160 "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;35.0.0" "build-tools;36.0.0" emulator platform-tools "$image"; then
               sdk_ready=true
               break
             fi
@@ -109,7 +109,7 @@ jobs:
           adb -s emulator-5554 reverse tcp:19443 tcp:19443
           adb -s emulator-5554 install -g "$app/app/build/outputs/apk/debug/app-debug.apk"
           if [[ "$ADS_FIXTURE_MODE" == approved-navigation ]]; then
-            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_navigation.py"
+            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_download.py"
           else
             adb -s emulator-5554 install -t "$app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
             adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.test/dev.aivexus.adskill.FixtureWebAutofillService

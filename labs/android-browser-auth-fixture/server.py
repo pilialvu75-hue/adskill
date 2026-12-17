@@ -100,7 +100,17 @@ def handler_for(state, identity):
             except ValueError:
                 self.reply(HTTPStatus.BAD_REQUEST)
                 return
-            if url.path == "/health":
+            if not identity and url.path == "/download-page":
+                self.reply(HTTPStatus.OK, b'<a href="/fixture-note.txt">Fixture attachment</a>')
+            elif not identity and url.path == "/fixture-note.txt":
+                payload = b"ADS Kill approved HTTPS fixture\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", 'attachment; filename="fixture-note.txt"')
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            elif url.path == "/health":
                 self.reply(HTTPStatus.OK, b"fixture ready")
             elif url.path == "/login":
                 if not identity and self.has_session():
