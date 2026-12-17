@@ -482,7 +482,7 @@ public final class Probe extends Activity {
         });
     }
 
-    private void stageDownload(Tab tab, java.net.URI link, WebResponse response) {
+    private void stageDownload(DownloadLease lease, java.net.URI link, WebResponse response) {
         java.io.File temp = null;
         try (var in = response.body) {
             String disposition = response.headers.get("Content-Disposition");
