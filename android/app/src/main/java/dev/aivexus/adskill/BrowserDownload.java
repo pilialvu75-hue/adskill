@@ -37,9 +37,15 @@ final class BrowserDownload {
         con.setConnectTimeout(12_000);
         con.setReadTimeout(12_000);
         try {
-            if (con.getResponseCode() != 200 || con.getContentLengthLong() > LIMIT)
+            copyResponse(con.getResponseCode(), con.getContentLengthLong(), con::getInputStream, out);
+        } finally { con.disconnect(); }
+    }
+
+    interface Body { java.io.InputStream open() throws IOException; }
+    static void copyResponse(int code, long length, Body body, OutputStream out) throws IOException {
+            if (code != 200 || length > LIMIT)
                 throw new IOException("Download not permitted");
-            try (var in = con.getInputStream()) {
+            try (var in = body.open()) {
                 var chunk = new byte[8192];
                 int count;
                 long total = 0;
@@ -51,8 +57,5 @@ final class BrowserDownload {
                     out.write(chunk, 0, count);
                 }
             }
-        } finally {
-            con.disconnect();
-        }
     }
 }
