@@ -33,6 +33,10 @@ public final class EverydayBrowser extends Activity {
     private WebExtension extension;
     private boolean visible, ready, on;
     private long generation;
+    private EverydayAttachment downloads;
+    private WebExtension.Port downloadProofPort;
+    private final android.os.Handler downloadUi = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Map<String, Runnable> pendingDownloadProof = new java.util.HashMap<>();
     private static native int startEverydayMatcher();
     private static native int matchEveryday(String target, String source);
     private final java.util.concurrent.ThreadPoolExecutor worker = new java.util.concurrent.ThreadPoolExecutor(
@@ -92,6 +96,7 @@ public final class EverydayBrowser extends Activity {
         picker.setOnClickListener(v -> showTabs());
         root.addView(picker);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
+        downloads = new EverydayAttachment(this, runtime);
         openTab();
         connectFilter(runtime);
     }
@@ -100,6 +105,18 @@ public final class EverydayBrowser extends Activity {
         var candidate = new GeckoSession();
         var tab = new Tab(++serial);
         tabs.put(candidate, tab);
+        candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onContextMenu(GeckoSession source, int x, int y, ContextElement element) {
+                var proof = browserCommit;
+                if (source != candidate || candidate != session || !visible || proof == null || downloads == null)
+                    return;
+                long selected = selectionEpoch, navigation = generation;
+                var origin = new HttpsNavigation(false).parse(proof.document());
+                if (origin == null || !current.equals(proof.document())) return;
+                var lease = new EverydayAttachment.Lease(proof, origin.origin(), selected, navigation);
+                downloads.offer(lease, element.linkUri);
+            }
+        });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
                 if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
@@ -136,6 +153,7 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(next);
         if (tab == null) return;
         if (policy != null) policy.revoke();
+        invalidateDownloads(false);
         selectionEpoch++;
         on = false;
         browserCommit = tab.proof;
@@ -189,6 +207,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void resetCommit() {
+        invalidateDownloads(false);
         generation++;
         browserCommit = null;
         if (session != null && tabs.containsKey(session)) tabs.get(session).proof = null;
@@ -230,6 +249,24 @@ public final class EverydayBrowser extends Activity {
                 if (isDestroyed()) return;
                 extension = installed;
                 for (GeckoSession tab : tabs.keySet()) bindContent(installed, tab);
+                installed.setMessageDelegate(new WebExtension.MessageDelegate() {
+                    @Override public void onConnect(WebExtension.Port port) {
+                        downloadProofPort = port;
+                        port.setDelegate(new WebExtension.PortDelegate() {
+                            @Override public void onPortMessage(Object message, WebExtension.Port source) {
+                                if (source != downloadProofPort || !(message instanceof org.json.JSONObject row)) return;
+                                var accepted = pendingDownloadProof.remove(row.optString("nonce"));
+                                if (accepted != null && row.optBoolean("current")) accepted.run();
+                            }
+                            @Override public void onDisconnect(WebExtension.Port source) {
+                                if (downloadProofPort == source) {
+                                    downloadProofPort = null;
+                                    pendingDownloadProof.clear();
+                                }
+                            }
+                        });
+                    }
+                }, "attachmentproof");
                 installed.setMessageDelegate(new WebExtension.MessageDelegate() {
                     @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                         if (!"pixelfilter".equals(app) || sender.session != null || !visible || !ready || !on
@@ -278,6 +315,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onPause() {
         visible = false;
+        invalidateDownloads(true);
         if (policy != null) {
             policy.revoke();
             policy.committed(browserCommit);
@@ -287,8 +325,52 @@ public final class EverydayBrowser extends Activity {
         super.onPause();
     }
 
+    boolean leaseCurrent(EverydayAttachment.Lease lease, boolean foreground) {
+        return lease != null && (!foreground || visible) && !isDestroyed() && !isFinishing()
+            && lease.commit() == browserCommit && lease.commit().session() == session && session != null
+            && engine.getSession() == session && lease.selection() == selectionEpoch
+            && lease.generation() == generation && current.equals(lease.commit().document());
+    }
+
+    void verifyForDownload(EverydayAttachment.Lease lease, Runnable accepted) {
+        if (!leaseCurrent(lease, true) || downloadProofPort == null) {
+            android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_UNAVAILABLE");
+            return;
+        }
+        String nonce = java.util.UUID.randomUUID().toString();
+        try {
+            var request = new org.json.JSONObject();
+            request.put("nonce", nonce);
+            request.put("tab", lease.commit().tab());
+            request.put("id", lease.commit().documentId());
+            request.put("url", lease.commit().document());
+            pendingDownloadProof.put(nonce, () -> {
+                if (leaseCurrent(lease, true)) {
+                    android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_VERIFIED");
+                    accepted.run();
+                }
+            });
+            downloadUi.postDelayed(() -> pendingDownloadProof.remove(nonce), 1500);
+            downloadProofPort.postMessage(request);
+        } catch (org.json.JSONException | RuntimeException stale) {
+            pendingDownloadProof.remove(nonce);
+        }
+    }
+
+    private void invalidateDownloads(boolean background) {
+        pendingDownloadProof.clear();
+        if (downloads != null) downloads.invalidate(background);
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (downloads != null) downloads.onActivityResult(request, result, data);
+    }
+
     @Override protected void onDestroy() {
+        invalidateDownloads(false);
         if (extension != null) {
+            extension.setMessageDelegate(null,"attachmentproof");
             extension.setMessageDelegate(null,"pixelfilter");
             for (GeckoSession tab : tabs.keySet()) tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
         }
