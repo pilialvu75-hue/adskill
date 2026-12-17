@@ -33,10 +33,18 @@ public final class BrowserTrackerShieldActivityTest {
             String tracker = "https://www.google-analytics.com/g/collect";
             String knownAd = "https://doubleclick.net/banner";
             assertTrue(blockedResource(web, tracker));
+            String clarity = "https://www.clarity.ms/collect";
+            assertTrue(blockedResource(web, clarity, "POST", false));
+            assertFalse(blockedResource(web, clarity, "GET", false));
+            assertFalse(blockedResource(web, clarity, "POST", true));
+            assertFalse(blockedResource(web, "https://www.clarity.ms/tag/test", "POST", false));
+            assertFalse(blockedResource(web, "https://www.clarity.ms:444/collect", "POST", false));
+            assertFalse(blockedResource(web, "https://www.clarity.ms.example/collect", "POST", false));
             openShield(root);
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertFalse(blockedResource(web, tracker));
+            assertFalse(blockedResource(web, clarity, "POST", false));
             assertTrue(blockedResource(web, knownAd));
 
             address.setText("https://second.example/");
@@ -52,13 +60,41 @@ public final class BrowserTrackerShieldActivityTest {
         }
     }
 
+    @Test public void browserMenuCopiesYouTubeWithoutShareMarkerButDoesNotNavigate() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = controller.get().getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            var go = find(root, Button.class, "Apri indirizzo", true);
+            WebView web = find(root, WebView.class, null, true);
+            String video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+            String raw = video + "&si=session&t=43s&list=example";
+            address.setText(raw);
+            go.performClick();
+            assertEquals(raw, web.getUrl());
+            web.getWebViewClient().onPageCommitVisible(web, raw);
+            var menuButton = find(root, Button.class, "Menu del browser", true);
+            assertNotNull(menuButton);
+            menuButton.performClick();
+            var menu = ShadowPopupMenu.getLatestPopupMenu();
+            assertNotNull(menu);
+            assertTrue(ProtectedBrowserTabsTest.invokeMenuAction(menu.getMenu(), "Copia link senza tracciamento"));
+            var clipboard = controller.get().getSystemService(android.content.ClipboardManager.class);
+            assertEquals(video + "&t=43s&list=example", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals(raw, web.getUrl());
+        }
+    }
+
     private static boolean blockedResource(WebView web, String url) {
+        return blockedResource(web, url, "GET", false);
+    }
+
+    private static boolean blockedResource(WebView web, String url, String method, boolean mainFrame) {
         return web.getWebViewClient().shouldInterceptRequest(web, new WebResourceRequest() {
             @Override public Uri getUrl() { return Uri.parse(url); }
-            @Override public boolean isForMainFrame() { return false; }
+            @Override public boolean isForMainFrame() { return mainFrame; }
             @Override public boolean isRedirect() { return false; }
             @Override public boolean hasGesture() { return false; }
-            @Override public String getMethod() { return "GET"; }
+            @Override public String getMethod() { return method; }
             @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
         }) != null;
     }
