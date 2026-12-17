@@ -202,6 +202,20 @@ public final class Probe extends Activity {
                 return GeckoResult.fromValue(true);
             }
         }, "bind");
+        tab.session.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onContextMenu(GeckoSession source, int x, int y, ContextElement element) {
+                if (source != tab.session || selected != tab || !tab.committed) return;
+                var link = downloadTarget(element.linkUri);
+                if (link == null || downloadBusy) return;
+                new android.app.AlertDialog.Builder(Probe.this)
+                    .setTitle("Scarica allegato Gecko")
+                    .setMessage("Scarica senza cookie: " + link)
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Scarica", (dialog, which) -> {
+                        if (selected == tab && tab.committed && !downloadBusy) fetchDownload(tab, link);
+                    }).show();
+            }
+        });
         tab.session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest request) {
                 return source == tab.session && tab.navigating && !tab.committed && TOP.equals(request.uri)
@@ -275,7 +289,117 @@ public final class Probe extends Activity {
         Log.i(TAG, "NAVIGATION_FROM_TOOLBAR tab=" + tab.id);
     }
 
+    private static final int SAVE_GECKO_DOWNLOAD = 84;
+    private static final java.util.concurrent.Executor DOWNLOAD_IO =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.io.File stagedDownload;
+    private boolean downloadBusy;
+
+    private static java.net.URI downloadTarget(String link) {
+        if (link == null || link.length() > 2048) return null;
+        try {
+            var uri = java.net.URI.create(link);
+            var top = java.net.URI.create(TOP);
+            String path = uri.getRawPath();
+            return "https".equals(uri.getScheme()) && top.getRawAuthority().equals(uri.getRawAuthority())
+                && uri.getRawQuery() == null && uri.getRawFragment() == null
+                && path != null && path.matches("/[A-Za-z0-9][A-Za-z0-9._-]{0,89}") ? uri : null;
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private void fetchDownload(Tab tab, java.net.URI link) {
+        downloadBusy = true;
+        var fetcher = new GeckoWebExecutor(fixtureRuntime);
+        fetcher.fetch(new WebRequest.Builder(link.toASCIIString()).build(),
+            GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS | GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS).then(response -> {
+            DOWNLOAD_IO.execute(() -> stageDownload(tab, link, response));
+            return null;
+        }, error -> {
+            runOnUiThread(() -> downloadFailed());
+            return null;
+        });
+    }
+
+    private void stageDownload(Tab tab, java.net.URI link, WebResponse response) {
+        java.io.File temp = null;
+        try (var in = response.body) {
+            String disposition = response.headers.get("Content-Disposition");
+            if (!response.isSecure || response.redirected || response.statusCode != 200
+                    || !link.toASCIIString().equals(response.uri) || in == null || disposition == null
+                    || !disposition.matches("(?i)attachment(?:;.*)?")) throw new java.io.IOException("Not an attachment");
+            response.setReadTimeoutMillis(12_000);
+            temp = java.io.File.createTempFile("gecko-download-", ".part", getCacheDir());
+            try (var out = new java.io.FileOutputStream(temp)) {
+                byte[] buf = new byte[8192];
+                long count = 0;
+                long start = System.nanoTime();
+                for (int n; (n = in.read(buf)) != -1;) {
+                    count += n;
+                    if (count > 32L * 1024 * 1024 || System.nanoTime() - start > 120_000_000_000L)
+                        throw new java.io.IOException("Limit exceeded");
+                    out.write(buf, 0, n);
+                }
+            }
+            final var complete = temp;
+            runOnUiThread(() -> {
+                if (selected != tab || !tab.committed || isDestroyed() || isFinishing()) {
+                    complete.delete();
+                    downloadBusy = false;
+                    return;
+                }
+                stagedDownload = complete;
+                try {
+                    startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                        .putExtra(android.content.Intent.EXTRA_TITLE, link.getRawPath().substring(1)), SAVE_GECKO_DOWNLOAD);
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    complete.delete();
+                    stagedDownload = null;
+                    downloadFailed();
+                }
+            });
+        } catch (java.io.IOException | SecurityException invalid) {
+            if (temp != null) temp.delete();
+            runOnUiThread(this::downloadFailed);
+        }
+    }
+
+    private void downloadFailed() {
+        downloadBusy = false;
+        Log.i(TAG, "GECKO_DL_REFUSED");
+        if (!isDestroyed()) android.widget.Toast.makeText(this, "Allegato non scaricato", 0).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SAVE_GECKO_DOWNLOAD) return;
+        var local = stagedDownload;
+        stagedDownload = null;
+        var dest = data == null ? null : data.getData();
+        if (local == null || result != RESULT_OK || dest == null || !"content".equals(dest.getScheme())) {
+            if (local != null) local.delete();
+            downloadBusy = false;
+            Log.i(TAG, "GECKO_DL_CANCELLED");
+            return;
+        }
+        DOWNLOAD_IO.execute(() -> {
+            try (var in = new java.io.FileInputStream(local); var out = getContentResolver().openOutputStream(dest, "w")) {
+                if (out == null) throw new java.io.IOException("Missing document output");
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) != -1;) out.write(buf, 0, n);
+                out.flush();
+                Log.i(TAG, "GECKO_DL_SAVED");
+            } catch (java.io.IOException | SecurityException failure) {
+                runOnUiThread(this::downloadFailed);
+            } finally {
+                local.delete();
+                runOnUiThread(() -> downloadBusy = false);
+            }
+        });
+    }
+
     @Override protected void onDestroy() {
+        if (stagedDownload != null) stagedDownload.delete();
         rendererReady = false;
         if (extension != null) extension.setMessageDelegate(null, "probe");
         if (selected != null) view.releaseSession();

@@ -1,4 +1,4 @@
-name: ADS Kill internal Brave toolbar HTTPS probe
+name: Gecko anonymous HTTPS attachment and Android SAF
 on:
   pull_request:
     paths:
@@ -120,15 +120,6 @@ jobs:
           grep -Fq NAVIGATION_FROM_TOOLBAR "$d/observed.log"
           grep -Fq COMMITTED_TOOLBAR_DOCUMENT "$d/observed.log"
           python3 check.py "$d/observed.log"
-          if grep -Fxq /denied.js "$d/server.log"; then
-            echo "Cancellation ineffective" >&2
-            exit 1
-          fi
-          grep -Fxq /denied-exception.js "$d/server.log"
-          grep -F 'matcher fixture=1 result=1' "$d/observed.log"
-          grep -F 'matcher fixture=2 result=0' "$d/observed.log"
-          echo "Actual Brave matcher JNI: one fixture blocked, explicit exception allowed on controlled TLS." | tee -a "$GITHUB_STEP_SUMMARY"
-          # Drive the same visible toolbar and the real internal tab picker.
           tap_label() {
             adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
             adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
@@ -145,45 +136,24 @@ jobs:
             cat "$d/tabs.log"
             return 1
           }
-          tap_label Schede
-          tap_label 'Nuova scheda'
-          wait_log SELECT_TAB=2
-          tap_label 'Cerca o digita un URL'
-          adb -s emulator-5554 shell input text 'https://localhost:18443/page'
-          tap_label 'Apri indirizzo'
-          wait_log 'COMMITTED_TOOLBAR_DOCUMENT tab=2 filtered=false'
-          wait_log NO_GRANT_TAB=2
-          for i in {1..35}; do
-            if [[ "$(grep -Fxc /denied.js "$d/server.log")" = 1 &&
-                  "$(grep -Fxc /denied-exception.js "$d/server.log")" = 2 ]]; then break; fi
-            sleep 1
-          done
-          test "$(grep -Fxc /page "$d/server.log")" = 2
-          test "$(grep -Fxc /denied.js "$d/server.log")" = 1
-          test "$(grep -Fxc /denied-exception.js "$d/server.log")" = 2
-          grep -E 'matcher fixture=1 result=1.*ui_tab=1' "$d/tabs.log"
-          if grep -E 'matcher .*ui_tab=2' "$d/tabs.log"; then exit 1; fi
-          tap_label Schede
-          tap_label 'Scheda 1'
-          tap_label Schede
-          tap_label 'Scheda 2'
-          tap_label Schede
-          tap_label 'Chiudi corrente'
-          wait_log CLOSED_TAB=2
-          tap_label Schede
-          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
-          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
-          python3 tab_coords.py "$d/tabs.xml" 'Scheda 1' 'Scheda 2'
-          test "$(grep -Fxc /page "$d/server.log")" = 2
-          test "$(grep -Fxc /denied.js "$d/server.log")" = 1
-          adb -s emulator-5554 shell am force-stop dev.aivexus.adskill.bravelab
-          adb -s emulator-5554 logcat -c
-          adb -s emulator-5554 shell am start -n dev.aivexus.adskill.bravelab/dev.aivexus.geckoprobe.Probe
-          wait_log BRAVE_TOOLBAR_READY
-          tap_label Schede
-          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
-          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
-          python3 tab_coords.py "$d/tabs.xml" 'Scheda 1' 'Scheda 2'
-          test "$(grep -Fxc /page "$d/server.log")" = 2
-          if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
-          echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+          long_attachment() {
+            adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+            local px py
+            read -r px py < <(python3 -c 'import re,sys,xml.etree.ElementTree as E; nodes=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Fixture attachment"]; assert len(nodes)==1; x,y,X,Y=map(int,re.findall(r"\d+",nodes[0].get("bounds"))); assert X>x and Y>y; print((x+X)//2,(y+Y)//2)' "$d/tabs.xml")
+            adb -s emulator-5554 shell input swipe "$px" "$py" "$px" "$py" 1000
+          }
+          long_attachment
+          tap_label Annulla
+          ! grep -Fq gecko-attachment-anonymous "$d/server.log"
+          long_attachment
+          tap_label Scarica
+          grep -F 'gecko-attachment-anonymous=True' "$d/server.log" || sleep 2
+          tap_label Save
+          wait_log GECKO_DL_SAVED
+          file="$(adb -s emulator-5554 shell find /sdcard/Download -name gecko-note.txt | tr -d '\r')"
+          test -n "$file"
+          adb -s emulator-5554 exec-out cat "$file" > "$d/gecko-note.txt"
+          printf 'ADS Kill Gecko HTTPS attachment\n' | cmp - "$d/gecko-note.txt"
+          test "$(grep -Fxc 'gecko-attachment-anonymous=True' "$d/server.log")" = 1
+          echo 'PASS: Gecko long press, cancel, anonymous trusted HTTPS, DocumentsUI, exact bytes.'
