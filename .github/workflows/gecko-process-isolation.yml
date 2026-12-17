@@ -281,6 +281,7 @@ jobs:
           tap_label 'Apri indirizzo'
           wait_pixel A_PAGE_GET 3
           confirm_pixels
+          tap_label 'Salva sito'
           # Verify first tab is actually filtered immediately before selecting the new tab.
           tap_label 'Invia sonda'
           wait_pixel NEUTRAL_GET 7
@@ -308,3 +309,15 @@ jobs:
           adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
           python3 -c 'import sys,xml.etree.ElementTree as E; labels=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("text","").casefold()=="attiva filtro pixel per questo sito"]; assert len(labels)==1 and labels[0].get("enabled")=="false"' "$d/tabs.xml"
           echo 'Restricted-domain guard retained: Mozilla Support page did not issue a content proof or expose an activatable filter.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s emulator-5554 shell am force-stop "$app"
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Link salvati'
+          test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log" || true)" = 0
+          test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 4
+          tap_label 'https://www.mozilla.org/'
+          tap_label 'Apri nella navigazione protetta'
+          wait_pixel BOOKMARK_HOME_GET 1
+          test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log")" = 1
+          echo 'Existing Saved Links: explicit Save, process death, no pre-tap requests, exact canonical HTTPS home reopen.' | tee -a "$GITHUB_STEP_SUMMARY"
