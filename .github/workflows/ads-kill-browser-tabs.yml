@@ -59,26 +59,26 @@ jobs:
           (cd android/signing && python -B -m unittest -v test_beta_ota test_verify_apk)
           python -B android/signing/beta_ota.py sign-request android/release/sign-beta-request.json android/app/build.gradle
           read -r VERSION CODE < <(python -B android/signing/beta_ota.py read-build android/app/build.gradle)
-          PREVIOUS_URL="https://github.com/pilialvu75-hue/adskill/releases/download/adskill-android-beta-v0.1.17-beta1"
+          PREVIOUS_URL="https://github.com/pilialvu75-hue/adskill/releases/download/adskill-android-beta-v0.1.19-beta1"
           mkdir -p "$RUNNER_TEMP/adskill-upgrade"
-          for name in ads-kill-ota-receipt.json AdsKill-Android-Beta-v0.1.17-beta1-signed.apk; do
+          for name in ads-kill-ota-receipt.json AdsKill-Android-Beta-v0.1.19-beta1-signed.apk; do
             curl --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 60 \
               --proto '=https' --proto-redir '=https' "$PREVIOUS_URL/$name" -o "$RUNNER_TEMP/adskill-upgrade/$name"
           done
           prior="$RUNNER_TEMP/adskill-upgrade/ads-kill-ota-receipt.json"
-          apk="$RUNNER_TEMP/adskill-upgrade/AdsKill-Android-Beta-v0.1.17-beta1-signed.apk"
+          apk="$RUNNER_TEMP/adskill-upgrade/AdsKill-Android-Beta-v0.1.19-beta1-signed.apk"
           cert=9829fc7063c41fd108a2c908e40e783c4675cff91141cfd0cc80f81a7b43759b
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           python -B android/signing/verify_apk.py \
             --apk "$apk" --aapt "$sdk/aapt" --apksigner "$sdk/apksigner" \
-            --package-id dev.aivexus.adskill.beta --version-code 19 --previous-code 0 \
+            --package-id dev.aivexus.adskill.beta --version-code 21 --previous-code 0 \
             --certificate "$cert" --receipt "$RUNNER_TEMP/adskill-upgrade/old-verified.json"
-          python -B android/signing/beta_ota.py verify "$prior" "$apk" 19 "$cert"
+          python -B android/signing/beta_ota.py verify "$prior" "$apk" 21 "$cert"
           (cd android && gradle --no-daemon assembleDebug -PadskillOtaBeta=true)
           badging="$("$sdk/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk)"
           printf '%s\n' "$badging" | grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$CODE' versionName='$VERSION'"
           printf '%s\n' "$badging" | grep -Fx "application-label:'ADS Kill'"
-          [[ "$CODE" -gt 19 && "$VERSION" == "0.1.19-beta1" ]]
+          [[ "$CODE" -gt 21 && "$VERSION" == "0.1.20-beta1" ]]
       - name: Test tab policy, browser UI and saved links
         working-directory: android
         env:
