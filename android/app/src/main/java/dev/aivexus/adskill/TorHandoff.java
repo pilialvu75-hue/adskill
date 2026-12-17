@@ -7,6 +7,13 @@ final class TorHandoff {
     static final String PACKAGE = "org.torproject.torbrowser";
     private TorHandoff() {}
 
+    // Standalone input, deliberately never passed through BrowserAddress or a WebView.
+    static String newAddress(String raw) {
+        if (raw == null || raw.length() > 2048) return null;
+        URI direct = BrowserGuard.https(raw.trim());
+        return direct == null ? null : target(direct.toASCIIString(), BrowserGuard.origin(direct));
+    }
+
     static String target(String raw, String approvedOrigin) {
         if (raw == null || raw.length() > 2048) return null;
         URI page = BrowserGuard.https(raw);

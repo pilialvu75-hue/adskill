@@ -572,6 +572,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
+        menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
@@ -608,20 +609,65 @@ public final class ProtectedBrowserActivity extends Activity {
             .setPositiveButton("Apri in Tor Browser", (dialog, button) -> {
                 if (navigation != tab.readerNavigation || selection != selectionEpoch
                         || !target.equals(torTarget(tab))) return;
-                Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
-                    .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
-                try {
-                    startActivity(handoff);
-                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("Tor Browser non disponibile")
-                        .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
-                            + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
-                        .setPositiveButton("OK", null)
-                        .show();
-                }
+                launchTorBrowser(target);
             })
             .show();
+    }
+
+    private void promptPrivateTorAddress() {
+        if (!resumed) return;
+        EditText url = new EditText(this);
+        url.setHint("https://esempio.org");
+        url.setContentDescription("Indirizzo HTTPS per Tor Browser");
+        url.setSingleLine(true);
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_URI
+            | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        url.setSaveEnabled(false);
+        url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        url.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(2048) });
+        AlertDialog entry = new AlertDialog.Builder(this)
+            .setTitle("Nuovo indirizzo in Tor Browser")
+            .setMessage("Inserisci un indirizzo HTTPS. ADS Kill non lo caricherà né lo aggiungerà alla cronologia.")
+            .setView(url)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Continua", null)
+            .create();
+        entry.setOnShowListener(ignored -> entry.getButton(AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener(button -> {
+                if (!resumed) return;
+                String target = TorHandoff.newAddress(url.getText().toString());
+                if (target == null) {
+                    url.setError("Inserisci un indirizzo HTTPS completo, non una ricerca.");
+                    return;
+                }
+                url.setText("");
+                entry.dismiss();
+                new AlertDialog.Builder(this)
+                    .setTitle("Apri in Tor Browser")
+                    .setMessage("Questo indirizzo sarà aperto soltanto nell’app Tor Browser separata."
+                        + "\n\n" + target + "\n\nI parametri e il frammento non saranno inviati.")
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Apri in Tor Browser", (dialog, choice) -> {
+                        if (resumed) launchTorBrowser(target);
+                    }).show();
+            }));
+        entry.show();
+    }
+
+    private void launchTorBrowser(String target) {
+        Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
+        try {
+            startActivity(handoff);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            new AlertDialog.Builder(this)
+                .setTitle("Tor Browser non disponibile")
+                .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
+                    + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
+                .setPositiveButton("OK", null)
+                .show();
+        }
     }
 
     private void showProtectionMenu(View anchor) {
