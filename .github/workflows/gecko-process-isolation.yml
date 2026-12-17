@@ -124,6 +124,8 @@ jobs:
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           normal_pid="$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
           test -n "$normal_pid"
+          # The launcher's browser card can be partly below the system navigation bar.
+          adb -s emulator-5554 shell input swipe 160 525 160 310 350
           tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
           tap_label 'Gecko HTTPS · QA interno'
@@ -162,6 +164,8 @@ jobs:
           echo 'Single internal APK: real launcher and normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
           adb -s emulator-5554 shell am force-stop "$app"
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          # The launcher's browser card can be partly below the system navigation bar.
+          adb -s emulator-5554 shell input swipe 160 525 160 310 350
           tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
           everyday_opened=false
@@ -208,6 +212,8 @@ jobs:
           user_pref("network.trr.mode", 5);
           EOF
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          # The launcher's browser card can be partly below the system navigation bar.
+          adb -s emulator-5554 shell input swipe 160 525 160 310 350
           tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
           everyday_opened=false
