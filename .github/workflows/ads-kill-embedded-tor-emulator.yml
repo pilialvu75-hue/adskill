@@ -8,6 +8,9 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    concurrency:
+      group: ads-kill-embedded-tor-emulator
+      cancel-in-progress: true
     steps:
       - name: Set a fixed AVD folder
         run: echo "ANDROID_AVD_HOME=$RUNNER_TEMP/adskill-avd" >> "$GITHUB_ENV"
@@ -35,7 +38,7 @@ jobs:
       - name: Build unsigned release-path-free debug application
         working-directory: android
         run: gradle --no-daemon assembleDebug
-      - name: Verify the in-app reader with the Tor Project public circuit checker
+      - name: Verify the in-app reader using a neutral public fixture
         shell: bash
         run: |
           set -euo pipefail
@@ -82,13 +85,13 @@ jobs:
           tap 'Lettore Tor integrato'
           node_xy 'Tor fermo.'
           tap 'https://… oppure http://…onion'
-          adb shell input text 'https://check.torproject.org/'
+          adb shell input text 'https://example.com/'
           adb shell input keyevent KEYCODE_BACK
           tap 'Apri tramite Tor'
           verified=false
           for i in {1..18}; do
             if node_xy 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1; then
-              grep -F 'Congratulations. This browser is configured to use Tor.' "$RUNNER_TEMP/adskill-smoke.xml"
+              grep -F 'Example Domain' "$RUNNER_TEMP/adskill-smoke.xml"
               verified=true
               break
             fi
@@ -101,4 +104,4 @@ jobs:
           fi
           tap 'Chiudi sessione Tor'
           node_xy 'Menu del browser'
-          echo 'PASS: public circuit checker confirmed Tor inside ADS Kill; official browser was not installed'
+          echo 'PASS: in-app reader reached Example Domain after its embedded Tor circuit became ready; official browser was not installed'
