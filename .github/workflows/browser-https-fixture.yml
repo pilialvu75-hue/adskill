@@ -113,6 +113,5 @@ jobs:
           else
             adb -s emulator-5554 install -t "$app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
             adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.test/dev.aivexus.adskill.FixtureWebAutofillService
-            adb -s emulator-5554 shell am instrument -w -e class dev.aivexus.adskill.BrowserPasswordAutofillInstrumentedTest dev.aivexus.adskill.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/autofill-fixture-result.txt"
-            grep -q 'OK (1 test)' "$RUNNER_TEMP/autofill-fixture-result.txt"
+            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_autofill.py"
           fi
