@@ -21,7 +21,7 @@ separato. Non è una VPN per tutte le app.
 
 Dipendenza fissata: Guardian Project Tor for Android 0.4.9.18.1 (Maven Central);
 vedi il [progetto upstream e la relativa licenza](https://github.com/guardianproject/tor-android/tree/0.4.9.18.1).
-Prima di qualsiasi pubblicazione verificare provenienza, notice incluse nell'APK,
+L’APK include i testi di attribuzione di Guardian Project, Tor e dipendenze in `assets/third_party/tor`; il workflow confronta le copie nell’APK con i file sorgente. Prima della distribuzione verificare
 dimensione e ABI arm64/16 KiB, almeno un bootstrap e una visita HTTPS/.onion reali
 da app con emulatori e Galaxy, prove di arresto per perdita di SOCKS e verifica
 del percorso rete/DNS fuori dalla sessione. I test sintetici usano soltanto un

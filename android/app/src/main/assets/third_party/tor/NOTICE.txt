@@ -1,0 +1,24 @@
+Third-party notices: ADS Kill embedded Tor reader
+
+This APK redistributes the Guardian Project Tor Android AAR, version
+0.4.9.18.1, without modifying its native binaries or GeoIP data.
+Upstream source and build instructions:
+https://github.com/guardianproject/tor-android/tree/ddbcc4d3c4bb7b969df21f8d485a2212ffb3ffc6
+Maven coordinate: info.guardianproject:tor-android:0.4.9.18.1
+AAR SHA-256: 85083f2e4dcffdda46849b10cda81cbfaf7e484fb0fad3c23b91ee5f7c9ab061
+
+The pinned upstream source recurses into these component sources:
+Tor 0.4.9.18: https://gitlab.com/torproject/tor/-/tree/5c3821948ec0b73c670decad8cfbd07302c56d25
+Libevent 2.1.13: https://github.com/libevent/libevent/tree/79ddfb460847999b807cba76d04e73891f29c6ee
+OpenSSL 3.5.10: https://github.com/openssl/openssl/tree/938b2b47eb2a7c2d12fd0f23aa14b560249883ca
+zlib 1.4: https://github.com/madler/zlib/tree/99623ef7097352da7993ba614161fd6a311e046e
+Zstandard 1.6.0 (BSD license option): https://github.com/facebook/zstd/tree/916e8e70b33317d469a41ee837e47317807815c8
+
+The bundled geoip and geoip6 data were converted from the IPFire Location
+database by Tor's geoip-db-tool. Original data: IPFire Project,
+https://location.ipfire.org/. The Android AAR retains the converted data
+as distributed by Tor, including the upstream file headers.
+GeoIP data license: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+
+This product includes software developed by the OpenSSL Project for use in
+the OpenSSL Toolkit (https://www.openssl.org/).

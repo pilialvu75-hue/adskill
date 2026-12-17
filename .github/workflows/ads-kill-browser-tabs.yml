@@ -88,6 +88,10 @@ jobs:
           [[ "$CODE" -eq 27 && "$VERSION" == "0.1.25-beta1" ]]
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 android/app/build/outputs/apk/debug/app-debug.apk
           unzip -Z1 android/app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'lib/arm64-v8a/libtor.so'
+          for notice in NOTICE Guardian-Project Tor Libevent OpenSSL zlib zstd; do
+            unzip -p android/app/build/outputs/apk/debug/app-debug.apk "assets/third_party/tor/$notice.txt" \
+              | cmp - "android/app/src/main/assets/third_party/tor/$notice.txt"
+          done
       - name: Prime the pinned Robolectric SDKs for the UI tests
         run: bash android/tests/prefetch-robolectric-sdks.sh
       - name: Test tab policy, browser UI and saved links
