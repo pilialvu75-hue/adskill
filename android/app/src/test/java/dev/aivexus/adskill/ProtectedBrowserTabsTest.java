@@ -23,6 +23,32 @@ import android.view.Menu;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public final class ProtectedBrowserTabsTest {
+    @Test public void attachmentCallbackOffersSameOriginAndCancelDoesNothing() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            var address = find(root, EditText.class, null, false);
+            var view = find(root, WebView.class, null, true);
+            String loaded = "https://reader.example/index";
+            address.setText(loaded);
+            find(root, Button.class, "Apri indirizzo", false).performClick();
+            view.getWebViewClient().onPageCommitVisible(view, loaded);
+            org.robolectric.shadows.ShadowWebView webShadow = org.robolectric.shadow.api.Shadow.extract(view);
+            var listener = webShadow.getDownloadListener();
+            listener.onDownloadStart("https://reader.example/notes.txt", null, null, "text/plain", 5);
+            var dialog = ShadowAlertDialog.getLatestAlertDialog();
+            ShadowAlertDialog dialogShadow = org.robolectric.shadow.api.Shadow.extract(dialog);
+            assertEquals("Scarica questo file", dialogShadow.getTitle().toString());
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+            org.robolectric.shadows.ShadowLooper ui = org.robolectric.shadow.api.Shadow.extract(android.os.Looper.getMainLooper());
+            ui.idle();
+            org.robolectric.shadows.ShadowActivity screen = org.robolectric.shadow.api.Shadow.extract(activity);
+            assertNull(screen.getNextStartedActivity());
+            listener.onDownloadStart("https://other.example/notes.txt", null, null, "text/plain", 5);
+            assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog());
+        }
+    }
+
     @Test public void foregroundCannotInheritOtherTabApprovalOrPopups() {
         var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup();
         try {

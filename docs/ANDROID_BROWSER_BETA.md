@@ -2,7 +2,9 @@
 
 ## Funzioni e limiti
 
-- Barra indirizzi e ricerca, fino a otto schede, comandi indietro/avanti, zoom, preferiti, cronologia locale solo se attivata. Le schede non si ripristinano dopo la chiusura dell’app. La cronologia non registra i parametri delle query.
+- Barra indirizzi e ricerca, fino a otto schede, comandi indietro/avanti, zoom, preferiti, cronologia locale solo se attivata. La cronologia non registra i parametri delle query.
+- **Schede → Ripristino schede normali:** se attivo, ricorda solo le home HTTPS delle schede ordinarie e il loro ordine, non le pagine esatte, le sessioni di accesso o Tor. Nessun caricamento al riavvio finché non tocchi **Riapri sito**.
+- **Download:** per allegati HTTPS dello stesso sito, **Scarica questo file** richiede conferma e consente di scegliere dove salvare. Niente apertura automatica, cookie o reindirizzamenti. Limite 32 MiB; non supporta download da Tor, pagine di accesso o link con parametri.
 - **Pagina e zoom → Barra indirizzi in basso/in alto:** cambia la posizione di ricerca, selettore schede e menu. La preferenza resta locale; i comandi di navigazione e le schede aperte non cambiano.
 - Navigazione interna HTTPS: un nuovo dominio non viene aperto automaticamente. Il blocco DNS/VPN, il filtro per pagina e le eccezioni locali restano distinti.
 - **Protezione pagina → Protezione anti-tracciamento:** intercetta alcuni collettori noti di terze parti; è possibile mettere in pausa solo questo filtro per il sito corrente. Tra questi, il filtro intercetta l'invio HTTPS POST al percorso di raccolta documentato di Microsoft Clarity, senza bloccare l'intero dominio. Non è Brave Shields e non blocca tutti i tracker.
@@ -20,7 +22,8 @@ Non è stata introdotta la compatibilità con le estensioni Firefox, Brave Shiel
 - Sul Galaxy (modalità gesti e, se possibile, tre pulsanti), provare la barra in basso con la tastiera aperta, cambiare scheda, verificare che la scelta persista e tornare alla barra in alto.
 - Aprire un link HTTPS dal sistema e verificare che ADS Kill compaia nel selettore. Su AIVEXUS, verificare il flusso di accesso nella stessa scheda, senza cambiare i permessi né testare con credenziali reali nell'automazione.
 - Verificare che un video YouTube Web e la sua playlist partano normalmente. Controllare che la copia pulita mantenga il tempo del video. Il controllo non equivale a bloccare la pubblicità nel player.
-- Provare il canale Tor sia senza l'app installata (nessuna apertura alternativa) sia con Tor Browser ufficiale (nessun indirizzo di ADS Kill nell'avvio senza indirizzo). Immettere eventuali destinazioni .onion solo nell'app ufficiale. Il blocco .onion in ADS Kill è limitato alle richieste osservabili da WebView; non è garanzia contro fughe durante reindirizzamenti.
+- Senza Tor Browser installato, provare **Tor → Lettore Tor integrato** con HTTPS e .onion di prova; tornare alle schede e verificare che la visita Tor non sia in cronologia.
+- Provare due schede normali, chiudere e riaprire, verificare che rimangano inattive fino a **Riapri sito**. Provare un allegato innocuo, prima annullando e poi salvandolo e confrontando il contenuto. I test automatizzati Android non sostituiscono il salvataggio reale sul Galaxy.
 
 ## Firma e pubblicazione
 
