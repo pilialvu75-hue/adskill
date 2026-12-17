@@ -122,6 +122,61 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
+    @Test public void torHandoffUsesOnlyConfirmedVisibleHttpsPage() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            ProtectedBrowserActivity activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            WebView web = find(root, WebView.class, null, true);
+            var app = org.robolectric.Shadows.shadowOf(activity);
+            String loaded = "https://example.test/a%2Fb?secret=token#fragment";
+            address.setText(loaded);
+            find(root, Button.class, "Apri indirizzo", false).performClick();
+            assertFalse(torMenuItem(root).isEnabled());
+            web.getWebViewClient().onPageCommitVisible(web, loaded);
+            address.setText("https://unsent.example/");
+            assertFalse(torMenuItem(root).isEnabled());
+            address.setText(loaded);
+            assertTrue(override(web, "https://blocked.example/", true, false));
+            assertFalse(torMenuItem(root).isEnabled());
+            web.getWebViewClient().onPageStarted(web, loaded, null);
+            web.getWebViewClient().onPageCommitVisible(web, loaded);
+
+            tapMenu(root, "Apri in Tor Browser");
+            assertNull(app.getNextStartedActivity());
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+            assertNull(app.getNextStartedActivity());
+
+            tapMenu(root, "Apri in Tor Browser");
+            var confirm = ShadowAlertDialog.getLatestAlertDialog();
+            address.setText("https://unsent.example/");
+            confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            assertNull(app.getNextStartedActivity());
+
+            address.setText(loaded);
+            tapMenu(root, "Apri in Tor Browser");
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            var intent = app.getNextStartedActivity();
+            assertNotNull(intent);
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.getAction());
+            assertEquals("org.torproject.torbrowser", intent.getPackage());
+            assertEquals("https://example.test/a%2Fb", intent.getDataString());
+            assertNull(intent.getExtras());
+            assertNull(app.getNextStartedActivity());
+        }
+    }
+
+    private static android.view.MenuItem torMenuItem(View root) {
+        find(root, Button.class, "Menu del browser", true).performClick();
+        var popup = ShadowPopupMenu.getLatestPopupMenu();
+        var item = popup.getMenu().getItem(1).getSubMenu().getItem(2);
+        popup.dismiss();
+        assertEquals("Apri in Tor Browser", item.getTitle());
+        return item;
+    }
+
     private static void tapMenu(View root, String label) {
         Button menu = find(root, Button.class, "Menu del browser", true);
         assertNotNull(menu);
