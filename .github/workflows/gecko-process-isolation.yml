@@ -172,8 +172,6 @@ jobs:
             sleep 1
           done
           test "$everyday_opened" = true
-          tap_label Cronologia
-          tap_label 'Attiva cronologia'
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'example.com'
           tap_label 'Apri indirizzo'
@@ -219,6 +217,8 @@ jobs:
             sleep 1
           done
           test "$everyday_opened" = true
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
           tap_label 'Apri indirizzo'
