@@ -75,6 +75,10 @@ public final class ProtectedBrowserActivity extends Activity {
     private ImageButton forwardControl;
     private ImageButton reloadControl;
     private Tab savedLinkTab;
+    private static final int SAVE_FILE = 83;
+    private static final java.util.concurrent.Executor FILE_IO = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private java.io.File pendingFile;
+    private boolean savingFile;
     private boolean resumed;
     private long selectionEpoch;
     private EditText address;
@@ -224,6 +228,7 @@ public final class ProtectedBrowserActivity extends Activity {
         ProtectedAutofillWebView web = new ProtectedAutofillWebView(this);
         Tab tab = new Tab(web);
         web.setAutofillEligibility(() -> isAutofillPageEligible(tab));
+        web.setDownloadListener((url, agent, disposition, mime, size) -> offerFile(tab, url));
         web.setOnTouchListener((v, event) -> {
             if (!isActive(tab) || !tab.picking) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) tab.picking = false;
@@ -575,8 +580,104 @@ public final class ProtectedBrowserActivity extends Activity {
         super.onPause();
     }
 
+    private boolean downloadVisible(Tab tab) {
+        return resumed && isActive(tab) && !authSuspendsReader(tab) && !tab.mainFrameFailed
+            && tab.guard.pending() == null && tab.visiblePage != null
+            && tab.visiblePage.equals(tab.web.getUrl()) && tab.visiblePage.equals(address.getText().toString());
+    }
+
+    private void offerFile(Tab tab, String raw) {
+        URI url = BrowserDownload.target(raw, tab.guard.origin());
+        if (url == null || savingFile || !downloadVisible(tab)) return;
+        long nav = tab.readerNavigation;
+        long select = selectionEpoch;
+        new AlertDialog.Builder(this).setTitle("Scarica questo file")
+            .setMessage("Scarica senza inviare password o cookie:\n\n" + url.toASCIIString())
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Scarica", (dialog, button) -> {
+                if (savingFile || select != selectionEpoch || nav != tab.readerNavigation
+                        || !downloadVisible(tab) || !tab.guard.allows(url)) return;
+                savingFile = true;
+                FILE_IO.execute(() -> stageDownload(tab, url, nav, select));
+            }).show();
+    }
+
+    private void stageDownload(Tab tab, URI url, long nav, long select) {
+        java.io.File temp = null;
+        try {
+            temp = java.io.File.createTempFile("adskill-download-", ".part", getCacheDir());
+            try (var out = new java.io.FileOutputStream(temp)) {
+                BrowserDownload.fetch(url, out);
+            }
+            final var file = temp;
+            runOnUiThread(() -> {
+                if (!downloadVisible(tab) || select != selectionEpoch || nav != tab.readerNavigation) {
+                    file.delete();
+                    savingFile = false;
+                    return;
+                }
+                pendingFile = file;
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                        .putExtra(Intent.EXTRA_TITLE, BrowserDownload.name(url)), SAVE_FILE);
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    pendingFile.delete();
+                    pendingFile = null;
+                    savingFile = false;
+                    setStatus(tab, "Selettore file non disponibile");
+                }
+            });
+        } catch (java.io.IOException | SecurityException failure) {
+            if (temp != null) temp.delete();
+            runOnUiThread(() -> {
+                savingFile = false;
+                setStatus(tab, "Download non riuscito o non consentito");
+            });
+        }
+    }
+
+    private void saveStagedFile(int resultCode, Intent data) {
+        var file = pendingFile;
+        pendingFile = null;
+        var target = data == null ? null : data.getData();
+        Tab tab = tabs.active();
+        if (file == null || resultCode != RESULT_OK || target == null || !"content".equals(target.getScheme())) {
+            if (file != null) file.delete();
+            savingFile = false;
+            setStatus(tab, "Salvataggio annullato");
+            return;
+        }
+        FILE_IO.execute(() -> {
+            boolean saved = false;
+            try (var in = new java.io.FileInputStream(file);
+                 var out = getContentResolver().openOutputStream(target, "w")) {
+                if (out != null) {
+                    byte[] chunk = new byte[8192];
+                    int count;
+                    while ((count = in.read(chunk)) != -1) out.write(chunk, 0, count);
+                    out.flush();
+                    saved = true;
+                }
+            } catch (java.io.IOException | SecurityException failure) {
+                saved = false;
+            } finally {
+                file.delete();
+            }
+            boolean success = saved;
+            runOnUiThread(() -> {
+                savingFile = false;
+                setStatus(tab, success ? "File salvato" : "Impossibile salvare il file");
+            });
+        });
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE_FILE) {
+            saveStagedFile(resultCode, data);
+            return;
+        }
         if (requestCode == OPEN_SAVED_LINK) {
             Tab tab = savedLinkTab;
             savedLinkTab = null;
@@ -1409,6 +1510,8 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (pendingFile != null) pendingFile.delete();
+        pendingFile = null;
         savedLinkTab = null;
         Tab tab;
         while ((tab = tabs.removeActive()) != null) disposeTab(tab);
