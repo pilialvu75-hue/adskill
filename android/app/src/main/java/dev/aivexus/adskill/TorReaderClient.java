@@ -18,6 +18,14 @@ import javax.net.ssl.SSLSocketFactory;
 final class TorReaderClient {
     static final int LIMIT = 256 * 1024;
     private static final int TIMEOUT = 8_000;
+    private static final int ONION_RENDEZVOUS_TIMEOUT = 30_000;
+    static final class ReaderFailure extends IOException {
+        final String safeMessage;
+        ReaderFailure(String safeMessage, IOException cause) {
+            super(safeMessage, cause);
+            this.safeMessage = safeMessage;
+        }
+    }
     record Page(String text, boolean html) {}
     record Target(String host, int port, boolean tls, String path) {}
 
@@ -69,17 +77,27 @@ final class TorReaderClient {
                     if (cancelled || active != null) throw new IOException("Session closed");
                     active = tunnel;
                 }
-                tunnel.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}), socksPort), TIMEOUT);
+                try {
+                    tunnel.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}), socksPort), TIMEOUT);
+                    tunnel.setSoTimeout(target.host().endsWith(".onion") ? ONION_RENDEZVOUS_TIMEOUT : TIMEOUT);
+                    negotiate(tunnel.getInputStream(), tunnel.getOutputStream(), target);
+                } catch (java.net.SocketTimeoutException timeout) {
+                    throw new ReaderFailure("Tempo scaduto durante il collegamento al sito tramite Tor.", timeout);
+                } catch (IOException unavailable) {
+                    throw new ReaderFailure("Tor non è riuscito a raggiungere il sito.", unavailable);
+                }
                 tunnel.setSoTimeout(TIMEOUT);
-                negotiate(tunnel.getInputStream(), tunnel.getOutputStream(), target);
-                if (!target.tls()) return readPage(tunnel, target);
+                if (!target.tls()) return readablePage(tunnel, target);
                 SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
                 try (SSLSocket tls = (SSLSocket) factory.createSocket(tunnel, target.host(), target.port(), true)) {
                     var parameters = tls.getSSLParameters();
                     parameters.setEndpointIdentificationAlgorithm("HTTPS");
                     tls.setSSLParameters(parameters);
-                    tls.startHandshake();
-                    return readPage(tls, target);
+                    try { tls.startHandshake(); }
+                    catch (IOException unavailable) {
+                        throw new ReaderFailure("Connessione HTTPS non verificata.", unavailable);
+                    }
+                    return readablePage(tls, target);
                 }
             } finally {
                 cancel();
@@ -128,6 +146,14 @@ final class TorReaderClient {
         throw new IOException("Long HTTP line");
     }
 
+    private static Page readablePage(Socket channel, Target target) throws IOException {
+        try { return readPage(channel, target); }
+        catch (ReaderFailure alreadyClassified) { throw alreadyClassified; }
+        catch (IOException unsupported) {
+            throw new ReaderFailure("Il sito ha risposto, ma la pagina non è leggibile in solo testo.", unsupported);
+        }
+    }
+
     private static Page readPage(Socket channel, Target target) throws IOException {
         final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
         var out = channel.getOutputStream();
@@ -138,7 +164,7 @@ final class TorReaderClient {
             .getBytes(StandardCharsets.US_ASCII));
         out.flush();
         if (!line(in).matches("HTTP/1\\.[01] 200(?: .*)?"))
-            throw new IOException("Not a readable 200 response; redirects are not followed");
+            throw new ReaderFailure("La pagina non è disponibile direttamente. I reindirizzamenti sono disattivati.", null);
         String mime = "";
         int contentLength = -1;
         boolean ended = false;
