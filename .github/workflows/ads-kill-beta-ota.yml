@@ -50,17 +50,17 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.6.0'
       - name: Install Android SDK packages
         shell: bash
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
           test -n "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-37.2" "build-tools;36.0.0"
       - name: Build and verify signed APK
         id: package
         shell: bash
@@ -87,10 +87,11 @@ jobs:
           APK="signed/AdsKill-Android-Beta-v${VERSION}-signed.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK"
           python -B android/signing/verify_apk.py \
-            --apk "$APK" --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
-            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            --apk "$APK" --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
             --package-id dev.aivexus.adskill.beta --version-code "$CODE" --previous-code 0 \
             --certificate "$CERT" --receipt signed/ads-kill-ota-receipt.json
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$APK"
           printf 'version=%s\nversion_code=%s\n' "$VERSION" "$CODE" >> "$GITHUB_OUTPUT"
       - name: Verify the signed candidate can upgrade the previous public beta
         shell: bash
@@ -115,8 +116,8 @@ jobs:
           PREVIOUS_CODE="$(jq -er .version_code "$OLD_DIR/$RECEIPT")"
           python -B android/signing/verify_apk.py \
             --apk "$OLD_DIR/$OLD_APK" \
-            --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
-            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
             --package-id dev.aivexus.adskill.beta --version-code "$PREVIOUS_CODE" --previous-code 0 \
             --certificate "$CERT" --receipt "$RUNNER_TEMP/ads-kill-previous-verified.json"
           python -B android/signing/beta_ota.py verify "$OLD_DIR/$RECEIPT" "$OLD_DIR/$OLD_APK" "$PREVIOUS_CODE" "$CERT"

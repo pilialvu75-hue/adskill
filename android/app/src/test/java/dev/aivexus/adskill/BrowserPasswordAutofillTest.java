@@ -16,7 +16,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowPopupMenu;
@@ -93,7 +92,7 @@ public final class BrowserPasswordAutofillTest {
 
     private static void tap(AlertDialog dialog, int which) {
         dialog.getButton(which).performClick();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        TestShadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
     private static WebResourceRequest externalUrl(boolean redirected) {

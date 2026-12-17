@@ -1,7 +1,7 @@
 package dev.aivexus.adskill;
 
 import static org.junit.Assert.*;
-import static org.robolectric.Shadows.shadowOf;
+import static dev.aivexus.adskill.TestShadows.shadowOf;
 
 import android.app.Activity;
 import android.app.AlertDialog;

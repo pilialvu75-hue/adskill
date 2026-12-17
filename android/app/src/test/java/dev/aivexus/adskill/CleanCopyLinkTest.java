@@ -20,6 +20,31 @@ public final class CleanCopyLinkTest {
                 + "&&utm_content=drop&q=keep&", ORIGIN));
     }
 
+    @Test public void removesYouTubeShareMarkerOnlyFromExactPublicVideoLinks() {
+        for (String page : new String[] {
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&",
+            "https://m.youtube.com/shorts/dQw4w9WgXcQ?",
+            "https://youtube.com/live/dQw4w9WgXcQ?",
+            "https://youtu.be/dQw4w9WgXcQ?"
+        }) {
+            var origin = BrowserGuard.origin(BrowserGuard.https(page + "si=one"));
+            var raw = page + "s%69=one&t=43s&list=a%2Bb&si=two#chapter";
+            assertEquals(page + "t=43s&list=a%2Bb#chapter", CleanCopyLink.forVisiblePage(raw, origin));
+            assertNull(CleanCopyLink.forVisiblePage(page + "si=one&token=secret", origin));
+        }
+        for (String raw : new String[] {
+            "https://www.youtube.com/channel/test?si=keep",
+            "https://www.youtube.com/watch?v=wrong&si=keep",
+            "https://youtube.com.example.org/watch?v=dQw4w9WgXcQ&si=keep",
+            "https://youtu.be/redirect?si=keep",
+            "https://youtube.com:444/shorts/dQw4w9WgXcQ?si=keep",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ#si=keep"
+        }) {
+            var origin = BrowserGuard.origin(BrowserGuard.https(raw));
+            assertEquals(raw, CleanCopyLink.forVisiblePage(raw, origin));
+        }
+    }
+
     @Test public void doesNotCopyLikelySensitiveOrSignedUrls() {
         for (String suffix : new String[] {
             "?code=abc&state=x&utm_source=y", "?%74oken=secret", "?X-Amz-Signature=signed",
