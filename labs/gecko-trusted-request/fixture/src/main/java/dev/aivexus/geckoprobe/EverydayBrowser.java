@@ -201,7 +201,7 @@ public final class EverydayBrowser extends Activity {
         var proof = browserCommit;
         if (!visible || proof == null || !proof.ordinary() || session == null
                 || !tabs.containsKey(session) || tabs.get(session).proof != proof) return null;
-        return publicOrigin(tabs.get(session).location);
+        return publicOrigin(tabs.get(session).address);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
@@ -209,7 +209,11 @@ public final class EverydayBrowser extends Activity {
         if (requestCode != PICK_SAVED || resultCode != RESULT_OK || data == null || session == null) return;
         String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
         String origin = publicOrigin(link);
-        if (origin == null || !(origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))) return;
+        if (origin == null || !(origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))) {
+            android.widget.Toast.makeText(this, "In questa anteprima si riaprono solo le home HTTPS salvate",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         address.setText(origin);
         submit();
     }
