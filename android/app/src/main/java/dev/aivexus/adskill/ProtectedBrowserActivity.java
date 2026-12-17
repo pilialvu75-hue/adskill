@@ -63,6 +63,9 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
+    private LinearLayout browserShell;
+    private LinearLayout addressTools;
+    private View navigationDivider;
     private Button listTabs;
     private ImageButton backControl;
     private ImageButton forwardControl;
@@ -75,6 +78,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private Button approve;
     private android.widget.ProgressBar loading;
     private android.content.SharedPreferences visits;
+    private static final String ADDRESS_BAR_AT_BOTTOM = "address_bar_at_bottom";
     private static final String HISTORY_ENABLED = "enabled";
     private static final String AUTOFILL_ENABLED = "android_password_autofill_enabled";
     private static final String HISTORY_ENTRIES = "entries";
@@ -95,9 +99,24 @@ public final class ProtectedBrowserActivity extends Activity {
         autoHide = visits.getBoolean(AUTO_HIDE, true);
         autofillEnabled = visits.getBoolean(AUTOFILL_ENABLED, false);
         LinearLayout shell = new LinearLayout(this);
+        browserShell = shell;
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setFitsSystemWindows(true);
+        // A bottom toolbar must remain above the keyboard and system navigation.
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            shell.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safeArea = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout()
+                    | android.view.WindowInsets.Type.ime());
+                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        } else {
+            shell.setFitsSystemWindows(true);
+        }
         LinearLayout tools = new LinearLayout(this);
+        addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = new EditText(this);
@@ -136,6 +155,7 @@ public final class ProtectedBrowserActivity extends Activity {
         pages = new FrameLayout(this);
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
+        navigationDivider = divider;
         divider.setBackgroundColor(0xffe2e5e9);
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
@@ -150,6 +170,7 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> reloadActivePage());
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
+        positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
@@ -182,7 +203,16 @@ public final class ProtectedBrowserActivity extends Activity {
             if (target != null) open(tab, target);
         });
         addTab();
-        if (state == null) openSavedLink(tabs.active(), getIntent());
+        Intent launch = getIntent();
+        if (state == null && launch != null) {
+            if (SystemBrowserEntryActivity.SYSTEM_HTTPS.equals(launch.getAction())) {
+                URI target = InboundBrowserUrl.accepts(launch.getDataString());
+                setIntent(new Intent(this, ProtectedBrowserActivity.class));
+                if (target != null) open(tabs.active(), target);
+            } else {
+                openSavedLink(tabs.active(), launch);
+            }
+        }
     }
 
     private Tab createTab() {
@@ -284,8 +314,9 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebView view, WebResourceRequest request) {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 boolean mainFrame = request.isForMainFrame();
-                if (!tab.guard.blocks(target, mainFrame)
-                        && !tab.trackerShield.intercept(target, mainFrame)) return null;
+                if (!BrowserGuard.isOnionHost(request.getUrl().getHost())
+                        && !tab.guard.blocks(target, mainFrame)
+                        && !tab.trackerShield.intercept(target, mainFrame, request.getMethod())) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
@@ -680,6 +711,27 @@ public final class ProtectedBrowserActivity extends Activity {
         startActivityForResult(new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK);
     }
 
+    private void positionAddressBar(boolean bottom) {
+        int position = browserShell.indexOfChild(addressTools);
+        if (!bottom && position == 0) return;
+        if (bottom && position + 1 == browserShell.indexOfChild(navigationDivider)) return;
+        var params = addressTools.getLayoutParams();
+        if (address.hasFocus()) {
+            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null && address.getWindowToken() != null)
+                keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
+        }
+        browserShell.removeView(addressTools);
+        int target = bottom ? browserShell.indexOfChild(navigationDivider) : 0;
+        browserShell.addView(addressTools, target, params);
+    }
+
+    private void changeAddressBarPosition(boolean bottom) {
+        positionAddressBar(bottom);
+        visits.edit().putBoolean(ADDRESS_BAR_AT_BOTTOM, bottom).apply();
+    }
+
     private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
@@ -690,7 +742,6 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
         if (tab != null && (tab.redirectFlow != null || tab.redirectOffer != null))
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
-        menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
@@ -700,6 +751,9 @@ public final class ProtectedBrowserActivity extends Activity {
             () -> copyCleanLink(tab));
 
         menuAction(pageMenu, "Password e compilazione automatica", true, this::showPasswordAutofill);
+        boolean addressAtBottom = visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false);
+        menuAction(pageMenu, addressAtBottom ? "Barra indirizzi in alto" : "Barra indirizzi in basso",
+            true, () -> changeAddressBarPosition(!addressAtBottom));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
@@ -708,6 +762,9 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        Menu tor = menu.addSubMenu("Tor Browser · app separata");
+        menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
+        menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
         popup.show();
     }
 
@@ -828,19 +885,39 @@ public final class ProtectedBrowserActivity extends Activity {
         entry.show();
     }
 
+    private void startTorWithoutAddress() {
+        if (!resumed) return;
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(TorHandoff.PACKAGE);
+            android.content.ComponentName component = launch == null ? null : launch.getComponent();
+            if (component == null || !TorHandoff.PACKAGE.equals(component.getPackageName())) {
+                showTorUnavailable();
+                return;
+            }
+            // Construct a fresh launcher intent. No tab URL, referrer, profile or extra is sent.
+            startActivity(Intent.makeMainActivity(component));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            showTorUnavailable();
+        }
+    }
+
     private void launchTorBrowser(String target) {
         Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
         try {
             startActivity(handoff);
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            new AlertDialog.Builder(this)
-                .setTitle("Tor Browser non disponibile")
-                .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
-                    + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
-                .setPositiveButton("OK", null)
-                .show();
+            showTorUnavailable();
         }
+    }
+
+    private void showTorUnavailable() {
+        new AlertDialog.Builder(this)
+            .setTitle("Tor Browser non disponibile")
+            .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
+                + " (torproject.org). Non verrà aperto nessun altro browser.")
+            .setPositiveButton("OK", null)
+            .show();
     }
 
     private void showProtectionMenu(View anchor) {
@@ -1168,7 +1245,7 @@ public final class ProtectedBrowserActivity extends Activity {
                         || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString()))))
                     return;
                 try {
-                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url);
+                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url, getPackageName());
                     if (intent != null) {
                         startActivity(intent);
                         return;
@@ -1178,7 +1255,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 }
                 new AlertDialog.Builder(this)
                     .setTitle("Browser predefinito non disponibile")
-                    .setMessage("Imposta un browser predefinito in Android o apri manualmente"
+                    .setMessage("Scegli un altro browser predefinito in Android o apri manualmente"
                         + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"
                         + " inviato l’indirizzo a un’altra app.\n\n" + url)
                     .setPositiveButton("OK", null)

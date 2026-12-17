@@ -37,10 +37,11 @@ final class CleanCopyLink {
         // Only classify parameter names. Keep the original escaped spelling/order of
         // every retained parameter, the path and the anchor. Never rebuild a URI from
         // its decoded pieces, and never rewrite the page itself.
+        boolean youtubeVideo = isYouTubeVideo(page, query);
         var retained = new ArrayList<String>();
         boolean removed = false;
         for (String part : query.split("&", -1)) {
-            if (MARKETING_KEYS.contains(key(part))) removed = true;
+            if (MARKETING_KEYS.contains(key(part)) || (youtubeVideo && key(part).equals("si"))) removed = true;
             else retained.add(part);
         }
         if (!removed) return raw;
@@ -50,6 +51,21 @@ final class CleanCopyLink {
         return raw.substring(0, queryStart)
             + (retained.isEmpty() ? "" : "?" + String.join("&", retained))
             + anchor;
+    }
+
+    // "si" is stripped only for public YouTube video addresses. It is not a
+    // generic tracking parameter and may have another meaning on other URLs.
+    private static boolean isYouTubeVideo(URI url, String query) {
+        if (url.getPort() != -1 && url.getPort() != 443) return false;
+        String host = url.getHost().toLowerCase(Locale.ROOT);
+        String path = url.getRawPath();
+        if (path == null) return false;
+        if (host.equals("youtu.be")) return path.matches("/[0-9A-Za-z_-]{11}/?");
+        if (!Set.of("youtube.com", "www.youtube.com", "m.youtube.com").contains(host)) return false;
+        if (path.matches("/(?:shorts|live)/[0-9A-Za-z_-]{11}/?")) return true;
+        if (!path.equals("/watch")) return false;
+        return Arrays.stream(query.split("&", -1))
+            .anyMatch(part -> part.matches("v=[0-9A-Za-z_-]{11}"));
     }
 
     private static boolean containsSensitiveKey(String query) {
