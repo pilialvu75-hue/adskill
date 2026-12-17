@@ -43,6 +43,33 @@ public final class AbiUpdateSelectorTest {
         rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url(), "", 1024), generic));
         rejects(() -> AbiUpdateSelector.choose(BETA, VERSION, "unrelated", new String[]{"arm64-v8a"}, List.of(arm)));
         rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url(), SHA, 120L * 1024 * 1024 + 1)));
+        migrationModel();
         System.out.println("PASS: one same-tag exact ABI match, legacy fallback, and fail-closed checks");
+    }
+
+    // Models package metadata Android would provide after digest/size validation; no real signing.
+    record Archive(String id, long versionCode, Set<String> signers, Set<String> nativeCode) {}
+    static boolean mayInstall(Archive incoming, long installedCode, AbiUpdateSelector.Choice c) {
+        return UpdateChannel.BETA.equals(incoming.id()) && incoming.versionCode() > installedCode
+            && Set.of("dedicated-beta").equals(incoming.signers())
+            && c.matchesNativeCode(incoming.nativeCode(), Set.of("arm64-v8a"));
+    }
+    static void migrationModel() {
+        var bridge = asset("");
+        yes(pick("legacy", bridge).abi() == null);
+        yes(mayInstall(new Archive(UpdateChannel.BETA, 27, Set.of("dedicated-beta"),
+            Set.of("arm64-v8a", "armeabi-v7a", "x86_64")), 26, pick("legacy", bridge)));
+        var template = asset("arm64-v8a");
+        var large = new AbiUpdateSelector.Asset(template.name(), template.url(), SHA, 127_686_839);
+        rejects(() -> pick("arm64-v8a", large));
+        var engine = AbiUpdateSelector.chooseWithLimit(BETA, VERSION, TAG, new String[]{"arm64-v8a"},
+            List.of(large), 160L * 1024 * 1024);
+        yes(engine.asset() == large);
+        yes(mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of("dedicated-beta"), Set.of("arm64-v8a")), 27, engine));
+        yes(!mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of(), Set.of("arm64-v8a")), 27, engine));
+        yes(!mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of("other"), Set.of("arm64-v8a")), 27, engine));
+        yes(!mayInstall(new Archive(UpdateChannel.BETA, 27, Set.of("dedicated-beta"), Set.of("arm64-v8a")), 27, engine));
+        yes(!mayInstall(new Archive(UpdateChannel.STANDARD, 28, Set.of("dedicated-beta"), Set.of("arm64-v8a")), 27, engine));
+        yes(!mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of("dedicated-beta"), Set.of("armeabi-v7a")), 27, engine));
     }
 }
