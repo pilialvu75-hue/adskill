@@ -102,3 +102,12 @@ jobs:
             adb -s emulator-5554 shell timeout 30 /data/local/tmp/brave-probe-loader "/data/local/tmp/libbrave-$variant.so"
             echo "PASS: $variant, Android x86_64 guest only; ARM64 not executed." | tee -a "$GITHUB_STEP_SUMMARY"
           done
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/brave-emulator-strict"
+          cargo build --release --locked --offline --target x86_64-linux-android --example bounded
+          binary="$CARGO_TARGET_DIR/x86_64-linux-android/release/examples/bounded"
+          adb -s emulator-5554 push "$binary" /data/local/tmp/brave-bounded
+          adb -s emulator-5554 shell chmod 0700 /data/local/tmp/brave-bounded
+          for run in 1 2 3; do
+            echo "Fresh Android guest process run $run" | tee -a "$GITHUB_STEP_SUMMARY"
+            adb -s emulator-5554 shell timeout 30 /data/local/tmp/brave-bounded | tee -a "$GITHUB_STEP_SUMMARY"
+          done
