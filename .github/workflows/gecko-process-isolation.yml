@@ -129,6 +129,8 @@ jobs:
             sleep 1
           done
           test "$(grep -Fc BRAVE_TOOLBAR_READY "$d/coexist.log")" -ge 1
+          gecko_pid="$(awk '/ADSKILL_GECKO: BRAVE_TOOLBAR_READY/ { pid = $3 } END { print pid }' "$d/coexist.log")"
+          test -n "$gecko_pid" && test "$gecko_pid" = "$normal_pid"
           test "$normal_pid" = "$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Menu del browser'
