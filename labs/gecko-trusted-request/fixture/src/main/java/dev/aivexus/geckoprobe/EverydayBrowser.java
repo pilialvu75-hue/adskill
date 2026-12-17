@@ -188,7 +188,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private static String publicOrigin(String url) {
-        if (url == null || !EverydayAddress.allowed(url)) return null;
+        if (url == null || !CommittedPublicDocument.ordinaryAddress(url) || !EverydayAddress.allowed(url)) return null;
         try {
             var uri = java.net.URI.create(url);
             if (uri.getHost() == null || uri.getRawUserInfo() != null
@@ -202,7 +202,8 @@ public final class EverydayBrowser extends Activity {
         var proof = browserCommit;
         if (!visible || proof == null || !proof.ordinary() || session == null
                 || !tabs.containsKey(session) || tabs.get(session).proof != proof) return null;
-        return publicOrigin(tabs.get(session).address);
+        String shown = tabs.get(session).address;
+        return proof.session() == session && proof.document().equals(shown) ? publicOrigin(shown) : null;
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
