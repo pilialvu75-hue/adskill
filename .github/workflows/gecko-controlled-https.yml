@@ -227,15 +227,18 @@ jobs:
           wait_log 'BROWSER_DOC_PROOF tab=1 fixture=B'
           grep -E 'BROWSER_DOC_PROOF tab=1 fixture=B .*old_rejected=true' "$d/tabs.log"
           grep -F 'BROWSER_DOC_PROOF tab=1 fixture=A' "$d/tabs.log"
-          # Re-enter the exact same URL once; it must create a different browser-owned document ID.
+          # Baseline after forward (the existing B proofs may already number two).
+          # Re-enter the exact same URL once; require an additional fresh browser-owned document ID.
+          adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"
+          before="$(grep -Fc 'BROWSER_DOC_PROOF tab=1 fixture=B new_id=true old_rejected=true' "$d/tabs.log")"
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input keyevent KEYCODE_MOVE_END
           tap_label 'Apri indirizzo'
           for i in {1..30}; do
             adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"
-            if [[ "$(grep -Fc 'BROWSER_DOC_PROOF tab=1 fixture=B new_id=true old_rejected=true' "$d/tabs.log")" -ge 2 ]]; then break; fi
+            if [[ "$(grep -Fc 'BROWSER_DOC_PROOF tab=1 fixture=B new_id=true old_rejected=true' "$d/tabs.log")" -gt "$before" ]]; then break; fi
             sleep 1
           done
-          test "$(grep -Fc 'BROWSER_DOC_PROOF tab=1 fixture=B new_id=true old_rejected=true' "$d/tabs.log")" -ge 2
+          test "$(grep -Fc 'BROWSER_DOC_PROOF tab=1 fixture=B new_id=true old_rejected=true' "$d/tabs.log")" -gt "$before"
           grep -F BROWSER_DOC_PROOF "$d/tabs.log"
           echo 'Browser-generated document ID matches commit, exact top-level content sender and active getFrame; prior ID rejected, same-URL fresh document observed.' | tee -a "$GITHUB_STEP_SUMMARY"
