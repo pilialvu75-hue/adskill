@@ -1,4 +1,4 @@
-name: ADS Kill internal Brave toolbar HTTPS probe
+name: ADS Kill H.264 AAC media with internal Brave
 on:
   pull_request:
     paths:
@@ -78,8 +78,13 @@ jobs:
           grep -Fx lib/x86_64/libbrave_probe.so "$d/native-paths"
           grep -Fx lib/x86_64/libxul.so "$d/native-paths"
           if unzip -Z1 "$baseline" | grep -E 'lib(xul|brave_probe)\.so'; then exit 1; fi
-          ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x90:rate=24' -t 4 -an -c:v libvpx -b:v 100k "$d/playback.webm"
-          python3 server.py "$d/server.pem" "$d/server.key" "$d/playback.webm" > "$d/server.log" &
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x90:rate=24' \
+            -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 4 -c:v libx264 -pix_fmt yuv420p \
+            -profile:v baseline -c:a aac -b:a 64k -movflags +faststart "$d/playback.mp4"
+          probe="$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$d/playback.mp4")"
+          grep -Fx h264 <<< "$probe"
+          grep -Fx aac <<< "$probe"
+          python3 server.py "$d/server.pem" "$d/server.key" "$d/playback.mp4" > "$d/server.log" &
           server_pid=$!
           emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
           emulator_pid=$!
@@ -149,7 +154,12 @@ jobs:
           cat "$d/server.log"
           grep -Fx MEDIA_BYTES_SERVED "$d/server.log"
           grep -Fx MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log"
-          echo "Controlled HTTPS VP8 playback advanced with Brave active; the synthetic unwanted script never reached the server." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Controlled HTTPS H.264 playback advanced in the H.264/AAC MP4 with Brave active; the unwanted script never reached the server." | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -Fxq /decoded-audio-samples "$d/server.log"; then
+            echo 'Gecko Web Audio observed decoded non-silent AAC samples before a zero-volume sink.' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'AAC stream was present in the generated file; decoder sample proof was not yet observed.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           wait_log() {
             for i in {1..35}; do
               adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"

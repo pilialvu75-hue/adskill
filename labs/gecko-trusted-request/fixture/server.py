@@ -4,18 +4,34 @@ import pathlib, sys, json, re
 video = pathlib.Path(sys.argv[3]).read_bytes()
 assert 0 < len(video) <= 1024 * 1024
 player = """<button type="button" id="start-video" hidden>Riproduci video di prova</button>
-<video width="160" height="90" muted playsinline preload="none"></video>
+<video width="160" height="90" playsinline preload="none"></video>
 <script>
 const v = document.querySelector("video");
-v.muted = true;
+let analyser = null, samples = null, audioReported = false;
 document.querySelector("#start-video").addEventListener("click", async () => {
-    v.src = "/playback.webm";
+    try {
+        const ctx = new AudioContext();
+        analyser = ctx.createAnalyser();
+        samples = new Float32Array(analyser.fftSize);
+        const quiet = ctx.createGain();
+        quiet.gain.value = 0;
+        ctx.createMediaElementSource(v).connect(analyser).connect(quiet).connect(ctx.destination);
+        ctx.resume().catch(() => { fetch("/audio-unavailable"); });
+    } catch (_) { fetch("/audio-unavailable"); }
+    v.src = "/playback.mp4";
     try { await v.play(); } catch (_) { fetch("/media-error"); }
 }, {once:true});
 v.addEventListener("error", () => { fetch("/media-error"); });
 let playing = false, reported = false;
 v.addEventListener("playing", () => { playing = true; });
 v.addEventListener("timeupdate", () => {
+    if (!audioReported && analyser && samples && playing && !v.paused) {
+        analyser.getFloatTimeDomainData(samples);
+        if (samples.some(value => Math.abs(value) > 0.015)) {
+            audioReported = true;
+            fetch("/decoded-audio-samples");
+        }
+    }
     if (!reported && playing && !v.paused && v.currentTime >= 0.75) {
         reported = true;
         fetch("/media-proof", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -64,7 +80,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(206 if byte_range else 200)
         if byte_range:
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(video)}")
-        self.send_header("Content-Type", "video/webm")
+        self.send_header("Content-Type", "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end-start+1))
         self.send_header("Cache-Control", "no-store")
@@ -73,10 +89,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         print("MEDIA_BYTES_SERVED", flush=True)
 
     def do_GET(self):
-        if self.path == "/playback.webm":
+        if self.path == "/playback.mp4":
             self.send_video()
             return
-        if self.path in {"/media-ready", "/media-error"}:
+        if self.path in {"/media-ready", "/media-error", "/audio-unavailable", "/decoded-audio-samples"}:
             print(self.path, flush=True)
             self.send_response(204)
             self.end_headers()
