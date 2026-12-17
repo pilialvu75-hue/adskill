@@ -18,8 +18,8 @@ public final class SystemBrowserEntryActivityTest {
         String url = "https://example.test/a%2Fb?q=a%26b#visible";
         var incoming = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .putExtra("arbitrary", "ignored")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .setClipData(ClipData.newPlainText("untrusted", "ignored"));
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        incoming.setClipData(ClipData.newPlainText("untrusted", "ignored"));
         try (var controller = Robolectric.buildActivity(SystemBrowserEntryActivity.class, incoming).setup()) {
             var activity = controller.get();
             assertTrue(activity.isFinishing());
