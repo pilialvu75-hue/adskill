@@ -114,10 +114,10 @@ public class SavedLinksTest {
         try (var browser = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             ProtectedBrowserActivity reader = browser.get();
             app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("copied", url));
-            button(reader, "Salva link copiato").performClick();
+            tapReaderMenu(reader, "Salva link copiato");
             drainIo();
             assertNull(shadowOf(reader).getNextStartedActivity());
-            button(reader, "Link salvati").performClick();
+            tapReaderMenu(reader, "Link salvati");
             Intent menuIntent = shadowOf(reader).getNextStartedActivityForResult().intent;
             assertEquals(SavedLinksActivity.class.getName(), menuIntent.getComponent().getClassName());
             // Robolectric also enqueues startActivityForResult in its shared launch queue.
@@ -177,13 +177,27 @@ public class SavedLinksTest {
         shadowOf(Looper.getMainLooper()).idle();
     }
 
+    private static void tapReaderMenu(Activity activity, String label) {
+        button(activity, "Menu del browser").performClick();
+        ListView list = ShadowAlertDialog.getLatestAlertDialog().getListView();
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            if (label.equals(list.getAdapter().getItem(i))) {
+                assertTrue(list.getAdapter().isEnabled(i));
+                list.performItemClick(null, i, list.getAdapter().getItemId(i));
+                return;
+            }
+        }
+        fail("Missing browser menu action: " + label);
+    }
+
     private static Button button(Activity activity, String text) {
         return find(activity.getWindow().getDecorView(), Button.class, text);
     }
 
     private static <T extends View> T find(View view, Class<T> type, String buttonText) {
         if (type.isInstance(view) && (buttonText == null
-                || ((Button)view).getText().toString().equals(buttonText))) return type.cast(view);
+                || ((Button)view).getText().toString().equals(buttonText)
+                || (view.getContentDescription() != null && buttonText.contentEquals(view.getContentDescription())))) return type.cast(view);
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 T match = find(group.getChildAt(i), type, buttonText);
