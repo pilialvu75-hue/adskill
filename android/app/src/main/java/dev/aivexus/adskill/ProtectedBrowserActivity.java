@@ -45,6 +45,7 @@ public final class ProtectedBrowserActivity extends Activity {
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
         String visiblePage;
+        String dormantSite;
         URI accessSource;
         String accessOffer;
         RedirectConsent.Offer redirectOffer;
@@ -82,6 +83,9 @@ public final class ProtectedBrowserActivity extends Activity {
     private Button approve;
     private android.widget.ProgressBar loading;
     private android.content.SharedPreferences visits;
+    private android.content.SharedPreferences tabRestore;
+    private static final String RESTORE_ENABLED = "enabled";
+    private static final String RESTORE_SNAPSHOT = "sites_v1";
     private static final String ADDRESS_BAR_AT_BOTTOM = "address_bar_at_bottom";
     private static final String HISTORY_ENABLED = "enabled";
     private static final String AUTOFILL_ENABLED = "android_password_autofill_enabled";
@@ -102,6 +106,7 @@ public final class ProtectedBrowserActivity extends Activity {
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         autoHide = visits.getBoolean(AUTO_HIDE, true);
         autofillEnabled = visits.getBoolean(AUTOFILL_ENABLED, false);
+        tabRestore = getSharedPreferences("private_normal_tab_restore", MODE_PRIVATE);
         LinearLayout shell = new LinearLayout(this);
         browserShell = shell;
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -124,6 +129,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = new EditText(this);
+        address.setSaveEnabled(false);
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
@@ -195,6 +201,10 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;
+            if (tab.dormantSite != null) {
+                open(tab, BrowserGuard.https(tab.dormantSite));
+                return;
+            }
             if (tab.guard.pending() == null && tab.redirectOffer != null) {
                 confirmRedirect(tab);
                 return;
@@ -207,14 +217,19 @@ public final class ProtectedBrowserActivity extends Activity {
             renderApproval(tab);
             if (target != null) open(tab, target);
         });
-        addTab();
+        restoreDormantTabs();
         Intent launch = getIntent();
         if (state == null && launch != null) {
             if (SystemBrowserEntryActivity.SYSTEM_HTTPS.equals(launch.getAction())) {
                 URI target = InboundBrowserUrl.accepts(launch.getDataString());
                 setIntent(new Intent(this, ProtectedBrowserActivity.class));
-                if (target != null) open(tabs.active(), target);
+                if (target != null) {
+                    prepareExplicitLaunchTab();
+                    open(tabs.active(), target);
+                }
             } else {
+                if (BrowserGuard.https(launch.getStringExtra(SavedLinksActivity.LINK)) != null)
+                    prepareExplicitLaunchTab();
                 openSavedLink(tabs.active(), launch);
             }
         }
@@ -331,6 +346,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
                     tab.web.updateAutofillImportance();
+                    persistNormalTabs();
                 }
             }
 
@@ -339,6 +355,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
                     tab.web.updateAutofillImportance();
+                    persistNormalTabs();
                 }
             }
 
@@ -370,6 +387,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     }
                     applyReader(tab, view, url);
                     renderNavigation(tab);
+                    persistNormalTabs();
                 }
             }
 
@@ -441,12 +459,14 @@ public final class ProtectedBrowserActivity extends Activity {
     private void renderApproval(Tab tab) {
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
-        if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
+        if (tab.dormantSite != null) approve.setText("Riapri sito");
+        else if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
         else if (tab.redirectOffer != null) approve.setText("Continua in ADS Kill");
         else if (tab.accessOffer != null) approve.setText("Accedi ad AIVEXUS nel browser");
-        approve.setVisibility(pending != null || tab.redirectOffer != null || tab.accessOffer != null
+        approve.setVisibility(tab.dormantSite != null || pending != null || tab.redirectOffer != null || tab.accessOffer != null
             ? Button.VISIBLE : Button.GONE);
         renderNavigation(tab);
+        persistNormalTabs();
     }
 
     private void renderNavigation(Tab tab) {
@@ -502,6 +522,70 @@ public final class ProtectedBrowserActivity extends Activity {
         refreshTabUi();
     }
 
+    private void restoreDormantTabs() {
+        var restored = RestoredBrowserTabs.decode(tabRestore.getBoolean(RESTORE_ENABLED, false)
+            ? tabRestore.getString(RESTORE_SNAPSHOT, "") : "");
+        Tab selected = null;
+        for (int i = 0; i < restored.homes().size(); i++) {
+            Tab tab = tabs.add(this::createTab);
+            tab.dormantSite = restored.homes().get(i);
+            tab.status = "Scheda ripristinata: " + tab.dormantSite;
+            tab.web.setVisibility(View.GONE);
+            pages.addView(tab.web, new FrameLayout.LayoutParams(-1, -1));
+            if (i == restored.selected()) selected = tab;
+        }
+        if (tabs.size() == 0) addTab();
+        else {
+            if (selected != null) tabs.select(selected);
+            refreshTabUi();
+        }
+    }
+
+    private void prepareExplicitLaunchTab() {
+        if (tabs.active() != null && tabs.active().dormantSite != null && tabs.canAdd()) addTab();
+    }
+
+    private void persistNormalTabs() {
+        if (!tabRestore.getBoolean(RESTORE_ENABLED, false)) return;
+        var homes = new java.util.ArrayList<String>();
+        int selected = -1;
+        for (Tab tab : tabs.snapshot()) {
+            String home = tab.dormantSite;
+            if (home == null) {
+                if (tab.mainFrameFailed || authSuspendsReader(tab) || tab.redirectFlow != null
+                        || tab.guard.pending() != null || tab.visiblePage == null
+                        || !tab.visiblePage.equals(tab.web.getUrl())
+                        || !tab.guard.allows(BrowserGuard.https(tab.visiblePage))) continue;
+                home = RestoredBrowserTabs.fromCommitted(tab.visiblePage);
+            }
+            if (home == null) continue;
+            if (tab == tabs.active()) selected = homes.size();
+            homes.add(home);
+        }
+        String encoded = RestoredBrowserTabs.encode(homes, selected);
+        if (!encoded.equals(tabRestore.getString(RESTORE_SNAPSHOT, ""))) {
+            var editor = tabRestore.edit();
+            if (encoded.isEmpty()) editor.remove(RESTORE_SNAPSHOT);
+            else editor.putString(RESTORE_SNAPSHOT, encoded);
+            editor.apply();
+        }
+    }
+
+    private void showTabRestore() {
+        boolean enabled = tabRestore.getBoolean(RESTORE_ENABLED, false);
+        new AlertDialog.Builder(this).setTitle("Ripristino schede normali")
+            .setMessage("Ricorda solo le home HTTPS delle schede normali sul dispositivo. "
+                + "Non conserva la pagina esatta, gli accessi o le schede Tor. "
+                + "Nessun sito viene caricato finché non tocchi «Riapri sito».")
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton(enabled ? "Disattiva" : "Attiva", (dialog, button) -> {
+                var editor = tabRestore.edit().putBoolean(RESTORE_ENABLED, !enabled);
+                if (enabled) editor.remove(RESTORE_SNAPSHOT);
+                editor.apply();
+                if (!enabled) persistNormalTabs();
+            }).show();
+    }
+
     private void showTabPicker() {
         var listed = tabs.snapshot();
         if (listed.isEmpty()) return;
@@ -509,7 +593,8 @@ public final class ProtectedBrowserActivity extends Activity {
         for (int i = 0; i < listed.size(); i++) {
             Tab tab = listed.get(i);
             String origin = tab.guard.origin();
-            labels[i] = origin == null ? "Nuova scheda" : origin;
+            labels[i] = tab.dormantSite != null ? "Da riaprire: " + tab.dormantSite
+                : origin == null ? "Nuova scheda" : origin;
         }
         new AlertDialog.Builder(this).setTitle("Scegli scheda")
             .setSingleChoiceItems(labels, listed.indexOf(tabs.active()), (dialog, index) -> {
@@ -820,6 +905,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
+        menuAction(tabMenu, "Ripristino schede normali", true, this::showTabRestore);
         if (tab != null && (tab.redirectFlow != null || tab.redirectOffer != null))
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
 
@@ -1369,6 +1455,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
+        tab.dormantSite = null;
         tab.redirectFlow = null;
         tab.privateEntry = false;
         tab.authReaderSuspended = false;
