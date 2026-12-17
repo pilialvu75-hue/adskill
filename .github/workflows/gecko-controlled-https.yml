@@ -1,0 +1,95 @@
+name: Controlled GeckoView HTTPS probe
+on:
+  pull_request:
+    paths:
+      - labs/gecko-trusted-request/fixture/**
+      - .github/workflows/gecko-controlled-https.yml
+permissions:
+  contents: read
+jobs:
+  emulated-gecko:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+        working-directory: labs/gecko-trusted-request/fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare disposable trust root, fixture and emulator
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq install libnss3-tools
+          d="$RUNNER_TEMP/gecko-probe"
+          mkdir -p "$d/nss" "$d/android/avd"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
+          printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
+          certutil -N -d "sql:$d/nss" --empty-password
+          certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
+          cp "$d/nss/cert9.db" src/main/assets/cert9.db
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" platform-tools emulator "ndk;28.2.13676358" "$image"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name gecko-probe --package "$image" --path "$ANDROID_AVD_HOME/gecko-probe.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/gecko-probe.ini" && -s "$HOME/.android/avd/gecko-probe.ini" ]]; then
+            cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
+      - name: Run real controlled WebExtension HTTPS roundtrip
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/gecko-probe"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$d/hostclasses"
+          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/RequestBoundary.java test/BoundaryCheck.java
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.BoundaryCheck
+          bash native/build.sh
+          gradle --no-daemon assembleDebug
+          python3 server.py "$d/server.pem" "$d/server.key" > "$d/server.log" &
+          server_pid=$!
+          emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$server_pid" "$emulator_pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$emulator_pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s emulator-5554 reverse tcp:18443 tcp:18443
+          adb -s emulator-5554 reverse tcp:18444 tcp:18444
+          adb -s emulator-5554 install "$(find build/outputs/apk/debug -name "*-debug.apk" -print -quit)"
+          adb -s emulator-5554 shell am start -n dev.aivexus.geckoprobe/.Probe
+          for i in {1..60}; do
+            adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/observed.log"
+            if grep -Fq 'matcher fixture=2 result=' "$d/observed.log"; then break; fi
+            sleep 1
+          done
+          python3 check.py "$d/observed.log"
+          if grep -Fxq /denied.js "$d/server.log"; then
+            echo "Cancellation ineffective" >&2
+            exit 1
+          fi
+          grep -Fxq /denied-exception.js "$d/server.log"
+          grep -F 'matcher fixture=1 result=1' "$d/observed.log"
+          grep -F 'matcher fixture=2 result=0' "$d/observed.log"
+          echo "Actual Brave matcher JNI: one fixture blocked, explicit exception allowed on controlled TLS." | tee -a "$GITHUB_STEP_SUMMARY"
