@@ -31,3 +31,16 @@ With the permanent key configured, the workflow builds `AdsKill-Android-v0.1.9-b
 The updater accepts only a matching signed release asset from the independent GitHub repo, checks GitHub SHA-256, package name, higher Android versionCode and matching APK signing certificate; Android installer also verifies the signature. Full setup: [Signing and update runbook](../docs/SIGNING_AND_UPDATES.md).
 
 Historical Android development notes from AIVEXUS: [Android history](../docs/ANDROID_HISTORY.md). Windows client remains a separate project under [windows](../windows).
+
+### Reindirizzamenti HTTPS nel browser protetto
+
+Un reindirizzamento GET verso un'altra origine richiede conferma esplicita nella
+scheda attiva. Le pagine del passaggio non sono salvate nella cronologia di ADS
+Kill né ricevono gli script di lettura o dei riquadri. I filtri di rete restano
+attivi. La pagina iniziale può essere raggiunta di nuovo tramite un ritorno GET
+alla stessa origine e allo stesso percorso. Il WebView scarta la cronologia
+avanti/indietro della sola scheda durante il passaggio, così un indirizzo con
+dati di accesso non può essere riaperto dal tasto Indietro. Annullare o premere
+Indietro durante il passaggio lascia una scheda vuota; le altre schede, i
+preferiti e la cronologia salvata delle normali visite restano intatti.
+ADS Kill non forza l'accesso se il fornitore non consente browser integrati.

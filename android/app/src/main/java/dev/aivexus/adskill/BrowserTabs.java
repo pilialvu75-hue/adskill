@@ -39,6 +39,13 @@ final class BrowserTabs<T> {
         return true;
     }
 
+    T replaceActive(Supplier<T> create) {
+        if (selected < 0) return null;
+        T replacement = Objects.requireNonNull(create.get());
+        if (contains(replacement)) throw new IllegalArgumentException("Tab already present");
+        return entries.set(selected, replacement);
+    }
+
     T removeActive() {
         if (selected < 0) return null;
         T removed = entries.remove(selected);

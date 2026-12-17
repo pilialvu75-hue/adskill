@@ -55,8 +55,12 @@ public final class ProtectedBrowserSignInTest {
             assertNull(app.getNextStartedActivity());
             dialogButton(AlertDialog.BUTTON_NEGATIVE);
             assertNull(app.getNextStartedActivity());
+            assertNull(find(root, WebView.class, null).getUrl());
+            submit(root, PAGE);
+            web = find(root, WebView.class, null);
+            assertTrue(override(web, LOGIN, true, true));
 
-            signIn.performClick();
+            find(root, Button.class, OPEN).performClick();
             dialogButton(AlertDialog.BUTTON_NEUTRAL);
             dialogButton(AlertDialog.BUTTON_POSITIVE);
             Intent handoff = app.getNextStartedActivity();
@@ -82,6 +86,7 @@ public final class ProtectedBrowserSignInTest {
             dialogButton(AlertDialog.BUTTON_NEGATIVE);
 
             submit(root, PAGE);
+            web = find(root, WebView.class, null);
             assertTrue(override(web, LOGIN, true, true));
             find(root, Button.class, OPEN).performClick();
             dialogButton(AlertDialog.BUTTON_NEUTRAL);
@@ -150,6 +155,36 @@ public final class ProtectedBrowserSignInTest {
             dialogButton(AlertDialog.BUTTON_POSITIVE);
             assertEquals(next, web.getUrl());
             assertFalse(override(web, source, true, true));
+        }
+    }
+
+    @Test public void overlaysNeverInjectWhileBlockedOrOnPrivatePageAndBackDoesNotRestart() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            submit(root, PAGE);
+            WebView web = find(root, WebView.class, null);
+            web.getWebViewClient().onPageCommitVisible(web, PAGE);
+            String reader = Shadows.shadowOf(web).getLastEvaluatedJavascript();
+            assertNotNull(reader);
+            assertTrue(reader.contains("location.href"));
+            assertTrue(override(web, LOGIN, true, true));
+            web.getWebViewClient().onPageFinished(web, PAGE);
+            assertEquals(reader, Shadows.shadowOf(web).getLastEvaluatedJavascript());
+
+            find(root, Button.class, OPEN).performClick();
+            dialogButton(AlertDialog.BUTTON_POSITIVE);
+            web.getWebViewClient().onPageStarted(web, LOGIN, null);
+            web.getWebViewClient().onPageCommitVisible(web, LOGIN);
+            web.getWebViewClient().onPageFinished(web, LOGIN);
+            assertEquals(reader, Shadows.shadowOf(web).getLastEvaluatedJavascript());
+
+            activity.onBackPressed();
+            WebView replacement = find(root, WebView.class, null);
+            assertNotSame(web, replacement);
+            assertNull(replacement.getUrl());
+            assertEquals("", find(root, EditText.class, null).getText().toString());
+            assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
         }
     }
 

@@ -50,6 +50,7 @@ public final class ProtectedBrowserActivity extends Activity {
         RedirectConsent.Offer redirectOffer;
         RedirectConsent.Flow redirectFlow;
         boolean privateEntry;
+        boolean authReaderSuspended;
         boolean clearOnPublicCommit;
         boolean returningFromRedirect;
         String status = DEFAULT_STATUS;
@@ -226,8 +227,11 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!request.isForMainFrame()) return !tab.guard.allows(target) && target == null;
                 if (tab.guard.allows(target)) {
                     if (tab.redirectFlow == null && tab.privateEntry && isActive(tab) && resumed
-                            && "GET".equals(request.getMethod()) && request.hasGesture() && !request.isRedirect())
+                            && "GET".equals(request.getMethod()) && request.hasGesture() && !request.isRedirect()) {
                         tab.privateEntry = false;
+                        tab.authReaderSuspended = false;
+                        tab.visiblePage = null;
+                    }
                     rememberAccessSource(tab, target);
                     renderApproval(tab);
                     return false;
@@ -236,6 +240,10 @@ public final class ProtectedBrowserActivity extends Activity {
                 long now = android.os.SystemClock.elapsedRealtime();
                 boolean foregroundRedirect = isActive(tab) && resumed
                     && RedirectConsent.eligible(true, request.isRedirect(), request.getMethod(), target);
+                if (foregroundRedirect) {
+                    tab.authReaderSuspended = true;
+                    tab.picking = false;
+                }
                 if (foregroundRedirect && tab.redirectFlow != null
                         && tab.redirectFlow.returnsTo(target, now) && !tab.returningFromRedirect
                         && authorizeTab(tab, target)) {
@@ -467,6 +475,11 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void disposeTab(Tab tab) {
         tab.guard.close();
+        tab.redirectOffer = null;
+        tab.accessOffer = null;
+        tab.accessSource = null;
+        tab.redirectFlow = null;
+        tab.visiblePage = null;
         tab.picking = false;
         tab.web.stopLoading();
         tab.web.onPause();
@@ -657,8 +670,8 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
-        if (tab != null && tab.redirectFlow != null)
-            menuAction(tabMenu, "Annulla reindirizzamento", true, () -> open(tab, tab.redirectFlow.original));
+        if (tab != null && (tab.redirectFlow != null || tab.redirectOffer != null))
+            menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
         menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
@@ -787,8 +800,8 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void addProtectionItems(Menu menu, Tab tab) {
-        boolean pageOpen = activeReaderPage(tab) != null;
-        menuAction(menu, "Protezione anti-tracciamento", pageOpen, () -> showTrackerShield(tab));
+        boolean pageOpen = overlayPage(tab) != null;
+        menuAction(menu, "Protezione anti-tracciamento", activeReaderPage(tab) != null, () -> showTrackerShield(tab));
         menuAction(menu, tab != null && tab.picking ? "Annulla selezione" : "Nascondi un riquadro",
                 pageOpen && readerScript != null, () -> {
             tab.picking = !tab.picking;
@@ -797,7 +810,7 @@ public final class ProtectedBrowserActivity extends Activity {
         });
         menuAction(menu, "Regole ricordate", pageOpen && readerScript != null, this::showRememberedRules);
         menuAction(menu, autoHide ? "Disattiva filtro ManhuaPlus" : "Attiva filtro ManhuaPlus",
-                readerScript != null, () -> {
+                readerScript != null && (tab == null || !authSuspendsReader(tab)), () -> {
             autoHide = !autoHide;
             visits.edit().putBoolean(AUTO_HIDE, autoHide).apply();
             for (Tab live : tabs.snapshot()) syncReader(live);
@@ -917,6 +930,24 @@ public final class ProtectedBrowserActivity extends Activity {
         return tab.guard.allows(page) ? page : null;
     }
 
+    private static boolean authSuspendsReader(Tab tab) {
+        return tab.authReaderSuspended || tab.privateEntry || tab.redirectOffer != null || tab.accessOffer != null;
+    }
+
+    private URI overlayPage(Tab tab) {
+        // Re-enable only on an ordinary committed page, never on a canceled or awaiting auth hop.
+        if (tab == null || authSuspendsReader(tab) || tab.mainFrameFailed || tab.visiblePage == null) return null;
+        return activeReaderPage(tab);
+    }
+
+    private void runOverlayJs(Tab tab, URI page, String js, android.webkit.ValueCallback<String> reply) {
+        if (page == null || !page.equals(overlayPage(tab))) return;
+        // The asynchronous evaluator must also reject execution in a subsequent document.
+        String expected = JSONObject.quote(page.toASCIIString());
+        tab.web.evaluateJavascript("(function(){if(location.href!==new URL(" + expected
+            + ").href)return null;\n" + js + "\n})()", reply);
+    }
+
     private String rememberedScript(URI page, JSONArray acceptedRule) {
         return "window.__adsKillReader?.setRemembered("
             + JSONObject.quote(ReaderOverlayRules.pageOrigin(page)) + ","
@@ -927,20 +958,20 @@ public final class ProtectedBrowserActivity extends Activity {
     private void applyReader(Tab tab, WebView view, String url) {
         if (readerScript == null || tab.mainFrameFailed || url == null || !url.equals(view.getUrl())) return;
         URI page = BrowserGuard.https(url);
-        if (!tab.guard.allows(page)) return;
-        view.evaluateJavascript(readerScript + "\nwindow.__adsKillReader?.setAuto("
+        if (page == null || !page.equals(overlayPage(tab))) return;
+        runOverlayJs(tab, page, readerScript + "\nwindow.__adsKillReader?.setAuto("
             + autoHide + ");" + rememberedScript(page, null), null);
     }
 
     private void syncReader(Tab tab) {
-        URI page = activeReaderPage(tab);
+        URI page = overlayPage(tab);
         if (readerScript == null || page == null) return;
-        tab.web.evaluateJavascript("window.__adsKillReader?.setAuto(" + autoHide
+        runOverlayJs(tab, page, "window.__adsKillReader?.setAuto(" + autoHide
             + ");" + rememberedScript(page, null), null);
     }
 
     private void hidePickedOverlay(Tab tab, float x, float y) {
-        URI page = activeReaderPage(tab);
+        URI page = overlayPage(tab);
         if (page == null) return;
         String url = tab.web.getUrl();
         long navigation = tab.readerNavigation;
@@ -948,10 +979,10 @@ public final class ProtectedBrowserActivity extends Activity {
         long selection = selectionEpoch;
         String pick = "window.__adsKillReader?.pick(" + x + "," + y + ","
             + Math.max(1, tab.web.getWidth()) + ")";
-        tab.web.evaluateJavascript(pick, raw -> {
+        runOverlayJs(tab, page, "return " + pick + ";", raw -> {
             if (!isActive(tab) || selection != selectionEpoch || navigation != tab.readerNavigation
                     || reset != overlayReset || !url.equals(tab.web.getUrl())
-                    || activeReaderPage(tab) == null) return;
+                    || !page.equals(overlayPage(tab))) return;
             try {
                 if (raw != null && raw.length() <= 1500 && raw.startsWith("{")) {
                     JSONObject result = new JSONObject(raw);
@@ -959,7 +990,7 @@ public final class ProtectedBrowserActivity extends Activity {
                             !ReaderOverlayRules.pagePath(page).equals(result.optString("path"))) return;
                     JSONArray rule = result.optJSONArray("rule");
                     boolean saved = overlayRules.remember(page, rule);
-                    if (saved) tab.web.evaluateJavascript(rememberedScript(page, rule), null);
+                    if (saved) runOverlayJs(tab, page, rememberedScript(page, rule), null);
                     setStatus(tab, saved ? "Riquadro nascosto e ricordato"
                         : "Riquadro nascosto solo per questa visita: regola non salvabile");
                     return;
@@ -972,7 +1003,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private void showRememberedRules() {
         Tab tab = tabs.active();
         if (tab != null) tab.picking = false;
-        URI page = activeReaderPage(tab);
+        URI page = overlayPage(tab);
         if (page == null) {
             setStatus(tab, "Apri prima il sito da gestire");
             return;
@@ -984,12 +1015,13 @@ public final class ProtectedBrowserActivity extends Activity {
                 + "? Il filtro automatico di ManhuaPlus non cambia.")
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Elimina per questo sito", (dialog, button) -> {
+                if (!isActive(tab) || !page.equals(overlayPage(tab))) return;
                 overlayReset++;
                 overlayRules.resetSite(page);
                 for (Tab live : tabs.snapshot()) {
-                    URI current = activeReaderPage(live);
+                    URI current = overlayPage(live);
                     if (current != null && site.equals(ReaderOverlayRules.pageOrigin(current)))
-                        live.web.evaluateJavascript(rememberedScript(current, null), null);
+                        runOverlayJs(live, current, rememberedScript(current, null), null);
                 }
                 setStatus(tab, "Regole ricordate eliminate per " + site);
             })
@@ -1036,7 +1068,9 @@ public final class ProtectedBrowserActivity extends Activity {
                 + "\n\nControlla il sito prima di inserire credenziali. Il permesso vale solo per questa"
                 + " scheda e permette il ritorno alla pagina iniziale: " + RedirectConsent.publicUrl(original)
                 + ". Gli altri passaggi restano bloccati finché non li approvi.")
-            .setNegativeButton("Annulla", null)
+            .setNegativeButton("Annulla", (dialog, button) -> {
+                if (isActive(tab) && tab.redirectOffer == offer) cancelRedirectTab(tab);
+            })
             .setPositiveButton("Consenti e continua", (dialog, button) -> {
                 if (!canConfirmRedirect(tab, offer, shownAddress, selection)) return;
                 long now = android.os.SystemClock.elapsedRealtime();
@@ -1112,10 +1146,21 @@ public final class ProtectedBrowserActivity extends Activity {
             : "Passaggio bloccato verso " + BrowserGuard.origin(target));
     }
 
+    private void cancelRedirectTab(Tab tab) {
+        if (!isActive(tab)) return;
+        tabs.replaceActive(this::createTab);
+        disposeTab(tab);
+        Tab replacement = tabs.active();
+        replacement.status = "Reindirizzamento annullato";
+        pages.addView(replacement.web, new FrameLayout.LayoutParams(-1, -1));
+        refreshTabUi();
+    }
+
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
         tab.redirectFlow = null;
         tab.privateEntry = false;
+        tab.authReaderSuspended = false;
         tab.returningFromRedirect = false;
         tab.visiblePage = null;
         tab.readerNavigation++;
@@ -1134,8 +1179,8 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override public void onBackPressed() {
         Tab tab = tabs.active();
         // Keep the system back action within the already approved origin.
-        if (isActive(tab) && tab.redirectFlow != null) {
-            open(tab, tab.redirectFlow.original);
+        if (isActive(tab) && (tab.redirectFlow != null || tab.redirectOffer != null)) {
+            cancelRedirectTab(tab);
             return;
         }
         URI previous = historyTarget(tab, -1);
