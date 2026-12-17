@@ -26,6 +26,9 @@ export "CC_${target_var}=$bin/$clang_target-clang"
 export "AR_${target_var}=$bin/llvm-ar"
 (
   cd "$source"
+  if [[ "${ADSKILL_TEST_EVERYDAY_RULES:-}" == 1 ]]; then
+    cargo test --locked --lib every_day_tests -- --nocapture
+  fi
   rustup target add "$rust_target"
   cargo fetch --locked --target "$rust_target"
   cargo rustc --release --locked --offline --target "$rust_target" --lib --crate-type staticlib

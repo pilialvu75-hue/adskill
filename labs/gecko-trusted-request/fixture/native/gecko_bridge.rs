@@ -65,3 +65,33 @@ fn evaluate(slot: &OnceLock<Matcher>, target: *const c_char, source: *const c_ch
         }
     }).unwrap_or(-1)
 }
+
+#[cfg(test)]
+mod every_day_tests {
+    use super::*;
+    use std::{ffi::CString, thread::sleep, time::Duration};
+    fn check(target: &str, source: &str, kind: i32) -> i32 {
+        let target = CString::new(target).unwrap();
+        let source = CString::new(source).unwrap();
+        unsafe { adskill_gecko_match_everyday(target.as_ptr(), source.as_ptr(), kind) }
+    }
+    #[test]
+    fn project_authored_rules_filter_only_known_cross_site_images() {
+        assert_eq!(adskill_gecko_start_everyday(), 1);
+        let target = "https://www.google-analytics.com/collect";
+        let source = "https://www.mozilla.org/inside/";
+        let mut result = -1;
+        for _ in 0..50 {
+            result = check(target, source, 1);
+            if result >= 0 { break; }
+            sleep(Duration::from_millis(10));
+        }
+        assert_eq!(result, 1);
+        assert_eq!(check("https://bat.bing.com/action/0", source, 1), 1);
+        assert_eq!(check("https://www.google-analytics.com/collect/extra", source, 1), 0);
+        assert_eq!(check(target, "https://analytics.google-analytics.com/home", 1), 0);
+        assert_eq!(check(target, source, 0), -1);
+        assert_eq!(check("https://localhost:18444/denied.js", source, 1), 0);
+        println!("PASS project-authored Brave native rules: two collector families, same-site and near-path pass");
+    }
+}
