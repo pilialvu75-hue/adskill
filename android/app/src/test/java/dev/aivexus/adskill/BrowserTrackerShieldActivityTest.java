@@ -35,6 +35,7 @@ public final class BrowserTrackerShieldActivityTest {
             assertTrue(blockedResource(web, tracker));
             openShield(root);
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertFalse(blockedResource(web, tracker));
             assertTrue(blockedResource(web, knownAd));
 
@@ -46,6 +47,7 @@ public final class BrowserTrackerShieldActivityTest {
             assertFalse(blockedResource(web, tracker));
             openShield(root);
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertTrue(blockedResource(web, tracker));
         }
     }
