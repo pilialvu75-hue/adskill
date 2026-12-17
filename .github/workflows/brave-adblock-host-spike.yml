@@ -1,0 +1,44 @@
+name: Brave adblock-rust host feasibility
+
+on:
+  pull_request:
+    paths:
+      - 'labs/brave-adblock-rust/**'
+      - '.github/workflows/brave-adblock-host-spike.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: labs/brave-adblock-rust
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Pin dependency graph and fetch compiler inputs
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain
+          if [[ ! -f Cargo.lock ]]; then
+            cargo generate-lockfile
+            echo 'BEGIN_GENERATED_CARGO_LOCK_BASE64'
+            base64 Cargo.lock
+            echo 'END_GENERATED_CARGO_LOCK_BASE64'
+          fi
+          cargo fetch --locked
+      - name: Run locked host tests and report host-only observation
+        run: |
+          set -euo pipefail
+          rustc --version
+          uname -m
+          grep -m1 'model name' /proc/cpuinfo || true
+          cargo test --locked --offline
+          cargo build --release --locked --offline
+          ./target/release/adskill-brave-host-probe
+          wc -c target/release/adskill-brave-host-probe
