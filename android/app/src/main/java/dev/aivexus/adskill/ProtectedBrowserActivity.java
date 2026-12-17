@@ -713,7 +713,8 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private boolean isAutofillPageEligible(Tab tab) {
         if (!autofillEnabled || !resumed || !isActive(tab) || tab.mainFrameFailed
-                || tab.guard.pending() != null || tab.accessOffer != null || tab.visiblePage == null)
+                || tab.guard.pending() != null || tab.accessOffer != null || tab.redirectOffer != null
+                || tab.visiblePage == null)
             return false;
         String displayed = tab.web.getUrl();
         return tab.visiblePage.equals(displayed) && tab.guard.allows(BrowserGuard.https(displayed));
