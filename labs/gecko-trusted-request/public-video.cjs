@@ -43,14 +43,16 @@ const main = async () => {
     const read=async ()=>(await call('Runtime.evaluate',{returnByValue:true,expression:
         '(() => { const player=document.querySelector("#movie_player"); const video=player?.querySelector("video"); const rect=video?.getBoundingClientRect();'
         + 'return { url:location.href, visible:!!rect&&rect.width>40&&rect.height>40, x:rect?Math.round(rect.left+rect.width/2):0, y:rect?Math.round(rect.top+rect.height/2):0,'
-        + 'authWall:!!document.querySelector("iframe[src*=\\"recaptcha\\"],[id*=\\"captcha\\"],ytd-consent-bump-v2-lightbox"), ad:player?.classList.contains("ad-showing")??false,'
+        + 'authWall:[...document.querySelectorAll("iframe[src*=\\"recaptcha\\"],[id*=\\"captcha\\"],ytd-consent-bump-v2-lightbox")].some(n=>{const r=n.getBoundingClientRect();const style=getComputedStyle(n);return r.width>5&&r.height>5&&style.visibility!=="hidden"&&style.display!=="none";}), ad:player?.classList.contains("ad-showing")??false,'
         + 'paused:video?.paused??true, width:video?.videoWidth??0, height:video?.videoHeight??0, time:video?.currentTime??0};})()'})).result.value;
     try {
         let start = null, clicked = false;
         for(let i=0;i<35;i++) {
             const state=await read();
-            if (!valid(state.url) || state.authWall)
-                throw Error('Inconclusive: redirected or consent/verification encountered. Stopped without workaround.');
+            if (!valid(state.url))
+                throw Error('Inconclusive: watch page redirected or browser returned a different document. No navigation workaround.');
+            if (state.authWall)
+                throw Error('Inconclusive: visible consent or verification on the watch page. Stopped without workaround.');
             if (state.visible && state.paused && !clicked && !state.ad) {
                 for(const type of ['mousePressed','mouseReleased'])
                     await call('Input.dispatchMouseEvent',{type,x:state.x,y:state.y,button:'left',clickCount:1});
