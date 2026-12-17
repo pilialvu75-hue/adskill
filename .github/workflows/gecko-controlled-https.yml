@@ -39,7 +39,7 @@ jobs:
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
-          printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
           openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
           certutil -N -d "sql:$d/nss" --empty-password
           certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
@@ -64,6 +64,9 @@ jobs:
           mkdir -p "$d/hostclasses"
           javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/RequestBoundary.java test/BoundaryCheck.java
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.BoundaryCheck
+          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,CommittedPublicDocument}.java test/{NavigationCheck,CommittedPublicDocumentCheck}.java
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.NavigationCheck
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.CommittedPublicDocumentCheck
           bash native/build.sh
           git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
           test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
@@ -143,6 +146,8 @@ jobs:
               sleep 1
             done
             cat "$d/tabs.log"
+            cat "$d/server.log"
+            adb -s emulator-5554 logcat -d -s GeckoConsole:E Gecko:E AndroidRuntime:E
             return 1
           }
           tap_label Schede
@@ -187,3 +192,35 @@ jobs:
           test "$(grep -Fxc /page "$d/server.log")" = 2
           if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
           echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://localhost:18443/page'
+          tap_label 'Apri indirizzo'
+          wait_log 'COMMITTED_TOOLBAR_DOCUMENT tab=1 filtered=true'
+          tap_label 'Apri pagina B'
+          wait_log 'NAV_ADMISSION fixture=B decision=PROMPT'
+          tap_label 'Resta qui'
+          wait_log ORIGIN_CONSENT_DENIED
+          if grep -Fx /cross "$d/server.log"; then exit 1; fi
+          tap_label 'Apri pagina B'
+          tap_label 'Apri sito'
+          wait_log 'LOCATION tab=1 fixture=B'
+          tap_label 'Pagina B verificata'
+          grep -Fx /cross "$d/server.log"
+          grep -Fx CROSS_COOKIE_ISOLATED "$d/server.log"
+          if grep -F CROSS_COOKIE_NONEMPTY "$d/server.log"; then exit 1; fi
+          wait_log 'CAN_BACK tab=1 enabled=true'
+          location_changed() {
+            for i in {1..35}; do
+              adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"
+              if grep -F 'LOCATION tab=1 fixture=' "$d/tabs.log" | tail -1 | grep -Fq "fixture=$1"; then return; fi
+              sleep 1
+            done
+            cat "$d/tabs.log"
+            return 1
+          }
+          tap_label Indietro
+          location_changed A
+          tap_label Avanti
+          location_changed B
+          echo 'Same real Gecko toolbar: cross-origin content not reached before an explicit approval; HTTPS back and forward reach the right documents.' | tee -a "$GITHUB_STEP_SUMMARY"
