@@ -22,6 +22,8 @@ function probe() {
 <button onclick="location.reload()">Ricarica pagina QA</button>
 <a href="https://www.iana.org/qa" style="display:block;padding:14px">Altro sito QA</a>
 <a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Sito riservato QA</a>
+<a href="/everyday.txt" style="display:inline-block;padding:8px">Allegato QA</a>
+<a href="/refuse.txt" style="display:inline-block;padding:8px">Allegato con redirect QA</a>
 """
 CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
@@ -45,11 +47,28 @@ class Proxy(socketserver.StreamRequestHandler):
             conn.settimeout(6)
             with conn.makefile("rb") as src:
                 line = src.readline(8192).decode("ascii", errors="replace").split()
+                headers = {}
                 for _ in range(100):
                     h = src.readline(8192)
+                    key, _, value = h.partition(b":")
+                    headers[key.lower()] = value.strip()
                     if not h or h == b"\r\n": break
             if len(line) < 3 or line[0] != "GET": return
             path = urlsplit(line[1]).path
+            if host == "www.mozilla.org" and path == "/refuse.txt":
+                print("ATTACH_REDIRECT_SEEN", flush=True)
+                conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://www.iana.org/redirected.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            if host == "www.iana.org" and path == "/redirected.txt":
+                print("ATTACH_REDIRECT_FOLLOWED", flush=True)
+            if host == "www.mozilla.org" and path == "/everyday.txt":
+                anonymous = not headers.get(b"cookie") and not headers.get(b"authorization")
+                print("ATTACH_ANONYMOUS" if anonymous else "ATTACH_LEAK", flush=True)
+                content = b"ADS Kill everyday anonymous attachment\n"
+                conn.sendall(("HTTP/1.1 " + ("200 OK" if anonymous else "403 Forbidden") +
+                    "\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=everyday.txt\r\n" +
+                    f"Content-Length: {len(content)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").encode("ascii")+content)
+                return
             if host == "www.google-analytics.com" and path in {"/collect","/neutral.png"}:
                 print("COLLECTOR_GET" if path == "/collect" else "NEUTRAL_GET", flush=True)
                 body, content_type = PNG, "image/png"
@@ -58,8 +77,9 @@ class Proxy(socketserver.StreamRequestHandler):
                 body, content_type = PAGE, "text/html"
             else:
                 body, content_type = b"", "text/plain"
+            cookie = "Set-Cookie: __Host-qa-attach=1; Secure; Path=/; SameSite=Strict\r\n" if host == "www.mozilla.org" and path == "/qa" else ""
             conn.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n"
-                          f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
+                          f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n{cookie}"
                           "Connection: close\r\n\r\n").encode("ascii") + body)
 
 class Server(socketserver.ThreadingTCPServer):

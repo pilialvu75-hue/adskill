@@ -239,6 +239,42 @@ jobs:
           tap_label 'Invia sonda'
           wait_pixel COLLECTOR_GET 1
           wait_pixel NEUTRAL_GET 1
+          long_link() {
+            adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+            local px py
+            read -r px py < <(python3 tab_coords.py "$d/tabs.xml" "$1")
+            adb -s emulator-5554 shell input swipe "$px" "$py" "$px" "$py" 1000
+          }
+          long_link 'Allegato QA'
+          tap_label Annulla
+          if grep -Fx ATTACH_ANONYMOUS "$d/pixels.log"; then exit 1; fi
+          long_link 'Allegato con redirect QA'
+          tap_label Scarica
+          wait_pixel ATTACH_REDIRECT_SEEN 1
+          for i in {1..20}; do
+            adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_DL:I > "$d/everyday-dl.log"
+            if grep -Fq ATTACHMENT_REFUSED "$d/everyday-dl.log"; then break; fi
+            sleep 1
+          done
+          grep -F ATTACHMENT_REFUSED "$d/everyday-dl.log"
+          if grep -Fx ATTACH_REDIRECT_FOLLOWED "$d/pixels.log"; then exit 1; fi
+          long_link 'Allegato QA'
+          tap_label Scarica
+          wait_pixel ATTACH_ANONYMOUS 1
+          tap_label Save
+          for i in {1..20}; do
+            adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_DL:I > "$d/everyday-dl.log"
+            if grep -Fq ATTACHMENT_SAVED "$d/everyday-dl.log"; then break; fi
+            sleep 1
+          done
+          grep -F ATTACHMENT_SAVED "$d/everyday-dl.log"
+          downloaded="$(adb -s emulator-5554 shell find /sdcard/Download -name everyday.txt | tr -d '\r')"
+          test -n "$downloaded"
+          adb -s emulator-5554 exec-out cat "$downloaded" > "$d/everyday.txt"
+          printf 'ADS Kill everyday anonymous attachment\n' | cmp - "$d/everyday.txt"
+          if grep -Fx ATTACH_LEAK "$d/pixels.log"; then exit 1; fi
+          echo 'Everyday HTTPS attachment: cancel, no cookies/Authorization or redirects, Android SAF and exact bytes.' | tee -a "$GITHUB_STEP_SUMMARY"
           confirm_pixels
           tap_label 'Invia sonda'
           wait_pixel NEUTRAL_GET 2
