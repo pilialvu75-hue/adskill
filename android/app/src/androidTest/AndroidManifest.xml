@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test APK only. The released browser never provides an AutofillService. -->
+        <service android:name="dev.aivexus.adskill.FixtureWebAutofillService"
+            android:exported="true" android:label="ADS Kill fixture password service"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter><action android:name="android.service.autofill.AutofillService"/></intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/fixture_autofill_service"/>
+        </service>
+    </application>
+</manifest>

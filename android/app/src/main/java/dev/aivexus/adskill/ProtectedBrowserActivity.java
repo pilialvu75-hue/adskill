@@ -40,7 +40,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private static final String DEFAULT_STATUS = "Browser protetto beta · solo HTTPS · popup bloccati";
 
     private static final class Tab {
-        final WebView web;
+        final ProtectedAutofillWebView web;
         final BrowserTabGuard guard = new BrowserTabGuard();
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
@@ -58,7 +58,7 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean mainFrameFailed;
         boolean picking;
         long readerNavigation;
-        Tab(WebView web) { this.web = web; }
+        Tab(ProtectedAutofillWebView web) { this.web = web; }
     }
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
@@ -76,12 +76,14 @@ public final class ProtectedBrowserActivity extends Activity {
     private android.widget.ProgressBar loading;
     private android.content.SharedPreferences visits;
     private static final String HISTORY_ENABLED = "enabled";
+    private static final String AUTOFILL_ENABLED = "android_password_autofill_enabled";
     private static final String HISTORY_ENTRIES = "entries";
     private static final int MAX_HISTORY = 100;
     private static final String AUTO_HIDE = "auto_hide_reader_overlays";
     private static final String TRACKER_EXCEPTIONS = "tracker_shield_origin_exceptions";
     private static final int MAX_TRACKER_EXCEPTIONS = 100;
     private boolean autoHide = true;
+    private boolean autofillEnabled;
     private String readerScript;
     private ReaderOverlayRules overlayRules;
     private long overlayReset;
@@ -91,12 +93,15 @@ public final class ProtectedBrowserActivity extends Activity {
         overlayRules = new ReaderOverlayRules(this);
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         autoHide = visits.getBoolean(AUTO_HIDE, true);
+        autofillEnabled = visits.getBoolean(AUTOFILL_ENABLED, false);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
         LinearLayout tools = new LinearLayout(this);
         tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = new EditText(this);
+        address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
         address.setHint("Cerca o digita un URL");
@@ -135,6 +140,7 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
         navigation.setBackgroundColor(0xfff8f9fa);
+        navigation.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         shell.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
         backControl = navigationButton(navigation, R.drawable.browser_back, "Indietro",
             ignored -> visitHistory(-1));
@@ -180,8 +186,9 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private Tab createTab() {
-        WebView web = new WebView(this);
+        ProtectedAutofillWebView web = new ProtectedAutofillWebView(this);
         Tab tab = new Tab(web);
+        web.setAutofillEligibility(() -> isAutofillPageEligible(tab));
         web.setOnTouchListener((v, event) -> {
             if (!isActive(tab) || !tab.picking) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) tab.picking = false;
@@ -285,12 +292,18 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
-                if (!tab.guard.closed() && request.isForMainFrame()) tab.mainFrameFailed = true;
+                if (!tab.guard.closed() && request.isForMainFrame()) {
+                    tab.mainFrameFailed = true;
+                    tab.web.updateAutofillImportance();
+                }
             }
 
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
                     WebResourceResponse error) {
-                if (!tab.guard.closed() && request.isForMainFrame()) tab.mainFrameFailed = true;
+                if (!tab.guard.closed() && request.isForMainFrame()) {
+                    tab.mainFrameFailed = true;
+                    tab.web.updateAutofillImportance();
+                }
             }
 
             @Override public void onPageFinished(WebView view, String url) {
@@ -401,6 +414,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void renderNavigation(Tab tab) {
         if (!isActive(tab)) return;
+        tab.web.updateAutofillImportance();
         enableShortcut(backControl, historyTarget(tab, -1) != null);
         enableShortcut(forwardControl, historyTarget(tab, 1) != null);
         enableShortcut(reloadControl, !tab.privateEntry && activeReaderPage(tab) != null);
@@ -420,6 +434,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.picking = false;
         tab.web.onPause();
         tab.web.setVisibility(android.view.View.GONE);
+        tab.web.updateAutofillImportance();
     }
 
     private void refreshTabUi() {
@@ -499,7 +514,10 @@ public final class ProtectedBrowserActivity extends Activity {
         super.onResume();
         resumed = true;
         Tab tab = tabs.active();
-        if (tab != null) tab.web.onResume();
+        if (tab != null) {
+            tab.web.onResume();
+            tab.web.updateAutofillImportance();
+        }
     }
 
     @Override protected void onPause() {
@@ -681,6 +699,8 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(pageMenu, "Copia link senza tracciamento", cleanCopyTarget(tab) != null,
             () -> copyCleanLink(tab));
 
+        menuAction(pageMenu, "Password e compilazione automatica", true, this::showPasswordAutofill);
+
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
         menuAction(library, "Salva link copiato", tab != null, () ->
@@ -689,6 +709,35 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         popup.show();
+    }
+
+    private boolean isAutofillPageEligible(Tab tab) {
+        if (!autofillEnabled || !resumed || !isActive(tab) || tab.mainFrameFailed
+                || tab.guard.pending() != null || tab.accessOffer != null || tab.visiblePage == null)
+            return false;
+        String displayed = tab.web.getUrl();
+        return tab.visiblePage.equals(displayed) && tab.guard.allows(BrowserGuard.https(displayed));
+    }
+
+    private void showPasswordAutofill() {
+        var manager = getSystemService(android.view.autofill.AutofillManager.class);
+        boolean available = manager != null && manager.isEnabled();
+        String serviceStatus = available
+            ? "Android ha un servizio di compilazione attivo."
+            : "Non risulta un servizio attivo. Nelle Impostazioni di Android cerca «Compilazione automatica»"
+                + " e scegli un gestore compatibile, ad esempio Google se disponibile.";
+        new AlertDialog.Builder(this)
+            .setTitle("Password e compilazione automatica")
+            .setMessage((autofillEnabled ? "Attiva" : "Disattivata") + " in ADS Kill.\n\n"
+                + serviceStatus + "\n\nIl gestore scelto da Android decide se proporre il salvataggio"
+                + " o il riempimento nei moduli compatibili. ADS Kill non salva password"
+                + " e non importa quelle di un altro browser.")
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton(autofillEnabled ? "Disattiva" : "Attiva", (dialog, button) -> {
+                autofillEnabled = !autofillEnabled;
+                visits.edit().putBoolean(AUTOFILL_ENABLED, autofillEnabled).apply();
+                for (Tab tab : tabs.snapshot()) tab.web.updateAutofillImportance();
+            }).show();
     }
 
     private String cleanCopyTarget(Tab tab) {
