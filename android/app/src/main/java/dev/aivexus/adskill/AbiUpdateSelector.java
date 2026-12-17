@@ -7,6 +7,7 @@ import java.util.Set;
 final class AbiUpdateSelector {
     private static final Set<String> ABIS = Set.of("arm64-v8a", "armeabi-v7a", "x86_64");
     private static final String RELEASE = "https://github.com/pilialvu75-hue/adskill/releases/download/";
+    static final String ENGINE_TAG_PREFIX = "adskill-android-engine-beta-v";
     private static final long MAX = 120L * 1024 * 1024;
     record Asset(String name, String url, String digest, long bytes) {}
     record Choice(Asset asset, String abi) {
@@ -19,14 +20,19 @@ final class AbiUpdateSelector {
 
     static Choice choose(UpdateChannel channel, String version, String tag,
             String[] preferred, Collection<Asset> assets) {
-        return chooseWithLimit(channel, version, tag, preferred, assets, MAX);
+        return chooseWithLimit(channel, channel.tagPrefix, version, tag, preferred, assets, MAX);
     }
 
-    static Choice chooseWithLimit(UpdateChannel channel, String version, String tag,
+    static Choice chooseEngine(String version, String tag, String[] preferred, Collection<Asset> assets) {
+        return chooseWithLimit(UpdateChannel.forPackage(UpdateChannel.BETA), ENGINE_TAG_PREFIX,
+            version, tag, preferred, assets, 160L * 1024 * 1024);
+    }
+
+    private static Choice chooseWithLimit(UpdateChannel channel, String tagPrefix, String version, String tag,
             String[] preferred, Collection<Asset> assets, long maximum) {
         if (maximum <= 0 || maximum > 160L * 1024 * 1024) throw new SecurityException("Invalid laboratory cap");
         if (version == null || !version.matches("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}-beta[0-9]{1,5}")
-                || !(channel.tagPrefix + version).equals(tag)) throw new SecurityException("Invalid release tag");
+                || !(tagPrefix + version).equals(tag)) throw new SecurityException("Invalid release tag");
         String generic = channel.assetName(version);
         String abi = preferred.length == 0 ? null : preferred[0];
         if (abi != null && ABIS.contains(abi)) {
