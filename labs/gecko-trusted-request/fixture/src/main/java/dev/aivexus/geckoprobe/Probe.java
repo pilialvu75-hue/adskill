@@ -9,17 +9,28 @@ import java.io.FileOutputStream;
 
 public final class Probe extends Activity {
     private static final String TAG = "ADSKILL_GECKO";
-    private GeckoSession session;
+    private GeckoView view;
+    private WebExtension extension;
+    private final java.util.ArrayList<Tab> tabs = new java.util.ArrayList<>();
+    private Tab selected;
+    private int serial;
+    private android.widget.Button tabButton;
+    private static final class Tab {
+        final GeckoSession session = new GeckoSession();
+        final RequestBoundary boundary = new RequestBoundary(true);
+        final boolean filtering;
+        final int id;
+        boolean navigating, committed;
+        int engineTab = -1;
+        Tab(int id, boolean filtering) { this.id = id; this.filtering = filtering; }
+    }
     private static GeckoRuntime fixtureRuntime;
     private android.widget.EditText address;
     private volatile boolean rendererReady;
-    private int observedMainTab = -1;
-    private boolean toolbarNavigation;
     private static final String TOP = "https://localhost:18443/page";
     private static final String COLLECTOR = "https://localhost:18444";
     private static native int startMatcher();
     private static native int runMatcher(String target, String source, int kind);
-    private final RequestBoundary boundary = new RequestBoundary(true);
     private final java.util.concurrent.ThreadPoolExecutor work = new java.util.concurrent.ThreadPoolExecutor(
             1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(4));
@@ -42,11 +53,7 @@ public final class Probe extends Activity {
                         .arguments(new String[] { "-profile", profile.getAbsolutePath() }).build());
             }
             var runtime = fixtureRuntime;
-            var view = new GeckoView(this);
-            session = new GeckoSession();
-            session.open(runtime);
-            Log.i(TAG, "SESSION_OPEN");
-            view.setSession(session);
+            view = new GeckoView(this);
             var shell = new android.widget.LinearLayout(this);
             shell.setOrientation(android.widget.LinearLayout.VERTICAL);
             getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -61,30 +68,21 @@ public final class Probe extends Activity {
             } else shell.setFitsSystemWindows(true);
             var tools = new android.widget.LinearLayout(this);
             address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, tools, this::openFromToolbar);
+            tabButton = new android.widget.Button(this);
+            tabButton.setText("Schede");
+            tabButton.setContentDescription("Schede");
+            tabButton.setEnabled(false);
+            tabButton.setOnClickListener(v -> showTabs());
+            tools.addView(tabButton);
             shell.addView(tools);
             shell.addView(view, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
             setContentView(shell);
             address.setEnabled(false);
-            session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
-                @Override public GeckoResult<AllowOrDeny> onLoadRequest(
-                        GeckoSession source, GeckoSession.NavigationDelegate.LoadRequest request) {
-                    if (source != session || !toolbarNavigation || !TOP.equals(request.uri))
-                        return GeckoResult.deny();
-                    return GeckoResult.allow();
-                }
-            });
-            session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
-                @Override public void onPageStop(GeckoSession source, boolean success) {
-                    if (source == session && success && toolbarNavigation && observedMainTab >= 0) {
-                        boundary.authorize(new RequestBoundary.Approved(TOP, observedMainTab, false, true));
-                        Log.i(TAG, "COMMITTED_TOOLBAR_DOCUMENT");
-                    } else boundary.invalidate();
-                }
-            });
             runtime.getWebExtensionController().ensureBuiltIn(
                     "resource://android/assets/probe/", "controlled-probe@aivexus.test")
-                .accept(extension -> {
+                .accept(installed -> {
                     if (isDestroyed()) return;
+                    extension = installed;
                     Log.i(TAG, "EXTENSION_READY");
                     extension.setMessageDelegate(new WebExtension.MessageDelegate() {
                         @Override public GeckoResult<Object> onMessage(String app, Object payload,
@@ -97,12 +95,18 @@ public final class Probe extends Activity {
                                     "origin", "document", "tab", "redirected", "privateFlag"})
                                 try { labels.put(key, row.opt(key)); } catch (org.json.JSONException ignored) {}
                             Log.i(TAG, labels.toString());
+                            int id = row.optInt("tabId", -1);
+                            if (id < 0) return GeckoResult.fromValue(null);
+                            Tab tab = null;
+                            for (Tab candidate : tabs) if (candidate.engineTab == id) {
+                                if (tab != null) return GeckoResult.fromValue(null);
+                                tab = candidate;
+                            }
+                            if (tab == null) return GeckoResult.fromValue(null);
+                            var boundary = tab.boundary;
                             if ("main_frame".equals(row.optString("type"))) {
                                 boundary.invalidate();
-                                if (toolbarNavigation && TOP.equals(row.optString("rawTarget"))
-                                        && "false".equals(row.optString("privateFlag")))
-                                    observedMainTab = row.optInt("tabId", -1);
-                                else observedMainTab = -1;
+                                tab.committed = false;
                                 return GeckoResult.fromValue(null);
                             }
                             RequestBoundary.Kind kind = switch (row.optString("type")) {
@@ -116,7 +120,12 @@ public final class Probe extends Activity {
                                     kind, row.optString("method"), row.optInt("tabId", -1), row.optInt("frameId", -2),
                                     row.optInt("parentFrameId", -2), !"false".equals(row.optString("privateFlag")),
                                     row.optBoolean("redirected", true)));
-                            if (input == null) return GeckoResult.fromValue(null);
+                            if (input == null) {
+                                if ("/denied.js".equals(row.optString("case")) && !tab.filtering)
+                                    Log.i(TAG, "NO_GRANT_TAB=" + tab.id);
+                                return GeckoResult.fromValue(null);
+                            }
+                            final int uiTab = tab.id;
                             int which = switch (row.optString("case")) {
                                 case "/denied.js" -> 1;
                                 case "/denied-exception.js" -> 2;
@@ -130,7 +139,7 @@ public final class Probe extends Activity {
                                         ? runMatcher(input.target(), input.source(), input.kind().ordinal()) : -1;
                                     long micros = (System.nanoTime() - start) / 1000;
                                     Log.i(TAG, "matcher fixture=" + which + " result=" + verdict
-                                            + " callback_us=" + micros);
+                                            + " callback_us=" + micros + " ui_tab=" + uiTab);
                                     runOnUiThread(() -> decision.complete(verdict == 1 && boundary.current(input)));
                                 });
                             } catch (java.util.concurrent.RejectedExecutionException busy) {
@@ -157,10 +166,12 @@ public final class Probe extends Activity {
                                 + " startup_us=" + (System.nanoTime() - start) / 1000
                                 + " app_pss_before_kib=" + before + " after_kib=" + after
                                 + " (snapshots, not peak)");
-                        boundary.ready(ready);
-                        rendererReady = ready;
                         if (ready) runOnUiThread(() -> {
+                            if (isDestroyed()) return;
+                            rendererReady = true;
+                            addTab(true);
                             address.setEnabled(true);
+                            tabButton.setEnabled(true);
                             Log.i(TAG, "BRAVE_TOOLBAR_READY");
                         });
                     });
@@ -169,23 +180,107 @@ public final class Probe extends Activity {
             Log.e(TAG, "START_ERROR:" + e.getClass().getSimpleName(), e);
         }
     }
+    private void addTab(boolean filtering) {
+        var tab = new Tab(++serial, filtering);
+        tab.boundary.ready(rendererReady);
+        tabs.add(tab);
+        tab.session.getWebExtensionController().setMessageDelegate(extension, new WebExtension.MessageDelegate() {
+            @Override public GeckoResult<Object> onMessage(String app, Object payload,
+                    WebExtension.MessageSender sender) {
+                if (!"bind".equals(app) || !tabs.contains(tab) || !tab.navigating
+                        || tab.engineTab >= 0 || sender.session != tab.session
+                        || !sender.isTopLevel() || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
+                        || !TOP.equals(sender.url)
+                        || !(payload instanceof org.json.JSONObject row)
+                        || !TOP.equals(row.optString("document")))
+                    return GeckoResult.fromValue(false);
+                int id = row.optInt("tabId", -1);
+                if (id < 0 || tabs.stream().anyMatch(other -> other.engineTab == id))
+                    return GeckoResult.fromValue(false);
+                tab.engineTab = id;
+                maybeAuthorize(tab);
+                return GeckoResult.fromValue(true);
+            }
+        }, "bind");
+        tab.session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest request) {
+                return source == tab.session && tab.navigating && !tab.committed && TOP.equals(request.uri)
+                        ? GeckoResult.allow() : GeckoResult.deny();
+            }
+        });
+        tab.session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override public void onPageStop(GeckoSession source, boolean success) {
+                if (source != tab.session || !tabs.contains(tab)) return;
+                tab.committed = tab.navigating && success;
+                if (tab.committed) maybeAuthorize(tab);
+                else tab.boundary.invalidate();
+            }
+        });
+        tab.session.open(fixtureRuntime);
+        selectTab(tab);
+    }
+
+    private void maybeAuthorize(Tab tab) {
+        if (!tab.committed || tab.engineTab < 0) return;
+        if (tab.filtering)
+            tab.boundary.authorize(new RequestBoundary.Approved(TOP, tab.engineTab, false, true));
+        Log.i(TAG, "COMMITTED_TOOLBAR_DOCUMENT tab=" + tab.id + " filtered=" + tab.filtering);
+    }
+
+    private void selectTab(Tab tab) {
+        if (selected != null) {
+            view.releaseSession();
+        }
+        selected = tab;
+        view.setSession(tab.session);
+        address.setText(tab.navigating ? TOP : "");
+        Log.i(TAG, "SELECT_TAB=" + tab.id);
+    }
+
+    private void showTabs() {
+        var snapshot = new java.util.ArrayList<>(tabs);
+        String[] entries = snapshot.stream().map(tab -> "Scheda " + tab.id).toArray(String[]::new);
+        var dialog = new android.app.AlertDialog.Builder(this)
+            .setTitle("Schede")
+            .setItems(entries, (d, index) -> selectTab(snapshot.get(index)))
+            .setNeutralButton("Nuova scheda", (d, which) -> { if (tabs.size() < 2) addTab(false); })
+            .setNegativeButton("Chiudi corrente", (d, which) -> {
+                var closed = selected;
+                view.releaseSession();
+                selected = null;
+                destroyTab(closed);
+                if (tabs.isEmpty()) addTab(true);
+                else selectTab(tabs.get(0));
+            }).create();
+        dialog.show();
+    }
+
+    private void destroyTab(Tab tab) {
+        tab.boundary.ready(false);
+        tabs.remove(tab);
+        tab.session.getWebExtensionController().setMessageDelegate(extension, null, "bind");
+        tab.session.close();
+        Log.i(TAG, "CLOSED_TAB=" + tab.id);
+    }
+
     private void openFromToolbar() {
-        if (!rendererReady || toolbarNavigation || !TOP.equals(address.getText().toString())) return;
-        boundary.invalidate();
-        observedMainTab = -1;
-        toolbarNavigation = true;
+        var tab = selected;
+        if (!rendererReady || tab == null || tab.navigating || !TOP.equals(address.getText().toString())) return;
+        tab.boundary.invalidate();
+        tab.navigating = true;
         address.clearFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(address.getWindowToken(), 0);
-        session.loadUri(TOP);
-        Log.i(TAG, "NAVIGATION_FROM_TOOLBAR");
+        tab.session.loadUri(TOP);
+        Log.i(TAG, "NAVIGATION_FROM_TOOLBAR tab=" + tab.id);
     }
 
     @Override protected void onDestroy() {
         rendererReady = false;
-        boundary.ready(false);
+        if (extension != null) extension.setMessageDelegate(null, "probe");
+        if (selected != null) view.releaseSession();
+        for (Tab tab : new java.util.ArrayList<>(tabs)) destroyTab(tab);
         work.shutdownNow();
-        if (session != null) session.close();
         super.onDestroy();
     }
 }
