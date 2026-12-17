@@ -27,6 +27,8 @@ with (xml / "adskill_fixture_trust.xml").open("x", encoding="utf-8") as f:
     f.write('''<network-security-config>
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">tab-first.localhost</domain>
+        <domain includeSubdomains="false">tab-second.localhost</domain>
         <trust-anchors><certificates src="@raw/adskill_fixture_ca" /></trust-anchors>
     </domain-config>
 </network-security-config>
