@@ -50,7 +50,9 @@ jobs:
                   dest.writestr(row, source.read(row.filename), compress_type=row.compress_type, compresslevel=9)
           PY
           "$bt/zipalign" -f -P 16 4 "$d/repack.zip" "$d/aligned.apk"
-          "$bt/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+          keytool -genkeypair -keystore "$d/repack-ephemeral.jks" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -dname 'CN=Disposable Packaging QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/repack-ephemeral.jks" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android --out "$d/repacked.apk" "$d/aligned.apk"
           "$bt/apksigner" verify "$d/repacked.apk"
           "$bt/zipalign" -c -P 16 4 "$d/repacked.apk"
