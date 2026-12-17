@@ -50,7 +50,9 @@ public final class Probe extends Activity {
                                     "origin", "document", "tab", "redirected", "privateFlag"})
                                 try { labels.put(key, row.opt(key)); } catch (org.json.JSONException ignored) {}
                             Log.i(TAG, labels.toString());
-                            if ("/page".equals(row.optString("case")) && "main_frame".equals(row.optString("type"))) {
+                            if ("main_frame".equals(row.optString("type"))) {
+                                boundary.invalidate();
+                                if (!"/page".equals(row.optString("case"))) return GeckoResult.fromValue(null);
                                 boundary.authorize(new RequestBoundary.Approved(TOP, row.optInt("tabId", -1),
                                         !"false".equals(row.optString("privateFlag")), true));
                                 return GeckoResult.fromValue(null);
@@ -76,11 +78,12 @@ public final class Probe extends Activity {
                             try {
                                 work.execute(() -> {
                                     long start = System.nanoTime();
-                                    int verdict = runMatcher(input.target(), input.source(), input.kind().ordinal());
+                                    int verdict = boundary.current(input)
+                                        ? runMatcher(input.target(), input.source(), input.kind().ordinal()) : -1;
                                     long micros = (System.nanoTime() - start) / 1000;
                                     Log.i(TAG, "matcher fixture=" + which + " result=" + verdict
                                             + " callback_us=" + micros);
-                                    runOnUiThread(() -> decision.complete(verdict == 1));
+                                    runOnUiThread(() -> decision.complete(verdict == 1 && boundary.current(input)));
                                 });
                             } catch (java.util.concurrent.RejectedExecutionException busy) {
                                 return GeckoResult.fromValue(null);

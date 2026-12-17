@@ -10,7 +10,7 @@ final class RequestBoundary {
                    String method, int tab, int frame, int parent, boolean externalOrPrivate,
                    boolean redirected) {}
     record Approved(String document, int tab, boolean privateSession, boolean enabled) {}
-    record Input(String source, String target, Kind kind) {}
+    record Input(String source, String target, Kind kind, Approved grant) {}
     private volatile Approved approved;
     private volatile boolean ready;
     private final boolean allowExactLocalFixturePorts;
@@ -42,8 +42,10 @@ final class RequestBoundary {
                 || (Objects.equals(doc.getHost(), target.getHost()) && port(doc) == port(target)))
             return null;
         return approved == a && ready
-            ? new Input(source.toASCIIString(), target.toASCIIString(), r.kind) : null;
+            ? new Input(source.toASCIIString(), target.toASCIIString(), r.kind, a) : null;
     }
+
+    boolean current(Input input) { return ready && input != null && approved == input.grant; }
 
     private URI normalized(String raw) {
         if (raw == null || raw.length() > 4096 || !raw.startsWith("https://")

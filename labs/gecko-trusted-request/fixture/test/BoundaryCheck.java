@@ -22,7 +22,10 @@ public final class BoundaryCheck {
         must(gate.forMatcher(request(AD + "?token=1", TOP, 1, 0, false, false)) == null);
         must(gate.forMatcher(request("https://news.example/file.js", TOP, 1, 0, false, false)) == null);
         must(gate.forMatcher(request("https://localhost:18444/file.js", TOP, 1, 0, false, false)) == null);
+        var accepted = gate.forMatcher(req);
+        must(gate.current(accepted));
         gate.invalidate();
+        must(!gate.current(accepted));
         must(gate.forMatcher(req) == null);
         System.out.println("PASS typed provenance guard, scoped authorization, privacy, redirect and readiness");
     }
