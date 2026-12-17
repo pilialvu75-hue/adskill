@@ -7,7 +7,7 @@ import java.util.Set;
 final class AbiUpdateSelector {
     private static final Set<String> ABIS = Set.of("arm64-v8a", "armeabi-v7a", "x86_64");
     private static final String RELEASE = "https://github.com/pilialvu75-hue/adskill/releases/download/";
-    private static final long MAX = 512L * 1024 * 1024;
+    private static final long MAX = 120L * 1024 * 1024;
     record Asset(String name, String url, String digest, long bytes) {}
     record Choice(Asset asset, String abi) {
         /** Given ABI directories from validated APK ZIP contents, never from remote metadata. */
@@ -38,7 +38,7 @@ final class AbiUpdateSelector {
             if (!expected.equals(asset.name())) continue;
             if (selected != null || !(RELEASE + tag + "/" + expected).equals(asset.url())
                     || asset.digest() == null || !asset.digest().matches("sha256:[a-fA-F0-9]{64}")
-                    || asset.bytes() <= 0 || asset.bytes() > MAX)
+                    || asset.bytes() < 1024 || asset.bytes() > MAX)
                 throw new SecurityException("Invalid or duplicate APK asset");
             selected = asset;
         }
