@@ -3,13 +3,13 @@ import pathlib, sys
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        case = self.path if self.path in {"/page","/script.js","/image","/frame","/frame.js","/hop","/final.js","/denied.js"} else "other"
+        case = self.path if self.path in {"/page","/script.js","/image","/frame","/frame.js","/hop","/final.js","/denied.js","/denied-exception.js"} else "other"
         print(case, flush=True)
 
     def do_GET(self):
         collector = "https://localhost:18444"
         snippets = {
-            "/page": ("text/html", f'<script src="{collector}/script.js"></script><img src="{collector}/image"><iframe src="{collector}/frame"></iframe><script src="{collector}/hop"></script><script src="{collector}/denied.js"></script>'),
+            "/page": ("text/html", f'<script src="{collector}/script.js"></script><img src="{collector}/image"><iframe src="{collector}/frame"></iframe><script src="{collector}/hop"></script><script src="{collector}/denied.js"></script><script src="{collector}/denied-exception.js"></script>'),
             "/frame": ("text/html", '<script src="/frame.js"></script>'),
             "/image": ("image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'),
         }

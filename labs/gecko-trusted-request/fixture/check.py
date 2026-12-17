@@ -14,7 +14,7 @@ for line in Path(sys.argv[1]).read_text().splitlines():
         events[entry["case"]] = entry
     else:
         print(info)
-for case in ["/page", "/script.js", "/image", "/frame", "/frame.js", "/hop", "/final.js", "/denied.js"]:
+for case in ["/page", "/script.js", "/image", "/frame", "/frame.js", "/hop", "/final.js", "/denied.js", "/denied-exception.js"]:
     assert case in events, (case, "missing")
     print(json.dumps(events[case], sort_keys=True))
     assert events[case]["tab"] == "stable", (case, "tab")
