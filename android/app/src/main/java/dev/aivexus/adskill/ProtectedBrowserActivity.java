@@ -284,7 +284,8 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebView view, WebResourceRequest request) {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 boolean mainFrame = request.isForMainFrame();
-                if (!tab.guard.blocks(target, mainFrame)
+                if (!BrowserGuard.isOnionHost(request.getUrl().getHost())
+                        && !tab.guard.blocks(target, mainFrame)
                         && !tab.trackerShield.intercept(target, mainFrame)) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
