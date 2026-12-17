@@ -27,7 +27,7 @@ import org.torproject.jni.TorService;
 /** Deliberately separate text-only reader, not a proxied WebView or Tor Browser. */
 public final class TorReaderActivity extends Activity {
     private static final long CIRCUIT_TIMEOUT = 45_000;
-    private static final long VIEW_TIMEOUT = 64_000;
+    private static final long VIEW_TIMEOUT = 102_000;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ExecutorService worker;
     private ServiceConnection connection;
@@ -147,6 +147,9 @@ public final class TorReaderActivity extends Activity {
                 }
                 Thread.sleep(500);
             }
+        } catch (TorReaderClient.ReaderFailure unavailable) {
+            ui.post(() -> fail(request, unavailable.safeMessage));
+            return;
         } catch (IOException | RuntimeException unavailable) {
             // Never report address, upstream response, or request details to logs.
         } catch (InterruptedException stopped) {
@@ -156,9 +159,13 @@ public final class TorReaderActivity extends Activity {
     }
 
     private void fail(int request) {
+        fail(request, "Connessione Tor non pronta.");
+    }
+
+    private void fail(int request, String reason) {
         if (request != generation) return;
         stopSession();
-        status.setText("Tor o pagina non disponibile. Nessun tentativo fuori da Tor.");
+        status.setText(reason + " Nessun tentativo fuori da Tor.");
     }
 
     private void stopSession() {

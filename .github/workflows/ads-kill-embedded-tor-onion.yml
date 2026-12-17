@@ -95,7 +95,7 @@ jobs:
           adb shell input text 'http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/'
           tap 'Apri tramite Tor'
           verified=false
-          for i in {1..18}; do
+          for i in {1..24}; do
             if node_xy 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1; then
               grep -iF 'Tor Project' "$RUNNER_TEMP/adskill-smoke.xml"
               verified=true
