@@ -11,10 +11,17 @@ jobs:
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: approved-navigation
+            source: c6f7c35502d1d3c5d0f9d975f7eba401fa951076
+          - mode: system-autofill
+            source: 1314b89ffe5b3762c72eabfdfaf6092025628767
     env:
-      # First run checks the exact reviewed internal-navigation draft. The
-      # integration gate will replace this ref with the final combined tree.
-      ADS_APP_SOURCE: c6f7c35502d1d3c5d0f9d975f7eba401fa951076
+      ADS_APP_SOURCE: ${{ matrix.source }}
+      ADS_FIXTURE_MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -79,7 +86,9 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/server.py" --cert "$tls/server.pem" --key "$tls/server.key" &
           server_pid=$!
           trap 'kill "$server_pid" "$emu_pid" 2>/dev/null || true; tail -n 25 "$RUNNER_TEMP/adskill-auth-emulator.log"' EXIT
-          (cd "$app" && gradle --no-daemon --stacktrace assembleDebug)
+          tasks=(assembleDebug)
+          if [[ "$ADS_FIXTURE_MODE" == system-autofill ]]; then tasks+=(assembleDebugAndroidTest); fi
+          (cd "$app" && gradle --no-daemon --stacktrace "${tasks[@]}")
           for attempt in {1..100}; do
             kill -0 "$emu_pid" "$server_pid"
             if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
@@ -90,4 +99,11 @@ jobs:
           adb -s emulator-5554 reverse tcp:18443 tcp:18443
           adb -s emulator-5554 reverse tcp:19443 tcp:19443
           adb -s emulator-5554 install -g "$app/app/build/outputs/apk/debug/app-debug.apk"
-          PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_navigation.py"
+          if [[ "$ADS_FIXTURE_MODE" == approved-navigation ]]; then
+            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_navigation.py"
+          else
+            adb -s emulator-5554 install -t "$app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+            adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.test/dev.aivexus.adskill.FixtureWebAutofillService
+            adb -s emulator-5554 shell am instrument -w -e class dev.aivexus.adskill.BrowserPasswordAutofillInstrumentedTest dev.aivexus.adskill.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/autofill-fixture-result.txt"
+            grep -q 'OK (1 test)' "$RUNNER_TEMP/autofill-fixture-result.txt"
+          fi
