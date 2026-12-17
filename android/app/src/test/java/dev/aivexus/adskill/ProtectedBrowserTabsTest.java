@@ -30,12 +30,13 @@ public final class ProtectedBrowserTabsTest {
             WebView first = find(root, WebView.class, null, true);
             assertNotNull(first);
             address.setText("https://first.example/");
-            find(root, Button.class, "Apri", false).performClick();
+            find(root, Button.class, "Apri indirizzo", false).performClick();
             assertFalse(override(first, "https://first.example/next", true, false));
             assertTrue(override(first, "https://jump.example/", true, false));
             assertNotNull(find(root, Button.class, "Apri jump.example:443", true));
 
-            find(root, Button.class, "Nuova scheda", false).performClick();
+            assertNull(find(root, Button.class, "Nuova scheda", true));
+            tapMenu(root, "Nuova scheda");
             WebView second = find(root, WebView.class, null, true);
             assertNotNull(second);
             assertNotSame(first, second);
@@ -43,7 +44,7 @@ public final class ProtectedBrowserTabsTest {
             assertNull(find(root, Button.class, "Apri jump.example:443", true));
             assertEquals("", address.getText().toString());
             address.setText("https://second.example/");
-            find(root, Button.class, "Apri", false).performClick();
+            find(root, Button.class, "Apri indirizzo", false).performClick();
             assertTrue(override(second, "https://first.example/", true, true));
             assertNull(find(root, Button.class, "Apri first.example:443", true));
             assertFalse(override(second, "https://second.example/next", true, false));
@@ -63,15 +64,41 @@ public final class ProtectedBrowserTabsTest {
             assertFalse(override(first, "https://first.example/next", true, false));
             assertTrue(override(first, "https://second.example/", false, false));
 
-            find(root, Button.class, "Chiudi scheda", true).performClick();
+            tapMenu(root, "Chiudi scheda");
             assertSame(second, find(root, WebView.class, null, true));
             assertNotNull(find(root, Button.class, "Schede (1/8)", true));
-            find(root, Button.class, "Chiudi scheda", true).performClick();
+            tapMenu(root, "Chiudi scheda");
             assertNotSame(second, find(root, WebView.class, null, true));
             assertEquals("", address.getText().toString());
         } finally {
             controller.pause().stop().destroy();
         }
+    }
+
+    @Test public void ManhuaPlusPreferenceSurvivesActivityRestart() {
+        try (var first = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = first.get().getWindow().getDecorView();
+            tapMenu(root, "Disattiva filtro ManhuaPlus");
+        }
+        try (var second = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = second.get().getWindow().getDecorView();
+            tapMenu(root, "Attiva filtro ManhuaPlus");
+        }
+    }
+
+    private static void tapMenu(View root, String label) {
+        Button menu = find(root, Button.class, "Menu del browser", true);
+        assertNotNull(menu);
+        menu.performClick();
+        ListView list = ShadowAlertDialog.getLatestAlertDialog().getListView();
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            if (label.equals(list.getAdapter().getItem(i))) {
+                assertTrue(list.getAdapter().isEnabled(i));
+                list.performItemClick(null, i, list.getAdapter().getItemId(i));
+                return;
+            }
+        }
+        fail("Missing browser menu action: " + label);
     }
 
     private static boolean override(WebView view, String url, boolean gesture, boolean redirect) {
@@ -88,7 +115,8 @@ public final class ProtectedBrowserTabsTest {
     private static <T extends View> T find(View node, Class<T> type, String label, boolean visible) {
         if (visible && node.getVisibility() != View.VISIBLE) return null;
         if (type.isInstance(node)
-            && (label == null || label.contentEquals(((Button) node).getText()))) return type.cast(node);
+            && (label == null || label.contentEquals(((Button) node).getText())
+                || (node.getContentDescription() != null && label.contentEquals(node.getContentDescription())))) return type.cast(node);
         if (node instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 T found = find(group.getChildAt(i), type, label, visible);
