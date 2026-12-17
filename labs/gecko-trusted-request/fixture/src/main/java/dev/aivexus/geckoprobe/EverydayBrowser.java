@@ -243,7 +243,7 @@ public final class EverydayBrowser extends Activity {
                                 || !(message instanceof org.json.JSONObject obj)) return GeckoResult.fromValue(false);
                         String diagnostic = obj.optString("instrumentation");
                         if (controlledFixture() && java.util.Set.of("COMPLETED_RECOVERED", "ON_COMMIT",
-                                "SENDER_MISMATCH", "NO_COMMIT", "FRAME_MISMATCH", "PROOF_SENT").contains(diagnostic)) {
+                                "SENDER_MISMATCH", "NO_COMMIT", "FRAME_MISMATCH", "PROOF_SENT", "SCRIPT_INJECTED", "SCRIPT_INJECTION_FAILED").contains(diagnostic)) {
                             android.util.Log.i("ADSKILL_PIXEL_INTERNAL", "B_" + diagnostic);
                             return GeckoResult.fromValue(false);
                         }

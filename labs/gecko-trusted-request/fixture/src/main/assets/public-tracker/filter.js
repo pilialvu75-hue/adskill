@@ -23,7 +23,22 @@ async function restoreCompleted(e) {
         metric(e.url,"COMPLETED_RECOVERED");
     } catch (_) {}
 }
-browser.webNavigation.onCompleted.addListener(e => { restoreCompleted(e).catch(() => {}); });
+browser.webNavigation.onCompleted.addListener(e => {
+    if (e.frameId !== 0 || !validId(e.documentId) || !e.url.startsWith("https://")) return;
+    (async () => {
+        await restoreCompleted(e);
+        const commit = commits.get(e.tabId);
+        if (!commit || commit.id !== e.documentId || commit.url !== e.url || !await isCurrent(e.tabId,commit))
+            return;
+        try {
+            // Gecko can change content process between origins. Target the immutable
+            // browser-owned document ID, never just the tab/frame or a page-provided URL.
+            await browser.scripting.executeScript({target:{tabId:e.tabId,documentIds:[commit.id]},
+                files:["prove.js"]});
+            metric(e.url,"SCRIPT_INJECTED");
+        } catch (_) { metric(e.url,"SCRIPT_INJECTION_FAILED"); }
+    })().catch(() => {});
+});
 browser.webNavigation.onBeforeNavigate.addListener(e => { if (e.frameId === 0) commits.delete(e.tabId); });
 browser.webNavigation.onCommitted.addListener(e => {
     if (e.frameId === 0 && validId(e.documentId) && e.url.startsWith("https://") && e.tabId >= 0)
