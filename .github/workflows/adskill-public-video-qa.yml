@@ -1,0 +1,68 @@
+name: ADS Kill signed-out public video baseline (QA only)
+on:
+  pull_request:
+    paths:
+      - .github/workflows/adskill-public-video-qa.yml
+      - labs/gecko-trusted-request/public-video.cjs
+permissions:
+  contents: read
+jobs:
+  public-video:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Replay public NASA video in exact unmodified .25 WebView
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/adskill-public-video"
+          mkdir -p "$d/android/avd"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
+          test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
+          git worktree add --detach "$d/baseline" FETCH_HEAD
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" platform-tools emulator "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name publicvideo --package "$image" --path "$ANDROID_AVD_HOME/publicvideo.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/publicvideo.ini" && -s "$HOME/.android/avd/publicvideo.ini" ]]; then
+            cp "$HOME/.android/avd/publicvideo.ini" "$ANDROID_AVD_HOME/publicvideo.ini"
+          fi
+          gradle -p "$d/baseline/android" --no-daemon :app:assembleDebug
+          apk="$(find "$d/baseline/android/app/build/outputs/apk/debug" -name '*-debug.apk' -print -quit)"
+          test -s "$apk"
+          emulator -avd publicvideo -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s emulator-5554 install "$apk"
+          adb -s emulator-5554 shell am start -n dev.aivexus.adskill/.SystemBrowserEntryActivity -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=DIkqs9_FK28'
+          for i in {1..30}; do
+            pid="$(adb -s emulator-5554 shell pidof dev.aivexus.adskill | tr -d '\r' || true)"
+            if [[ "$pid" =~ ^[0-9]+$ ]] && adb -s emulator-5554 shell cat /proc/net/unix | grep -q "webview_devtools_remote_$pid"; then break; fi
+            sleep 1
+          done
+          if [[ ! "$pid" =~ ^[0-9]+$ ]]; then echo "Inconclusive: debug application has no process"; exit 1; fi
+          adb -s emulator-5554 forward tcp:9222 localabstract:"webview_devtools_remote_$pid"
+          node labs/gecko-trusted-request/public-video.cjs
