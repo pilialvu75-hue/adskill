@@ -19,14 +19,18 @@ final class BrowserTrackerShield {
     int count() { return blocked.get(); }
 
     boolean intercept(URI target, boolean mainFrame) {
+        return intercept(target, mainFrame, "GET");
+    }
+
+    boolean intercept(URI target, boolean mainFrame, String method) {
         if (!enabled || origin == null || mainFrame || target == null
                 || BrowserGuard.allowNavigation(origin, target)
-                || !isTrackerCollector(target)) return false;
+                || !isTrackerCollector(target, method)) return false;
         blocked.getAndUpdate(value -> value == Integer.MAX_VALUE ? value : value + 1);
         return true;
     }
 
-    private static boolean isTrackerCollector(URI target) {
+    private static boolean isTrackerCollector(URI target, String method) {
         var safe = BrowserGuard.https(target.toASCIIString());
         if (safe == null) return false;
         String host = safe.getHost().toLowerCase(Locale.ROOT);
@@ -39,6 +43,10 @@ final class BrowserTrackerShield {
                     case "/collect", "/g/collect", "/j/collect", "/r/collect", "/mp/collect" -> true;
                     default -> false;
                 };
+            // Exact documented Clarity session analytics endpoint only. Do not
+            // block other paths, methods, non-default ports or the script CDN.
+            case "www.clarity.ms" -> "POST".equals(method) && path.equals("/collect")
+                && (safe.getPort() == -1 || safe.getPort() == 443);
             case "bat.bing.com" -> path.equals("/action/0") || path.startsWith("/p/action/");
             default -> false;
         };
