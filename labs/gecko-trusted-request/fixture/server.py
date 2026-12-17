@@ -4,7 +4,7 @@ import pathlib, sys, json, re
 video = pathlib.Path(sys.argv[3]).read_bytes()
 assert 0 < len(video) <= 1024 * 1024
 player = """<video width="160" height="90" muted playsinline autoplay
-    preload="auto" src="/playback.webm"></video>
+    preload="none"></video>
 <script>
 const v = document.querySelector("video");
 v.muted = true;
@@ -73,9 +73,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         collector = "https://localhost:18444"
         snippets = {
-            "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<script>setTimeout(() => {'
-                'for (const path of ["/script.js","/hop","/denied.js","/denied-exception.js"]) {'
-                'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node);}'
+            "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<script>setTimeout(async () => {'
+                'for (const path of ["/denied.js","/denied-exception.js","/script.js","/hop"]) {'
+                'await new Promise(resolve => {'
+                'const node = document.createElement("script"); node.onload = node.onerror = resolve;'
+                'node.src = "https://localhost:18444" + path; document.body.append(node);'
+                '});}'
+                'document.querySelector("video").src = "/playback.webm";'
                 'const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image);'
                 'const frame = document.createElement("iframe"); frame.src="https://localhost:18444/frame"; document.body.append(frame);'
                 '}, 2300);</script>' + player + '</body>'),

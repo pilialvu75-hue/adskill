@@ -121,6 +121,7 @@ jobs:
           done
           grep -Fq NAVIGATION_FROM_TOOLBAR "$d/observed.log"
           grep -Fq COMMITTED_TOOLBAR_DOCUMENT "$d/observed.log"
+          cat "$d/server.log"
           python3 check.py "$d/observed.log"
           if grep -Fxq /denied.js "$d/server.log"; then
             echo "Cancellation ineffective" >&2
