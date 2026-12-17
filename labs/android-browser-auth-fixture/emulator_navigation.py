@@ -50,12 +50,36 @@ def wait_for(label, attempts=8, scroll=False, editable=False):
     raise AssertionError("Did not see this ADS Kill control: " + label)
 
 
-def tap(label, scroll=False, editable=False):
-    node = wait_for(label, scroll=scroll, editable=editable)
+def tap_node(node, label):
     b = [int(x) for x in re.findall(r"\d+", node.get("bounds", ""))]
     if len(b) != 4 or b[0] == b[2] or b[1] == b[3]:
         raise AssertionError("Invalid bounds for " + label)
     adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2))
+
+
+def tap(label, scroll=False, editable=False):
+    tap_node(wait_for(label, scroll=scroll, editable=editable), label)
+
+
+def fixture_field(password):
+    # WebView associates accessibility ids and the label separately, so a search
+    # for the label text may find the static <label> instead of the form control.
+    root = snapshot()
+    def is_candidate(node):
+        desc_ = node.get("content-desc", "")
+        return (node.get("package") == PACKAGE
+                and node.get("class") == "android.widget.EditText"
+                and desc_ != "Cerca o digita un URL"
+                and (node.get("password") == "true") == password)
+    nodes = [node for node in root.iter("node") if is_candidate(node)]
+    if len(nodes) != 1:
+        counts = {}
+        for node in root.iter("node"):
+            key = (node.get("class"), node.get("password"), node.get("focused"))
+            counts[key] = counts.get(key, 0) + 1
+        print("Fixture accessibility node counts (no text):", counts)
+        raise AssertionError("Always require exactly one fixture form control of this type")
+    return nodes[0]
 
 
 def type_fixture(text):
@@ -75,11 +99,14 @@ def main():
     tap("Continua in ADS Kill")
     tap("Consenti e continua")
     print("Approved fixture identity origin", flush=True)
-    tap("Fixture username", editable=True)
+    wait_for("ADS Kill QA login")
+    tap_node(fixture_field(False), "fixture user field")
     type_fixture(FIXTURE_USER)
-    wait_for(FIXTURE_USER, editable=True)
+    user_value = fixture_field(False).get("text", "")
+    if user_value != FIXTURE_USER:
+        raise AssertionError("Input did not populate the editable synthetic username field")
     print("Synthetic username entered in an editable form field", flush=True)
-    tap("Fixture password", editable=True)
+    tap_node(fixture_field(True), "fixture password field")
     type_fixture(FIXTURE_PASSWORD)
     lines = snapshot().iter("node")
     if not any(node.get("package") == PACKAGE and node.get("password") == "true"
