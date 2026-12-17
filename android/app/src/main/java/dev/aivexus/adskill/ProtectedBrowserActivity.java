@@ -45,6 +45,8 @@ public final class ProtectedBrowserActivity extends Activity {
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
         String visiblePage;
+        URI accessSource;
+        String accessOffer;
         String status = DEFAULT_STATUS;
         int progress = 100;
         boolean mainFrameFailed;
@@ -155,6 +157,10 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;
+            if (tab.guard.pending() == null && tab.accessOffer != null) {
+                confirmAccessSignIn(tab);
+                return;
+            }
             URI target = tab.guard.takePending();
             renderApproval(tab);
             if (target != null) open(tab, target);
@@ -208,8 +214,15 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (tab.guard.closed()) return true;
                 URI target = BrowserGuard.https(request.getUrl().toString());
-                if (tab.guard.allows(target)) return false;
-                if (!request.isForMainFrame()) return target == null;
+                if (!request.isForMainFrame()) return !tab.guard.allows(target) && target == null;
+                if (tab.guard.allows(target)) {
+                    rememberAccessSource(tab, target);
+                    renderApproval(tab);
+                    return false;
+                }
+                tab.accessOffer = request.isRedirect() && isActive(tab) && resumed
+                        && AccessSignIn.matches(tab.accessSource, target, tab.guard.origin())
+                    ? AccessSignIn.browserUrl(tab.accessSource) : null;
                 blockedNavigation(tab, target, request.hasGesture() && !request.isRedirect());
                 return true;
             }
@@ -255,6 +268,8 @@ public final class ProtectedBrowserActivity extends Activity {
                 super.doUpdateVisitedHistory(view, url, reload);
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
+                URI visited = BrowserGuard.https(url);
+                if (tab.guard.allows(visited) && tab.accessOffer == null) rememberAccessSource(tab, visited);
                 tab.guard.clearPending();
                 renderApproval(tab);
 
@@ -267,13 +282,14 @@ public final class ProtectedBrowserActivity extends Activity {
                 tab.visiblePage = null;
                 tab.picking = false;
                 tab.guard.clearPending();
-                renderApproval(tab);
                 URI target = BrowserGuard.https(url);
                 if (!tab.guard.allows(target)) {
                     view.stopLoading();
                     blockedNavigation(tab, target, false);
                     return;
                 }
+                rememberAccessSource(tab, target);
+                renderApproval(tab);
                 tab.mainFrameFailed = false;
                 setStatus(tab, DEFAULT_STATUS);
                 tab.address = url;
@@ -309,7 +325,8 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
         if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
-        approve.setVisibility(pending != null ? Button.VISIBLE : Button.GONE);
+        else if (tab.accessOffer != null) approve.setText("Accedi ad AIVEXUS nel browser");
+        approve.setVisibility(pending != null || tab.accessOffer != null ? Button.VISIBLE : Button.GONE);
         renderNavigation(tab);
     }
 
@@ -328,6 +345,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private void deactivate(Tab tab) {
         if (tab == null) return;
         tab.address = address.getText().toString();
+        tab.accessOffer = null;
         tab.guard.clearPending();
         tab.picking = false;
         tab.web.onPause();
@@ -551,7 +569,9 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void reloadActivePage() {
         Tab tab = tabs.active();
-        if (activeReaderPage(tab) == null) return;
+        URI page = activeReaderPage(tab);
+        if (page == null) return;
+        rememberAccessSource(tab, page);
         tab.guard.clearPending();
         renderApproval(tab);
         tab.web.reload();
@@ -712,6 +732,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (input.trim().isEmpty()) return;
         URI target = BrowserAddress.resolve(input);
         if (target == null) {
+            rememberAccessSource(tab, null);
             tab.guard.clearPending();
             renderApproval(tab);
             setStatus(tab, "Inserisci una ricerca o un indirizzo HTTPS valido");
@@ -740,6 +761,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.readerNavigation++;
         tab.picking = false;
         if (!authorizeTab(tab, target)) return;
+        rememberAccessSource(tab, target);
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
@@ -838,10 +860,54 @@ public final class ProtectedBrowserActivity extends Activity {
             .show();
     }
 
+    private void rememberAccessSource(Tab tab, URI source) {
+        tab.accessOffer = null;
+        tab.accessSource = source;
+    }
+
+    private void confirmAccessSignIn(Tab tab) {
+        String url = tab.accessOffer;
+        if (url == null || !isActive(tab) || !resumed || tab.guard.pending() != null
+                || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString())))) return;
+        long selection = selectionEpoch;
+        long navigation = tab.readerNavigation;
+        new AlertDialog.Builder(this)
+            .setTitle("Accedi ad AIVEXUS")
+            .setMessage("Apri questo indirizzo nel browser predefinito? Potrai usare il suo gestore"
+                + " di password se il metodo di accesso lo consente. ADS Kill non riceve password"
+                + " o sessioni da quel browser.\n\n" + url)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Apri nel browser", (dialog, button) -> {
+                if (!isActive(tab) || !resumed || selection != selectionEpoch
+                        || navigation != tab.readerNavigation || tab.guard.pending() != null
+                        || !url.equals(tab.accessOffer)
+                        || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString()))))
+                    return;
+                try {
+                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url);
+                    if (intent != null) {
+                        startActivity(intent);
+                        return;
+                    }
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    // Fail closed rather than sending the address to another app.
+                }
+                new AlertDialog.Builder(this)
+                    .setTitle("Browser predefinito non disponibile")
+                    .setMessage("Imposta un browser predefinito in Android o apri manualmente"
+                        + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"
+                        + " inviato l’indirizzo a un’altra app.\n\n" + url)
+                    .setPositiveButton("OK", null)
+                    .show();
+            })
+            .show();
+    }
+
     private void blockedNavigation(Tab tab, URI target, boolean directClick) {
         tab.guard.blocked(target, directClick && resumed && isActive(tab));
         renderApproval(tab);
-        setStatus(tab, target == null ? "Navigazione non HTTPS bloccata"
+        setStatus(tab, tab.accessOffer != null ? "Accesso AIVEXUS disponibile nel browser esterno"
+            : target == null ? "Navigazione non HTTPS bloccata"
             : "Passaggio bloccato verso " + BrowserGuard.origin(target));
     }
 
@@ -852,6 +918,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.picking = false;
         tab.web.stopLoading();
         if (!authorizeTab(tab, target)) return;
+        rememberAccessSource(tab, target);
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
