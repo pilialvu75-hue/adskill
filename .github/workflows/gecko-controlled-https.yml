@@ -44,7 +44,7 @@ jobs:
           cp "$d/nss/cert9.db" src/main/assets/cert9.db
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
-          "$sdk/sdkmanager" "platforms;android-35" platform-tools emulator "$image"
+          "$sdk/sdkmanager" "platforms;android-37.2" platform-tools emulator "$image"
           export ANDROID_USER_HOME="$d/android"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           printf 'no\n' | "$sdk/avdmanager" create avd --name gecko-probe --package "$image" --path "$ANDROID_AVD_HOME/gecko-probe.avd"

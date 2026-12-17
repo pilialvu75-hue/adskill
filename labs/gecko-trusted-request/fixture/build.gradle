@@ -1,7 +1,9 @@
 plugins { id 'com.android.application' version '9.4.0' }
 android {
   namespace 'dev.aivexus.geckoprobe'
-  compileSdk 35
+  compileSdk {
+    version = release(37) { it.minorApiLevel = 2 }
+  }
   defaultConfig {
     applicationId 'dev.aivexus.geckoprobe'
     minSdk 29

@@ -16,11 +16,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/hop":
             self.send_response(302)
             self.send_header("Location", "/final.js")
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         media, body = snippets.get(self.path, ("text/javascript", "void 0;"))
         self.send_response(200)
         self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(len(body.encode())))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body.encode())
