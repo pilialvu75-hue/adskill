@@ -21,16 +21,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Pin dependency graph and fetch compiler inputs
+      - name: Fetch only the committed locked compiler inputs
         run: |
           set -euo pipefail
           rustup show active-toolchain
-          if [[ ! -f Cargo.lock ]]; then
-            cargo generate-lockfile
-            echo 'BEGIN_GENERATED_CARGO_LOCK_BASE64'
-            base64 Cargo.lock
-            echo 'END_GENERATED_CARGO_LOCK_BASE64'
-          fi
+          test -f Cargo.lock
           cargo fetch --locked
       - name: Run locked host tests and report host-only observation
         run: |
