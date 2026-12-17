@@ -130,7 +130,7 @@ public final class BrowserTabRestoreTest {
 
     private static <T extends View> T find(View node, Class<T> type, String label, boolean visible) {
         if (visible && node.getVisibility() != View.VISIBLE) return null;
-        if (type.isInstance(node) && (label == null || label.contentEquals(node.getContentDescription())
+        if (type.isInstance(node) && (label == null || (node.getContentDescription() != null && label.contentEquals(node.getContentDescription()))
                 || (node instanceof Button button && label.contentEquals(button.getText())))) return type.cast(node);
         if (node instanceof ViewGroup group)
             for (int i = 0; i < group.getChildCount(); i++) {
