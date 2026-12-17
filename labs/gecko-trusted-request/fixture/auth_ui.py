@@ -1,5 +1,6 @@
 """Drive only a disposable emulator and its exact synthetic Android provider."""
 import re, subprocess, sys, time
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 APP = "dev.aivexus.adskill.bravelab"
@@ -33,6 +34,21 @@ def field(password=False):
         and n.get("content-desc") != "Cerca o digita un URL", "password" if password else "username")
 def enter(s):
     adb("shell","input","text",s)
+def fixture_tap(control):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        logs = Path(sys.argv[1]).read_text()
+        matches = re.findall(r"^geometry " + control + r" (\d+) (\d+)$", logs, re.M)
+        surface = re.findall(r"fixture_surface (\d+) (\d+)",
+            adb("logcat", "-d", "-s", "ADSKILL_GECKO_AUTH:I"))
+        if matches and surface:
+            x, y = map(int, matches[-1])
+            left, top = map(int, surface[-1])
+            adb("shell", "input", "tap", str(left + x), str(top + y))
+            return
+        time.sleep(.3)
+    raise RuntimeError("fixture geometry missing for " + control)
+
 def checked_provider():
     assert adb("shell", "settings", "get", "secure", "autofill_service").strip() == COMPONENT
 def stage(text, seconds=15):
@@ -49,23 +65,23 @@ tap(named("Cerca o digita un URL"))
 enter("https://localhost:18443/login")
 tap(named("Apri indirizzo"))
 named("ADS Kill Gecko QA login")
-tap(field())
+fixture_tap("user")
 enter("fixture-user")
-adb("shell", "input", "keyevent", "KEYCODE_TAB")
+fixture_tap("pw")
 enter("fixture-only-42")
-adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
 tap(wait(is_save, "Android native Save"))
 stage("fixture_saved")
 named("Fixture login succeeded")
 print("PASS real Gecko HTTPS synthetic POST and exact-origin redirect", flush=True)
-tap(named("Sign out of fixture"))
+fixture_tap("logout")
 named("ADS Kill Gecko QA login")
 checked_provider()
-tap(field())
+fixture_tap("user")
 tap(named("ADS Kill fixture account"))
 stage("fill_offered")
-adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+fixture_tap("submit")
 named("Fixture login succeeded")
 print("PASS Android native password save and subsequent synthetic Gecko refill without typing", flush=True)

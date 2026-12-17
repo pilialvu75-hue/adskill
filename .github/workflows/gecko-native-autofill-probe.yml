@@ -82,7 +82,7 @@ jobs:
           adb -s emulator-5554 install "$candidate"
           adb -s emulator-5554 install "$provider"
           adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.bravelab.test/dev.aivexus.adskill.FixtureWebAutofillService
-          python3 auth_ui.py
+          python3 auth_ui.py "$d/server.log"
           test "$(grep -c '^synthetic_https_post_accepted$' "$d/server.log")" = 2
           test "$(grep -c '^success_https_get$' "$d/server.log")" = 2
           grep -Fxq login_received_without_cookie "$d/server.log"

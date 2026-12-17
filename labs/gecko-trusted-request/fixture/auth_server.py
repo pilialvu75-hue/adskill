@@ -1,12 +1,23 @@
 """Controlled HTTPS form. No user data enters this fixture."""
-import http.server, ssl, sys, urllib.parse
+import http.server, ssl, sys, urllib.parse, re
 
 USER, PASSWORD = "fixture-user", "fixture-only-42"
-FORM = """<!doctype html><html><body><h1>ADS Kill Gecko QA login</h1>
+FORM = """<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:8px;font-size:16px}label,input,button{display:block;margin:3px 0}h1{font-size:18px;margin:0}</style><body><h1>ADS Kill Gecko QA login</h1>
 <form method="POST" action="/submit">
 <label for="user">Fixture username</label><input id="user" name="username" autocomplete="username">
 <label for="pw">Fixture password</label><input id="pw" name="password" type="password" autocomplete="current-password">
-<button>Fixture sign in</button></form></body></html>"""
+<button id="submit">Fixture sign in</button></form><script>
+function publishFixtureLayout() {
+  for (const id of ["user","pw","submit"]) {
+    const r = document.getElementById(id).getBoundingClientRect();
+    const n = devicePixelRatio;
+    const x = Math.round((r.left + r.width/2)*n), y = Math.round((r.top + r.height/2)*n);
+    fetch("/geometry/"+id+"/"+x+"/"+y, {cache:"no-store",credentials:"omit"}).catch(()=>{});
+  }
+}
+for (const event of ["load","resize","focusin","scroll"]) addEventListener(event,()=>setTimeout(publishFixtureLayout,100));
+</script></body></html>"""
 class Server(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -23,13 +34,21 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/login":
+        geom = re.fullmatch(r"/geometry/(user|pw|submit|logout)/([0-9]{1,5})/([0-9]{1,5})", self.path)
+        if geom:
+            print("geometry " + " ".join(geom.groups()), flush=True)
+            self.content("", 204)
+        elif self.path == "/login":
             if "Cookie" not in self.headers:
                 print("login_received_without_cookie", flush=True)
             self.content(FORM)
         elif self.path == "/success" and "fixture=accepted" in self.headers.get("Cookie", ""):
             print("success_https_get", flush=True)
-            self.content('<h1>Fixture login succeeded</h1><a href="/logout">Sign out of fixture</a>')
+            self.content('<meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<h1>Fixture login succeeded</h1><a id="logout" href="/logout">Sign out of fixture</a>'
+                '<script>function announce(){let r=document.getElementById("logout").getBoundingClientRect(),n=devicePixelRatio;'
+                'fetch("/geometry/logout/"+Math.round((r.left+r.width/2)*n)+"/"+Math.round((r.top+r.height/2)*n),{credentials:"omit"});} '
+                'addEventListener("load",announce);addEventListener("resize",announce)</script>')
         elif self.path == "/logout":
             self.content("", 303, (("Location", "/login"),
                                    ("Set-Cookie", "fixture=; Secure; HttpOnly; Max-Age=0; Path=/")))

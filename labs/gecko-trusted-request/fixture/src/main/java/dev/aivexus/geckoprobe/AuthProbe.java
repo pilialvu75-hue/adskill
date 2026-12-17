@@ -36,6 +36,12 @@ public final class AuthProbe extends Activity {
                     .arguments(new String[] {"-profile", profile.getAbsolutePath()}).build());
             }
             renderer = new GeckoView(this);
+            renderer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int[] loc = new int[2];
+                renderer.getLocationOnScreen(loc);
+                if (loc[0] >= 0 && loc[1] >= 0)
+                    Log.i(TAG, "fixture_surface " + loc[0] + " " + loc[1]);
+            });
             session = new GeckoSession();
             session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
                 @Override public GeckoResult<AllowOrDeny> onLoadRequest(
