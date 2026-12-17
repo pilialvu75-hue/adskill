@@ -285,7 +285,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 boolean mainFrame = request.isForMainFrame();
                 if (!tab.guard.blocks(target, mainFrame)
-                        && !tab.trackerShield.intercept(target, mainFrame)) return null;
+                        && !tab.trackerShield.intercept(target, mainFrame, request.getMethod())) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
