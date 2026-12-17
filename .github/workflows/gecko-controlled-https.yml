@@ -77,13 +77,10 @@ jobs:
           adb -s emulator-5554 shell am start -n dev.aivexus.geckoprobe/.Probe
           for i in {1..60}; do
             adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/observed.log"
-            if grep -Fq '"/final.js"' "$d/observed.log" && grep -Fq '"/frame.js"' "$d/observed.log"; then break; fi
+            if grep -Fq 'final.js' "$d/observed.log" && grep -Fq 'frame.js' "$d/observed.log"; then break; fi
             sleep 1
           done
-          cat "$d/observed.log"
-          for path in page script.js image frame frame.js hop final.js denied.js; do
-            grep -F "\"/$path\"" "$d/observed.log"
-          done
+          python3 check.py "$d/observed.log"
           if grep -Fxq /denied.js "$d/server.log"; then
             echo "Cancellation ineffective" >&2
             exit 1
