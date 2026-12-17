@@ -88,7 +88,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+    @Test public void commonActionsVisibleAndOverflowHasSeparateTorGroup() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -110,11 +110,16 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(4, groups.size());
+            assertEquals(5, groups.size());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
+            assertEquals("Tor Browser · app separata", groups.getItem(4).getTitle());
+            Menu tor = groups.getItem(4).getSubMenu();
+            assertEquals(2, tor.size());
+            assertEquals("Avvia Tor Browser senza indirizzo", tor.getItem(0).getTitle());
+            assertEquals("Nuovo indirizzo in Tor Browser", tor.getItem(1).getTitle());
             popup.dismiss();
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
@@ -158,6 +163,52 @@ public final class ProtectedBrowserTabsTest {
             assertNull(app.getNextStartedActivity());
             assertEquals(startingPage, web.getUrl());
             assertEquals(startingAddress, address.getText().toString());
+        }
+    }
+
+    @Test public void torStartSendsOnlyAnExplicitLauncherIntentWithoutPageData() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            ProtectedBrowserActivity activity = controller.get();
+            String pkg = TorHandoff.PACKAGE;
+            var query = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+            var appInfo = new android.content.pm.ApplicationInfo();
+            appInfo.packageName = pkg;
+            var component = new android.content.pm.ActivityInfo();
+            component.packageName = pkg;
+            component.name = pkg + ".Fixture";
+            component.applicationInfo = appInfo;
+            component.exported = true;
+            component.enabled = true;
+            var resolved = new android.content.pm.ResolveInfo();
+            resolved.activityInfo = component;
+            org.robolectric.Shadows.shadowOf(activity.getPackageManager())
+                .addResolveInfoForIntent(query, resolved);
+            View root = activity.getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            address.setText("https://private.example/?session=fixture");
+            WebView web = find(root, WebView.class, null, true);
+            String startingUrl = web.getUrl();
+
+            tapMenu(root, "Avvia Tor Browser senza indirizzo");
+            var launched = org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull(launched);
+            assertEquals(android.content.Intent.ACTION_MAIN, launched.getAction());
+            assertEquals(pkg, launched.getComponent().getPackageName());
+            assertNull(launched.getData());
+            assertNull(launched.getExtras());
+            assertNull(launched.getClipData());
+            assertEquals(startingUrl, web.getUrl());
+        }
+    }
+
+    @Test public void torStartWhenNotInstalledDoesNotOpenAnyBrowser() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            tapMenu(activity.getWindow().getDecorView(), "Avvia Tor Browser senza indirizzo");
+            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
+            assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
+                .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
         }
     }
 

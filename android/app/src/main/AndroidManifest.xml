@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Resolve the default general HTTPS browser, not the protected site's app links. -->
     <queries>
+        <package android:name="org.torproject.torbrowser"/>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <category android:name="android.intent.category.BROWSABLE"/>

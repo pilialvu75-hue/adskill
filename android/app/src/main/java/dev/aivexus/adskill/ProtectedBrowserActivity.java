@@ -690,7 +690,6 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
         if (tab != null && (tab.redirectFlow != null || tab.redirectOffer != null))
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
-        menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
@@ -708,6 +707,9 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        Menu tor = menu.addSubMenu("Tor Browser · app separata");
+        menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
+        menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
         popup.show();
     }
 
@@ -828,19 +830,39 @@ public final class ProtectedBrowserActivity extends Activity {
         entry.show();
     }
 
+    private void startTorWithoutAddress() {
+        if (!resumed) return;
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(TorHandoff.PACKAGE);
+            android.content.ComponentName component = launch == null ? null : launch.getComponent();
+            if (component == null || !TorHandoff.PACKAGE.equals(component.getPackageName())) {
+                showTorUnavailable();
+                return;
+            }
+            // Construct a fresh launcher intent. No tab URL, referrer, profile or extra is sent.
+            startActivity(Intent.makeMainActivity(component));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            showTorUnavailable();
+        }
+    }
+
     private void launchTorBrowser(String target) {
         Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
         try {
             startActivity(handoff);
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            new AlertDialog.Builder(this)
-                .setTitle("Tor Browser non disponibile")
-                .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
-                    + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
-                .setPositiveButton("OK", null)
-                .show();
+            showTorUnavailable();
         }
+    }
+
+    private void showTorUnavailable() {
+        new AlertDialog.Builder(this)
+            .setTitle("Tor Browser non disponibile")
+            .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
+                + " (torproject.org). Non verrà aperto nessun altro browser.")
+            .setPositiveButton("OK", null)
+            .show();
     }
 
     private void showProtectionMenu(View anchor) {
