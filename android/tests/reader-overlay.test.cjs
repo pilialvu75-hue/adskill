@@ -216,3 +216,52 @@ reopened.local.location.pathname = '/another/chapter-3/';
 reopened.mutate();
 assert.equal(duplicate.hidden, false);
 console.log('PASS: manual capture and confirmation, one-time fallback, page/origin isolation, reopen, duplicate protection, mutation, reset');
+
+const { installYoutubeSponsoredCards } = require('../app/src/main/assets/reader-overlay.js');
+function youtubeStyleFixture(url, embedded = false) {
+  const elements = [];
+  const page = {
+    location: new URL(url),
+    document: {
+      head: {appendChild(element) { elements.push(element); }},
+      getElementById: id => elements.find(element => element.id === id),
+      createElement: tag => ({tag})
+    }
+  };
+  page.top = embedded ? {} : page;
+  return {page, elements};
+}
+
+for (const host of ['https://youtube.com', 'https://www.youtube.com', 'https://m.youtube.com:443']) {
+  const {page, elements} = youtubeStyleFixture(host);
+  installYoutubeSponsoredCards(page);
+  installYoutubeSponsoredCards(page);
+  assert.equal(elements.length, 1, 'style injection must be idempotent');
+  assert.equal(elements[0].tag, 'style');
+  const [list, declaration] = elements[0].textContent.split('{');
+  assert.deepEqual(list.trim().split(','), [
+    'ytd-browse ytd-promoted-sparkles-web-renderer',
+    'ytd-search ytd-promoted-sparkles-web-renderer',
+    'ytm-browse ytm-promoted-sparkles-web-renderer',
+    'ytm-search ytm-promoted-sparkles-web-renderer'
+  ], 'only explicit sponsored cards inside Browse/Search are targeted');
+  assert.match(declaration, /^ display: none !important; }$/);
+}
+
+for (const [url, embedded] of [
+  ['http://m.youtube.com', false], ['https://m.youtube.com:444', false],
+  ['https://www.youtube.com.example.org', false], ['https://notyoutube.com', false],
+  ['https://studio.youtube.com', false], ['https://music.youtube.com', false],
+  ['https://youtube-nocookie.com', false], ['https://www.youtube.com', true]
+]) {
+  const {page, elements} = youtubeStyleFixture(url, embedded);
+  installYoutubeSponsoredCards(page);
+  assert.equal(elements.length, 0, url);
+}
+// The packaged lifecycle enters install() whether ManhuaPlus auto-hide is
+// enabled or disabled; YouTube does not depend on that site's setAuto toggle.
+const alreadyInstalled = youtubeStyleFixture('https://m.youtube.com/results');
+alreadyInstalled.page.__adsKillReader = {setAuto() { throw new Error('unrelated preference'); }};
+install(alreadyInstalled.page);
+assert.equal(alreadyInstalled.elements.length, 1);
+console.log('PASS: YouTube Web narrow style scope, HTTPS/host/frame guard and idempotence');
