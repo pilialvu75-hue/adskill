@@ -114,7 +114,7 @@ public final class EverydayBrowser extends Activity {
         var history = new Button(this);
         history.setText("Cronologia");
         history.setOnClickListener(v -> showRecent());
-        root.addView(history);
+        links.addView(history);
         root.addView(links);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         openTab();
