@@ -52,6 +52,10 @@ def handler_for(state, identity):
             pass
 
         def reply(self, status, body=b"", location=None, cookie=None):
+            route = self.path.split("?", 1)[0]
+            public_routes = {"/login", "/start", "/success", "/logout", "/health", "/reject-http"}
+            route = route if route in public_routes else "<other>"
+            print("fixture-event", "identity" if identity else "front", self.command, route, int(status), flush=True)
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
