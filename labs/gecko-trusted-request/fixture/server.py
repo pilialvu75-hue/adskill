@@ -11,8 +11,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         snippets = {
             "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<a style="display:block;padding:18px;font-size:20px;margin:8px 0" href="https://127.0.0.1:18444/cross">Apri pagina B</a><a style="display:block;padding:14px" href="/gecko-note.txt">Fixture attachment</a><script>setTimeout(() => {'
                 'for (const [i,path] of ["/denied.js","/denied-exception.js","/script.js","/hop"].entries()) { setTimeout(() => {'
-                'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node); }, i*160); }'
-                'const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image);'
+                'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node); }, i*550); }'
+                'setTimeout(() => { const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image); }, 2400);'
                 'const frame = document.createElement("iframe"); frame.src="https://localhost:18444/frame"; document.body.append(frame);'
                 '}, 2300);</script></body>'),
             "/cross": ("text/html", "<title>Pagina B</title><h1>Pagina B verificata</h1>"),
