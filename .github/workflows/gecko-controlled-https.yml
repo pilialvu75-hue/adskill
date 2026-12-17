@@ -245,6 +245,7 @@ jobs:
           tap_label Avanti
           location_changed B
           echo 'Same real Gecko toolbar: cross-origin content not reached before an explicit approval; HTTPS back and forward reach the right documents.' | tee -a "$GITHUB_STEP_SUMMARY"
+          set -x
           app=dev.aivexus.adskill.bravelab
           normal_pid="$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
           test -n "$normal_pid"
@@ -276,5 +277,5 @@ jobs:
           adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
           python3 tab_coords.py "$d/tabs.xml" 'Tor fermo.' > /dev/null
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
-          tap_label 'Menu del browser'
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*ProtectedBrowserActivity" > "$d/returned-to-normal.log"
           echo 'Single internal APK: real launcher and normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
