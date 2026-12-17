@@ -26,7 +26,7 @@ public final class Probe extends Activity {
         final boolean filtering;
         final int id;
         final HttpsNavigation policy = new HttpsNavigation(true);
-        String loading = "", location = "";
+        String loading = "", location = "", priorCommit = "", nextCommit = "";
         boolean navigating, committed, back, forward;
         long epoch;
         GeckoSession.HistoryDelegate.HistoryList historyState;
@@ -241,10 +241,14 @@ public final class Probe extends Activity {
                         : GeckoResult.deny();
             }
             @Override public void onCanGoBack(GeckoSession source, boolean value) {
-                tab.back = value; if (selected == tab) syncNavigation();
+                tab.back = value;
+                Log.i(TAG, "CAN_BACK tab=" + tab.id + " enabled=" + value);
+                if (selected == tab) syncNavigation();
             }
             @Override public void onCanGoForward(GeckoSession source, boolean value) {
-                tab.forward = value; if (selected == tab) syncNavigation();
+                tab.forward = value;
+                Log.i(TAG, "CAN_FORWARD tab=" + tab.id + " enabled=" + value);
+                if (selected == tab) syncNavigation();
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
@@ -261,10 +265,16 @@ public final class Probe extends Activity {
         });
         tab.session.setHistoryDelegate(new GeckoSession.HistoryDelegate() {
             @Override public void onHistoryStateChange(GeckoSession source, HistoryList history) {
-                if (source == tab.session && tabs.contains(tab)) tab.historyState = history;
+                if (source == tab.session && tabs.contains(tab)) {
+                    tab.historyState = history;
+                    Log.i(TAG, "HISTORY_STATE count=" + history.size());
+                }
             }
         });
         tab.session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override public void onSessionStateChange(GeckoSession source, GeckoSession.SessionState state) {
+                if (source == tab.session && tabs.contains(tab) && !state.isEmpty()) tab.historyState = state;
+            }
             @Override public void onPageStart(GeckoSession source, String url) {
                 if (source != tab.session || !tabs.contains(tab)) return;
                 tab.boundary.invalidate();
@@ -354,12 +364,17 @@ public final class Probe extends Activity {
             tab.persistence.invalidate();
             tab.epoch++;
             var history = tab.historyState;
-            if (history == null) return;
-            int current = history.getCurrentIndex();
-            int next = current + (forward ? 1 : -1);
-            if (current < 0 || current >= history.size() || next < 0 || next >= history.size()
-                    || !tab.location.equals(history.get(current).getUri())
-                    || !tab.policy.historyGesture(history.get(next).getUri())) return;
+            String adjacent = forward ? tab.nextCommit : tab.priorCommit;
+            if (history != null) {
+                int current = history.getCurrentIndex();
+                int next = current + (forward ? 1 : -1);
+                if (current >= 0 && current < history.size() && next >= 0 && next < history.size()
+                        && tab.location.equals(history.get(current).getUri())) adjacent = history.get(next).getUri();
+            }
+            if (!tab.policy.historyGesture(adjacent)) {
+                Log.i(TAG, "HISTORY_TARGET_UNAVAILABLE"); return;
+            }
+            Log.i(TAG, "HISTORY_UI direction=" + (forward ? "forward" : "back") + " fixture=" + fixtureLabel(adjacent));
             if (forward) tab.session.goForward(); else tab.session.goBack();
         });
         row.addView(button);
@@ -374,6 +389,8 @@ public final class Probe extends Activity {
     private GeckoResult<AllowOrDeny> requestNavigation(Tab tab, GeckoSession.NavigationDelegate.LoadRequest r) {
         var result = tab.policy.decide(r.uri, tab.location, r.triggerUri, r.isDirectNavigation,
                 r.isRedirect, r.hasUserGesture, r.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW);
+        Log.i(TAG, "NAV_ADMISSION fixture=" + fixtureLabel(r.uri) + " decision=" + result
+                + " redirect=" + r.isRedirect + " direct=" + r.isDirectNavigation);
         if (result == HttpsNavigation.Decision.PROMPT && selected == tab) requestConsent(tab, r.uri);
         if (result != HttpsNavigation.Decision.ALLOW) return GeckoResult.deny();
         tab.boundary.invalidate();
@@ -410,6 +427,12 @@ public final class Probe extends Activity {
     }
 
     private void loadFromUi(Tab tab, String next) {
+        if (!tab.location.equals(next) && tab.policy.parse(tab.location) != null) {
+            // Retain only the exact previous successful in-session URL while Gecko's
+            // asynchronous history snapshot is pending. Policy checks its successful commit again.
+            tab.priorCommit = tab.location;
+            tab.nextCommit = next;
+        }
         tab.boundary.invalidate();
         tab.persistence.invalidate();
         tab.epoch++;
