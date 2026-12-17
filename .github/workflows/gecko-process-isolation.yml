@@ -179,5 +179,5 @@ jobs:
             adb -s emulator-5554 logcat -d -s Gecko:E GeckoConsole:E AndroidRuntime:E
             exit 1
           fi
-          python3 tab_coords.py "$d/tabs.xml" 'Anteprima interna · Filtro Brave non ancora attivo'
+          python3 tab_coords.py "$d/tabs.xml" 'Anteprima interna · Filtro pixel disattivato'
           echo 'Fresh ordinary Gecko profile: actual HTTPS example.com content through the user toolbar; no fixture trust or credentials.' | tee -a "$GITHUB_STEP_SUMMARY"

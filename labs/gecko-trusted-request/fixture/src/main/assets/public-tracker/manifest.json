@@ -1,0 +1,35 @@
+{
+  "manifest_version": 2,
+  "name": "ADS Kill internal targeted analytics pixels",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adskill-public-pixels@aivexus.test"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "webNavigation",
+    "webRequest",
+    "webRequestBlocking",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "filter.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "prove.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
