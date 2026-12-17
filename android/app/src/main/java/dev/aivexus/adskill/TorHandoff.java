@@ -10,7 +10,7 @@ final class TorHandoff {
     // Standalone input, deliberately never passed through BrowserAddress or a WebView.
     static String newAddress(String raw) {
         if (raw == null || raw.length() > 2048) return null;
-        URI direct = BrowserGuard.https(raw.strip());
+        URI direct = BrowserGuard.https(raw.trim());
         return direct == null ? null : target(direct.toASCIIString(), BrowserGuard.origin(direct));
     }
 
