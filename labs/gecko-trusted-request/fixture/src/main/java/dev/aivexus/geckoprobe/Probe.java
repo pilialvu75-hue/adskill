@@ -76,11 +76,23 @@ public final class Probe extends Activity {
                     }, "probe");
                     work.execute(() -> {
                         long before = android.os.Debug.getPss();
+                        long start = System.nanoTime();
                         int started = runMatcher(0);
+                        boolean ready = false;
+                        // The bounded matcher constructs its engine off-thread.
+                        // A bounded warmup avoids claiming protection while cold.
+                        for (int attempt = 0; started == 1 && attempt < 20; attempt++) {
+                            int match = runMatcher(1);
+                            if (match == 1 && runMatcher(2) == 0) { ready = true; break; }
+                            if (match == 0) break;
+                            android.os.SystemClock.sleep(10);
+                        }
                         long after = android.os.Debug.getPss();
-                        Log.i(TAG, "matcher startup=" + started + " app_pss_before_kib=" + before
-                                + " after_kib=" + after + " (snapshots, not peak)");
-                        runOnUiThread(() -> session.loadUri("https://localhost:18443/page"));
+                        Log.i(TAG, "matcher startup=" + started + " ready=" + ready
+                                + " startup_us=" + (System.nanoTime() - start) / 1000
+                                + " app_pss_before_kib=" + before + " after_kib=" + after
+                                + " (snapshots, not peak)");
+                        if (ready) runOnUiThread(() -> session.loadUri("https://localhost:18443/page"));
                     });
                 }, error -> Log.i(TAG, "INSTALL_ERROR:" + error.getClass().getSimpleName()));
         } catch (Exception | LinkageError e) {
