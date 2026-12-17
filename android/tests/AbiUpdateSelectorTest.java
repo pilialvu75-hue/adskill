@@ -11,7 +11,7 @@ public final class AbiUpdateSelectorTest {
     private static final String SHA = "sha256:" + "a".repeat(64);
     static AbiUpdateSelector.Asset asset(String abi) {
         String name = BETA.assetName(VERSION).replace("-signed.apk", abi.isEmpty() ? "-signed.apk" : "-" + abi + "-signed.apk");
-        return new AbiUpdateSelector.Asset(name, PREFIX + name, SHA, 1);
+        return new AbiUpdateSelector.Asset(name, PREFIX + name, SHA, 1024);
     }
     static AbiUpdateSelector.Choice pick(String abi, AbiUpdateSelector.Asset... assets) {
         return AbiUpdateSelector.choose(BETA, VERSION, TAG, new String[]{abi, "armeabi-v7a"}, List.of(assets));
@@ -37,11 +37,12 @@ public final class AbiUpdateSelectorTest {
         yes(!pick("arm64-v8a", arm).matchesNativeCode(Set.of("arm64-v8a", "x86_64"), Set.of("arm64-v8a")));
         yes(pick("arm64-v8a", generic).matchesNativeCode(Set.of("arm64-v8a", "x86_64"), Set.of("arm64-v8a")));
         rejects(() -> pick("arm64-v8a", arm, arm));
-        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), "https://example.test/" + arm.name(), SHA, 1), generic));
-        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url() + "?foo=1", SHA, 1)));
-        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url().replace(TAG, "old-tag"), SHA, 1)));
-        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url(), "", 1), generic));
+        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), "https://example.test/" + arm.name(), SHA, 1024), generic));
+        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url() + "?foo=1", SHA, 1024)));
+        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url().replace(TAG, "old-tag"), SHA, 1024)));
+        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url(), "", 1024), generic));
         rejects(() -> AbiUpdateSelector.choose(BETA, VERSION, "unrelated", new String[]{"arm64-v8a"}, List.of(arm)));
+        rejects(() -> pick("arm64-v8a", new AbiUpdateSelector.Asset(arm.name(), arm.url(), SHA, 120L * 1024 * 1024 + 1)));
         System.out.println("PASS: one same-tag exact ABI match, legacy fallback, and fail-closed checks");
     }
 }
