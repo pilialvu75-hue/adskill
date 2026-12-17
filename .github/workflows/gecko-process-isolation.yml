@@ -140,7 +140,7 @@ jobs:
           python3 tab_coords.py "$d/tabs.xml" 'Lettore Tor integrato' > /dev/null
           tap_label 'Lettore Tor integrato'
           for i in {1..20}; do
-            tor_pid="$(adb -s emulator-5554 shell pidof "$app:torreader" | tr -d '\r')"
+            tor_pid="$(adb -s emulator-5554 shell pidof "$app:torreader" | tr -d '\r' || true)"
             if [[ -n "$tor_pid" ]]; then break; fi
             sleep 1
           done
