@@ -60,7 +60,7 @@ final class CommittedPublicDocument {
         return actualVisibleSession == session && expectedGeneration == generation ? current : null;
     }
 
-    private static boolean ordinaryAddress(String value) {
+    static boolean ordinaryAddress(String value) {
         var parsed = new HttpsNavigation(false).parse(value);
         if (parsed == null) return false;
         URI url = URI.create(parsed.raw());
