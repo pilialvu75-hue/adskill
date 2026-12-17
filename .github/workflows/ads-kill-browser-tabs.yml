@@ -51,6 +51,11 @@ jobs:
           for test in BrowserGuardTest BrowserBookmarksTest DnsWorkQueueTest; do
             java -cp "$RUNNER_TEMP/adskill-tests" "dev.aivexus.adskill.$test"
           done
+          javac -d "$RUNNER_TEMP/adskill-tests" \
+            -cp "$RUNNER_TEMP/adskill-tests" \
+            android/app/src/main/java/dev/aivexus/adskill/BrowserTrackerShield.java \
+            android/tests/BrowserTrackerShieldTest.java
+          java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.BrowserTrackerShieldTest
           node android/tests/reader-overlay.test.cjs
       - name: Verify the Android Beta upgrade baseline and candidate identity
         shell: bash
