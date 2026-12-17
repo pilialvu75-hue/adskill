@@ -1,0 +1,23 @@
+package dev.aivexus.adskill;
+
+import static org.junit.Assert.*;
+import org.junit.Test;
+
+public final class TorHandoffTest {
+    @Test public void stripsOnlyQueryAndFragment() {
+        assertEquals("https://example.test/a%2Fb", TorHandoff.target(
+                "https://example.test/a%2Fb?token=1#data", "example.test:443"));
+        assertEquals("https://example.test:8443/path", TorHandoff.target(
+                "https://example.test:8443/path", "example.test:8443"));
+    }
+
+    @Test public void requiresApprovedHttpsAndNeverSharesSearch() {
+        assertNull(TorHandoff.target(null, "example.test:443"));
+        assertNull(TorHandoff.target("http://example.test", "example.test:443"));
+        assertNull(TorHandoff.target("javascript:alert(1)", "example.test:443"));
+        assertNull(TorHandoff.target("https://name:password@example.test/", "example.test:443"));
+        assertNull(TorHandoff.target("https://foreign.test/?secret", "example.test:443"));
+        assertNull(TorHandoff.target("https://example.test:8443/", "example.test:443"));
+        assertNull(TorHandoff.target("https://duckduckgo.com/?q=typed", "duckduckgo.com:443"));
+    }
+}

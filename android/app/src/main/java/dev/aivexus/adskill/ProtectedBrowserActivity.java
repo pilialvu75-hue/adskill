@@ -43,6 +43,7 @@ public final class ProtectedBrowserActivity extends Activity {
         final WebView web;
         final BrowserTabGuard guard = new BrowserTabGuard();
         String address = "";
+        String visiblePage;
         String status = DEFAULT_STATUS;
         int progress = 100;
         boolean mainFrameFailed;
@@ -239,6 +240,8 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageCommitVisible(WebView view, String url) {
                 if (!tab.guard.closed()) {
+                    if (url.equals(view.getUrl()) && tab.guard.allows(BrowserGuard.https(url)))
+                        tab.visiblePage = url;
                     applyReader(tab, view, url);
                     renderNavigation(tab);
                 }
@@ -257,6 +260,7 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
+                tab.visiblePage = null;
                 tab.picking = false;
                 tab.guard.clearPending();
                 renderApproval(tab);
@@ -568,6 +572,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
         menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
+        menuAction(pageMenu, "Apri in Tor Browser", torTarget(tab) != null, () -> confirmTorHandoff(tab));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen, this::saveCurrentPage);
@@ -577,6 +582,42 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         popup.show();
+    }
+
+    private String torTarget(Tab tab) {
+        if (!isActive(tab) || !resumed || tab.mainFrameFailed || tab.guard.pending() != null
+                || tab.visiblePage == null || !tab.visiblePage.equals(tab.web.getUrl())
+                || !tab.visiblePage.equals(address.getText().toString())) return null;
+        return TorHandoff.target(tab.visiblePage, tab.guard.origin());
+    }
+
+    private void confirmTorHandoff(Tab tab) {
+        String target = torTarget(tab);
+        if (target == null) return;
+        long navigation = tab.readerNavigation;
+        long selection = selectionEpoch;
+        new AlertDialog.Builder(this)
+            .setTitle("Apri in Tor Browser")
+            .setMessage("Apri questo indirizzo nell’app Tor Browser separata? La visita già fatta in ADS Kill non passa da Tor."
+                + "\n\n" + target + "\n\nI parametri e il frammento dell’indirizzo non saranno inviati.")
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Apri in Tor Browser", (dialog, button) -> {
+                if (navigation != tab.readerNavigation || selection != selectionEpoch
+                        || !target.equals(torTarget(tab))) return;
+                Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
+                    .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
+                try {
+                    startActivity(handoff);
+                } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                    new AlertDialog.Builder(this)
+                        .setTitle("Tor Browser non disponibile")
+                        .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
+                            + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                }
+            })
+            .show();
     }
 
     private void showProtectionMenu(View anchor) {
@@ -641,6 +682,7 @@ public final class ProtectedBrowserActivity extends Activity {
         URI target = historyTarget(tab, offset);
         if (target == null) return;
         tab.web.stopLoading();
+        tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
         tab.guard.authorize(target);
@@ -751,6 +793,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
+        tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
         tab.web.stopLoading();
