@@ -164,7 +164,16 @@ jobs:
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
-          tap_label 'Navigazione e ricerca Gecko · QA'
+          everyday_opened=false
+          for i in {1..4}; do
+            if tap_label 'Anteprima interna · Filtro pixel disattivato' 2>/dev/null; then
+              everyday_opened=true
+              break
+            fi
+            tap_label 'Navigazione e ricerca Gecko · QA' || true
+            sleep 1
+          done
+          test "$everyday_opened" = true
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'example.com'
           tap_label 'Apri indirizzo'
@@ -201,7 +210,16 @@ jobs:
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
-          tap_label 'Navigazione e ricerca Gecko · QA'
+          everyday_opened=false
+          for i in {1..4}; do
+            if tap_label 'Anteprima interna · Filtro pixel disattivato' 2>/dev/null; then
+              everyday_opened=true
+              break
+            fi
+            tap_label 'Navigazione e ricerca Gecko · QA' || true
+            sleep 1
+          done
+          test "$everyday_opened" = true
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
           tap_label 'Apri indirizzo'
