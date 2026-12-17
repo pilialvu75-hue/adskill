@@ -81,8 +81,10 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             tap(ui, "Fixture username");
             assertTrue("No native save response for the synthetic HTTPS form", saveOffered.await(12, TimeUnit.SECONDS));
             shell(ui, "input text " + FixtureWebAutofillService.USER);
+            assertFixtureField(test, activity, "user", FixtureWebAutofillService.USER);
             tap(ui, "Fixture password");
             shell(ui, "input text " + FixtureWebAutofillService.PASSWORD);
+            assertFixtureField(test, activity, "password", FixtureWebAutofillService.PASSWORD);
             shell(ui, "input keyevent 4"); // hide the IME so the submit button is visible
             tap(ui, "Fixture sign in");
             try {
@@ -115,6 +117,26 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             }
             app.unregisterReceiver(events);
         }
+    }
+
+    // Fixture-only diagnostic. Compare fixed synthetic test strings in the loopback
+    // renderer, return booleans only. No app/runtime code reads any form data.
+    private static void assertFixtureField(Instrumentation test, ProtectedBrowserActivity activity,
+            String id, String expected) throws InterruptedException {
+        var complete = new CountDownLatch(1);
+        var matches = new java.util.concurrent.atomic.AtomicBoolean();
+        test.runOnMainSync(() -> {
+            var web = findView(activity.getWindow().getDecorView(), android.webkit.WebView.class, null);
+            assertNotNull(web);
+            assertEquals("Fixture renderer changed unexpectedly before typing", URL, web.getUrl());
+            web.evaluateJavascript("document.getElementById(" + org.json.JSONObject.quote(id)
+                    + ")?.value === " + org.json.JSONObject.quote(expected), response -> {
+                matches.set("true".equals(response));
+                complete.countDown();
+            });
+        });
+        assertTrue("Fixture field diagnostic timed out", complete.await(6, TimeUnit.SECONDS));
+        assertTrue("Synthetic input did not reach expected field: " + id, matches.get());
     }
 
     private static void open(Instrumentation test, ProtectedBrowserActivity activity, String url) {
