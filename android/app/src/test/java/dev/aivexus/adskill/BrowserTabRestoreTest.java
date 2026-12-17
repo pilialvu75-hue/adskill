@@ -16,7 +16,6 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowPopupMenu;
@@ -118,7 +117,7 @@ public final class BrowserTabRestoreTest {
         var dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        TestShadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
     private static void collectWebViews(View node, List<WebView> result) {
