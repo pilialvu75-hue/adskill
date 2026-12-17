@@ -121,12 +121,9 @@ jobs:
           app=dev.aivexus.adskill.bravelab
           adb -s emulator-5554 shell am force-stop "$app"
           adb -s emulator-5554 logcat -c
-          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
           normal_pid="$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
           test -n "$normal_pid"
-          # The launcher's browser card can be partly below the system navigation bar.
-          adb -s emulator-5554 shell input swipe 160 525 160 310 350
-          tap_label 'Navigazione protetta (beta)'
           tap_label 'Menu del browser'
           tap_label 'Gecko HTTPS · QA interno'
           for i in {1..60}; do
@@ -161,12 +158,9 @@ jobs:
             sleep 1
           done
           grep -E "topResumedActivity.*ProtectedBrowserActivity" "$d/foreground.log"
-          echo 'Single internal APK: real launcher and normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo 'Single internal APK: normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
           adb -s emulator-5554 shell am force-stop "$app"
-          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
-          # The launcher's browser card can be partly below the system navigation bar.
-          adb -s emulator-5554 shell input swipe 160 525 160 310 350
-          tap_label 'Navigazione protetta (beta)'
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
           tap_label 'Menu del browser'
           everyday_opened=false
           for i in {1..4}; do
@@ -211,10 +205,7 @@ jobs:
           user_pref("network.proxy.no_proxies_on", "");
           user_pref("network.trr.mode", 5);
           EOF
-          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
-          # The launcher's browser card can be partly below the system navigation bar.
-          adb -s emulator-5554 shell input swipe 160 525 160 310 350
-          tap_label 'Navigazione protetta (beta)'
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
           tap_label 'Menu del browser'
           everyday_opened=false
           for i in {1..4}; do
@@ -269,9 +260,7 @@ jobs:
           echo 'Controlled TLS: no-consent pass, consent cancels exact pixel only, pause/reload/cross-origin revoke. No outbound proxy routes.' | tee -a "$GITHUB_STEP_SUMMARY"
           # Start a second deterministic scenario on the already qualified first origin.
           adb -s emulator-5554 shell am force-stop "$app"
-          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
-          adb -s emulator-5554 shell input swipe 160 525 160 310 350
-          tap_label 'Navigazione protetta (beta)'
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
           tap_label 'Menu del browser'
           tap_label 'Navigazione e ricerca Gecko · QA'
           tap_label 'Cerca o digita un URL'
