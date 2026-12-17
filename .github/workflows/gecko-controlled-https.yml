@@ -115,7 +115,7 @@ jobs:
             if grep -Fq 'matcher fixture=2 result=' "$d/observed.log" &&
                grep -Fq 'frame.js' "$d/observed.log" &&
                grep -Fq 'final.js' "$d/observed.log" &&
-               grep -Fxq MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log" &&
+               grep -Fxq /media-ready "$d/server.log" &&
                grep -Fxq /denied-exception.js "$d/server.log"; then break; fi
             sleep 1
           done
@@ -131,9 +131,6 @@ jobs:
           grep -F 'matcher fixture=1 result=1' "$d/observed.log"
           grep -F 'matcher fixture=2 result=0' "$d/observed.log"
           echo "Actual Brave matcher JNI: one fixture blocked, explicit exception allowed on controlled TLS." | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -Fx MEDIA_BYTES_SERVED "$d/server.log"
-          grep -Fx MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log"
-          echo "Controlled HTTPS VP8 playback advanced with Brave active; the synthetic unwanted script never reached the server." | tee -a "$GITHUB_STEP_SUMMARY"
           # Drive the same visible toolbar and the real internal tab picker.
           tap_label() {
             adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
@@ -142,6 +139,17 @@ jobs:
             read -r px py < <(python3 tab_coords.py "$d/tabs.xml" "$1" "${2:-}")
             adb -s emulator-5554 shell input tap "$px" "$py"
           }
+          grep -Fx /media-ready "$d/server.log"
+          tap_label 'Riproduci video di prova'
+          for i in {1..25}; do
+            if grep -Fxq MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log" ||
+               grep -Fxq /media-error "$d/server.log"; then break; fi
+            sleep 1
+          done
+          cat "$d/server.log"
+          grep -Fx MEDIA_BYTES_SERVED "$d/server.log"
+          grep -Fx MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log"
+          echo "Controlled HTTPS VP8 playback advanced with Brave active; the synthetic unwanted script never reached the server." | tee -a "$GITHUB_STEP_SUMMARY"
           wait_log() {
             for i in {1..35}; do
               adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"

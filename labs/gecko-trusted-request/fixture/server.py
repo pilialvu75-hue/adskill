@@ -3,11 +3,16 @@ import pathlib, sys, json, re
 
 video = pathlib.Path(sys.argv[3]).read_bytes()
 assert 0 < len(video) <= 1024 * 1024
-player = """<video width="160" height="90" muted playsinline autoplay
-    preload="none"></video>
+player = """<button type="button" id="start-video" hidden>Riproduci video di prova</button>
+<video width="160" height="90" muted playsinline preload="none"></video>
 <script>
 const v = document.querySelector("video");
 v.muted = true;
+document.querySelector("#start-video").addEventListener("click", async () => {
+    v.src = "/playback.webm";
+    try { await v.play(); } catch (_) { fetch("/media-error"); }
+}, {once:true});
+v.addEventListener("error", () => { fetch("/media-error"); });
 let playing = false, reported = false;
 v.addEventListener("playing", () => { playing = true; });
 v.addEventListener("timeupdate", () => {
@@ -71,6 +76,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/playback.webm":
             self.send_video()
             return
+        if self.path in {"/media-ready", "/media-error"}:
+            print(self.path, flush=True)
+            self.send_response(204)
+            self.end_headers()
+            return
         collector = "https://localhost:18444"
         snippets = {
             "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<script>setTimeout(async () => {'
@@ -79,7 +89,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 'const node = document.createElement("script"); node.onload = node.onerror = resolve;'
                 'node.src = "https://localhost:18444" + path; document.body.append(node);'
                 '});}'
-                'document.querySelector("video").src = "/playback.webm";'
+                'document.querySelector("#start-video").hidden=false; fetch("/media-ready");'
                 'const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image);'
                 'const frame = document.createElement("iframe"); frame.src="https://localhost:18444/frame"; document.body.append(frame);'
                 '}, 2300);</script>' + player + '</body>'),
