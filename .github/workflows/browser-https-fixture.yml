@@ -18,7 +18,7 @@ jobs:
           - mode: approved-navigation
             source: 56079223fb27641bf5a191cc179197b047979172
           - mode: system-autofill
-            source: 8fb18432466db28696917b231e77c68a34cbec4a
+            source: 6dc036120cfd80f746eb8eb9f54928dbf837b7c8
     env:
       ADS_APP_SOURCE: ${{ matrix.source }}
       ADS_FIXTURE_MODE: ${{ matrix.mode }}
