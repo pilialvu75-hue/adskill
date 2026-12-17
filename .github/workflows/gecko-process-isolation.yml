@@ -39,7 +39,7 @@ jobs:
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
-          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
           openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
           certutil -N -d "sql:$d/nss" --empty-password
           certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
@@ -181,3 +181,60 @@ jobs:
           fi
           python3 tab_coords.py "$d/tabs.xml" 'Anteprima interna · Filtro pixel disattivato'
           echo 'Fresh ordinary Gecko profile: actual HTTPS example.com content through the user toolbar; no fixture trust or credentials.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Same everyday adapter; fresh, emulator-only TLS profile with local CONNECT server.
+          adb -s emulator-5554 shell am force-stop "$app"
+          adb -s emulator-5554 reverse tcp:18445 tcp:18445
+          python3 public_tls_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
+          pixels_pid=$!
+          trap 'kill "$pixels_pid" "$server_pid" "$emulator_pid" 2>/dev/null || true' EXIT
+          qa=files/everyday-controlled-https
+          adb -s emulator-5554 shell run-as "$app" mkdir -p "$qa"
+          adb -s emulator-5554 shell run-as "$app" touch "$qa/run-controlled"
+          adb -s emulator-5554 shell "run-as $app sh -c 'cat > $qa/cert9.db'" < "$d/nss/cert9.db"
+          cat <<'EOF' | adb -s emulator-5554 shell "run-as $app sh -c 'cat > $qa/user.js'"
+          user_pref("network.proxy.type", 1);
+          user_pref("network.proxy.ssl", "127.0.0.1");
+          user_pref("network.proxy.ssl_port", 18445);
+          user_pref("network.proxy.no_proxies_on", "");
+          user_pref("network.trr.mode", 5);
+          EOF
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          tap_label 'Navigazione protetta (beta)'
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+          tap_label 'Apri indirizzo'
+          wait_pixel() {
+            local case="$1" count="$2"
+            for i in {1..30}; do
+              if [[ "$(grep -Fxc "$case" "$d/pixels.log" || true)" -ge "$count" ]]; then return; fi
+              sleep 1
+            done
+            cat "$d/pixels.log"; return 1
+          }
+          wait_pixel A_PAGE_GET 1
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 1
+          wait_pixel NEUTRAL_GET 1
+          tap_label 'Attiva filtro pixel per questo sito'
+          tap_label Attiva
+          tap_label 'Invia sonda'
+          wait_pixel NEUTRAL_GET 2
+          test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 1
+          tap_label 'Metti in pausa filtro pixel'
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 2
+          tap_label 'Attiva filtro pixel per questo sito'
+          tap_label Attiva
+          tap_label 'Ricarica pagina QA'
+          wait_pixel A_PAGE_GET 2
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 3
+          tap_label 'Attiva filtro pixel per questo sito'
+          tap_label Attiva
+          tap_label 'Altro sito QA'
+          wait_pixel B_PAGE_GET 1
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 4
+          echo 'Controlled TLS: no-consent pass, consent cancels exact pixel only, pause/reload/cross-origin revoke. No outbound proxy routes.' | tee -a "$GITHUB_STEP_SUMMARY"

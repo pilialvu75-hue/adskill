@@ -1,0 +1,60 @@
+"""No outbound sockets. A loopback-only CONNECT harness answers fixed synthetic HTTPS pages."""
+import http.server
+import socketserver
+import ssl
+import sys
+from urllib.parse import urlsplit
+
+HOSTS = {"www.mozilla.org", "support.mozilla.org", "www.google-analytics.com"}
+PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Pixel QA</title><h1>Pixel QA</h1>
+<style>button{display:block;margin:10px;padding:13px;font-size:18px}</style>
+<button onclick="let i=new Image();i.src='https://www.google-analytics.com/collect?fixture=1';
+let n=new Image();n.src='https://www.google-analytics.com/neutral.png?fixture=1'">Invia sonda</button>
+<button onclick="location.reload()">Ricarica pagina QA</button>
+<a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Altro sito QA</a>
+"""
+CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")
+
+class Proxy(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(6)
+        header = self.rfile.readline(8192).decode("ascii", errors="replace").split()
+        if len(header) < 3 or header[0] != "CONNECT": return
+        host, _, port = header[1].partition(":")
+        for _ in range(100):
+            line = self.rfile.readline(8192)
+            if not line or line == b"\r\n": break
+        if host not in HOSTS or port != "443":
+            self.wfile.write(b"HTTP/1.1 403 Blocked by controlled fixture\r\nConnection: close\r\n\r\n")
+            return
+        self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        self.wfile.flush()
+        with CONTEXT.wrap_socket(self.request, server_side=True) as conn:
+            conn.settimeout(6)
+            with conn.makefile("rb") as src:
+                line = src.readline(8192).decode("ascii", errors="replace").split()
+                for _ in range(100):
+                    h = src.readline(8192)
+                    if not h or h == b"\r\n": break
+            if len(line) < 3 or line[0] != "GET": return
+            path = urlsplit(line[1]).path
+            if host == "www.google-analytics.com" and path in {"/collect","/neutral.png"}:
+                print("COLLECTOR_GET" if path == "/collect" else "NEUTRAL_GET", flush=True)
+                body, content_type = PNG, "image/png"
+            elif host in {"www.mozilla.org","support.mozilla.org"} and path == "/qa":
+                print("A_PAGE_GET" if host == "www.mozilla.org" else "B_PAGE_GET", flush=True)
+                body, content_type = PAGE, "text/html"
+            else:
+                body, content_type = b"", "text/plain"
+            conn.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n"
+                          f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
+                          "Connection: close\r\n\r\n").encode("ascii") + body)
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+Server(("127.0.0.1",18445),Proxy).serve_forever()
