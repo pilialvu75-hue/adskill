@@ -1,0 +1,104 @@
+name: ADS Kill - internal Tor on isolated Android 15
+on:
+  push:
+    branches: ['test/android-embedded-tor-emulator']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      ANDROID_AVD_HOME: ${{ runner.temp }}/adskill-avd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Set up Android API 35 on the hosted runner
+        run: |
+          set -euxo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+          "$sdk" 'platforms;android-37.2' 'build-tools;36.0.0' platform-tools emulator 'system-images;android-35;google_apis;x86_64'
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$sdk")/avdmanager" create avd --name adskill-fixture --package 'system-images;android-35;google_apis;x86_64' --force
+          test -f "$ANDROID_AVD_HOME/adskill-fixture.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx adskill-fixture
+      - name: Build unsigned release-path-free debug application
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Verify the in-app reader with the Tor Project public circuit checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd adskill-fixture -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'tail -80 "$RUNNER_TEMP/emulator.log"; "$adb" -s emulator-5554 emu kill || true' EXIT
+          adb() { "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 "$@"; }
+          timeout 150 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device
+          for i in {1..100}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          adb shell cmd role add-role-holder --user 0 android.app.role.BROWSER dev.aivexus.adskill
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/ | grep -Fx 'dev.aivexus.adskill/.SystemBrowserEntryActivity'
+          adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/
+          node_xy() {
+            local label="$1"
+            adb shell uiautomator dump /sdcard/adskill-smoke.xml >/dev/null
+            adb pull /sdcard/adskill-smoke.xml "$RUNNER_TEMP/adskill-smoke.xml" >/dev/null 2>&1
+            python - "$RUNNER_TEMP/adskill-smoke.xml" "$label" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          for node in ET.parse(sys.argv[1]).iter("node"):
+              if sys.argv[2] in (node.get("text"), node.get("content-desc")):
+                  a,b,c,d=map(int,re.findall(r'\d+',node.get("bounds","")))
+                  if c>a and d>b:
+                      print((a+c)//2,(b+d)//2)
+                      raise SystemExit(0)
+          raise SystemExit("Missing visible control: " + sys.argv[2])
+          PY
+          }
+          tap() {
+            local xy
+            xy="$(node_xy "$1")"
+            adb shell input tap ${xy}
+          }
+          if adb shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
+            echo "Guest must not have Tor Browser installed"; exit 1
+          fi
+          tap 'Menu del browser'
+          tap 'Tor · navigazione separata'
+          tap 'Lettore Tor integrato'
+          node_xy 'Tor fermo.'
+          tap 'https://… oppure http://…onion'
+          adb shell input text 'https://check.torproject.org/'
+          adb shell input keyevent KEYCODE_BACK
+          tap 'Apri tramite Tor'
+          verified=false
+          for i in {1..18}; do
+            if node_xy 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1; then
+              grep -F 'Congratulations. This browser is configured to use Tor.' "$RUNNER_TEMP/adskill-smoke.xml"
+              verified=true
+              break
+            fi
+            sleep 3
+          done
+          if [[ "$verified" != true ]]; then
+            adb logcat -d -s TorService tor | tail -80
+            echo 'Live circuit not confirmed on this guest'
+            exit 1
+          fi
+          tap 'Chiudi sessione Tor'
+          node_xy 'Menu del browser'
+          echo 'PASS: public circuit checker confirmed Tor inside ADS Kill; official browser was not installed'
