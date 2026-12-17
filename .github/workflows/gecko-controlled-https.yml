@@ -1,4 +1,4 @@
-name: ADS Kill internal Brave toolbar HTTPS probe
+name: Gecko anonymous HTTPS attachment and Android SAF
 on:
   pull_request:
     paths:
@@ -187,3 +187,28 @@ jobs:
           test "$(grep -Fxc /page "$d/server.log")" = 2
           if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
           echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://localhost:18443/page'
+          tap_label 'Apri indirizzo'
+          wait_log COMMITTED_TOOLBAR_DOCUMENT
+          long_attachment() {
+            adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+            local px py
+            read -r px py < <(python3 tab_coords.py "$d/tabs.xml" 'Fixture attachment')
+            adb -s emulator-5554 shell input swipe "$px" "$py" "$px" "$py" 1000
+          }
+          long_attachment
+          tap_label Annulla
+          ! grep -Fq gecko-attachment-anonymous "$d/server.log"
+          long_attachment
+          tap_label Scarica
+          grep -F 'gecko-attachment-anonymous=True' "$d/server.log" || sleep 2
+          tap_label Save
+          wait_log GECKO_DL_SAVED
+          file="$(adb -s emulator-5554 shell find /sdcard/Download -name gecko-note.txt | tr -d '\r')"
+          test -n "$file"
+          adb -s emulator-5554 exec-out cat "$file" > "$d/gecko-note.txt"
+          printf 'ADS Kill Gecko HTTPS attachment\n' | cmp - "$d/gecko-note.txt"
+          test "$(grep -Fxc 'gecko-attachment-anonymous=True' "$d/server.log")" = 1
+          echo 'PASS: Gecko long press, cancel, anonymous trusted HTTPS, DocumentsUI, exact bytes.'
