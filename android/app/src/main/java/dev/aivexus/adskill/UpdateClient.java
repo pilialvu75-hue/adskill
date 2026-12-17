@@ -63,6 +63,10 @@ final class UpdateClient {
     private UpdateClient() {}
 
     static void check(Activity activity, Result listener) {
+        if (activity.getPackageName().endsWith(".torlab")) {
+            listener.error("Aggiornamenti disattivati nella versione di prova Tor.");
+            return;
+        }
         new Thread(() -> {
             try {
                 UpdateChannel channel = UpdateChannel.forPackage(activity.getPackageName());

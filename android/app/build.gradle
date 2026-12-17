@@ -37,6 +37,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix '.torlab'
+            versionNameSuffix '-torlab'
+            resValue('string', 'adskill_launcher_name', 'ADS Kill Tor Test')
+        }
         release {
             if (System.getenv('ADS_KILL_KEYSTORE_PATH')) {
                 signingConfig signingConfigs.adsKillRelease

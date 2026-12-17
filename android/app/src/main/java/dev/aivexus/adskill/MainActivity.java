@@ -375,6 +375,15 @@ public final class MainActivity extends Activity {
         policyCard.addView(reset);
         settingsPage.addView(policyCard);
 
+        if (getPackageName().endsWith(".torlab")) {
+            LinearLayout test = card();
+            heading(test, "ADS Kill Tor Test");
+            test.addView(label("Versione di prova separata. Aggiorna non è disponibile in questa app.",
+                13, false, UiPrefs.secondary(this)));
+            settingsPage.addView(test);
+            return;
+        }
+
         LinearLayout updater = card();
         heading(updater, t("section_updates"));
         updater.addView(label(installedVersion(), 15, true, UiPrefs.textColor(this)));
