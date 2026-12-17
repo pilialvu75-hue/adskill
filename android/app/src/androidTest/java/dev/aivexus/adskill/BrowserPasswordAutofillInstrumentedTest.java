@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -80,12 +81,9 @@ public final class BrowserPasswordAutofillInstrumentedTest {
 
             tapFixtureField(test, activity, ui, false);
             assertTrue("No native save response for the synthetic HTTPS form", saveOffered.await(12, TimeUnit.SECONDS));
-            shell(ui, "input text " + FixtureWebAutofillService.USER);
-            assertFixtureField(test, activity, "user", FixtureWebAutofillService.USER);
+            typeFixtureField(test, activity, ui, false, FixtureWebAutofillService.USER);
             tapFixtureField(test, activity, ui, true);
-            shell(ui, "input text " + FixtureWebAutofillService.PASSWORD);
-            assertFixtureField(test, activity, "password", FixtureWebAutofillService.PASSWORD);
-            shell(ui, "input keyevent 4"); // hide the IME so the submit button is visible
+            typeFixtureField(test, activity, ui, true, FixtureWebAutofillService.PASSWORD);
             tap(ui, "Fixture sign in");
             try {
                 tap(ui, "android:id/autofill_save_yes");
@@ -131,24 +129,55 @@ public final class BrowserPasswordAutofillInstrumentedTest {
         throw new AssertionError("The Android fixture AutofillService was not enabled for the browser activity.");
     }
 
-    // Fixture-only diagnostic. Compare fixed synthetic test strings in the loopback
-    // renderer, return booleans only. No app/runtime code reads any form data.
-    private static void assertFixtureField(Instrumentation test, ProtectedBrowserActivity activity,
-            String id, String expected) throws InterruptedException {
+    // Compare only fixed synthetic values; never read fields back out of the fixture renderer.
+    private static void typeFixtureField(Instrumentation test, ProtectedBrowserActivity activity,
+            UiAutomation ui, boolean password, String value) throws Exception {
+        String id = password ? "password" : "user";
+        String node = "document.getElementById(" + org.json.JSONObject.quote(id) + ")";
+        assertTrue("Synthetic editor did not gain input focus: " + id,
+            awaitFixtureBoolean(test, activity, "document.activeElement === " + node));
+        shell(ui, "input text " + value);
+        String matches = node + "?.value === " + org.json.JSONObject.quote(value);
+        if (!awaitFixtureBoolean(test, activity, matches)) {
+            // Accessibility supplies the fixed dummy text via WebView's native input action,
+            // not via script. The real saved-password flow below never uses this fallback.
+            var editors = new java.util.ArrayList<AccessibilityNodeInfo>();
+            findEditors(ui.getRootInActiveWindow(), password, editors);
+            assertEquals("Expected one synthetic editor for native text action", 1, editors.size());
+            var args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+            assertTrue("The synthetic editor rejected native ACTION_SET_TEXT",
+                editors.get(0).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args));
+        }
+        assertTrue("Synthetic input did not reach expected field: " + id,
+            awaitFixtureBoolean(test, activity, matches));
+    }
+
+    private static boolean awaitFixtureBoolean(Instrumentation test, ProtectedBrowserActivity activity,
+            String expression) throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + 1800;
+        do {
+            if ("true".equals(fixtureScript(test, activity, expression))) return true;
+            SystemClock.sleep(120);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        return false;
+    }
+
+    private static String fixtureScript(Instrumentation test, ProtectedBrowserActivity activity,
+            String expression) throws InterruptedException {
         var complete = new CountDownLatch(1);
-        var matches = new java.util.concurrent.atomic.AtomicBoolean();
+        var result = new java.util.concurrent.atomic.AtomicReference<String>();
         test.runOnMainSync(() -> {
             var web = findView(activity.getWindow().getDecorView(), android.webkit.WebView.class, null);
             assertNotNull(web);
-            assertEquals("Fixture renderer changed unexpectedly before typing", URL, web.getUrl());
-            web.evaluateJavascript("document.getElementById(" + org.json.JSONObject.quote(id)
-                    + ")?.value === " + org.json.JSONObject.quote(expected), response -> {
-                matches.set("true".equals(response));
+            assertEquals("Fixture renderer changed unexpectedly", URL, web.getUrl());
+            web.evaluateJavascript(expression, response -> {
+                result.set(response);
                 complete.countDown();
             });
         });
-        assertTrue("Fixture field diagnostic timed out", complete.await(6, TimeUnit.SECONDS));
-        assertTrue("Synthetic input did not reach expected field: " + id, matches.get());
+        assertTrue("Fixture renderer did not respond", complete.await(6, TimeUnit.SECONDS));
+        return result.get();
     }
 
     private static void open(Instrumentation test, ProtectedBrowserActivity activity, String url) {
@@ -190,6 +219,28 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             findEditors(ui.getRootInActiveWindow(), password, matches);
             if (matches.size() == 1) {
                 tapNode(ui, matches.get(0), role);
+                String id = password ? "password" : "user";
+                String selected = "document.activeElement?.id === " + org.json.JSONObject.quote(id);
+                if (!awaitFixtureBoolean(test, activity, selected)) {
+                    // The focused fixture's CSS center is a fallback for inconsistent Android
+                    // accessibility bounds while the IME/window insets are changing.
+                    String rect = fixtureScript(test, activity,
+                        "(()=>{const r=document.getElementById(" + org.json.JSONObject.quote(id)
+                        + ").getBoundingClientRect(),v=window.visualViewport;"
+                        + "return [(r.left+r.width/2-v.offsetLeft)/v.width,"
+                        + "(r.top+r.height/2-v.offsetTop)/v.width];})()");
+                    var normalized = new org.json.JSONArray(rect);
+                    int[] xy = new int[2];
+                    test.runOnMainSync(() -> {
+                        var web = findView(activity.getWindow().getDecorView(), android.webkit.WebView.class, null);
+                        web.getLocationOnScreen(xy);
+                        xy[0] += (int) (normalized.optDouble(0) * web.getWidth());
+                        xy[1] += (int) (normalized.optDouble(1) * web.getWidth());
+                    });
+                    shell(ui, "input tap " + xy[0] + " " + xy[1]);
+                    assertTrue("Synthetic DOM hit failed to focus editor",
+                        awaitFixtureBoolean(test, activity, selected));
+                }
                 return;
             }
             assertTrue("Multiple accessible " + role + " nodes on synthetic page", matches.size() < 2);
