@@ -30,7 +30,7 @@ public final class ProtectedBrowserSignInTest {
     private static final String PAGE = "https://aivexus.pages.dev/test?private=value#fragment";
     private static final String LOGIN = "https://aivexus-pages.cloudflareaccess.com/cdn-cgi/access/login/"
         + "aivexus.pages.dev?session=not-forwarded";
-    private static final String OPEN = "Accedi ad AIVEXUS nel browser";
+    private static final String OPEN = "Continua in ADS Kill";
 
     @Test public void accessStaysBlockedAndOnlyConfirmedOriginalPageReachesDefaultBrowser() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
@@ -43,7 +43,7 @@ public final class ProtectedBrowserSignInTest {
             // Neither a non-navigation request nor a different Access endpoint offers external sign-in.
             assertFalse(override(web, LOGIN, false, true));
             assertNull(find(root, Button.class, OPEN));
-            assertTrue(override(web, LOGIN.replace("/login/", "/logout/"), true, true));
+            assertTrue(override(web, LOGIN.replace("/login/", "/logout/"), true, false));
             assertNull(find(root, Button.class, OPEN));
             assertTrue(override(web, LOGIN, true, true));
             Button signIn = find(root, Button.class, OPEN);
@@ -57,6 +57,7 @@ public final class ProtectedBrowserSignInTest {
             assertNull(app.getNextStartedActivity());
 
             signIn.performClick();
+            dialogButton(AlertDialog.BUTTON_NEUTRAL);
             dialogButton(AlertDialog.BUTTON_POSITIVE);
             Intent handoff = app.getNextStartedActivity();
             assertNotNull(handoff);
@@ -75,15 +76,80 @@ public final class ProtectedBrowserSignInTest {
             submit(root, "https://example.test/");
             WebView web = find(root, WebView.class, null);
             assertTrue(override(web, LOGIN, true, true));
-            assertNull(find(root, Button.class, OPEN));
+            find(root, Button.class, OPEN).performClick();
+            assertEquals(View.GONE, ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(AlertDialog.BUTTON_NEUTRAL).getVisibility());
+            dialogButton(AlertDialog.BUTTON_NEGATIVE);
 
             submit(root, PAGE);
             assertTrue(override(web, LOGIN, true, true));
             find(root, Button.class, OPEN).performClick();
+            dialogButton(AlertDialog.BUTTON_NEUTRAL);
             dialogButton(AlertDialog.BUTTON_POSITIVE);
             assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
             assertEquals("Browser predefinito non disponibile",
                 Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
+        }
+    }
+
+    @Test public void inAppLoginConsentKeepsTokenOutOfUiAndAllowsOnlyExactReturn() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            submit(root, PAGE);
+            WebView web = find(root, WebView.class, null);
+            assertTrue(override(web, LOGIN, true, true));
+            find(root, Button.class, OPEN).performClick();
+            String message = Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString();
+            assertTrue(message.contains("https://aivexus-pages.cloudflareaccess.com:443"));
+            assertFalse(message.contains("not-forwarded"));
+            assertFalse(message.contains("private=value"));
+            dialogButton(AlertDialog.BUTTON_POSITIVE);
+            assertEquals(LOGIN, web.getUrl()); // One confirmed first-party GET, not a local replay of a POST.
+            assertEquals("https://aivexus-pages.cloudflareaccess.com:443",
+                find(root, EditText.class, null).getText().toString());
+            assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+
+            assertTrue(override(web, "https://aivexus.pages.dev/other", true, true));
+            assertTrue(override(web, "https://aivexus.pages.dev:8443/test", true, true));
+            assertTrue(override(web, "https://aivexus.pages.dev/test", true, true, "POST"));
+            assertNull(find(root, Button.class, OPEN));
+            assertFalse(override(web, "https://aivexus.pages.dev/test?returnToken=private", true, true));
+            assertTrue(override(web, LOGIN, true, true)); // No implicit return to the IdP.
+            assertNull(find(root, Button.class, OPEN));
+        }
+    }
+
+    @Test public void genericConsentRejectsStaleDialogsBackgroundAndPost() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            String source = "https://service.test/entry";
+            String next = "https://signin.test:8443/authorize?code=secret";
+            submit(root, source);
+            WebView web = find(root, WebView.class, null);
+            assertTrue(override(web, next, true, true, "POST"));
+            assertNull(find(root, Button.class, OPEN));
+            assertTrue(override(web, "http://signin.test/", true, true));
+            assertNull(find(root, Button.class, OPEN));
+            assertTrue(override(web, next, true, true));
+            find(root, Button.class, OPEN).performClick();
+            var oldDialog = ShadowAlertDialog.getLatestAlertDialog();
+            find(root, EditText.class, null).setText("https://unsent.test/");
+            oldDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(source, web.getUrl());
+
+            submit(root, source);
+            controller.pause();
+            assertTrue(override(web, next, true, true));
+            assertNull(find(root, Button.class, OPEN));
+            controller.resume();
+            assertTrue(override(web, next, true, true));
+            find(root, Button.class, OPEN).performClick();
+            dialogButton(AlertDialog.BUTTON_POSITIVE);
+            assertEquals(next, web.getUrl());
+            assertFalse(override(web, source, true, true));
         }
     }
 
@@ -115,12 +181,16 @@ public final class ProtectedBrowserSignInTest {
     }
 
     private static boolean override(WebView view, String url, boolean main, boolean redirect) {
+        return override(view, url, main, redirect, "GET");
+    }
+
+    private static boolean override(WebView view, String url, boolean main, boolean redirect, String method) {
         return view.getWebViewClient().shouldOverrideUrlLoading(view, new WebResourceRequest() {
             @Override public Uri getUrl() { return Uri.parse(url); }
             @Override public boolean isForMainFrame() { return main; }
             @Override public boolean isRedirect() { return redirect; }
             @Override public boolean hasGesture() { return false; }
-            @Override public String getMethod() { return "GET"; }
+            @Override public String getMethod() { return method; }
             @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
         });
     }

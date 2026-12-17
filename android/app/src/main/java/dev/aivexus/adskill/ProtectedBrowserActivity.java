@@ -47,6 +47,11 @@ public final class ProtectedBrowserActivity extends Activity {
         String visiblePage;
         URI accessSource;
         String accessOffer;
+        RedirectConsent.Offer redirectOffer;
+        RedirectConsent.Flow redirectFlow;
+        boolean privateEntry;
+        boolean clearOnPublicCommit;
+        boolean returningFromRedirect;
         String status = DEFAULT_STATUS;
         int progress = 100;
         boolean mainFrameFailed;
@@ -157,6 +162,10 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;
+            if (tab.guard.pending() == null && tab.redirectOffer != null) {
+                confirmRedirect(tab);
+                return;
+            }
             if (tab.guard.pending() == null && tab.accessOffer != null) {
                 confirmAccessSignIn(tab);
                 return;
@@ -216,14 +225,43 @@ public final class ProtectedBrowserActivity extends Activity {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 if (!request.isForMainFrame()) return !tab.guard.allows(target) && target == null;
                 if (tab.guard.allows(target)) {
+                    if (tab.redirectFlow == null && tab.privateEntry && isActive(tab) && resumed
+                            && "GET".equals(request.getMethod()) && request.hasGesture() && !request.isRedirect())
+                        tab.privateEntry = false;
                     rememberAccessSource(tab, target);
                     renderApproval(tab);
                     return false;
                 }
-                tab.accessOffer = request.isRedirect() && isActive(tab) && resumed
+                tab.redirectOffer = null;
+                long now = android.os.SystemClock.elapsedRealtime();
+                boolean foregroundRedirect = isActive(tab) && resumed
+                    && RedirectConsent.eligible(true, request.isRedirect(), request.getMethod(), target);
+                if (foregroundRedirect && tab.redirectFlow != null
+                        && tab.redirectFlow.returnsTo(target, now) && !tab.returningFromRedirect
+                        && authorizeTab(tab, target)) {
+                    tab.returningFromRedirect = true;
+                    tab.accessOffer = null;
+                    renderApproval(tab);
+                    return false; // Let WebView run the existing GET; do not reconstruct it.
+                }
+                if (foregroundRedirect && !tab.returningFromRedirect && tab.accessSource != null
+                        && tab.guard.allows(tab.accessSource) && RedirectConsent.publicUrl(tab.accessSource) != null
+                        && (tab.redirectFlow == null || tab.redirectFlow.canContinue(now))) {
+                    tab.redirectOffer = new RedirectConsent.Offer(target, now, tab.readerNavigation);
+                    tab.web.postDelayed(() -> {
+                        if (tab.redirectOffer != null && !tab.redirectOffer.valid(
+                                android.os.SystemClock.elapsedRealtime(), tab.readerNavigation)) {
+                            tab.redirectOffer = null;
+                            tab.accessOffer = null;
+                            renderApproval(tab);
+                        }
+                    }, RedirectConsent.OFFER_MS);
+                }
+                tab.accessOffer = foregroundRedirect
                         && AccessSignIn.matches(tab.accessSource, target, tab.guard.origin())
                     ? AccessSignIn.browserUrl(tab.accessSource) : null;
-                blockedNavigation(tab, target, request.hasGesture() && !request.isRedirect());
+                blockedNavigation(tab, target,
+                    "GET".equals(request.getMethod()) && request.hasGesture() && !request.isRedirect());
                 return true;
             }
 
@@ -249,7 +287,8 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (tab.guard.closed()) return;
-                if (!tab.mainFrameFailed && url.equals(view.getUrl())) recordVisit(tab, url);
+                if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry)
+                    recordVisit(tab, url);
 
                 applyReader(tab, view, url);
                 renderNavigation(tab);
@@ -257,8 +296,21 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageCommitVisible(WebView view, String url) {
                 if (!tab.guard.closed()) {
-                    if (url.equals(view.getUrl()) && tab.guard.allows(BrowserGuard.https(url)))
+                    if (url.equals(view.getUrl()) && tab.guard.allows(BrowserGuard.https(url))) {
                         tab.visiblePage = url;
+                        if (tab.privateEntry) {
+                            view.clearHistory();
+                            if (tab.returningFromRedirect) {
+                                tab.redirectFlow = null;
+                                tab.returningFromRedirect = false;
+                            }
+                        } else {
+                            if (tab.clearOnPublicCommit) {
+                                view.clearHistory();
+                                tab.clearOnPublicCommit = false;
+                            }
+                        }
+                    }
                     applyReader(tab, view, url);
                     renderNavigation(tab);
                 }
@@ -267,9 +319,16 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 super.doUpdateVisitedHistory(view, url, reload);
                 if (tab.guard.closed()) return;
-                tab.readerNavigation++;
                 URI visited = BrowserGuard.https(url);
-                if (tab.guard.allows(visited) && tab.accessOffer == null) rememberAccessSource(tab, visited);
+                if (tab.guard.allows(visited)) {
+                    // A blocked 30x may notify history for its still-current source page.
+                    // Keep the offer only for that very source; any new entry invalidates it.
+                    if (tab.redirectOffer == null || tab.accessSource == null || !java.util.Objects.equals(RedirectConsent.publicUrl(tab.accessSource),
+                            RedirectConsent.publicUrl(visited))) {
+                        tab.readerNavigation++;
+                        if (tab.accessOffer == null || tab.redirectOffer != null) rememberAccessSource(tab, visited);
+                    }
+                }
                 tab.guard.clearPending();
                 renderApproval(tab);
 
@@ -292,8 +351,8 @@ public final class ProtectedBrowserActivity extends Activity {
                 renderApproval(tab);
                 tab.mainFrameFailed = false;
                 setStatus(tab, DEFAULT_STATUS);
-                tab.address = url;
-                if (isActive(tab)) address.setText(url);
+                tab.address = tab.privateEntry ? "https://" + BrowserGuard.origin(target) : url;
+                if (isActive(tab)) address.setText(tab.address);
             }
         });
         return tab;
@@ -325,8 +384,10 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
         if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
+        else if (tab.redirectOffer != null) approve.setText("Continua in ADS Kill");
         else if (tab.accessOffer != null) approve.setText("Accedi ad AIVEXUS nel browser");
-        approve.setVisibility(pending != null || tab.accessOffer != null ? Button.VISIBLE : Button.GONE);
+        approve.setVisibility(pending != null || tab.redirectOffer != null || tab.accessOffer != null
+            ? Button.VISIBLE : Button.GONE);
         renderNavigation(tab);
     }
 
@@ -334,7 +395,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!isActive(tab)) return;
         enableShortcut(backControl, historyTarget(tab, -1) != null);
         enableShortcut(forwardControl, historyTarget(tab, 1) != null);
-        enableShortcut(reloadControl, activeReaderPage(tab) != null);
+        enableShortcut(reloadControl, !tab.privateEntry && activeReaderPage(tab) != null);
     }
 
     private static void enableShortcut(View view, boolean enabled) {
@@ -346,6 +407,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (tab == null) return;
         tab.address = address.getText().toString();
         tab.accessOffer = null;
+        tab.redirectOffer = null;
         tab.guard.clearPending();
         tab.picking = false;
         tab.web.onPause();
@@ -432,6 +494,8 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = tabs.active();
         if (tab != null) {
             tab.guard.clearPending();
+            tab.redirectOffer = null;
+            tab.accessOffer = null;
             tab.picking = false;
             selectionEpoch++;
             renderApproval(tab);
@@ -452,8 +516,9 @@ public final class ProtectedBrowserActivity extends Activity {
     private void saveCurrentPage() {
         Tab tab = tabs.active();
         URI page = activeReaderPage(tab);
-        if (page == null) {
-            setStatus(tab, "Apri prima una pagina da salvare");
+        if (page == null || tab.privateEntry) {
+            setStatus(tab, tab != null && tab.privateEntry ? "Le pagine di accesso non si salvano"
+                : "Apri prima una pagina da salvare");
             return;
         }
         final String url = page.toASCIIString();
@@ -570,7 +635,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private void reloadActivePage() {
         Tab tab = tabs.active();
         URI page = activeReaderPage(tab);
-        if (page == null) return;
+        if (page == null || tab.privateEntry) return;
         rememberAccessSource(tab, page);
         tab.guard.clearPending();
         renderApproval(tab);
@@ -592,6 +657,8 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
+        if (tab != null && tab.redirectFlow != null)
+            menuAction(tabMenu, "Annulla reindirizzamento", true, () -> open(tab, tab.redirectFlow.original));
         menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
@@ -602,7 +669,7 @@ public final class ProtectedBrowserActivity extends Activity {
             () -> copyCleanLink(tab));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
-        menuAction(library, "Salva pagina", pageOpen, this::saveCurrentPage);
+        menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
         menuAction(library, "Salva link copiato", tab != null, () ->
             SavedLinksActivity.saveCopied(this, feedback -> setStatus(tab, feedback)));
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
@@ -612,7 +679,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private String cleanCopyTarget(Tab tab) {
-        if (!isActive(tab) || !resumed || tab.mainFrameFailed || tab.guard.pending() != null
+        if (!isActive(tab) || !resumed || tab.privateEntry || tab.mainFrameFailed || tab.guard.pending() != null
                 || tab.visiblePage == null || !tab.visiblePage.equals(tab.web.getUrl())
                 || !tab.visiblePage.equals(address.getText().toString())) return null;
         return CleanCopyLink.forVisiblePage(tab.visiblePage, tab.guard.origin());
@@ -633,7 +700,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private String torTarget(Tab tab) {
-        if (!isActive(tab) || !resumed || tab.mainFrameFailed || tab.guard.pending() != null
+        if (!isActive(tab) || !resumed || tab.privateEntry || tab.mainFrameFailed || tab.guard.pending() != null
                 || tab.visiblePage == null || !tab.visiblePage.equals(tab.web.getUrl())
                 || !tab.visiblePage.equals(address.getText().toString())) return null;
         return TorHandoff.target(tab.visiblePage, tab.guard.origin());
@@ -814,7 +881,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private URI historyTarget(Tab tab, int offset) {
-        if (tab == null || tab.guard.closed()) return null;
+        if (tab == null || tab.guard.closed() || tab.privateEntry || tab.clearOnPublicCommit) return null;
         android.webkit.WebBackForwardList history = tab.web.copyBackForwardList();
         int index = history.getCurrentIndex() + offset;
         return index >= 0 && index < history.getSize()
@@ -931,7 +998,71 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void rememberAccessSource(Tab tab, URI source) {
         tab.accessOffer = null;
-        tab.accessSource = source;
+        tab.redirectOffer = null;
+        String publicSource = RedirectConsent.publicUrl(source);
+        tab.accessSource = publicSource == null ? null : BrowserGuard.https(publicSource);
+    }
+
+    private boolean redirectSourceMatchesAddress(Tab tab) {
+        URI displayed = BrowserGuard.https(tab.address);
+        if (!tab.guard.allows(displayed) || !tab.guard.allows(tab.accessSource)) return false;
+        return tab.privateEntry || java.util.Objects.equals(RedirectConsent.publicUrl(displayed),
+            RedirectConsent.publicUrl(tab.accessSource));
+    }
+
+    private boolean canConfirmRedirect(Tab tab, RedirectConsent.Offer offer, String shownAddress,
+            long selection) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        return isActive(tab) && resumed && selection == selectionEpoch && tab.redirectOffer == offer
+            && offer.valid(now, tab.readerNavigation)
+            && shownAddress.equals(address.getText().toString()) && shownAddress.equals(tab.address)
+            && tab.guard.pending() == null && redirectSourceMatchesAddress(tab)
+            && (tab.redirectFlow == null || tab.redirectFlow.canContinue(now));
+    }
+
+    private void confirmRedirect(Tab tab) {
+        RedirectConsent.Offer offer = tab.redirectOffer;
+        String shownAddress = address.getText().toString();
+        long selection = selectionEpoch;
+        if (offer == null || !canConfirmRedirect(tab, offer, shownAddress, selection)) {
+            tab.redirectOffer = null;
+            renderApproval(tab);
+            return;
+        }
+        URI original = tab.redirectFlow == null ? tab.accessSource : tab.redirectFlow.original;
+        var confirm = new AlertDialog.Builder(this)
+            .setTitle("Continua in ADS Kill")
+            .setMessage("La pagina ha richiesto il passaggio a:\nhttps://" + BrowserGuard.origin(offer.target)
+                + "\n\nControlla il sito prima di inserire credenziali. Il permesso vale solo per questa"
+                + " scheda e permette il ritorno alla pagina iniziale: " + RedirectConsent.publicUrl(original)
+                + ". Gli altri passaggi restano bloccati finché non li approvi.")
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Consenti e continua", (dialog, button) -> {
+                if (!canConfirmRedirect(tab, offer, shownAddress, selection)) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (tab.redirectFlow == null)
+                    tab.redirectFlow = new RedirectConsent.Flow(tab.accessSource, now, 1);
+                else tab.redirectFlow = tab.redirectFlow.next();
+                tab.privateEntry = true;
+                tab.returningFromRedirect = false;
+                tab.clearOnPublicCommit = true;
+                tab.visiblePage = null;
+                tab.readerNavigation++;
+                tab.picking = false;
+                tab.web.stopLoading();
+                if (!authorizeTab(tab, offer.target)) return;
+                rememberAccessSource(tab, offer.target);
+                tab.address = "https://" + BrowserGuard.origin(offer.target);
+                address.setText(tab.address);
+                renderApproval(tab);
+                setStatus(tab, "Browser protetto · " + tab.guard.origin());
+                tab.web.loadUrl(offer.target.toASCIIString());
+            });
+        if (tab.accessOffer != null)
+            confirm.setNeutralButton("Browser esterno", (dialog, button) -> {
+                if (canConfirmRedirect(tab, offer, shownAddress, selection)) confirmAccessSignIn(tab);
+            });
+        confirm.show();
     }
 
     private void confirmAccessSignIn(Tab tab) {
@@ -975,13 +1106,17 @@ public final class ProtectedBrowserActivity extends Activity {
     private void blockedNavigation(Tab tab, URI target, boolean directClick) {
         tab.guard.blocked(target, directClick && resumed && isActive(tab));
         renderApproval(tab);
-        setStatus(tab, tab.accessOffer != null ? "Accesso AIVEXUS disponibile nel browser esterno"
+        setStatus(tab, tab.redirectOffer != null ? "Reindirizzamento HTTPS in attesa di conferma"
+            : tab.accessOffer != null ? "Accesso AIVEXUS disponibile nel browser esterno"
             : target == null ? "Navigazione non HTTPS bloccata"
             : "Passaggio bloccato verso " + BrowserGuard.origin(target));
     }
 
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
+        tab.redirectFlow = null;
+        tab.privateEntry = false;
+        tab.returningFromRedirect = false;
         tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
@@ -999,6 +1134,10 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override public void onBackPressed() {
         Tab tab = tabs.active();
         // Keep the system back action within the already approved origin.
+        if (isActive(tab) && tab.redirectFlow != null) {
+            open(tab, tab.redirectFlow.original);
+            return;
+        }
         URI previous = historyTarget(tab, -1);
         if (tab != null && tab.guard.allows(previous)) {
             visitHistory(-1);
