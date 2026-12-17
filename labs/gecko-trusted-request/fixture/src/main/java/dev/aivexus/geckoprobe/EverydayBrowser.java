@@ -11,6 +11,18 @@ import org.mozilla.geckoview.*;
 // Internal migration only. Uses stock Gecko TLS and its exclusive profile.
 public final class EverydayBrowser extends Activity {
     private GeckoSession session;
+    private GeckoRuntime runtime;
+    private Button back;
+    private long selectionEpoch;
+    private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
+    private int serial;
+    private static final class Tab {
+        final int label;
+        String address = "";
+        boolean back;
+        PublicTrackerGrant.Commit proof;
+        Tab(int label) { this.label = label; }
+    }
     private GeckoView engine;
     private EditText address;
     private String current = "";
@@ -35,14 +47,12 @@ public final class EverydayBrowser extends Activity {
         status.setText("Anteprima interna · Filtro pixel disattivato");
         root.addView(status);
         setContentView(root);
-        var runtime = Probe.openEverydayRuntime(getApplicationContext());
+        runtime = Probe.openEverydayRuntime(getApplicationContext());
         if (runtime == null) {
             status.setText("Riavvia ADS Kill prima di passare dal test sintetico alla navigazione reale.");
             return;
         }
-        session = new GeckoSession();
         engine = new GeckoView(this);
-        policy = new PublicTrackerGrant(session);
         shield = new Button(this);
         shield.setText("Attiva filtro pixel per questo sito");
         shield.setEnabled(false);
@@ -55,12 +65,13 @@ public final class EverydayBrowser extends Activity {
                 var site = new HttpsNavigation(false).parse(current);
                 if (site == null) return;
                 var expected = browserCommit;
+                long selectedVersion = selectionEpoch;
                 new android.app.AlertDialog.Builder(this)
                     .setTitle("Attivare il filtro per questo sito?")
                     .setMessage(site.origin() + "\\nSolo alcuni pixel di tracciamento di terze parti. Non è Brave Shields.")
                     .setNegativeButton("Annulla", null)
                     .setPositiveButton("Attiva", (dialog, which) -> {
-                        if (visible && ready && browserCommit == expected && policy.enable(engine.getSession(), expected))
+                        if (visible && ready && selectionEpoch == selectedVersion && browserCommit == expected && policy.enable(engine.getSession(), expected))
                             on = true;
                         renderShield();
                     }).show();
@@ -71,33 +82,90 @@ public final class EverydayBrowser extends Activity {
         var toolbar = new LinearLayout(this);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
         root.addView(toolbar);
-        var back = new Button(this);
+        back = new Button(this);
         back.setText("Indietro");
         back.setEnabled(false);
         back.setOnClickListener(v -> session.goBack());
         root.addView(back);
+        var picker = new Button(this);
+        picker.setText("Schede Gecko");
+        picker.setOnClickListener(v -> showTabs());
+        root.addView(picker);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
-        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+        openTab();
+        connectFilter(runtime);
+    }
+
+    private void openTab() {
+        var candidate = new GeckoSession();
+        var tab = new Tab(++serial);
+        tabs.put(candidate, tab);
+        candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
-                if (source != session || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
+                if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
-                resetCommit();
+                tab.proof = null;
+                if (source == session) resetCommit();
                 return GeckoResult.allow();
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
-                if (source != session || !EverydayAddress.allowed(url)) return;
-                if (!current.equals(url)) resetCommit();
-                current = url;
-                if (!address.hasFocus()) address.setText(current);
+                if (source != candidate || !EverydayAddress.allowed(url)) return;
+                if (!tab.address.equals(url)) {
+                    tab.proof = null;
+                    if (source == session) resetCommit();
+                }
+                tab.address = url;
+                if (source == session) {
+                    current = url;
+                    if (!address.hasFocus()) address.setText(current);
+                }
             }
             @Override public void onCanGoBack(GeckoSession source, boolean canGoBack) {
+                if (source != candidate) return;
+                tab.back = canGoBack;
                 if (source == session) back.setEnabled(canGoBack);
             }
         });
-        session.open(runtime);
-        engine.setSession(session);
-        connectFilter(runtime);
+        if (extension != null) bindContent(extension, candidate);
+        candidate.open(runtime);
+        chooseTab(candidate);
+    }
+
+    private void chooseTab(GeckoSession next) {
+        var tab = tabs.get(next);
+        if (tab == null) return;
+        if (policy != null) policy.revoke();
+        selectionEpoch++;
+        on = false;
+        browserCommit = tab.proof;
+        policy = new PublicTrackerGrant(next);
+        policy.committed(browserCommit);
+        if (session != null) engine.releaseSession();
+        session = next;
+        engine.setSession(next);
+        current = tab.address;
+        address.setText(current);
+        back.setEnabled(tab.back);
+        renderShield();
+    }
+
+    private void showTabs() {
+        var choices = new java.util.ArrayList<>(tabs.keySet());
+        String[] labels = choices.stream().map(item -> "Scheda Gecko " + tabs.get(item).label)
+                .toArray(String[]::new);
+        new android.app.AlertDialog.Builder(this).setTitle("Schede Gecko")
+            .setItems(labels, (dialog, index) -> chooseTab(choices.get(index)))
+            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < 4) openTab(); })
+            .setNegativeButton("Chiudi scheda Gecko", (dialog, which) -> {
+                var closed = session;
+                engine.releaseSession();
+                session = null;
+                tabs.remove(closed);
+                if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+                closed.close();
+                if (tabs.isEmpty()) openTab(); else chooseTab(tabs.keySet().iterator().next());
+            }).show();
     }
 
     private void submit() {
@@ -123,9 +191,35 @@ public final class EverydayBrowser extends Activity {
     private void resetCommit() {
         generation++;
         browserCommit = null;
+        if (session != null && tabs.containsKey(session)) tabs.get(session).proof = null;
         on = false;
         if (policy != null) policy.revoke();
         renderShield();
+    }
+
+    private void bindContent(WebExtension installed, GeckoSession candidate) {
+        candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
+            @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
+                if (!"pixelproof".equals(app) || sender.session != candidate || candidate != session || !sender.isTopLevel()
+                        || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
+                        || !(message instanceof org.json.JSONObject obj) || engine.getSession() != session
+                        || !current.equals(sender.url) || !current.equals(obj.optString("url")))
+                    return GeckoResult.fromValue(false);
+                var documentId = obj.optString("id");
+                int tab = obj.optInt("tab", -1);
+                if (browserCommit != null && browserCommit.documentId().equals(documentId)
+                        && tab == browserCommit.tab()) return GeckoResult.fromValue(true);
+                // A new browser-owned commit never inherits this document's grant.
+                resetCommit();
+                browserCommit = new PublicTrackerGrant.Commit(session, generation, tab, documentId, current,
+                        CommittedPublicDocument.ordinaryAddress(current) && obj.optBoolean("ordinary"));
+                policy.committed(browserCommit);
+                if (!browserCommit.ordinary()) browserCommit = null;
+                tabs.get(candidate).proof = browserCommit;
+                renderShield();
+                return GeckoResult.fromValue(browserCommit != null);
+            }
+        }, "pixelproof");
     }
 
     private void connectFilter(GeckoRuntime runtime) {
@@ -135,27 +229,7 @@ public final class EverydayBrowser extends Activity {
             "adskill-public-pixels@aivexus.test").accept(installed -> {
                 if (isDestroyed()) return;
                 extension = installed;
-                session.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
-                    @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
-                        if (!"pixelproof".equals(app) || sender.session != session || !sender.isTopLevel()
-                                || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
-                                || !(message instanceof org.json.JSONObject obj) || engine.getSession() != session
-                                || !current.equals(sender.url) || !current.equals(obj.optString("url")))
-                            return GeckoResult.fromValue(false);
-                        var documentId = obj.optString("id");
-                        int tab = obj.optInt("tab", -1);
-                        if (browserCommit != null && browserCommit.documentId().equals(documentId)
-                                && tab == browserCommit.tab()) return GeckoResult.fromValue(true);
-                        // A new browser-owned commit never inherits this document's grant.
-                        resetCommit();
-                        browserCommit = new PublicTrackerGrant.Commit(session, generation, tab, documentId, current,
-                                CommittedPublicDocument.ordinaryAddress(current) && obj.optBoolean("ordinary"));
-                        policy.committed(browserCommit);
-                        if (!browserCommit.ordinary()) browserCommit = null;
-                        renderShield();
-                        return GeckoResult.fromValue(browserCommit != null);
-                    }
-                }, "pixelproof");
+                for (GeckoSession tab : tabs.keySet()) bindContent(installed, tab);
                 installed.setMessageDelegate(new WebExtension.MessageDelegate() {
                     @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                         if (!"pixelfilter".equals(app) || sender.session != null || !visible || !ready || !on
@@ -164,7 +238,9 @@ public final class EverydayBrowser extends Activity {
                                 obj.optString("doc"), obj.optString("origin"), obj.optString("url"),
                                 obj.optString("method"), obj.optString("kind"), obj.optInt("frame", -2),
                                 obj.optInt("parent", -2), !obj.optBoolean("ordinary"), !obj.optBoolean("firstLeg"));
-                        var input = policy.admit(engine.getSession(), e);
+                        var evaluator = policy;
+                        long selectedVersion = selectionEpoch;
+                        var input = evaluator.admit(engine.getSession(), e);
                         if (input == null) return GeckoResult.fromValue(false);
                         GeckoResult<Object> reply = new GeckoResult<>();
                         try {
@@ -172,7 +248,8 @@ public final class EverydayBrowser extends Activity {
                                 int verdict = matchEveryday(input.target(), input.source());
                                 android.util.Log.i("ADSKILL_PIXEL_INTERNAL", verdict == 1 ? "PIXEL_MATCH_BLOCK" : "PIXEL_MATCH_FALLBACK");
                                 runOnUiThread(() -> reply.complete(verdict == 1 && visible && on
-                                        && policy.current(engine.getSession(), input)));
+                                        && selectionEpoch == selectedVersion && policy == evaluator
+                                        && evaluator.current(engine.getSession(), input)));
                             });
                         } catch (java.util.concurrent.RejectedExecutionException busy) { return GeckoResult.fromValue(false); }
                         return reply;
@@ -213,11 +290,12 @@ public final class EverydayBrowser extends Activity {
     @Override protected void onDestroy() {
         if (extension != null) {
             extension.setMessageDelegate(null,"pixelfilter");
-            session.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
+            for (GeckoSession tab : tabs.keySet()) tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
         }
         worker.shutdownNow();
         if (engine != null) engine.releaseSession();
-        if (session != null) session.close();
+        for (GeckoSession tab : tabs.keySet()) tab.close();
+        tabs.clear();
         super.onDestroy();
     }
 }
