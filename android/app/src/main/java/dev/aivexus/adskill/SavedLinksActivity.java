@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class SavedLinksActivity extends Activity {
+    public static final String GECKO_HOME_ONLY = "dev.aivexus.adskill.GECKO_HOME_ONLY";
     public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Long> earlier = new ArrayList<>();
@@ -58,7 +59,7 @@ public final class SavedLinksActivity extends Activity {
             earlier.clear();
             refresh();
         }));
-        shell.addView(save);
+        if (!getIntent().getBooleanExtra(GECKO_HOME_ONLY, false)) shell.addView(save);
         search = new EditText(this);
         search.setSingleLine(true);
         search.setHint("Cerca per nome o indirizzo");
