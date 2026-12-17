@@ -45,6 +45,7 @@ public final class ProtectedBrowserActivity extends Activity {
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
         String visiblePage;
+        String dormantSite;
         URI accessSource;
         String accessOffer;
         RedirectConsent.Offer redirectOffer;
@@ -63,6 +64,13 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
+    private LinearLayout browserShell;
+    private LinearLayout addressTools;
+    private View navigationDivider;
+    private LinearLayout findBar;
+    private EditText findTerm;
+    private Tab findTab;
+    private URI findPage;
     private Button listTabs;
     private ImageButton backControl;
     private ImageButton forwardControl;
@@ -75,6 +83,10 @@ public final class ProtectedBrowserActivity extends Activity {
     private Button approve;
     private android.widget.ProgressBar loading;
     private android.content.SharedPreferences visits;
+    private android.content.SharedPreferences tabRestore;
+    private static final String RESTORE_ENABLED = "enabled";
+    private static final String RESTORE_SNAPSHOT = "sites_v1";
+    private static final String ADDRESS_BAR_AT_BOTTOM = "address_bar_at_bottom";
     private static final String HISTORY_ENABLED = "enabled";
     private static final String AUTOFILL_ENABLED = "android_password_autofill_enabled";
     private static final String HISTORY_ENTRIES = "entries";
@@ -94,13 +106,30 @@ public final class ProtectedBrowserActivity extends Activity {
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         autoHide = visits.getBoolean(AUTO_HIDE, true);
         autofillEnabled = visits.getBoolean(AUTOFILL_ENABLED, false);
+        tabRestore = getSharedPreferences("private_normal_tab_restore", MODE_PRIVATE);
         LinearLayout shell = new LinearLayout(this);
+        browserShell = shell;
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setFitsSystemWindows(true);
+        // A bottom toolbar must remain above the keyboard and system navigation.
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            shell.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safeArea = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout()
+                    | android.view.WindowInsets.Type.ime());
+                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        } else {
+            shell.setFitsSystemWindows(true);
+        }
         LinearLayout tools = new LinearLayout(this);
+        addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = new EditText(this);
+        address.setSaveEnabled(false);
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
@@ -133,9 +162,11 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setText("Apri il dominio indicato");
         approve.setVisibility(Button.GONE);
         shell.addView(approve);
+        createFindBar(shell);
         pages = new FrameLayout(this);
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
+        navigationDivider = divider;
         divider.setBackgroundColor(0xffe2e5e9);
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
@@ -150,6 +181,7 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> reloadActivePage());
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
+        positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
@@ -169,6 +201,10 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;
+            if (tab.dormantSite != null) {
+                open(tab, BrowserGuard.https(tab.dormantSite));
+                return;
+            }
             if (tab.guard.pending() == null && tab.redirectOffer != null) {
                 confirmRedirect(tab);
                 return;
@@ -181,8 +217,22 @@ public final class ProtectedBrowserActivity extends Activity {
             renderApproval(tab);
             if (target != null) open(tab, target);
         });
-        addTab();
-        if (state == null) openSavedLink(tabs.active(), getIntent());
+        restoreDormantTabs();
+        Intent launch = getIntent();
+        if (state == null && launch != null) {
+            if (SystemBrowserEntryActivity.SYSTEM_HTTPS.equals(launch.getAction())) {
+                URI target = InboundBrowserUrl.accepts(launch.getDataString());
+                setIntent(new Intent(this, ProtectedBrowserActivity.class));
+                if (target != null) {
+                    prepareExplicitLaunchTab();
+                    open(tabs.active(), target);
+                }
+            } else {
+                if (BrowserGuard.https(launch.getStringExtra(SavedLinksActivity.LINK)) != null)
+                    prepareExplicitLaunchTab();
+                openSavedLink(tabs.active(), launch);
+            }
+        }
     }
 
     private Tab createTab() {
@@ -284,8 +334,9 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebView view, WebResourceRequest request) {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 boolean mainFrame = request.isForMainFrame();
-                if (!tab.guard.blocks(target, mainFrame)
-                        && !tab.trackerShield.intercept(target, mainFrame)) return null;
+                if (!BrowserGuard.isOnionHost(request.getUrl().getHost())
+                        && !tab.guard.blocks(target, mainFrame)
+                        && !tab.trackerShield.intercept(target, mainFrame, request.getMethod())) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
@@ -295,6 +346,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
                     tab.web.updateAutofillImportance();
+                    persistNormalTabs();
                 }
             }
 
@@ -303,6 +355,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
                     tab.web.updateAutofillImportance();
+                    persistNormalTabs();
                 }
             }
 
@@ -334,6 +387,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     }
                     applyReader(tab, view, url);
                     renderNavigation(tab);
+                    persistNormalTabs();
                 }
             }
 
@@ -357,6 +411,7 @@ public final class ProtectedBrowserActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                if (findTab == tab) closeFindBar();
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
                 tab.visiblePage = null;
@@ -404,12 +459,14 @@ public final class ProtectedBrowserActivity extends Activity {
     private void renderApproval(Tab tab) {
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
-        if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
+        if (tab.dormantSite != null) approve.setText("Riapri sito");
+        else if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
         else if (tab.redirectOffer != null) approve.setText("Continua in ADS Kill");
         else if (tab.accessOffer != null) approve.setText("Accedi ad AIVEXUS nel browser");
-        approve.setVisibility(pending != null || tab.redirectOffer != null || tab.accessOffer != null
+        approve.setVisibility(tab.dormantSite != null || pending != null || tab.redirectOffer != null || tab.accessOffer != null
             ? Button.VISIBLE : Button.GONE);
         renderNavigation(tab);
+        persistNormalTabs();
     }
 
     private void renderNavigation(Tab tab) {
@@ -426,6 +483,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void deactivate(Tab tab) {
+        if (findTab == tab) closeFindBar();
         if (tab == null) return;
         tab.address = address.getText().toString();
         tab.accessOffer = null;
@@ -464,6 +522,70 @@ public final class ProtectedBrowserActivity extends Activity {
         refreshTabUi();
     }
 
+    private void restoreDormantTabs() {
+        var restored = RestoredBrowserTabs.decode(tabRestore.getBoolean(RESTORE_ENABLED, false)
+            ? tabRestore.getString(RESTORE_SNAPSHOT, "") : "");
+        Tab selected = null;
+        for (int i = 0; i < restored.homes().size(); i++) {
+            Tab tab = tabs.add(this::createTab);
+            tab.dormantSite = restored.homes().get(i);
+            tab.status = "Scheda ripristinata: " + tab.dormantSite;
+            tab.web.setVisibility(View.GONE);
+            pages.addView(tab.web, new FrameLayout.LayoutParams(-1, -1));
+            if (i == restored.selected()) selected = tab;
+        }
+        if (tabs.size() == 0) addTab();
+        else {
+            if (selected != null) tabs.select(selected);
+            refreshTabUi();
+        }
+    }
+
+    private void prepareExplicitLaunchTab() {
+        if (tabs.active() != null && tabs.active().dormantSite != null && tabs.canAdd()) addTab();
+    }
+
+    private void persistNormalTabs() {
+        if (!tabRestore.getBoolean(RESTORE_ENABLED, false)) return;
+        var homes = new java.util.ArrayList<String>();
+        int selected = -1;
+        for (Tab tab : tabs.snapshot()) {
+            String home = tab.dormantSite;
+            if (home == null) {
+                if (tab.mainFrameFailed || authSuspendsReader(tab) || tab.redirectFlow != null
+                        || tab.guard.pending() != null || tab.visiblePage == null
+                        || !tab.visiblePage.equals(tab.web.getUrl())
+                        || !tab.guard.allows(BrowserGuard.https(tab.visiblePage))) continue;
+                home = RestoredBrowserTabs.fromCommitted(tab.visiblePage);
+            }
+            if (home == null) continue;
+            if (tab == tabs.active()) selected = homes.size();
+            homes.add(home);
+        }
+        String encoded = RestoredBrowserTabs.encode(homes, selected);
+        if (!encoded.equals(tabRestore.getString(RESTORE_SNAPSHOT, ""))) {
+            var editor = tabRestore.edit();
+            if (encoded.isEmpty()) editor.remove(RESTORE_SNAPSHOT);
+            else editor.putString(RESTORE_SNAPSHOT, encoded);
+            editor.apply();
+        }
+    }
+
+    private void showTabRestore() {
+        boolean enabled = tabRestore.getBoolean(RESTORE_ENABLED, false);
+        new AlertDialog.Builder(this).setTitle("Ripristino schede normali")
+            .setMessage("Ricorda solo le home HTTPS delle schede normali sul dispositivo. "
+                + "Non conserva la pagina esatta, gli accessi o le schede Tor. "
+                + "Nessun sito viene caricato finché non tocchi «Riapri sito».")
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton(enabled ? "Disattiva" : "Attiva", (dialog, button) -> {
+                var editor = tabRestore.edit().putBoolean(RESTORE_ENABLED, !enabled);
+                if (enabled) editor.remove(RESTORE_SNAPSHOT);
+                editor.apply();
+                if (!enabled) persistNormalTabs();
+            }).show();
+    }
+
     private void showTabPicker() {
         var listed = tabs.snapshot();
         if (listed.isEmpty()) return;
@@ -471,7 +593,8 @@ public final class ProtectedBrowserActivity extends Activity {
         for (int i = 0; i < listed.size(); i++) {
             Tab tab = listed.get(i);
             String origin = tab.guard.origin();
-            labels[i] = origin == null ? "Nuova scheda" : origin;
+            labels[i] = tab.dormantSite != null ? "Da riaprire: " + tab.dormantSite
+                : origin == null ? "Nuova scheda" : origin;
         }
         new AlertDialog.Builder(this).setTitle("Scegli scheda")
             .setSingleChoiceItems(labels, listed.indexOf(tabs.active()), (dialog, index) -> {
@@ -489,6 +612,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void disposeTab(Tab tab) {
+        if (findTab == tab) closeFindBar();
         tab.guard.close();
         tab.redirectOffer = null;
         tab.accessOffer = null;
@@ -521,6 +645,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        closeFindBar();
         resumed = false;
         Tab tab = tabs.active();
         if (tab != null) {
@@ -680,6 +805,98 @@ public final class ProtectedBrowserActivity extends Activity {
         startActivityForResult(new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK);
     }
 
+    private void positionAddressBar(boolean bottom) {
+        int position = browserShell.indexOfChild(addressTools);
+        if (!bottom && position == 0) return;
+        if (bottom && position + 1 == browserShell.indexOfChild(navigationDivider)) return;
+        var params = addressTools.getLayoutParams();
+        if (address.hasFocus()) {
+            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null && address.getWindowToken() != null)
+                keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
+        }
+        browserShell.removeView(addressTools);
+        int target = bottom ? browserShell.indexOfChild(navigationDivider) : 0;
+        browserShell.addView(addressTools, target, params);
+    }
+
+    private void changeAddressBarPosition(boolean bottom) {
+        positionAddressBar(bottom);
+        visits.edit().putBoolean(ADDRESS_BAR_AT_BOTTOM, bottom).apply();
+    }
+
+    private void createFindBar(LinearLayout shell) {
+        findBar = new LinearLayout(this);
+        findBar.setGravity(Gravity.CENTER_VERTICAL);
+        findBar.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        findBar.setVisibility(View.GONE);
+        findTerm = new EditText(this);
+        findTerm.setSingleLine(true);
+        findTerm.setSaveEnabled(false);
+        findTerm.setTextSize(16);
+        findTerm.setHint("Trova nella pagina");
+        findTerm.setContentDescription("Testo da trovare nella pagina");
+        findTerm.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        findTerm.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        findTerm.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(160) });
+        findBar.addView(findTerm, new LinearLayout.LayoutParams(0, dp(48), 1));
+        toolbarButton(findBar, "↑", "Risultato precedente", () -> stepFind(false));
+        toolbarButton(findBar, "↓", "Risultato successivo", () -> stepFind(true));
+        toolbarButton(findBar, "×", "Chiudi ricerca nella pagina", this::closeFindBar);
+        findTerm.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!canFind()) return;
+                if (s.length() == 0) findTab.web.clearMatches();
+                else findTab.web.findAllAsync(s.toString());
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        findTerm.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(findTerm.getWindowToken(), 0);
+            return true;
+        });
+        shell.addView(findBar);
+    }
+
+    private boolean canFind() {
+        return findTab != null && isActive(findTab) && findPage.equals(overlayPage(findTab));
+    }
+
+    private void showFindBar(Tab tab) {
+        URI page = overlayPage(tab);
+        if (!isActive(tab) || page == null) return;
+        closeFindBar();
+        findPage = page;
+        findTab = tab;
+        findBar.setVisibility(View.VISIBLE);
+        findTerm.requestFocus();
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .showSoftInput(findTerm, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void stepFind(boolean forward) {
+        if (canFind() && findTerm.length() > 0) findTab.web.findNext(forward);
+    }
+
+    private void closeFindBar() {
+        if (findTab == null) return;
+        findTab.web.clearMatches();
+        findTab = null;
+        findPage = null;
+        if (findTerm.hasFocus()) {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(findTerm.getWindowToken(), 0);
+            findTerm.clearFocus();
+        }
+        findTerm.setText("");
+        findBar.setVisibility(View.GONE);
+    }
+
     private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
@@ -688,9 +905,9 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
+        menuAction(tabMenu, "Ripristino schede normali", true, this::showTabRestore);
         if (tab != null && (tab.redirectFlow != null || tab.redirectOffer != null))
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
-        menuAction(tabMenu, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
@@ -700,6 +917,11 @@ public final class ProtectedBrowserActivity extends Activity {
             () -> copyCleanLink(tab));
 
         menuAction(pageMenu, "Password e compilazione automatica", true, this::showPasswordAutofill);
+        boolean addressAtBottom = visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false);
+        menuAction(pageMenu, addressAtBottom ? "Barra indirizzi in alto" : "Barra indirizzi in basso",
+            true, () -> changeAddressBarPosition(!addressAtBottom));
+
+        menuAction(pageMenu, "Trova nella pagina", overlayPage(tab) != null, () -> showFindBar(tab));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
@@ -708,6 +930,11 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        Menu tor = menu.addSubMenu("Tor");
+        menuAction(tor, "Lettore Tor integrato", true, () ->
+            startActivity(new Intent(this, TorReaderActivity.class)));
+        menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
+        menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
         popup.show();
     }
 
@@ -828,19 +1055,39 @@ public final class ProtectedBrowserActivity extends Activity {
         entry.show();
     }
 
+    private void startTorWithoutAddress() {
+        if (!resumed) return;
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(TorHandoff.PACKAGE);
+            android.content.ComponentName component = launch == null ? null : launch.getComponent();
+            if (component == null || !TorHandoff.PACKAGE.equals(component.getPackageName())) {
+                showTorUnavailable();
+                return;
+            }
+            // Construct a fresh launcher intent. No tab URL, referrer, profile or extra is sent.
+            startActivity(Intent.makeMainActivity(component));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            showTorUnavailable();
+        }
+    }
+
     private void launchTorBrowser(String target) {
         Intent handoff = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(TorHandoff.PACKAGE);
         try {
             startActivity(handoff);
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-            new AlertDialog.Builder(this)
-                .setTitle("Tor Browser non disponibile")
-                .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
-                    + " (torproject.org). Nessun altro browser ha ricevuto l’indirizzo.")
-                .setPositiveButton("OK", null)
-                .show();
+            showTorUnavailable();
         }
+    }
+
+    private void showTorUnavailable() {
+        new AlertDialog.Builder(this)
+            .setTitle("Tor Browser non disponibile")
+            .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
+                + " (torproject.org). Non verrà aperto nessun altro browser.")
+            .setPositiveButton("OK", null)
+            .show();
     }
 
     private void showProtectionMenu(View anchor) {
@@ -1168,7 +1415,7 @@ public final class ProtectedBrowserActivity extends Activity {
                         || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString()))))
                     return;
                 try {
-                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url);
+                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url, getPackageName());
                     if (intent != null) {
                         startActivity(intent);
                         return;
@@ -1178,7 +1425,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 }
                 new AlertDialog.Builder(this)
                     .setTitle("Browser predefinito non disponibile")
-                    .setMessage("Imposta un browser predefinito in Android o apri manualmente"
+                    .setMessage("Scegli un altro browser predefinito in Android o apri manualmente"
                         + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"
                         + " inviato l’indirizzo a un’altra app.\n\n" + url)
                     .setPositiveButton("OK", null)
@@ -1208,6 +1455,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
+        tab.dormantSite = null;
         tab.redirectFlow = null;
         tab.privateEntry = false;
         tab.authReaderSuspended = false;
@@ -1227,6 +1475,10 @@ public final class ProtectedBrowserActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (findTab != null) {
+            closeFindBar();
+            return;
+        }
         Tab tab = tabs.active();
         // Keep the system back action within the already approved origin.
         if (isActive(tab) && (tab.redirectFlow != null || tab.redirectOffer != null)) {

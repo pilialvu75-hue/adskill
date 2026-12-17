@@ -21,6 +21,18 @@ public final class TorHandoffTest {
         assertNull(TorHandoff.newAddress("https://example.test/" + "a".repeat(2050)));
     }
 
+    @Test public void ordinaryBrowserRejectsOnionAddressesWithoutSearching() {
+        for (String host : new String[] {"hidden.onion", "SUB.Hidden.ONION", "hidden.onion.", "onion"}) {
+            assertTrue(BrowserGuard.isOnionHost(host));
+            assertNull(BrowserGuard.https("https://" + host + "/path"));
+            assertNull(BrowserAddress.resolve("https://" + host + "/path"));
+        }
+        assertNull(BrowserAddress.resolve("hidden.onion"));
+        assertFalse(BrowserGuard.isOnionHost("onion.example"));
+        assertFalse(BrowserGuard.isOnionHost("myonion"));
+        assertNotNull(BrowserGuard.https("https://onion.example/"));
+    }
+
     @Test public void requiresApprovedHttpsAndNeverSharesSearch() {
         assertNull(TorHandoff.target(null, "example.test:443"));
         assertNull(TorHandoff.target("http://example.test", "example.test:443"));

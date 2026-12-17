@@ -20,7 +20,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
 
@@ -36,7 +35,7 @@ public final class ProtectedBrowserSignInTest {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             var activity = controller.get();
             installProbeResolver(activity, false);
-            var app = Shadows.shadowOf(activity);
+            var app = TestShadows.shadowOf(activity);
             View root = activity.getWindow().getDecorView();
             submit(root, PAGE);
             WebView web = find(root, WebView.class, null);
@@ -91,9 +90,9 @@ public final class ProtectedBrowserSignInTest {
             find(root, Button.class, OPEN).performClick();
             dialogButton(AlertDialog.BUTTON_NEUTRAL);
             dialogButton(AlertDialog.BUTTON_POSITIVE);
-            assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
             assertEquals("Browser predefinito non disponibile",
-                Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
+                TestShadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
         }
     }
 
@@ -105,7 +104,7 @@ public final class ProtectedBrowserSignInTest {
             WebView web = find(root, WebView.class, null);
             assertTrue(override(web, LOGIN, true, true));
             find(root, Button.class, OPEN).performClick();
-            String message = Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString();
+            String message = TestShadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString();
             assertTrue(message.contains("https://aivexus-pages.cloudflareaccess.com:443"));
             assertFalse(message.contains("not-forwarded"));
             assertFalse(message.contains("private=value"));
@@ -113,7 +112,7 @@ public final class ProtectedBrowserSignInTest {
             assertEquals(LOGIN, web.getUrl()); // One confirmed first-party GET, not a local replay of a POST.
             assertEquals("https://aivexus-pages.cloudflareaccess.com:443",
                 find(root, EditText.class, null).getText().toString());
-            assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
 
             assertTrue(override(web, "https://aivexus.pages.dev/other", true, true));
             assertTrue(override(web, "https://aivexus.pages.dev:8443/test", true, true));
@@ -142,7 +141,7 @@ public final class ProtectedBrowserSignInTest {
             var oldDialog = ShadowAlertDialog.getLatestAlertDialog();
             find(root, EditText.class, null).setText("https://unsent.test/");
             oldDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            TestShadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals(source, web.getUrl());
 
             submit(root, source);
@@ -165,26 +164,26 @@ public final class ProtectedBrowserSignInTest {
             submit(root, PAGE);
             WebView web = find(root, WebView.class, null);
             web.getWebViewClient().onPageCommitVisible(web, PAGE);
-            String reader = Shadows.shadowOf(web).getLastEvaluatedJavascript();
+            String reader = TestShadows.shadowOf(web).getLastEvaluatedJavascript();
             assertNotNull(reader);
             assertTrue(reader.contains("location.href"));
             assertTrue(override(web, LOGIN, true, true));
             web.getWebViewClient().onPageFinished(web, PAGE);
-            assertEquals(reader, Shadows.shadowOf(web).getLastEvaluatedJavascript());
+            assertEquals(reader, TestShadows.shadowOf(web).getLastEvaluatedJavascript());
 
             find(root, Button.class, OPEN).performClick();
             dialogButton(AlertDialog.BUTTON_POSITIVE);
             web.getWebViewClient().onPageStarted(web, LOGIN, null);
             web.getWebViewClient().onPageCommitVisible(web, LOGIN);
             web.getWebViewClient().onPageFinished(web, LOGIN);
-            assertEquals(reader, Shadows.shadowOf(web).getLastEvaluatedJavascript());
+            assertEquals(reader, TestShadows.shadowOf(web).getLastEvaluatedJavascript());
 
             activity.onBackPressed();
             WebView replacement = find(root, WebView.class, null);
             assertNotSame(web, replacement);
             assertNull(replacement.getUrl());
             assertEquals("", find(root, EditText.class, null).getText().toString());
-            assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
         }
     }
 
@@ -202,7 +201,7 @@ public final class ProtectedBrowserSignInTest {
         result.filter.addCategory(Intent.CATEGORY_BROWSABLE);
         result.filter.addDataScheme("https");
         if (siteBound) result.filter.addDataAuthority("example.invalid", null);
-        Shadows.shadowOf(a.getPackageManager()).addResolveInfoForIntent(probe, result);
+        TestShadows.shadowOf(a.getPackageManager()).addResolveInfoForIntent(probe, result);
     }
 
     private static void submit(View root, String value) {
@@ -212,7 +211,7 @@ public final class ProtectedBrowserSignInTest {
 
     private static void dialogButton(int which) {
         ShadowAlertDialog.getLatestAlertDialog().getButton(which).performClick();
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        TestShadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
     private static boolean override(WebView view, String url, boolean main, boolean redirect) {

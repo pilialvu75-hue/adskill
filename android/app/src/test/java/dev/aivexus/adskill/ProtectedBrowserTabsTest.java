@@ -88,7 +88,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+    @Test public void commonActionsVisibleAndSameMenuIncludesIntegratedTor() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -110,15 +110,65 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(4, groups.size());
+            assertEquals(5, groups.size());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
+            Menu pageActions = groups.getItem(1).getSubMenu();
+            var findOnPage = pageActions.getItem(pageActions.size() - 1);
+            assertEquals("Trova nella pagina", findOnPage.getTitle());
+            assertFalse(findOnPage.isEnabled());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
+            assertEquals("Tor", groups.getItem(4).getTitle());
+            Menu tor = groups.getItem(4).getSubMenu();
+            assertEquals(3, tor.size());
+            assertEquals("Lettore Tor integrato", tor.getItem(0).getTitle());
+            assertEquals("Avvia Tor Browser senza indirizzo", tor.getItem(1).getTitle());
+            assertEquals("Nuovo indirizzo in Tor Browser", tor.getItem(2).getTitle());
             popup.dismiss();
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
+        }
+    }
+
+    @Test public void findInPageUsesTheOrdinaryTabAndClearsWhenChangingTabs() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = controller.get().getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            WebView web = find(root, WebView.class, null, true);
+            String url = "https://example.test/guide";
+            address.setText(url);
+            find(root, Button.class, "Apri indirizzo", false).performClick();
+            web.getWebViewClient().onPageCommitVisible(web, url);
+
+            tapMenu(root, "Trova nella pagina");
+            EditText term = find(root, EditText.class, "Testo da trovare nella pagina", true);
+            assertNotNull(term);
+            term.setText("parola");
+            assertEquals(url, web.getUrl());
+            assertEquals(url, address.getText().toString());
+            assertNotNull(find(root, Button.class, "Risultato precedente", true));
+            assertNotNull(find(root, Button.class, "Risultato successivo", true));
+
+            tapMenu(root, "Nuova scheda");
+            assertEquals("", term.getText().toString());
+            assertEquals(View.GONE, ((View) term.getParent()).getVisibility());
+            assertEquals("", address.getText().toString());
+        }
+    }
+
+    @Test public void integratedReaderLaunchStaysInsideAppAndDoesNotImportTheOrdinaryTab() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            find(root, EditText.class, null, false).setText("https://normal.example/");
+            tapMenu(root, "Lettore Tor integrato");
+            var launched = TestShadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull(launched);
+            assertEquals(TorReaderActivity.class.getName(), launched.getComponent().getClassName());
+            assertNull(launched.getData());
+            assertNull(launched.getExtras());
         }
     }
 
@@ -130,10 +180,10 @@ public final class ProtectedBrowserTabsTest {
             WebView web = find(root, WebView.class, null, true);
             String startingPage = web.getUrl();
             String startingAddress = address.getText().toString();
-            var app = org.robolectric.Shadows.shadowOf(activity);
+            var app = TestShadows.shadowOf(activity);
 
             tapMenu(root, "Nuovo indirizzo in Tor Browser");
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             var entry = ShadowAlertDialog.getLatestAlertDialog();
             EditText input = find(entry.getWindow().getDecorView(), EditText.class,
                 "Indirizzo HTTPS per Tor Browser", false);
@@ -161,13 +211,59 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
+    @Test public void torStartSendsOnlyAnExplicitLauncherIntentWithoutPageData() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            ProtectedBrowserActivity activity = controller.get();
+            String pkg = TorHandoff.PACKAGE;
+            var query = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+            var appInfo = new android.content.pm.ApplicationInfo();
+            appInfo.packageName = pkg;
+            var component = new android.content.pm.ActivityInfo();
+            component.packageName = pkg;
+            component.name = pkg + ".Fixture";
+            component.applicationInfo = appInfo;
+            component.exported = true;
+            component.enabled = true;
+            var resolved = new android.content.pm.ResolveInfo();
+            resolved.activityInfo = component;
+            TestShadows.shadowOf(activity.getPackageManager())
+                .addResolveInfoForIntent(query, resolved);
+            View root = activity.getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            address.setText("https://private.example/?session=fixture");
+            WebView web = find(root, WebView.class, null, true);
+            String startingUrl = web.getUrl();
+
+            tapMenu(root, "Avvia Tor Browser senza indirizzo");
+            var launched = TestShadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull(launched);
+            assertEquals(android.content.Intent.ACTION_MAIN, launched.getAction());
+            assertEquals(pkg, launched.getComponent().getPackageName());
+            assertNull(launched.getData());
+            assertNull(launched.getExtras());
+            assertNull(launched.getClipData());
+            assertEquals(startingUrl, web.getUrl());
+        }
+    }
+
+    @Test public void torStartWhenNotInstalledDoesNotOpenAnyBrowser() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            tapMenu(activity.getWindow().getDecorView(), "Avvia Tor Browser senza indirizzo");
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
+            assertEquals("Tor Browser non disponibile", TestShadows
+                .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
+        }
+    }
+
     @Test public void torHandoffUsesOnlyConfirmedVisibleHttpsPage() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             ProtectedBrowserActivity activity = controller.get();
             View root = activity.getWindow().getDecorView();
             EditText address = find(root, EditText.class, null, false);
             WebView web = find(root, WebView.class, null, true);
-            var app = org.robolectric.Shadows.shadowOf(activity);
+            var app = TestShadows.shadowOf(activity);
             String loaded = "https://example.test/a%2Fb?secret=token#fragment";
             address.setText(loaded);
             find(root, Button.class, "Apri indirizzo", false).performClick();
@@ -205,7 +301,7 @@ public final class ProtectedBrowserTabsTest {
     }
 
     @Test public void torHandoffWithNoInstalledTorNeverFallsBack() {
-        var application = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication());
+        var application = TestShadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication());
         application.checkActivities(true);
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             ProtectedBrowserActivity activity = controller.get();
@@ -217,9 +313,9 @@ public final class ProtectedBrowserTabsTest {
             web.getWebViewClient().onPageCommitVisible(web, loaded);
             tapMenu(root, "Apri in Tor Browser");
             tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
-            assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
+            assertEquals("Tor Browser non disponibile", TestShadows
                 .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
-            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
         } finally {
             application.checkActivities(false);
         }
@@ -228,7 +324,7 @@ public final class ProtectedBrowserTabsTest {
     private static void tapTorDialog(int button) {
         ShadowAlertDialog.getLatestAlertDialog().getButton(button).performClick();
         // AlertController dispatches its button listener using a main-looper Handler.
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
     }
 
     private static android.view.MenuItem torMenuItem(View root) {

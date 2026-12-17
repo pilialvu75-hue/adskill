@@ -5,7 +5,13 @@ def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 android {
     namespace 'dev.aivexus.adskill'
-    compileSdk 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    buildFeatures { resValues = true }
 
     defaultConfig {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
@@ -13,8 +19,8 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         minSdk 29
         targetSdk 35
-        versionCode 26
-        versionName '0.1.24-beta1'
+        versionCode 27
+        versionName '0.1.25-beta1'
     }
 
     // Dedicated Ads Kill key supplied through GitHub repository secrets.
@@ -48,8 +54,16 @@ android {
 }
 
 dependencies {
+    implementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+tasks.withType(Test).configureEach {
+    // Robolectric 4.14 runs against Android 14/15 stubs on the established Java 17 runtime.
+    javaLauncher = project.extensions.getByType(org.gradle.jvm.toolchain.JavaToolchainService).launcherFor {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
 }
