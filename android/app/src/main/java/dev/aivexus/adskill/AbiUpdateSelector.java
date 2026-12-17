@@ -19,26 +19,32 @@ final class AbiUpdateSelector {
 
     static Choice choose(UpdateChannel channel, String version, String tag,
             String[] preferred, Collection<Asset> assets) {
+        return chooseWithLimit(channel, version, tag, preferred, assets, MAX);
+    }
+
+    static Choice chooseWithLimit(UpdateChannel channel, String version, String tag,
+            String[] preferred, Collection<Asset> assets, long maximum) {
+        if (maximum <= 0 || maximum > 160L * 1024 * 1024) throw new SecurityException("Invalid laboratory cap");
         if (version == null || !version.matches("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}-beta[0-9]{1,5}")
                 || !(channel.tagPrefix + version).equals(tag)) throw new SecurityException("Invalid release tag");
         String generic = channel.assetName(version);
         String abi = preferred.length == 0 ? null : preferred[0];
         if (abi != null && ABIS.contains(abi)) {
             String specific = generic.replace("-signed.apk", "-" + abi + "-signed.apk");
-            Asset match = exact(specific, tag, assets);
+            Asset match = exact(specific, tag, assets, maximum);
             if (match != null) return new Choice(match, abi);
         }
-        Asset match = exact(generic, tag, assets);
+        Asset match = exact(generic, tag, assets, maximum);
         return match == null ? null : new Choice(match, null);
     }
 
-    private static Asset exact(String expected, String tag, Collection<Asset> assets) {
+    private static Asset exact(String expected, String tag, Collection<Asset> assets, long maximum) {
         Asset selected = null;
         for (Asset asset : assets) {
             if (!expected.equals(asset.name())) continue;
             if (selected != null || !(RELEASE + tag + "/" + expected).equals(asset.url())
                     || asset.digest() == null || !asset.digest().matches("sha256:[a-fA-F0-9]{64}")
-                    || asset.bytes() < 1024 || asset.bytes() > MAX)
+                    || asset.bytes() < 1024 || asset.bytes() > maximum)
                 throw new SecurityException("Invalid or duplicate APK asset");
             selected = asset;
         }
