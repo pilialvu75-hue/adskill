@@ -69,7 +69,9 @@ jobs:
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.CommittedPublicDocumentCheck
           javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,EverydayAddress}.java test/EverydayAddressCheck.java
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.EverydayAddressCheck
-          bash native/build.sh
+          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,CommittedPublicDocument,PublicTrackerGrant}.java test/PublicTrackerGrantCheck.java
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.PublicTrackerGrantCheck
+          ADSKILL_TEST_EVERYDAY_RULES=1 bash native/build.sh
           git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
           test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
           git worktree add --detach "$d/baseline" FETCH_HEAD
