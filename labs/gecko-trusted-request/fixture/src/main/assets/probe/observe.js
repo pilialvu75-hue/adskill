@@ -6,7 +6,8 @@ const page = "https://localhost:18443/page";
 const frame = "https://localhost:18444/frame";
 const fixtureTabs = new Set();
 browser.runtime.onMessage.addListener((message, sender) => {
-    if (message !== "bind-controlled-top" || sender.frameId !== 0 ||
+    if (message !== "bind-controlled-top") return undefined;
+    if (sender.frameId !== 0 ||
         sender.url !== page || sender.tab?.incognito !== false || !fixtureTabs.has(sender.tab.id))
         return Promise.resolve(null);
     return Promise.resolve({tabId: sender.tab.id, document: page});
@@ -36,3 +37,38 @@ browser.webRequest.onBeforeRequest.addListener(d => {
         new Promise(resolve => setTimeout(() => resolve(false), 80)),
     ]).then(block => block === true ? {cancel:true} : {});
 }, filter, ["blocking"]);
+
+const documentCommits = new Map();
+const controlledDocs = new Set([page, "https://127.0.0.1:18444/cross"]);
+const validDocId = id => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id);
+browser.webNavigation.onCommitted.addListener(d => {
+    if (d.frameId !== 0 || !controlledDocs.has(d.url)) return;
+    const previous = documentCommits.get(d.tabId);
+    documentCommits.set(d.tabId, {
+        id: d.documentId, url: d.url, previous: previous?.id, transition: d.transitionType
+    });
+});
+browser.tabs.onRemoved.addListener(id => documentCommits.delete(id));
+browser.runtime.onMessage.addListener((message, sender) => {
+    if (message !== "controlled-document-proof") return undefined;
+    return (async () => {
+        if (!sender.tab || sender.tab.incognito !== false || sender.frameId !== 0 ||
+            !controlledDocs.has(sender.url) || !validDocId(sender.documentId)) return null;
+        const tabId = sender.tab.id;
+        const commit = documentCommits.get(tabId);
+        if (!commit || commit.id !== sender.documentId || commit.url !== sender.url) return null;
+        const current = await browser.webNavigation.getFrame({tabId, frameId: 0, documentId: sender.documentId});
+        if (!current || current.url !== sender.url || current.documentId !== sender.documentId ||
+            commit !== documentCommits.get(tabId)) return null;
+        let staleRejected = false;
+        if (validDocId(commit.previous) && commit.previous !== commit.id) {
+            let old = null;
+            try {
+                old = await browser.webNavigation.getFrame({tabId, frameId: 0, documentId: commit.previous});
+            } catch (_) { /* underlying API rejected the stale tuple */ }
+            staleRejected = !old;
+        }
+        if (commit !== documentCommits.get(tabId)) return null;
+        return {documentId: commit.id, url: commit.url, staleRejected, different: commit.previous !== commit.id};
+    })();
+});

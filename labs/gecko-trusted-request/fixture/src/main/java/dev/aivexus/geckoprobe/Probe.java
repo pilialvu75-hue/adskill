@@ -21,6 +21,8 @@ public final class Probe extends Activity {
         final RequestBoundary boundary = new RequestBoundary(true);
         final CommittedPublicDocument persistence = new CommittedPublicDocument(session);
         long nativeGeneration;
+        String lastObservedDocument;
+        final java.util.Set<String> seenDocuments = new java.util.HashSet<>();
         final boolean filtering;
         final int id;
         final HttpsNavigation policy = new HttpsNavigation(true);
@@ -214,6 +216,25 @@ public final class Probe extends Activity {
                 return GeckoResult.fromValue(true);
             }
         }, "bind");
+        tab.session.getWebExtensionController().setMessageDelegate(extension, new WebExtension.MessageDelegate() {
+            @Override public GeckoResult<Object> onMessage(String app, Object payload, WebExtension.MessageSender sender) {
+                if (!"document-proof".equals(app) || tab != selected || !tabs.contains(tab)
+                        || sender.session != tab.session || !sender.isTopLevel()
+                        || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
+                        || !(payload instanceof org.json.JSONObject row)
+                        || !sender.url.equals(tab.location) || !sender.url.equals(row.optString("url"))
+                        || fixtureLabel(sender.url).equals("other")) return GeckoResult.fromValue(false);
+                String id = row.optString("documentId");
+                if (!id.matches("[0-9a-fA-F-]{36}")) return GeckoResult.fromValue(false);
+                if (!id.equals(tab.lastObservedDocument)) {
+                    boolean firstSeen = tab.seenDocuments.add(id);
+                    tab.lastObservedDocument = id;
+                    Log.i(TAG, "BROWSER_DOC_PROOF tab=" + tab.id + " fixture=" + fixtureLabel(sender.url)
+                            + " new_id=" + firstSeen + " old_rejected=" + row.optBoolean("staleRejected"));
+                }
+                return GeckoResult.fromValue(true);
+            }
+        }, "document-proof");
         tab.session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest request) {
                 return source == tab.session && tabs.contains(tab) ? requestNavigation(tab, request)
@@ -310,6 +331,7 @@ public final class Probe extends Activity {
         tab.persistence.invalidate();
         tabs.remove(tab);
         tab.session.getWebExtensionController().setMessageDelegate(extension, null, "bind");
+        tab.session.getWebExtensionController().setMessageDelegate(extension, null, "document-proof");
         tab.session.close();
         Log.i(TAG, "CLOSED_TAB=" + tab.id);
     }
