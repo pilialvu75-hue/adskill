@@ -1,6 +1,6 @@
 # Lettore Tor integrato (bozza Android, non pubblicato)
 
-Il menu **Tor · navigazione separata → Lettore Tor integrato** può avviare un motore Tor
+Il menu **Tor → Lettore Tor integrato** può avviare un motore Tor
 dentro l'APK senza Tor Browser/Orbot. Non apre la scheda normale. Il primo ingresso non
 avvia la rete finché non viene premuto **Apri tramite Tor**; ogni richiesta chiude il
 servizio al termine e la vista si pulisce quando esce dallo schermo.

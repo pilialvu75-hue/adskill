@@ -66,6 +66,10 @@ public final class ProtectedBrowserActivity extends Activity {
     private LinearLayout browserShell;
     private LinearLayout addressTools;
     private View navigationDivider;
+    private LinearLayout findBar;
+    private EditText findTerm;
+    private Tab findTab;
+    private URI findPage;
     private Button listTabs;
     private ImageButton backControl;
     private ImageButton forwardControl;
@@ -152,6 +156,7 @@ public final class ProtectedBrowserActivity extends Activity {
         approve.setText("Apri il dominio indicato");
         approve.setVisibility(Button.GONE);
         shell.addView(approve);
+        createFindBar(shell);
         pages = new FrameLayout(this);
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
@@ -388,6 +393,7 @@ public final class ProtectedBrowserActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                if (findTab == tab) closeFindBar();
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
                 tab.visiblePage = null;
@@ -457,6 +463,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void deactivate(Tab tab) {
+        if (findTab == tab) closeFindBar();
         if (tab == null) return;
         tab.address = address.getText().toString();
         tab.accessOffer = null;
@@ -552,6 +559,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        closeFindBar();
         resumed = false;
         Tab tab = tabs.active();
         if (tab != null) {
@@ -732,6 +740,77 @@ public final class ProtectedBrowserActivity extends Activity {
         visits.edit().putBoolean(ADDRESS_BAR_AT_BOTTOM, bottom).apply();
     }
 
+    private void createFindBar(LinearLayout shell) {
+        findBar = new LinearLayout(this);
+        findBar.setGravity(Gravity.CENTER_VERTICAL);
+        findBar.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        findBar.setVisibility(View.GONE);
+        findTerm = new EditText(this);
+        findTerm.setSingleLine(true);
+        findTerm.setSaveEnabled(false);
+        findTerm.setTextSize(16);
+        findTerm.setHint("Trova nella pagina");
+        findTerm.setContentDescription("Testo da trovare nella pagina");
+        findTerm.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        findTerm.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        findTerm.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(160) });
+        findBar.addView(findTerm, new LinearLayout.LayoutParams(0, dp(48), 1));
+        toolbarButton(findBar, "↑", "Risultato precedente", () -> stepFind(false));
+        toolbarButton(findBar, "↓", "Risultato successivo", () -> stepFind(true));
+        toolbarButton(findBar, "×", "Chiudi ricerca nella pagina", this::closeFindBar);
+        findTerm.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!canFind()) return;
+                if (s.length() == 0) findTab.web.clearMatches();
+                else findTab.web.findAllAsync(s.toString());
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        findTerm.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(findTerm.getWindowToken(), 0);
+            return true;
+        });
+        shell.addView(findBar);
+    }
+
+    private boolean canFind() {
+        return findTab != null && isActive(findTab) && findPage.equals(overlayPage(findTab));
+    }
+
+    private void showFindBar(Tab tab) {
+        URI page = overlayPage(tab);
+        if (!isActive(tab) || page == null) return;
+        closeFindBar();
+        findPage = page;
+        findTab = tab;
+        findBar.setVisibility(View.VISIBLE);
+        findTerm.requestFocus();
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .showSoftInput(findTerm, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void stepFind(boolean forward) {
+        if (canFind() && findTerm.length() > 0) findTab.web.findNext(forward);
+    }
+
+    private void closeFindBar() {
+        if (findTab == null) return;
+        findTab.web.clearMatches();
+        findTab = null;
+        findPage = null;
+        if (findTerm.hasFocus()) {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(findTerm.getWindowToken(), 0);
+            findTerm.clearFocus();
+        }
+        findTerm.setText("");
+        findBar.setVisibility(View.GONE);
+    }
+
     private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
@@ -744,6 +823,7 @@ public final class ProtectedBrowserActivity extends Activity {
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
+        menuAction(pageMenu, "Trova nella pagina", overlayPage(tab) != null, () -> showFindBar(tab));
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
         menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
         menuAction(pageMenu, "Apri in Tor Browser", torTarget(tab) != null, () -> confirmTorHandoff(tab));
@@ -762,7 +842,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
-        Menu tor = menu.addSubMenu("Tor · navigazione separata");
+        Menu tor = menu.addSubMenu("Tor");
         menuAction(tor, "Lettore Tor integrato", true, () ->
             startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
@@ -1306,6 +1386,10 @@ public final class ProtectedBrowserActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (findTab != null) {
+            closeFindBar();
+            return;
+        }
         Tab tab = tabs.active();
         // Keep the system back action within the already approved origin.
         if (isActive(tab) && (tab.redirectFlow != null || tab.redirectOffer != null)) {

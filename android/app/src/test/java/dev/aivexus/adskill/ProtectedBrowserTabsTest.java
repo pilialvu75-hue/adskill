@@ -88,7 +88,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasSeparateTorGroup() {
+    @Test public void commonActionsVisibleAndSameMenuIncludesIntegratedTor() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -113,9 +113,11 @@ public final class ProtectedBrowserTabsTest {
             assertEquals(5, groups.size());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
+            assertEquals("Trova nella pagina", groups.getItem(1).getSubMenu().getItem(0).getTitle());
+            assertFalse(groups.getItem(1).getSubMenu().getItem(0).isEnabled());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
-            assertEquals("Tor · navigazione separata", groups.getItem(4).getTitle());
+            assertEquals("Tor", groups.getItem(4).getTitle());
             Menu tor = groups.getItem(4).getSubMenu();
             assertEquals(3, tor.size());
             assertEquals("Lettore Tor integrato", tor.getItem(0).getTitle());
@@ -125,6 +127,32 @@ public final class ProtectedBrowserTabsTest {
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
+        }
+    }
+
+    @Test public void findInPageUsesTheOrdinaryTabAndClearsWhenChangingTabs() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = controller.get().getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            WebView web = find(root, WebView.class, null, true);
+            String url = "https://example.test/guide";
+            address.setText(url);
+            find(root, Button.class, "Apri indirizzo", false).performClick();
+            web.getWebViewClient().onPageCommitVisible(web, url);
+
+            tapMenu(root, "Trova nella pagina");
+            EditText term = find(root, EditText.class, "Testo da trovare nella pagina", true);
+            assertNotNull(term);
+            term.setText("parola");
+            assertEquals(url, web.getUrl());
+            assertEquals(url, address.getText().toString());
+            assertNotNull(find(root, Button.class, "Risultato precedente", true));
+            assertNotNull(find(root, Button.class, "Risultato successivo", true));
+
+            tapMenu(root, "Nuova scheda");
+            assertEquals("", term.getText().toString());
+            assertEquals(View.GONE, ((View) term.getParent()).getVisibility());
+            assertEquals("", address.getText().toString());
         }
     }
 
