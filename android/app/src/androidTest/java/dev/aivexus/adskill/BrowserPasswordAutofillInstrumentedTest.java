@@ -88,7 +88,7 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             assertTrue("Native service did not receive the synthetic save", saved.await(12, TimeUnit.SECONDS));
             waitVisible(ui, "Fixture login succeeded");
 
-            open(test, activity, URL);
+            tap(ui, "Sign out of fixture"); // require a new login; a session cookie is not Autofill proof
             tap(ui, "Fixture username");
             assertTrue("No saved synthetic dataset was offered", fillOffered.await(12, TimeUnit.SECONDS));
             tap(ui, FixtureWebAutofillService.ACCOUNT);
