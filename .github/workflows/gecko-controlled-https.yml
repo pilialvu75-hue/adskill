@@ -140,7 +140,7 @@ jobs:
             adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
             adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
             local px py
-            read -r px py < <(python3 tab_coords.py "$d/tabs.xml" 'Fixture attachment')
+            read -r px py < <(python3 -c 'import re,sys,xml.etree.ElementTree as E; nodes=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Fixture attachment"]; assert len(nodes)==1; x,y,X,Y=map(int,re.findall(r"\d+",nodes[0].get("bounds"))); assert X>x and Y>y; print((x+X)//2,(y+Y)//2)' "$d/tabs.xml")
             adb -s emulator-5554 shell input swipe "$px" "$py" "$px" "$py" 1000
           }
           long_attachment
