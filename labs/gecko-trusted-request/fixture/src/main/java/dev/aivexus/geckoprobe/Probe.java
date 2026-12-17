@@ -102,6 +102,10 @@ public final class Probe extends Activity {
                                 WebExtension.MessageSender sender) {
                             if (!"probe".equals(app) || !(payload instanceof org.json.JSONObject row))
                                 return GeckoResult.fromValue(null);
+                            if (row.has("docDiag")) {
+                                Log.i(TAG, "DOC_DIAG=" + row.optString("docDiag"));
+                                return GeckoResult.fromValue(null);
+                            }
                             // Only the fixture labels, never raw request URLs, are logged.
                             var labels = new org.json.JSONObject();
                             for (String key : new String[] {"case", "type", "method", "frame", "parent",

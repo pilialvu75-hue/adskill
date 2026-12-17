@@ -40,9 +40,11 @@ browser.webRequest.onBeforeRequest.addListener(d => {
 
 const documentCommits = new Map();
 const controlledDocs = new Set([page, "https://127.0.0.1:18444/cross"]);
+const docDiag = stage => browser.runtime.sendNativeMessage("probe", {docDiag: stage}).catch(() => {});
 const validDocId = id => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id);
 browser.webNavigation.onCommitted.addListener(d => {
     if (d.frameId !== 0 || !controlledDocs.has(d.url)) return;
+    docDiag(validDocId(d.documentId) ? "COMMIT_HAS_ID" : "COMMIT_ID_MISSING");
     const previous = documentCommits.get(d.tabId);
     documentCommits.set(d.tabId, {
         id: d.documentId, url: d.url, previous: previous?.id, transition: d.transitionType
@@ -52,12 +54,16 @@ browser.tabs.onRemoved.addListener(id => documentCommits.delete(id));
 browser.runtime.onMessage.addListener((message, sender) => {
     if (message !== "controlled-document-proof") return undefined;
     return (async () => {
+        docDiag(validDocId(sender.documentId) ? "SENDER_HAS_ID" : "SENDER_ID_MISSING");
         if (!sender.tab || sender.tab.incognito !== false || sender.frameId !== 0 ||
             !controlledDocs.has(sender.url) || !validDocId(sender.documentId)) return null;
         const tabId = sender.tab.id;
         const commit = documentCommits.get(tabId);
         if (!commit || commit.id !== sender.documentId || commit.url !== sender.url) return null;
-        const current = await browser.webNavigation.getFrame({tabId, frameId: 0, documentId: sender.documentId});
+        let current;
+        try { current = await browser.webNavigation.getFrame({tabId, frameId: 0, documentId: sender.documentId}); }
+        catch (_) { docDiag("CURRENT_FRAME_REJECTED"); return null; }
+        if (current?.documentId === sender.documentId) docDiag("CURRENT_FRAME_MATCH");
         if (!current || current.url !== sender.url || current.documentId !== sender.documentId ||
             commit !== documentCommits.get(tabId)) return null;
         let staleRejected = false;
