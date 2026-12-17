@@ -64,22 +64,28 @@ def tap(label, scroll=False, editable=False):
 def fixture_field(password):
     # WebView associates accessibility ids and the label separately, so a search
     # for the label text may find the static <label> instead of the form control.
-    root = snapshot()
     def is_candidate(node):
         desc_ = node.get("content-desc", "")
         return (node.get("package") == PACKAGE
                 and node.get("class") == "android.widget.EditText"
                 and desc_ != "Cerca o digita un URL"
                 and (node.get("password") == "true") == password)
-    nodes = [node for node in root.iter("node") if is_candidate(node)]
-    if len(nodes) != 1:
-        counts = {}
-        for node in root.iter("node"):
-            key = (node.get("class"), node.get("password"), node.get("focused"))
-            counts[key] = counts.get(key, 0) + 1
-        print("Fixture accessibility node counts (no text):", counts)
-        raise AssertionError("Always require exactly one fixture form control of this type")
-    return nodes[0]
+    deadline = time.monotonic() + 22
+    while True:
+        root = snapshot()
+        nodes = [node for node in root.iter("node") if is_candidate(node)]
+        if len(nodes) == 1:
+            return nodes[0]
+        if len(nodes) > 1 or time.monotonic() >= deadline:
+            break
+        # The next document's title appears before Chromium's virtual controls.
+        time.sleep(.5)
+    counts = {}
+    for node in root.iter("node"):
+        key = (node.get("class"), node.get("password"), node.get("focused"))
+        counts[key] = counts.get(key, 0) + 1
+    print("Fixture accessibility node counts (no text):", counts)
+    raise AssertionError("Always require exactly one fixture form control of this type")
 
 
 def type_fixture(text):
