@@ -2,6 +2,7 @@
     <application>
         <!-- Opt-in .bravelab debug variant only; accepts no Intent extras. -->
         <activity android:name="dev.aivexus.geckoprobe.Probe" android:exported="true"/>
+        <activity android:name="dev.aivexus.geckoprobe.EverydayBrowser" android:exported="false"/>
         <activity android:name="dev.aivexus.geckoprobe.AuthProbe" android:exported="true"
             android:process=":geckoauth" android:configChanges="keyboardHidden|orientation|screenSize" />
     </application>

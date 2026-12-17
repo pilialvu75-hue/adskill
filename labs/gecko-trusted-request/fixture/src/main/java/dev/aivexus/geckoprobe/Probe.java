@@ -33,7 +33,17 @@ public final class Probe extends Activity {
         int engineTab = -1;
         Tab(int id, boolean filtering) { this.id = id; this.filtering = filtering; }
     }
-    private static GeckoRuntime fixtureRuntime;
+    private static GeckoRuntime fixtureRuntime, everydayRuntime;
+    static GeckoRuntime openEverydayRuntime(android.content.Context context) {
+        if (fixtureRuntime != null) return null;
+        if (everydayRuntime == null) {
+            var profile = new File(context.getFilesDir(), "everyday-no-fixture-root");
+            if (!profile.isDirectory() && !profile.mkdirs()) return null;
+            everydayRuntime = GeckoRuntime.create(context, new GeckoRuntimeSettings.Builder()
+                    .arguments(new String[]{"-profile", profile.getAbsolutePath()}).build());
+        }
+        return everydayRuntime;
+    }
     private android.widget.EditText address;
     private volatile boolean rendererReady;
     private static final String TOP = "https://localhost:18443/page";
@@ -48,6 +58,7 @@ public final class Probe extends Activity {
         super.onCreate(state);
         try {
             Log.i(TAG, "START_ACTIVITY");
+            if (everydayRuntime != null) { finish(); return; }
             System.loadLibrary("brave_probe");
             Log.i(TAG, "NATIVE_LOADED");
             if (fixtureRuntime == null) {

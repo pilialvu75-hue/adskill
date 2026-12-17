@@ -1018,6 +1018,9 @@ public final class ProtectedBrowserActivity extends Activity {
         if (getPackageName().endsWith(".bravelab")
                 && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             Intent internalGecko = new Intent().setClassName(getPackageName(), "dev.aivexus.geckoprobe.Probe");
+            Intent everydayGecko = new Intent().setClassName(getPackageName(), "dev.aivexus.geckoprobe.EverydayBrowser");
+            if (everydayGecko.resolveActivity(getPackageManager()) != null)
+                menuAction(menu, "Navigazione e ricerca Gecko · QA", true, () -> startActivity(everydayGecko));
             if (internalGecko.resolveActivity(getPackageManager()) != null)
                 menuAction(menu, "Gecko HTTPS · QA interno", true, () -> startActivity(internalGecko));
         }
