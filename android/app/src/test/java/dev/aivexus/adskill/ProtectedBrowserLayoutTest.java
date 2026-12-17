@@ -25,7 +25,7 @@ public final class ProtectedBrowserLayoutTest {
     @Test public void toolbarCanMoveAndPersistWithoutReplacingPageOrLosingTypedText() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
-            EditText address = find(root, EditText.class, null);
+            EditText address = find(root, EditText.class, "Cerca o digita un URL");
             WebView web = find(root, WebView.class, null);
             ViewGroup toolbar = (ViewGroup) address.getParent();
             ViewGroup viewport = (ViewGroup) web.getParent();
@@ -37,7 +37,7 @@ public final class ProtectedBrowserLayoutTest {
             move(root, "Barra indirizzi in basso");
             assertTrue(shell.indexOfChild(toolbar) > shell.indexOfChild(viewport));
             assertSame(web, find(root, WebView.class, null));
-            assertSame(address, find(root, EditText.class, null));
+            assertSame(address, find(root, EditText.class, "Cerca o digita un URL"));
             assertEquals("https://example.test/bozza", address.getText().toString());
             assertNotNull(find(root, ImageButton.class, "Indietro"));
             var insetBuilder = new WindowInsets.Builder()
@@ -53,7 +53,7 @@ public final class ProtectedBrowserLayoutTest {
 
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
-            ViewGroup toolbar = (ViewGroup) find(root, EditText.class, null).getParent();
+            ViewGroup toolbar = (ViewGroup) find(root, EditText.class, "Cerca o digita un URL").getParent();
             ViewGroup viewport = (ViewGroup) find(root, WebView.class, null).getParent();
             ViewGroup shell = (ViewGroup) toolbar.getParent();
             assertTrue(shell.indexOfChild(toolbar) > shell.indexOfChild(viewport));
