@@ -88,7 +88,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+    @Test public void commonActionsVisibleAndOverflowHasSeparateTorGroup() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -110,11 +110,16 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(4, groups.size());
+            assertEquals(5, groups.size());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
+            assertEquals("Tor Browser · app separata", groups.getItem(4).getTitle());
+            Menu tor = groups.getItem(4).getSubMenu();
+            assertEquals(2, tor.size());
+            assertEquals("Avvia Tor Browser senza indirizzo", tor.getItem(0).getTitle());
+            assertEquals("Nuovo indirizzo in Tor Browser", tor.getItem(1).getTitle());
             popup.dismiss();
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
