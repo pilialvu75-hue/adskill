@@ -143,3 +143,6 @@ fn run_thread_policy() -> bool {
 fn exported_thread_policy_entry_point() {
     assert_eq!(adskill_brave_synthetic_probe(), 0);
 }
+
+#[cfg(feature = "single-thread")]
+pub mod bounded;
