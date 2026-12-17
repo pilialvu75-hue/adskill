@@ -63,6 +63,9 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
+    private LinearLayout browserShell;
+    private LinearLayout addressTools;
+    private View navigationDivider;
     private Button listTabs;
     private ImageButton backControl;
     private ImageButton forwardControl;
@@ -75,6 +78,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private Button approve;
     private android.widget.ProgressBar loading;
     private android.content.SharedPreferences visits;
+    private static final String ADDRESS_BAR_AT_BOTTOM = "address_bar_at_bottom";
     private static final String HISTORY_ENABLED = "enabled";
     private static final String AUTOFILL_ENABLED = "android_password_autofill_enabled";
     private static final String HISTORY_ENTRIES = "entries";
@@ -95,9 +99,11 @@ public final class ProtectedBrowserActivity extends Activity {
         autoHide = visits.getBoolean(AUTO_HIDE, true);
         autofillEnabled = visits.getBoolean(AUTOFILL_ENABLED, false);
         LinearLayout shell = new LinearLayout(this);
+        browserShell = shell;
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setFitsSystemWindows(true);
         LinearLayout tools = new LinearLayout(this);
+        addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = new EditText(this);
@@ -136,6 +142,7 @@ public final class ProtectedBrowserActivity extends Activity {
         pages = new FrameLayout(this);
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
+        navigationDivider = divider;
         divider.setBackgroundColor(0xffe2e5e9);
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
@@ -150,6 +157,7 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> reloadActivePage());
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
+        positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
@@ -680,6 +688,27 @@ public final class ProtectedBrowserActivity extends Activity {
         startActivityForResult(new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK);
     }
 
+    private void positionAddressBar(boolean bottom) {
+        int position = browserShell.indexOfChild(addressTools);
+        if (!bottom && position == 0) return;
+        if (bottom && position + 1 == browserShell.indexOfChild(navigationDivider)) return;
+        var params = addressTools.getLayoutParams();
+        if (address.hasFocus()) {
+            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null && address.getWindowToken() != null)
+                keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
+        }
+        browserShell.removeView(addressTools);
+        int target = bottom ? browserShell.indexOfChild(navigationDivider) : 0;
+        browserShell.addView(addressTools, target, params);
+    }
+
+    private void changeAddressBarPosition(boolean bottom) {
+        positionAddressBar(bottom);
+        visits.edit().putBoolean(ADDRESS_BAR_AT_BOTTOM, bottom).apply();
+    }
+
     private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
@@ -700,6 +729,9 @@ public final class ProtectedBrowserActivity extends Activity {
             () -> copyCleanLink(tab));
 
         menuAction(pageMenu, "Password e compilazione automatica", true, this::showPasswordAutofill);
+        boolean addressAtBottom = visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false);
+        menuAction(pageMenu, addressAtBottom ? "Barra indirizzi in alto" : "Barra indirizzi in basso",
+            true, () -> changeAddressBarPosition(!addressAtBottom));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);

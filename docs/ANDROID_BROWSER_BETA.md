@@ -3,6 +3,7 @@
 ## Funzioni e limiti
 
 - Barra indirizzi e ricerca, fino a otto schede, comandi indietro/avanti, zoom, preferiti, cronologia locale solo se attivata. Le schede non si ripristinano dopo la chiusura dell’app. La cronologia non registra i parametri delle query.
+- **Pagina e zoom → Barra indirizzi in basso/in alto:** cambia la posizione di ricerca, selettore schede e menu. La preferenza resta locale; i comandi di navigazione e le schede aperte non cambiano.
 - Navigazione interna HTTPS: un nuovo dominio non viene aperto automaticamente. Il blocco DNS/VPN, il filtro per pagina e le eccezioni locali restano distinti.
 - **Protezione pagina → Protezione anti-tracciamento:** intercetta alcuni collettori noti di terze parti; è possibile mettere in pausa solo questo filtro per il sito corrente. Non è Brave Shields e non blocca tutti i tracker.
 - **YouTube Web:** riconosce due tipi di schede sponsorizzate di ricerca o navigazione del sito Web. Non tocca il player, non blocca annunci nei video e non protegge l’app YouTube.
