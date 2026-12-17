@@ -41,6 +41,10 @@
             </intent-filter>
         </activity>
         <activity android:name=".ProtectedBrowserActivity" android:exported="false"/>
+        <activity android:name=".TorReaderActivity" android:exported="false"
+            android:process=":torreader" android:windowSoftInputMode="adjustResize"/>
+        <service android:name="org.torproject.jni.TorService" android:exported="false"
+            android:process=":torreader"/>
         <activity android:name=".SavedLinksActivity" android:exported="false"/>
         <provider
             android:name=".UpdateApkProvider"

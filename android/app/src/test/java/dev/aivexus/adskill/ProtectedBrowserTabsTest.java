@@ -115,15 +115,30 @@ public final class ProtectedBrowserTabsTest {
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
-            assertEquals("Tor Browser · app separata", groups.getItem(4).getTitle());
+            assertEquals("Tor · navigazione separata", groups.getItem(4).getTitle());
             Menu tor = groups.getItem(4).getSubMenu();
-            assertEquals(2, tor.size());
-            assertEquals("Avvia Tor Browser senza indirizzo", tor.getItem(0).getTitle());
-            assertEquals("Nuovo indirizzo in Tor Browser", tor.getItem(1).getTitle());
+            assertEquals(3, tor.size());
+            assertEquals("Lettore Tor integrato", tor.getItem(0).getTitle());
+            assertEquals("Avvia Tor Browser senza indirizzo", tor.getItem(1).getTitle());
+            assertEquals("Nuovo indirizzo in Tor Browser", tor.getItem(2).getTitle());
             popup.dismiss();
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
+        }
+    }
+
+    @Test public void integratedReaderLaunchStaysInsideAppAndDoesNotImportTheOrdinaryTab() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            find(root, EditText.class, null, false).setText("https://normal.example/");
+            tapMenu(root, "Lettore Tor integrato");
+            var launched = org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull(launched);
+            assertEquals(TorReaderActivity.class.getName(), launched.getComponent().getClassName());
+            assertNull(launched.getData());
+            assertNull(launched.getExtras());
         }
     }
 

@@ -5,7 +5,11 @@ def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 android {
     namespace 'dev.aivexus.adskill'
-    compileSdk 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
@@ -48,6 +52,7 @@ android {
 }
 
 dependencies {
+    implementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     testImplementation 'junit:junit:4.13.2'

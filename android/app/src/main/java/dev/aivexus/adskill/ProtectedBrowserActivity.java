@@ -762,7 +762,9 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
-        Menu tor = menu.addSubMenu("Tor Browser · app separata");
+        Menu tor = menu.addSubMenu("Tor · navigazione separata");
+        menuAction(tor, "Lettore Tor integrato", true, () ->
+            startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
         popup.show();

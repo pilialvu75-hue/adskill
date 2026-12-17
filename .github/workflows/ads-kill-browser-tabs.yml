@@ -24,17 +24,17 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
-      - name: Install Android API 35
+          gradle-version: '9.6.0'
+      - name: Install Android API 37.2
         shell: bash
         run: |
           set -euo pipefail
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
           test -n "$SDKMANAGER"
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-37.2" "build-tools;35.0.0" "build-tools;36.0.0"
       - name: Compile Android debug without publishing
         working-directory: android
         run: gradle --no-daemon --stacktrace assembleDebug
