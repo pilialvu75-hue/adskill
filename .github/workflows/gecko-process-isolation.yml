@@ -257,3 +257,20 @@ jobs:
           tap_label 'Invia sonda'
           wait_pixel COLLECTOR_GET 4
           echo 'Controlled TLS: no-consent pass, consent cancels exact pixel only, pause/reload/cross-origin revoke. No outbound proxy routes.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Two tabs return the same origin but must not share or revive consent.
+          tap_label 'Attiva filtro pixel per questo sito'
+          tap_label Attiva
+          tap_label 'Schede Gecko'
+          tap_label 'Nuova scheda Gecko'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://support.mozilla.org/qa'
+          tap_label 'Apri indirizzo'
+          wait_pixel B_PAGE_GET 2
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 5
+          tap_label 'Schede Gecko'
+          tap_label 'Scheda Gecko 1'
+          tap_label 'Invia sonda'
+          wait_pixel COLLECTOR_GET 6
+          test "$(grep -Fxc B_PAGE_GET "$d/pixels.log")" = 2
+          echo 'Everyday browser: same-origin tab has no inherited grant, returning to prior tab has no stale grant or reload.' | tee -a "$GITHUB_STEP_SUMMARY"
