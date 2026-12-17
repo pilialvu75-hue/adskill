@@ -41,7 +41,8 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             test.getContext().getPackageName(), service.getPackageName());
         assertEquals(FixtureWebAutofillService.class.getName(), service.getClassName());
         var access = ui.getServiceInfo();
-        access.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        access.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         ui.setServiceInfo(access);
         var saveOffered = new CountDownLatch(1);
         var saved = new CountDownLatch(1);
@@ -84,7 +85,18 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             shell(ui, "input text " + FixtureWebAutofillService.PASSWORD);
             shell(ui, "input keyevent 4"); // hide the IME so the submit button is visible
             tap(ui, "Fixture sign in");
-            tap(ui, "Save");
+            try {
+                tap(ui, "android:id/autofill_save_yes");
+            } catch (AssertionError missingPrompt) {
+                var reached = new java.util.concurrent.atomic.AtomicBoolean();
+                ProtectedBrowserActivity current = activity;
+                test.runOnMainSync(() -> {
+                    var web = findView(current.getWindow().getDecorView(), android.webkit.WebView.class, null);
+                    reached.set(web != null && "https://127.0.0.1:18443/success".equals(web.getUrl()));
+                });
+                throw new AssertionError("Native Save button absent; fixture login navigated to success="
+                    + reached.get(), missingPrompt);
+            }
             assertTrue("Native service did not receive the synthetic save", saved.await(12, TimeUnit.SECONDS));
             waitVisible(ui, "Fixture login succeeded");
 
@@ -143,8 +155,11 @@ public final class BrowserPasswordAutofillInstrumentedTest {
 
     private static AccessibilityNodeInfo find(AccessibilityNodeInfo node, String label) {
         if (node == null) return null;
-        if (node.isVisibleToUser() && (labelEquals(node.getText(), label)
-                || labelEquals(node.getContentDescription(), label))) return node;
+        boolean webField = "Fixture username".equals(label) || "Fixture password".equals(label);
+        boolean rightType = !webField || node.isEditable();
+        if (rightType && node.isVisibleToUser() && (labelEquals(node.getText(), label)
+                || labelEquals(node.getContentDescription(), label)
+                || (label.startsWith("android:id/") && label.equals(node.getViewIdResourceName())))) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo found = find(node.getChild(i), label);
             if (found != null) return found;
@@ -163,7 +178,8 @@ public final class BrowserPasswordAutofillInstrumentedTest {
     }
 
     private static <T extends View> T findView(View view, Class<T> type, String label) {
-        if (type.isInstance(view) && labelEquals(view.getContentDescription(), label)) return type.cast(view);
+        if (type.isInstance(view) && (label == null || labelEquals(view.getContentDescription(), label)))
+            return type.cast(view);
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 T child = findView(group.getChildAt(i), type, label);
