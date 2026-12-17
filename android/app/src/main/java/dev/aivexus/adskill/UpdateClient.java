@@ -44,16 +44,19 @@ final class UpdateClient {
         private final String url;
         private final String sha256;
         private final long size;
-        Release(String version, String url, String sha256, long size) {
+        private final String engineAbi;
+        Release(String version, String url, String sha256, long size, String engineAbi) {
             this.version = version;
             this.url = url;
             this.sha256 = sha256;
             this.size = size;
+            this.engineAbi = engineAbi;
         }
         String version() { return version; }
         String url() { return url; }
         String sha256() { return sha256; }
         long size() { return size; }
+        int limit() { return engineAbi == null ? MAX_DOWNLOAD : EngineUpdatePackage.MAX_BYTES; }
     }
 
     private static final String BASE = "https://api.github.com/repos/pilialvu75-hue/adskill";
@@ -70,21 +73,19 @@ final class UpdateClient {
                 String current = activity.getPackageManager().getPackageInfo(
                     activity.getPackageName(), 0).versionName;
                 long installed = versionNumber(current);
-                JSONArray tags = new JSONArray(fetchText(
-                    BASE + "/git/matching-refs/tags/" + tagPrefix, 512 * 1024));
-                String selectedTag = null;
-                long selectedVersion = installed;
-                for (int i = 0; i < tags.length(); i++) {
-                    String ref = tags.getJSONObject(i).optString("ref");
-                    String prefix = "refs/tags/" + tagPrefix;
-                    if (!ref.startsWith(prefix)) continue;
-                    String version = ref.substring(prefix.length());
-                    long n = versionNumber(version);
-                    if (n > selectedVersion) {
-                        selectedVersion = n;
-                        selectedTag = tagPrefix + version;
+                String chosenAbi = UpdateChannel.BETA.equals(activity.getPackageName())
+                    ? EngineUpdatePackage.preferredAbi(Build.SUPPORTED_ABIS) : null;
+                String selectedTag = findLatestTag(tagPrefix, installed);
+                if (chosenAbi != null) {
+                    String engineTag = findLatestTag(EngineUpdatePackage.TAG_PREFIX, installed);
+                    if (engineTag != null && (selectedTag == null
+                            || versionNumber(engineTag.substring(EngineUpdatePackage.TAG_PREFIX.length()))
+                                >= versionNumber(selectedTag.substring(tagPrefix.length())))) {
+                        tagPrefix = EngineUpdatePackage.TAG_PREFIX;
+                        selectedTag = engineTag;
                     }
                 }
+                final String engineAbi = EngineUpdatePackage.TAG_PREFIX.equals(tagPrefix) ? chosenAbi : null;
                 // Debug APKs published by CI may use a different certificate on
                 // every run. Never offer a false "in-place update" to a debug install.
                 if ((activity.getApplicationInfo().flags
@@ -106,10 +107,15 @@ final class UpdateClient {
                 JSONArray assets = release.getJSONArray("assets");
                 Release found = null;
                 String version = selectedTag.substring(tagPrefix.length());
-                String exactName = channel.assetName(version);
+                String exactName = engineAbi == null ? channel.assetName(version)
+                    : EngineUpdatePackage.assetName(version, engineAbi);
+                final int byteLimit = engineAbi == null ? MAX_DOWNLOAD : EngineUpdatePackage.MAX_BYTES;
+                boolean sawExactName = false;
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.getJSONObject(i);
                     if (!exactName.equals(asset.optString("name"))) continue;
+                    if (sawExactName) throw new SecurityException("Duplicate exact update asset");
+                    sawExactName = true;
                     String url = asset.optString("browser_download_url");
                     String digest = asset.optString("digest");
                     long size = asset.optLong("size", 0);
@@ -117,10 +123,9 @@ final class UpdateClient {
                         + "adskill/releases/download/" + selectedTag + "/";
                     if (!url.equals(expectedPrefix + exactName)
                         || !digest.matches("sha256:[0-9a-fA-F]{64}")
-                        || size < 1024 || size > MAX_DOWNLOAD) continue;
+                        || size < 1024 || size > byteLimit) continue;
                     found = new Release(version, url,
-                        digest.substring(7).toLowerCase(Locale.ROOT), size);
-                    break;
+                        digest.substring(7).toLowerCase(Locale.ROOT), size, engineAbi);
                 }
                 // Never offer an ephemeral debug APK as an in-place update.
                 final Release result = found;
@@ -134,6 +139,25 @@ final class UpdateClient {
                     UiPrefs.text(activity, "update_network_error")));
             }
         }, "ads-kill-check-update").start();
+    }
+
+    private static String findLatestTag(String tagPrefix, long installed) throws Exception {
+        JSONArray tags = new JSONArray(fetchText(
+            BASE + "/git/matching-refs/tags/" + tagPrefix, 512 * 1024));
+        String selected = null;
+        long selectedVersion = installed;
+        String prefix = "refs/tags/" + tagPrefix;
+        for (int i = 0; i < tags.length(); i++) {
+            String ref = tags.getJSONObject(i).optString("ref");
+            if (!ref.startsWith(prefix)) continue;
+            String version = ref.substring(prefix.length());
+            long candidate = versionNumber(version);
+            if (candidate > selectedVersion) {
+                selected = tagPrefix + version;
+                selectedVersion = candidate;
+            }
+        }
+        return selected;
     }
 
     static void download(Activity activity, Release release, DownloadResult callback) {
@@ -153,7 +177,7 @@ final class UpdateClient {
                     int n;
                     while ((n = in.read(bytes)) != -1) {
                         count += n;
-                        if (count > MAX_DOWNLOAD) throw new SecurityException("APK too large");
+                        if (count > release.limit() || count > release.size()) throw new SecurityException("APK too large");
                         sha.update(bytes, 0, n);
                         output.write(bytes, 0, n);
                     }
@@ -167,7 +191,9 @@ final class UpdateClient {
                 if (!hash.toString().equals(release.sha256())) {
                     throw new SecurityException("APK checksum mismatch");
                 }
-                verifyUpdateIdentity(activity, tmp);
+                verifyUpdateIdentity(activity, tmp, release.version());
+                if (release.engineAbi != null && !EngineUpdatePackage.hasRendererFor(tmp, release.engineAbi))
+                    throw new SecurityException("Engine APK missing required ABI");
                 if (!tmp.renameTo(done)) throw new SecurityException("Could not stage verified APK");
                 activity.runOnUiThread(callback::ready);
             } catch (Exception e) {
@@ -185,7 +211,7 @@ final class UpdateClient {
      * opening Android's installer. Android also performs its independent check.
      * Supported update path: the same dedicated stable signing key on all builds.
      */
-    private static void verifyUpdateIdentity(Activity activity, File candidate) throws Exception {
+    private static void verifyUpdateIdentity(Activity activity, File candidate, String expectedVersion) throws Exception {
         PackageManager manager = activity.getPackageManager();
         final int flag = PackageManager.GET_SIGNING_CERTIFICATES;
         PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), flag);
@@ -193,6 +219,8 @@ final class UpdateClient {
         if (incoming == null || !activity.getPackageName().equals(incoming.packageName)) {
             throw new SecurityException("Unexpected package in update APK");
         }
+        if (!expectedVersion.equals(incoming.versionName))
+            throw new SecurityException("APK version does not match the selected release");
         if (incoming.getLongVersionCode() <= installed.getLongVersionCode()) {
             throw new SecurityException("Update is not newer than installed app");
         }
