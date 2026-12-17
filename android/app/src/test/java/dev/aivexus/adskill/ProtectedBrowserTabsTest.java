@@ -40,8 +40,10 @@ public final class ProtectedBrowserTabsTest {
             ShadowAlertDialog dialogShadow = org.robolectric.shadow.api.Shadow.extract(dialog);
             assertEquals("Scarica questo file", dialogShadow.getTitle().toString());
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
+            org.robolectric.shadows.ShadowLooper ui = org.robolectric.shadow.api.Shadow.extract(android.os.Looper.getMainLooper());
+            ui.idle();
+            org.robolectric.shadows.ShadowActivity screen = org.robolectric.shadow.api.Shadow.extract(activity);
+            assertNull(screen.getNextStartedActivity());
             listener.onDownloadStart("https://other.example/notes.txt", null, null, "text/plain", 5);
             assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog());
         }
