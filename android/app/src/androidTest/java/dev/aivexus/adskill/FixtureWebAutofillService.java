@@ -23,8 +23,8 @@ import java.util.Set;
 public final class FixtureWebAutofillService extends AutofillService {
     static final String APP = "dev.aivexus.adskill.bravelab";
     static final String EVENT = APP + ".fixture.AUTOFILL";
-    static final String USER = "fixture-user";
-    static final String PASSWORD = "fixture-only-42";
+    static final String USER = "246802468024";
+    static final String PASSWORD = "135791357913579";
     static final String ACCOUNT = "ADS Kill fixture account";
     private static final String FIXTURE_ORIGIN = "localhost";
     private static final String PREFS = "synthetic_provider";

@@ -1,11 +1,11 @@
 """Controlled HTTPS form. No user data enters this fixture."""
 import http.server, ssl, sys, urllib.parse, re
 
-USER, PASSWORD = "fixture-user", "fixture-only-42"
+USER, PASSWORD = "246802468024", "135791357913579"
 FORM = """<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:8px;font-size:16px}label,input,button{display:block;margin:3px 0}h1{font-size:18px;margin:0}</style><body><h1>ADS Kill Gecko QA login</h1>
 <form method="POST" action="/submit">
-<label for="user">Fixture username</label><input id="user" name="username" autocomplete="username">
+<label for="user">Fixture username</label><input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false">
 <label for="pw">Fixture password</label><input id="pw" name="password" type="password" autocomplete="current-password">
 <button id="submit">Fixture sign in</button></form><script>
 function publishFixtureLayout() {
@@ -73,7 +73,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         if fields.get("username") != [USER] or fields.get("password") != [PASSWORD]:
             username = fields.get("username", [""])[0]
             password = fields.get("password", [""])[0]
-            print(f"synthetic_https_post_rejected username_length={len(username)} password_length={len(password)}", flush=True)
+            print(f"synthetic_https_post_rejected username_length={len(username)} password_length={len(password)} username_matches={username == USER} password_matches={password == PASSWORD}", flush=True)
             self.content("Wrong synthetic credentials", 403)
             return
         print("synthetic_https_post_accepted", flush=True)

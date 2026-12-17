@@ -82,8 +82,8 @@ tap(named("Cerca o digita un URL"))
 enter("https://localhost:18443/login")
 tap(named("Apri indirizzo"))
 named("ADS Kill Gecko QA login")
-typed("user", "fixture-user")
-typed("pw", "fixture-only-42")
+typed("user", "246802468024")
+typed("pw", "135791357913579")
 fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
