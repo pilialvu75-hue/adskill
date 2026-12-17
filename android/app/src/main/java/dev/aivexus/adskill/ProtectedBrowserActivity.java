@@ -1014,6 +1014,13 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        // Debug-only bridge: no extras, navigation data, or authentication carried into Gecko.
+        if (getPackageName().endsWith(".bravelab")
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            Intent internalGecko = new Intent().setClassName(getPackageName(), "dev.aivexus.geckoprobe.Probe");
+            if (internalGecko.resolveActivity(getPackageManager()) != null)
+                menuAction(menu, "Gecko HTTPS · QA interno", true, () -> startActivity(internalGecko));
+        }
         Menu tor = menu.addSubMenu("Tor");
         menuAction(tor, "Lettore Tor integrato", true, () ->
             startActivity(new Intent(this, TorReaderActivity.class)));

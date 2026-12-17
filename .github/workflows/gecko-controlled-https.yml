@@ -245,3 +245,36 @@ jobs:
           tap_label Avanti
           location_changed B
           echo 'Same real Gecko toolbar: cross-origin content not reached before an explicit approval; HTTPS back and forward reach the right documents.' | tee -a "$GITHUB_STEP_SUMMARY"
+          app=dev.aivexus.adskill.bravelab
+          normal_pid="$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
+          test -n "$normal_pid"
+          adb -s emulator-5554 shell am start -n "$app/dev.aivexus.adskill.MainActivity"
+          tap_label 'Navigazione protetta (beta)'
+          tap_label 'Menu del browser'
+          tap_label 'Gecko HTTPS · QA interno'
+          for i in {1..30}; do
+            adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/coexist.log"
+            if [[ "$(grep -Fc START_ACTIVITY "$d/coexist.log")" -ge 2 ]]; then break; fi
+            sleep 1
+          done
+          test "$(grep -Fc START_ACTIVITY "$d/coexist.log")" -ge 2
+          test "$normal_pid" = "$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          tap_label 'Menu del browser'
+          tap_label Tor
+          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+          python3 tab_coords.py "$d/tabs.xml" 'Lettore Tor integrato' > /dev/null
+          tap_label 'Lettore Tor integrato'
+          for i in {1..20}; do
+            tor_pid="$(adb -s emulator-5554 shell pidof "$app:torreader" | tr -d '\r')"
+            if [[ -n "$tor_pid" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$tor_pid" && test "$tor_pid" != "$normal_pid"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+          python3 tab_coords.py "$d/tabs.xml" 'Tor fermo.' > /dev/null
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          tap_label 'Menu del browser'
+          echo 'Single internal APK: real launcher and normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
