@@ -1,0 +1,163 @@
+package dev.aivexus.adskill;
+
+import static org.junit.Assert.*;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Rect;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.autofill.AutofillManager;
+import android.widget.Button;
+import android.widget.EditText;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+@RunWith(AndroidJUnit4.class)
+public final class BrowserPasswordAutofillInstrumentedTest {
+    private static final String URL = "https://127.0.0.1:18443/login";
+
+    @Test public void operatingSystemSavesAndRefillsSyntheticWebLogin() throws Exception {
+        Instrumentation test = InstrumentationRegistry.getInstrumentation();
+        Context app = test.getTargetContext();
+        UiAutomation ui = test.getUiAutomation();
+        var manager = app.getSystemService(AutofillManager.class);
+        assertNotNull(manager);
+        assertTrue("Install and select the AndroidTest-only fixture AutofillService first.", manager.isEnabled());
+        var saveOffered = new CountDownLatch(1);
+        var saved = new CountDownLatch(1);
+        var fillOffered = new CountDownLatch(1);
+        BroadcastReceiver events = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String stage = intent.getStringExtra("stage");
+                if ("save_offered".equals(stage)) saveOffered.countDown();
+                if ("fixture_saved".equals(stage)) saved.countDown();
+                if ("fill_offered".equals(stage)) fillOffered.countDown();
+            }
+        };
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(events, new IntentFilter(FixtureWebAutofillService.EVENT), Context.RECEIVER_EXPORTED);
+        } else {
+            app.registerReceiver(events, new IntentFilter(FixtureWebAutofillService.EVENT));
+        }
+        ProtectedBrowserActivity activity = null;
+        try {
+            app.getSharedPreferences("private_browser_history", Context.MODE_PRIVATE).edit()
+                .remove("android_password_autofill_enabled").commit();
+            activity = (ProtectedBrowserActivity) test.startActivitySync(
+                new Intent(app, ProtectedBrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            open(test, activity, URL);
+            waitVisible(ui, "Fixture username");
+
+            tap(ui, "Menu del browser");
+            tap(ui, "Pagina e zoom");
+            tap(ui, "Password e compilazione automatica");
+            tap(ui, "Attiva");
+
+            tap(ui, "Fixture username");
+            assertTrue("No native save response for the synthetic HTTPS form", saveOffered.await(12, TimeUnit.SECONDS));
+            shell(ui, "input text " + FixtureWebAutofillService.USER);
+            tap(ui, "Fixture password");
+            shell(ui, "input text " + FixtureWebAutofillService.PASSWORD);
+            shell(ui, "input keyevent 4"); // hide the IME so the submit button is visible
+            tap(ui, "Fixture sign in");
+            tap(ui, "Save");
+            assertTrue("Native service did not receive the synthetic save", saved.await(12, TimeUnit.SECONDS));
+            waitVisible(ui, "Fixture login succeeded");
+
+            open(test, activity, URL);
+            tap(ui, "Fixture username");
+            assertTrue("No saved synthetic dataset was offered", fillOffered.await(12, TimeUnit.SECONDS));
+            tap(ui, FixtureWebAutofillService.ACCOUNT);
+            // After Autofill, a keyboard may stay open; only dismiss it when actually visible.
+            if (find(ui.getRootInActiveWindow(), "Fixture sign in") == null) shell(ui, "input keyevent 4");
+            tap(ui, "Fixture sign in");
+            waitVisible(ui, "Fixture login succeeded"); // server rechecks both dummy values
+        } finally {
+            if (activity != null) {
+                ProtectedBrowserActivity current = activity;
+                test.runOnMainSync(current::finish);
+            }
+            app.unregisterReceiver(events);
+        }
+    }
+
+    private static void open(Instrumentation test, ProtectedBrowserActivity activity, String url) {
+        test.runOnMainSync(() -> {
+            View root = activity.getWindow().getDecorView();
+            EditText address = findView(root, EditText.class, "Cerca o digita un URL");
+            Button go = findView(root, Button.class, "Apri indirizzo");
+            assertNotNull(address);
+            assertNotNull(go);
+            address.setText(url);
+            go.performClick();
+        });
+        test.waitForIdleSync();
+    }
+
+    private static void tap(UiAutomation ui, String label) throws IOException {
+        AccessibilityNodeInfo node = waitVisible(ui, label);
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        assertFalse("Empty tap bounds for " + label, bounds.isEmpty());
+        shell(ui, "input tap " + bounds.centerX() + " " + bounds.centerY());
+    }
+
+    private static AccessibilityNodeInfo waitVisible(UiAutomation ui, String label) {
+        long deadline = SystemClock.elapsedRealtime() + 12000;
+        do {
+            // Search all interactive windows, including platform Autofill UI overlays.
+            AccessibilityNodeInfo found = find(ui.getRootInActiveWindow(), label);
+            if (found != null) return found;
+            for (var window : ui.getWindows()) {
+                found = find(window.getRoot(), label);
+                if (found != null) return found;
+            }
+            SystemClock.sleep(120);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Could not find synthetic test control: " + label);
+    }
+
+    private static AccessibilityNodeInfo find(AccessibilityNodeInfo node, String label) {
+        if (node == null) return null;
+        if (node.isVisibleToUser() && (labelEquals(node.getText(), label)
+                || labelEquals(node.getContentDescription(), label))) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = find(node.getChild(i), label);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static boolean labelEquals(CharSequence text, String label) {
+        return text != null && label.equalsIgnoreCase(text.toString());
+    }
+
+    private static void shell(UiAutomation ui, String command) throws IOException {
+        try (var stdout = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))) {
+            while (stdout.read() != -1) { /* Synthetic input and tap commands need no output. */ }
+        }
+    }
+
+    private static <T extends View> T findView(View view, Class<T> type, String label) {
+        if (type.isInstance(view) && labelEquals(view.getContentDescription(), label)) return type.cast(view);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T child = findView(group.getChildAt(i), type, label);
+                if (child != null) return child;
+            }
+        }
+        return null;
+    }
+}
