@@ -333,7 +333,10 @@ public final class EverydayBrowser extends Activity {
     }
 
     void verifyForDownload(EverydayAttachment.Lease lease, Runnable accepted) {
-        if (!leaseCurrent(lease, true) || downloadProofPort == null) return;
+        if (!leaseCurrent(lease, true) || downloadProofPort == null) {
+            android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_UNAVAILABLE");
+            return;
+        }
         String nonce = java.util.UUID.randomUUID().toString();
         try {
             var request = new org.json.JSONObject();
@@ -341,7 +344,12 @@ public final class EverydayBrowser extends Activity {
             request.put("tab", lease.commit().tab());
             request.put("id", lease.commit().documentId());
             request.put("url", lease.commit().document());
-            pendingDownloadProof.put(nonce, () -> { if (leaseCurrent(lease, true)) accepted.run(); });
+            pendingDownloadProof.put(nonce, () -> {
+                if (leaseCurrent(lease, true)) {
+                    android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_VERIFIED");
+                    accepted.run();
+                }
+            });
             downloadUi.postDelayed(() -> pendingDownloadProof.remove(nonce), 1500);
             downloadProofPort.postMessage(request);
         } catch (org.json.JSONException | RuntimeException stale) {

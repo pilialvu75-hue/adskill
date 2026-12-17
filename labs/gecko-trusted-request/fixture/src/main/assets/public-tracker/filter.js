@@ -55,12 +55,20 @@ browser.webRequest.onBeforeRequest.addListener(e => {
     "https://google-analytics.com/*","https://ssl.google-analytics.com/*","https://bat.bing.com/*"],types:["image"]}, ["blocking"]);
 
 // Background-only channel for one-shot Java leases; page scripts cannot drive the chooser.
-const attachment = browser.runtime.connectNative("attachmentproof");
-attachment.onMessage.addListener(request => {
-    (async () => {
-        const tab = request?.tab;
-        const commit = commits.get(tab);
-        const ok = !!commit && commit.id === request.id && commit.url === request.url && await isCurrent(tab,commit);
-        attachment.postMessage({nonce:request?.nonce,current:ok});
-    })().catch(() => {});
-});
+let attachmentAttempts = 0;
+function connectAttachment() {
+    if (++attachmentAttempts > 8) return;
+    let port;
+    try { port = browser.runtime.connectNative("attachmentproof"); }
+    catch (_) { setTimeout(connectAttachment,500); return; }
+    port.onDisconnect.addListener(() => setTimeout(connectAttachment,500));
+    port.onMessage.addListener(request => {
+        (async () => {
+            const tab = request?.tab;
+            const commit = commits.get(tab);
+            const ok = !!commit && commit.id === request.id && commit.url === request.url && await isCurrent(tab,commit);
+            port.postMessage({nonce:request?.nonce,current:ok});
+        })().catch(() => {});
+    });
+}
+connectAttachment();
