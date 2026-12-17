@@ -240,7 +240,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 long now = android.os.SystemClock.elapsedRealtime();
                 boolean foregroundRedirect = isActive(tab) && resumed
                     && RedirectConsent.eligible(true, request.isRedirect(), request.getMethod(), target);
-                if (foregroundRedirect) {
+                if (request.isRedirect()) {
                     tab.authReaderSuspended = true;
                     tab.picking = false;
                 }
