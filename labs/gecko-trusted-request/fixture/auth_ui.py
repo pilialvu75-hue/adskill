@@ -49,6 +49,23 @@ def fixture_tap(control):
         time.sleep(.3)
     raise RuntimeError("fixture geometry missing for " + control)
 
+def typed(control, synthetic):
+    log = Path(sys.argv[1])
+    mark = len(log.read_text())
+    fixture_tap(control)
+    def await_status(status, n):
+        expected = "fixture_status " + status + " " + control + " " + str(n)
+        deadline = time.monotonic() + 9
+        while time.monotonic() < deadline:
+            if expected in log.read_text()[mark:].splitlines():
+                return
+            time.sleep(.2)
+        raise AssertionError("missing redacted " + expected)
+    await_status("focus", 1)
+    time.sleep(.8) # wait for connection to Gecko's Android InputConnection
+    enter(synthetic)
+    await_status("length", len(synthetic))
+
 def checked_provider():
     assert adb("shell", "settings", "get", "secure", "autofill_service").strip() == COMPONENT
 def stage(text, seconds=15):
@@ -65,10 +82,8 @@ tap(named("Cerca o digita un URL"))
 enter("https://localhost:18443/login")
 tap(named("Apri indirizzo"))
 named("ADS Kill Gecko QA login")
-fixture_tap("user")
-enter("fixture-user")
-fixture_tap("pw")
-enter("fixture-only-42")
+typed("user", "fixture-user")
+typed("pw", "fixture-only-42")
 fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"

@@ -16,6 +16,11 @@ function publishFixtureLayout() {
     fetch("/geometry/"+id+"/"+x+"/"+y, {cache:"no-store",credentials:"omit"}).catch(()=>{});
   }
 }
+for (const id of ["user","pw"]) {
+  const field = document.getElementById(id);
+  field.addEventListener("focus",()=>fetch("/status/focus/"+id+"/1",{credentials:"omit"}).catch(()=>{}));
+  field.addEventListener("input",()=>fetch("/status/length/"+id+"/"+field.value.length,{credentials:"omit"}).catch(()=>{}));
+}
 for (const event of ["load","resize","focusin","scroll"]) addEventListener(event,()=>setTimeout(publishFixtureLayout,100));
 </script></body></html>"""
 class Server(http.server.BaseHTTPRequestHandler):
@@ -35,7 +40,11 @@ class Server(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         geom = re.fullmatch(r"/geometry/(user|pw|submit|logout)/([0-9]{1,5})/([0-9]{1,5})", self.path)
-        if geom:
+        status = re.fullmatch(r"/status/(focus|length)/(user|pw)/([0-9]{1,3})", self.path)
+        if status:
+            print("fixture_status " + " ".join(status.groups()), flush=True)
+            self.content("", 204)
+        elif geom:
             print("geometry " + " ".join(geom.groups()), flush=True)
             self.content("", 204)
         elif self.path == "/login":
@@ -62,7 +71,9 @@ class Server(http.server.BaseHTTPRequestHandler):
             return
         fields = urllib.parse.parse_qs(self.rfile.read(length).decode())
         if fields.get("username") != [USER] or fields.get("password") != [PASSWORD]:
-            print("synthetic_https_post_rejected", flush=True)
+            username = fields.get("username", [""])[0]
+            password = fields.get("password", [""])[0]
+            print(f"synthetic_https_post_rejected username_length={len(username)} password_length={len(password)}", flush=True)
             self.content("Wrong synthetic credentials", 403)
             return
         print("synthetic_https_post_accepted", flush=True)
