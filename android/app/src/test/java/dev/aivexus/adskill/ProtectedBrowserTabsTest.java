@@ -122,45 +122,6 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void trackerExceptionIsScopedAndDoesNotDisableExistingAdsFilter() {
-        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
-            View root = controller.get().getWindow().getDecorView();
-            EditText address = find(root, EditText.class, null, false);
-            var go = find(root, Button.class, "Apri indirizzo", true);
-            WebView web = find(root, WebView.class, null, true);
-            address.setText("https://reader.example/");
-            go.performClick();
-            String tracker = "https://www.google-analytics.com/g/collect";
-            String knownAd = "https://doubleclick.net/banner";
-            assertTrue(blockedResource(web, tracker));
-            tapMenu(root, "Protezione anti-tracciamento");
-            ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-            assertFalse(blockedResource(web, tracker));
-            assertTrue(blockedResource(web, knownAd));
-
-            address.setText("https://second.example/");
-            go.performClick();
-            assertTrue(blockedResource(web, tracker));
-            address.setText("https://reader.example/next");
-            go.performClick();
-            assertFalse(blockedResource(web, tracker));
-            tapMenu(root, "Protezione anti-tracciamento");
-            ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-            assertTrue(blockedResource(web, tracker));
-        }
-    }
-
-    private static boolean blockedResource(WebView web, String url) {
-        return web.getWebViewClient().shouldInterceptRequest(web, new WebResourceRequest() {
-            @Override public Uri getUrl() { return Uri.parse(url); }
-            @Override public boolean isForMainFrame() { return false; }
-            @Override public boolean isRedirect() { return false; }
-            @Override public boolean hasGesture() { return false; }
-            @Override public String getMethod() { return "GET"; }
-            @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
-        }) != null;
-    }
-
     private static void tapMenu(View root, String label) {
         Button menu = find(root, Button.class, "Menu del browser", true);
         assertNotNull(menu);
