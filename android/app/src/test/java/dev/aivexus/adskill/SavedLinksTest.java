@@ -29,6 +29,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.SQLiteMode;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowPopupMenu;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -179,15 +180,11 @@ public class SavedLinksTest {
 
     private static void tapReaderMenu(Activity activity, String label) {
         button(activity, "Menu del browser").performClick();
-        ListView list = ShadowAlertDialog.getLatestAlertDialog().getListView();
-        for (int i = 0; i < list.getAdapter().getCount(); i++) {
-            if (label.equals(list.getAdapter().getItem(i))) {
-                assertTrue(list.getAdapter().isEnabled(i));
-                list.performItemClick(null, i, list.getAdapter().getItemId(i));
-                return;
-            }
-        }
-        fail("Missing browser menu action: " + label);
+        var popup = ShadowPopupMenu.getLatestPopupMenu();
+        assertNotNull(popup);
+        assertTrue("Missing browser menu action: " + label,
+            ProtectedBrowserTabsTest.invokeMenuAction(popup.getMenu(), label));
+        popup.dismiss();
     }
 
     private static Button button(Activity activity, String text) {
