@@ -69,7 +69,7 @@ jobs:
                   if c>a and d>b:
                       print((a+c)//2,(b+d)//2)
                       raise SystemExit(0)
-          raise SystemExit("Missing visible control: " + sys.argv[2])
+          raise SystemExit("Missing visible control: " + sys.argv[2] + "; nodes: " + str([n.get('text') or n.get('content-desc') for n in ET.parse(sys.argv[1]).iter('node') if n.get('text') or n.get('content-desc')][:12]))
           PY
           }
           tap() {
@@ -86,7 +86,6 @@ jobs:
           node_xy 'Tor fermo.'
           tap 'https://… oppure http://…onion'
           adb shell input text 'https://example.com/'
-          adb shell input keyevent KEYCODE_BACK
           tap 'Apri tramite Tor'
           verified=false
           for i in {1..18}; do
