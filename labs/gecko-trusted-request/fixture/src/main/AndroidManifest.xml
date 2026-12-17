@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <application android:label="Controlled Gecko Probe" android:allowBackup="false"
+      android:usesCleartextTraffic="false">
+    <activity android:name=".Probe" android:exported="true"/>
+  </application>
+</manifest>
