@@ -1,6 +1,7 @@
 """Check exact .25 Android 15 process restore using a disposable guest."""
 import argparse
 from pathlib import Path
+import xml.etree.ElementTree as ET
 import time
 from emulator_navigation import adb, tap, type_fixture, snapshot, wait_for, match, PACKAGE
 
@@ -78,8 +79,25 @@ def main():
 
     tab_menu("Ripristino schede normali")
     tap("Disattiva")
-    prefs = adb("shell", "run-as", PACKAGE, "cat", PREFERENCES)
-    assert "sites_v1" not in prefs and "tab-first.localhost" not in prefs and "tab-second.localhost" not in prefs
+    # Android applies this preference in memory first and writes it asynchronously.
+    # Do not force-stop until the opt-out and deletion are both committed to disk.
+    deadline = time.monotonic() + 10
+    disabled, erased = False, False
+    while time.monotonic() < deadline:
+        prefs = adb("shell", "run-as", PACKAGE, "cat", PREFERENCES)
+        try:
+            root = ET.fromstring(prefs)
+        except ET.ParseError:
+            time.sleep(.25)
+            continue
+        disabled = any(e.tag == "boolean" and e.get("name") == "enabled"
+                       and e.get("value") == "false" for e in root)
+        erased = ("sites_v1" not in prefs and "tab-first.localhost" not in prefs
+                  and "tab-second.localhost" not in prefs)
+        if disabled and erased:
+            break
+        time.sleep(.25)
+    assert disabled and erased, (f"opt-out disk state did not settle: disabled={disabled}, erased={erased}")
     baseline = events(path)
     restart_browser()
     wait_for("Schede (1/8)")
