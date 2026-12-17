@@ -36,7 +36,7 @@ jobs:
             unzip -Z1 "$name.aar" | awk -F/ '$1=="jni" && $3 ~ /[.]so$/ {print $2}' | sort -u | tee "$name-abis"
             echo "$name ABIs: $(paste -sd, "$name-abis")" | tee -a "$GITHUB_STEP_SUMMARY"
           done
-      - name: Build debug-only compressed baseline and single dual-ABI candidate
+      - name: Build debug-only compressed baseline and single three-ABI candidate
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -52,9 +52,14 @@ jobs:
           s = p.read_text()
           assert s.count('if (braveLab) ndk { abiFilters braveLabAbi }') == 1
           p.write_text(s.replace('if (braveLab) ndk { abiFilters braveLabAbi }',
-                                 "if (braveLab) ndk { abiFilters 'arm64-v8a', 'x86_64' }"))
+                                 "if (braveLab) ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }"))
+          p = Path('engine/labs/gecko-trusted-request/fixture/native/build.sh')
+          s = p.read_text()
+          assert s.count('  *) exit 2 ;;') == 1
+          p.write_text(s.replace('  *) exit 2 ;;',
+              '  armeabi-v7a) rust_target=armv7-linux-androideabi; clang_target=armv7a-linux-androideabi29 ;;\n  *) exit 2 ;;'))
           PY
-          for abi in arm64-v8a x86_64; do
+          for abi in arm64-v8a x86_64 armeabi-v7a; do
             grep -Fx "$abi" gecko-abis
             grep -Fx "$abi" tor-abis
             (cd engine/labs/gecko-trusted-request/fixture && bash native/build.sh "$abi")
@@ -69,10 +74,11 @@ jobs:
             grep -E '^package:|^sdkVersion:|^native-code:' "$build.badging" | tee -a "$GITHUB_STEP_SUMMARY"
             unzip -lv "$apk" | grep -E 'lib(geckoview|xul|tor|brave_probe)\.so' | tee "$build-libs"
           done
-          for abi in arm64-v8a x86_64; do
+          for abi in arm64-v8a x86_64 armeabi-v7a; do
             for lib in libxul.so libbrave_probe.so; do
               grep -F "lib/$abi/$lib" engine-libs
             done
           done
           grep -F "dev.aivexus.adskill.bravelab" engine.badging
+          grep -F "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86_64'" engine.badging
           echo 'Packaging only; no installation, runtime, signing or release claims.' | tee -a "$GITHUB_STEP_SUMMARY"
