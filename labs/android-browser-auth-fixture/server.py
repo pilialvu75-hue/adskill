@@ -59,7 +59,11 @@ def handler_for(state, identity):
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            # Chromium can apply form-action to the redirected form response.
+            # Only the synthetic identity origin can return to this exact fixture site.
+            action = "'self' " + FRONT if identity else "'self'"
+            self.send_header("Content-Security-Policy", "default-src 'none'; form-action "
+                             + action + "; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("Referrer-Policy", "no-referrer")
             if location is not None:
                 self.send_header("Location", location)
