@@ -19,6 +19,8 @@ public final class Probe extends Activity {
     private static final class Tab {
         final GeckoSession session = new GeckoSession();
         final RequestBoundary boundary = new RequestBoundary(true);
+        final CommittedPublicDocument persistence = new CommittedPublicDocument(session);
+        long nativeGeneration;
         final boolean filtering;
         final int id;
         final HttpsNavigation policy = new HttpsNavigation(true);
@@ -231,6 +233,7 @@ public final class Probe extends Activity {
                     tab.epoch++;
                 }
                 tab.location = tab.policy.parse(url) == null ? "" : url;
+                tab.persistence.location(source, tab.nativeGeneration, tab.location);
                 if (selected == tab) address.setText(tab.location);
                 Log.i(TAG, "LOCATION tab=" + tab.id + " fixture=" + fixtureLabel(tab.location));
             }
@@ -246,10 +249,16 @@ public final class Probe extends Activity {
                 tab.boundary.invalidate();
                 tab.epoch++;
                 tab.loading = tab.policy.parse(url) == null ? "" : url;
+                tab.nativeGeneration = tab.persistence.start(source, tab.loading, CommittedPublicDocument.Surface.LAB);
+                tab.persistence.location(source, tab.nativeGeneration, tab.location);
             }
             @Override public void onPageStop(GeckoSession source, boolean success) {
                 if (source != tab.session || !tabs.contains(tab)) return;
                 tab.committed = tab.navigating && success && TOP.equals(tab.loading) && TOP.equals(tab.location);
+                tab.persistence.stop(source, tab.nativeGeneration, success);
+                if (tab.persistence.currentPublic(selected == null ? null : selected.session, tab.nativeGeneration) != null)
+                    throw new IllegalStateException("Synthetic navigation cannot enter public history");
+                // Session-local traversal only, not the persistence seam.
                 if (success && tab.loading.equals(tab.location)) tab.policy.committed(tab.location);
                 if (tab.committed) maybeAuthorize(tab);
                 else tab.boundary.invalidate();
@@ -298,6 +307,7 @@ public final class Probe extends Activity {
 
     private void destroyTab(Tab tab) {
         tab.boundary.ready(false);
+        tab.persistence.invalidate();
         tabs.remove(tab);
         tab.session.getWebExtensionController().setMessageDelegate(extension, null, "bind");
         tab.session.close();
@@ -319,6 +329,7 @@ public final class Probe extends Activity {
             if (tab == null || !(forward ? tab.forward : tab.back)) return;
             if (consent != null) consent.dismiss();
             tab.boundary.invalidate();
+            tab.persistence.invalidate();
             tab.epoch++;
             var history = tab.historyState;
             if (history == null) return;
@@ -344,6 +355,7 @@ public final class Probe extends Activity {
         if (result == HttpsNavigation.Decision.PROMPT && selected == tab) requestConsent(tab, r.uri);
         if (result != HttpsNavigation.Decision.ALLOW) return GeckoResult.deny();
         tab.boundary.invalidate();
+        tab.persistence.invalidate();
         tab.epoch++;
         return GeckoResult.allow();
     }
@@ -377,6 +389,7 @@ public final class Probe extends Activity {
 
     private void loadFromUi(Tab tab, String next) {
         tab.boundary.invalidate();
+        tab.persistence.invalidate();
         tab.epoch++;
         tab.navigating = true;
         tab.policy.direct(next);

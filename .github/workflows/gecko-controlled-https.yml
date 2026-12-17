@@ -64,8 +64,9 @@ jobs:
           mkdir -p "$d/hostclasses"
           javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/RequestBoundary.java test/BoundaryCheck.java
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.BoundaryCheck
-          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/HttpsNavigation.java test/NavigationCheck.java
+          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,CommittedPublicDocument}.java test/{NavigationCheck,CommittedPublicDocumentCheck}.java
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.NavigationCheck
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.CommittedPublicDocumentCheck
           bash native/build.sh
           git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
           test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
