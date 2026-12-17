@@ -43,6 +43,7 @@ class Server(http.server.BaseHTTPRequestHandler):
             return
         fields = urllib.parse.parse_qs(self.rfile.read(length).decode())
         if fields.get("username") != [USER] or fields.get("password") != [PASSWORD]:
+            print("synthetic_https_post_rejected", flush=True)
             self.content("Wrong synthetic credentials", 403)
             return
         print("synthetic_https_post_accepted", flush=True)
