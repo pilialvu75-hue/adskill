@@ -5,10 +5,29 @@ let overflow = false;
 const filter = {urls: ["<all_urls>"]};
 const known = /^https:\/\/(?:www\.google-analytics\.com\/collect|region1\.google-analytics\.com\/collect|google-analytics\.com\/collect|ssl\.google-analytics\.com\/collect|bat\.bing\.com\/action\/0)(?:\?|$)/;
 const validId = id => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id);
+const isFixtureB = url => url === "https://support.mozilla.org/qa";
+const metric = (url, stage) => {
+    if (isFixtureB(url)) browser.runtime.sendNativeMessage("pixelfilter",{instrumentation:stage}).catch(() => {});
+};
+async function restoreCompleted(e) {
+    if (e.frameId !== 0 || !validId(e.documentId) || !e.url.startsWith("https://") || e.tabId < 0) return;
+    const observed = commits.get(e.tabId);
+    if (observed && observed.id === e.documentId && observed.url === e.url) return;
+    try {
+        // The recovery signal is browser native, never derived from page strings.
+        // No admission unless the completed ID is still the exact active top frame,
+        // and no different commit appeared while verifying it.
+        const frame = await browser.webNavigation.getFrame({tabId:e.tabId,frameId:0,documentId:e.documentId});
+        if (frame?.documentId !== e.documentId || frame.url !== e.url || observed !== commits.get(e.tabId)) return;
+        commits.set(e.tabId,{id:e.documentId,url:e.url});
+        metric(e.url,"COMPLETED_RECOVERED");
+    } catch (_) {}
+}
+browser.webNavigation.onCompleted.addListener(e => { restoreCompleted(e).catch(() => {}); });
 browser.webNavigation.onBeforeNavigate.addListener(e => { if (e.frameId === 0) commits.delete(e.tabId); });
 browser.webNavigation.onCommitted.addListener(e => {
     if (e.frameId === 0 && validId(e.documentId) && e.url.startsWith("https://") && e.tabId >= 0)
-        commits.set(e.tabId, {id: e.documentId, url: e.url});
+        { commits.set(e.tabId, {id: e.documentId, url: e.url}); metric(e.url,"ON_COMMIT"); }
 });
 browser.tabs.onRemoved.addListener(id => commits.delete(id));
 browser.webRequest.onBeforeRedirect.addListener(e => {
@@ -28,9 +47,12 @@ browser.runtime.onMessage.addListener((type, sender) => {
     if (type !== "current-pixel-document") return undefined;
     return (async () => {
         const tab = sender.tab?.id, commit = commits.get(tab);
-        return commit && sender.frameId === 0 && sender.tab.incognito === false
-            && sender.url === commit.url && sender.documentId === commit.id && await isCurrent(tab,commit)
-            ? {tab,id:commit.id,url:commit.url,ordinary:true} : null;
+        const eligible = commit && sender.frameId === 0 && sender.tab.incognito === false
+            && sender.url === commit.url && sender.documentId === commit.id;
+        if (!eligible) { metric(sender.url,commit ? "SENDER_MISMATCH" : "NO_COMMIT"); return null; }
+        if (!await isCurrent(tab,commit)) { metric(sender.url,"FRAME_MISMATCH"); return null; }
+        metric(sender.url,"PROOF_SENT");
+        return {tab,id:commit.id,url:commit.url,ordinary:true};
     })();
 });
 browser.webRequest.onBeforeRequest.addListener(e => {
