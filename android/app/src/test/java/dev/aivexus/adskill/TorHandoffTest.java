@@ -11,6 +11,16 @@ public final class TorHandoffTest {
                 "https://example.test:8443/path", "example.test:8443"));
     }
 
+    @Test public void explicitlyTypedAddressIsNotConvertedToSearchOrInsecureUrl() {
+        assertEquals("https://example.test/a%2Fb", TorHandoff.newAddress(" https://example.test/a%2Fb?q=abc#two "));
+        assertNull(TorHandoff.newAddress("example.test"));
+        assertNull(TorHandoff.newAddress("a private search"));
+        assertNull(TorHandoff.newAddress("http://example.test/"));
+        assertNull(TorHandoff.newAddress("https://user:password@example.test/"));
+        assertNull(TorHandoff.newAddress("https://duckduckgo.com/?q=typed"));
+        assertNull(TorHandoff.newAddress("https://example.test/" + "a".repeat(2050)));
+    }
+
     @Test public void requiresApprovedHttpsAndNeverSharesSearch() {
         assertNull(TorHandoff.target(null, "example.test:443"));
         assertNull(TorHandoff.target("http://example.test", "example.test:443"));
