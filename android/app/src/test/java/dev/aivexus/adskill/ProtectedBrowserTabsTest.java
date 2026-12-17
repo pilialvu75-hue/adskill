@@ -144,20 +144,17 @@ public final class ProtectedBrowserTabsTest {
 
             tapMenu(root, "Apri in Tor Browser");
             assertNull(app.getNextStartedActivity());
-            ShadowAlertDialog.getLatestAlertDialog()
-                .getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+            tapTorDialog(android.app.AlertDialog.BUTTON_NEGATIVE);
             assertNull(app.getNextStartedActivity());
 
             tapMenu(root, "Apri in Tor Browser");
-            var confirm = ShadowAlertDialog.getLatestAlertDialog();
             address.setText("https://unsent.example/");
-            confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
             assertNull(app.getNextStartedActivity());
 
             address.setText(loaded);
             tapMenu(root, "Apri in Tor Browser");
-            ShadowAlertDialog.getLatestAlertDialog()
-                .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
             var intent = app.getNextStartedActivity();
             assertNotNull(intent);
             assertEquals(android.content.Intent.ACTION_VIEW, intent.getAction());
@@ -180,14 +177,19 @@ public final class ProtectedBrowserTabsTest {
             WebView web = find(root, WebView.class, null, true);
             web.getWebViewClient().onPageCommitVisible(web, loaded);
             tapMenu(root, "Apri in Tor Browser");
-            ShadowAlertDialog.getLatestAlertDialog()
-                .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
             assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
                 .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
             assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
         } finally {
             application.checkActivities(false);
         }
+    }
+
+    private static void tapTorDialog(int button) {
+        ShadowAlertDialog.getLatestAlertDialog().getButton(button).performClick();
+        // AlertController dispatches its button listener using a main-looper Handler.
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
     }
 
     private static android.view.MenuItem torMenuItem(View root) {
