@@ -64,7 +64,7 @@ jobs:
             python - "$RUNNER_TEMP/adskill-smoke.xml" "$label" <<'PY'
           import re, sys, xml.etree.ElementTree as ET
           for node in ET.parse(sys.argv[1]).iter("node"):
-              if sys.argv[2] in (node.get("text"), node.get("content-desc")):
+              if sys.argv[2].casefold() in ((node.get("text") or "").casefold(), (node.get("content-desc") or "").casefold()):
                   a,b,c,d=map(int,re.findall(r'\d+',node.get("bounds","")))
                   if c>a and d>b:
                       print((a+c)//2,(b+d)//2)
@@ -97,7 +97,8 @@ jobs:
             sleep 3
           done
           if [[ "$verified" != true ]]; then
-            adb logcat -d -s TorService tor | tail -80
+            adb logcat -d -s TorService tor AndroidRuntime | tail -120
+            python -c 'import sys, xml.etree.ElementTree as ET; print([n.get("text") for n in ET.parse(sys.argv[1]).iter("node") if n.get("text")][:12])' "$RUNNER_TEMP/adskill-smoke.xml"
             echo 'Live circuit not confirmed on this guest'
             exit 1
           fi
