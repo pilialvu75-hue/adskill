@@ -182,7 +182,16 @@ public final class ProtectedBrowserActivity extends Activity {
             if (target != null) open(tab, target);
         });
         addTab();
-        if (state == null) openSavedLink(tabs.active(), getIntent());
+        Intent launch = getIntent();
+        if (state == null && launch != null) {
+            if (SystemBrowserEntryActivity.SYSTEM_HTTPS.equals(launch.getAction())) {
+                URI target = InboundBrowserUrl.accepts(launch.getDataString());
+                setIntent(new Intent(this, ProtectedBrowserActivity.class));
+                if (target != null) open(tabs.active(), target);
+            } else {
+                openSavedLink(tabs.active(), launch);
+            }
+        }
     }
 
     private Tab createTab() {
@@ -1168,7 +1177,7 @@ public final class ProtectedBrowserActivity extends Activity {
                         || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString()))))
                     return;
                 try {
-                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url);
+                    Intent intent = ExternalSignInBrowser.create(getPackageManager(), url, getPackageName());
                     if (intent != null) {
                         startActivity(intent);
                         return;
@@ -1178,7 +1187,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 }
                 new AlertDialog.Builder(this)
                     .setTitle("Browser predefinito non disponibile")
-                    .setMessage("Imposta un browser predefinito in Android o apri manualmente"
+                    .setMessage("Scegli un altro browser predefinito in Android o apri manualmente"
                         + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"
                         + " inviato l’indirizzo a un’altra app.\n\n" + url)
                     .setPositiveButton("OK", null)

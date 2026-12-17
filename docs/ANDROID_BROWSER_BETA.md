@@ -19,3 +19,14 @@ Non è stata introdotta la compatibilità con le estensioni Firefox, l’integra
 - La richiesta di firma di `main` conserva **`publish: false`**: produce un artefatto in Actions e non cambia **Aggiorna**.
 - La pubblicazione usa il flusso autorizzato **ADS Kill - signed Android beta** su `main` con `publish=true`. Verificare che l’APK pubblico e quello precedente abbiano la stessa firma e che il nuovo `versionCode` sia maggiore; confrontare il file pubblico con il suo receipt.
 - Collaudo fisico da separare dalla CI: aggiornare sul Galaxy senza disinstallare, verificare preferiti e cronologia, accesso privato nel browser esterno, copia ripulita, prima apertura Tor e ritorno all’app, avvio/arresto della VPN. Non usare dati o credenziali reali per le prove automatiche.
+
+### Android default-browser candidate (not released)
+
+The operating system can offer ADS Kill in its browser picker. It is never made
+the default automatically. The entry accepts ordinary HTTPS links only, keeps
+the WebView activity private, and does not import untrusted app extras or
+permission grants. HTTP links remain blocked under the existing HTTPS-only
+policy; Tor addresses are not sent to ordinary browsing from this entry.
+The explicit external sign-in fallback must not hand the link back to ADS Kill
+if ADS Kill is itself the Android default. This is separate from Brave filtering
+and Tor, and does not change the OTA version or enable new protections.
