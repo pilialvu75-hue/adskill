@@ -17,6 +17,8 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowPopupMenu;
+import android.view.Menu;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -86,19 +88,61 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
+    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            View root = controller.get().getWindow().getDecorView();
+            var back = find(root, android.widget.ImageButton.class, "Indietro", true);
+            var forward = find(root, android.widget.ImageButton.class, "Avanti", true);
+            var reload = find(root, android.widget.ImageButton.class, "Ricarica", true);
+            var bookmarks = find(root, android.widget.ImageButton.class, "Link salvati", true);
+            var protection = find(root, android.widget.ImageButton.class, "Protezione pagina", true);
+            assertNotNull(back);
+            assertNotNull(forward);
+            assertNotNull(reload);
+            assertNotNull(bookmarks);
+            assertNotNull(protection);
+            assertFalse(back.isEnabled());
+            assertFalse(forward.isEnabled());
+            assertFalse(reload.isEnabled());
+            assertTrue(bookmarks.isEnabled());
+            assertTrue(protection.isEnabled());
+            find(root, Button.class, "Menu del browser", true).performClick();
+            var popup = ShadowPopupMenu.getLatestPopupMenu();
+            assertNotNull(popup);
+            Menu groups = popup.getMenu();
+            assertEquals(4, groups.size());
+            assertEquals("Schede", groups.getItem(0).getTitle());
+            assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
+            assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
+            assertEquals("Protezione pagina", groups.getItem(3).getTitle());
+            popup.dismiss();
+            protection.performClick();
+            assertEquals(3, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
+            ShadowPopupMenu.getLatestPopupMenu().dismiss();
+        }
+    }
+
     private static void tapMenu(View root, String label) {
         Button menu = find(root, Button.class, "Menu del browser", true);
         assertNotNull(menu);
         menu.performClick();
-        ListView list = ShadowAlertDialog.getLatestAlertDialog().getListView();
-        for (int i = 0; i < list.getAdapter().getCount(); i++) {
-            if (label.equals(list.getAdapter().getItem(i))) {
-                assertTrue(list.getAdapter().isEnabled(i));
-                list.performItemClick(null, i, list.getAdapter().getItemId(i));
-                return;
+        var popup = ShadowPopupMenu.getLatestPopupMenu();
+        assertNotNull(popup);
+        assertTrue("Missing browser menu action: " + label, invokeMenuAction(popup.getMenu(), label));
+        popup.dismiss();
+    }
+
+    static boolean invokeMenuAction(Menu menu, String label) {
+        for (int i = 0; i < menu.size(); i++) {
+            var item = menu.getItem(i);
+            if (item.hasSubMenu()) {
+                if (invokeMenuAction(item.getSubMenu(), label)) return true;
+            } else if (label.contentEquals(item.getTitle())) {
+                assertTrue("Disabled action: " + label, item.isEnabled());
+                return menu.performIdentifierAction(item.getItemId(), 0);
             }
         }
-        fail("Missing browser menu action: " + label);
+        return false;
     }
 
     private static boolean override(WebView view, String url, boolean gesture, boolean redirect) {
@@ -115,7 +159,7 @@ public final class ProtectedBrowserTabsTest {
     private static <T extends View> T find(View node, Class<T> type, String label, boolean visible) {
         if (visible && node.getVisibility() != View.VISIBLE) return null;
         if (type.isInstance(node)
-            && (label == null || label.contentEquals(((Button) node).getText())
+            && (label == null || (node instanceof Button btn && label.contentEquals(btn.getText()))
                 || (node.getContentDescription() != null && label.contentEquals(node.getContentDescription())))) return type.cast(node);
         if (node instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
