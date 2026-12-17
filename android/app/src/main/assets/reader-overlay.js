@@ -1,8 +1,16 @@
 (function () {
   'use strict';
   const siteHosts = new Set(['manhuaplus.com', 'www.manhuaplus.com']);
-  const adHosts = ['doubleclick.net','googlesyndication.com','adservice.google.com'];
-  const candidates = 'iframe,[data-ad-slot],[data-ad-client],[aria-label],[title]';
+  const adHosts = ['doubleclick.net','googlesyndication.com','adservice.google.com','pubadx.one'];
+  // Search concrete ad markers before frames so hundreds of reader tooltips cannot exhaust the scan.
+  const explicitAds = [
+    '[data-ad-slot]', '[data-ad-client]',
+    ...['title','aria-label'].flatMap(attr =>
+      ['advertisement','sponsored','anuncio','publicità','publicité','dadanews']
+        .map(word => `[${attr}*="${word}" i]`)),
+    '[id*="dadanews" i]', '[class*="dadanews" i]',
+    'ins.pubadx-slot[data-zoneid]', '.pubadx-adcash-sticky', '[class*="pax3wrap-"]'
+  ].join(',');
 
   function viewportContent(raw) {
     const kept = raw.split(/[;,]/).map(s => s.trim()).filter(s => s &&
@@ -38,7 +46,12 @@
   }
 
   function brandedBox(label, win) {
-    return /^dadanews$/i.test(label.textContent.trim()) ? floatingBox(label, win) : null;
+    return /^dadanews$/i.test(label.textContent.trim()) ? safeFloatingBox(label, win) : null;
+  }
+
+  function safeFloatingBox(node, win) {
+    const box = floatingBox(node, win);
+    return box && isSafeBox(box) ? box : null;
   }
 
   function frameAdBox(node, win) {
@@ -46,6 +59,15 @@
       .filter(Boolean).join(' ');
     const marked = node.hasAttribute('data-ad-slot') || node.hasAttribute('data-ad-client') ||
       /\b(?:dadanews|advertisements?|sponsored|anuncio)\b|publicit[àé]/i.test(hint);
+    const branded = [node.getAttribute('id') || '', ...(node.classList || [])]
+      .some(token => /(?:^|[-_])dadanews(?:[-_]|$)/i.test(token));
+    // Provider-specific markers observed on ManhuaPlus and in its loaded PubADX
+    // renderer. No generic "fixed box" selector: require an exact vendor marker.
+    const pubadx = siteHosts.has(win.location.hostname) &&
+      ((node.tagName === 'INS' && node.classList?.contains?.('pubadx-slot') &&
+          /^\d{1,12}$/.test(node.getAttribute('data-zoneid') || '')) ||
+       (node.tagName === 'DIV' && [...(node.classList || [])].some(token =>
+         token === 'pubadx-adcash-sticky' || /^pax3wrap-[a-z0-9]{2,30}$/.test(token))));
     let knownSource = false;
     if (node.tagName === 'IFRAME') {
       try {
@@ -53,7 +75,7 @@
         knownSource = adHosts.some(suffix => host === suffix || host.endsWith('.' + suffix));
       } catch (_) { }
     }
-    return marked || knownSource ? floatingBox(node, win) : null;
+    return marked || branded || pubadx || knownSource ? safeFloatingBox(node, win) : null;
   }
 
   function userBox(node, win) {
@@ -109,7 +131,9 @@
   }
 
   function hide(box) {
-    if (!box || box.hidden) return false;
+    if (!box) return false;
+    if (box.hidden && box.style.getPropertyValue('display') === 'none' &&
+        box.style.getPropertyPriority('display') === 'important') return false;
     box.hidden = true;
     box.style.setProperty('display', 'none', 'important');
     return true;
@@ -141,7 +165,13 @@
     let queued = false;
 
     function hideAutomatic(box) {
-      if (!box || hidden.has(box) || hidden.size >= 32) return;
+      if (!box) return;
+      if (hidden.has(box)) {
+        // A widget can clear its DOM hidden attribute or reapply an inline display.
+        hide(box);
+        return;
+      }
+      if (hidden.size >= 32) return;
       const original = [box.style.getPropertyValue('display'), box.style.getPropertyPriority('display')];
       if (hide(box)) hidden.set(box, original);
     }
@@ -161,7 +191,10 @@
         rememberedHidden.delete(key);
       }
       for (const [key, box] of matches) {
-        if (rememberedHidden.has(key)) continue;
+        if (rememberedHidden.has(key)) {
+          hide(box);
+          continue;
+        }
         const original = [box.style.getPropertyValue('display'), box.style.getPropertyPriority('display')];
         if (hide(box)) rememberedHidden.set(key, {box, original});
       }
@@ -170,8 +203,10 @@
     function inspect() {
       if (!enabled) return;
       for (const box of hidden.keys()) if (!box.isConnected) hidden.delete(box);
-      const marked = doc.querySelectorAll(candidates);
-      for (let i = 0; i < Math.min(marked.length, 160); i++) hideAutomatic(frameAdBox(marked[i], win));
+      for (const selector of [explicitAds, 'iframe']) {
+        const marked = doc.querySelectorAll(selector);
+        for (let i = 0; i < Math.min(marked.length, 160); i++) hideAutomatic(frameAdBox(marked[i], win));
+      }
       const walker = doc.createTreeWalker(doc.body, win.NodeFilter.SHOW_TEXT);
       let node = walker.nextNode();
       for (let i = 0; node && i < 1800; i++, node = walker.nextNode()) {
@@ -215,12 +250,16 @@
       }
     };
     enableZoom(doc);
-    new win.MutationObserver(() => {
+    function queueScan() {
       if (queued || (!enabled && !remembered.size && !rememberedHidden.size)) return;
       queued = true;
       win.setTimeout(() => { queued = false; inspectRemembered(); inspect(); }, 180);
-    }).observe(doc.body, {subtree:true, childList:true, characterData:true, attributes:true,
-      attributeFilter:['id','class','style','role','aria-modal','hidden','title','aria-label','src','data-ad-slot','data-ad-client']});
+    }
+    // A delayed stylesheet can turn a loaded widget into a floating box without changing its markup.
+    win.addEventListener?.('load', queueScan, true);
+    win.addEventListener?.('resize', queueScan);
+    new win.MutationObserver(queueScan).observe(doc.body, {subtree:true, childList:true, characterData:true, attributes:true,
+      attributeFilter:['id','class','style','role','aria-modal','hidden','title','aria-label','src','data-ad-slot','data-ad-client','data-zoneid']});
   }
 
   if (typeof module !== 'undefined' && module.exports)
