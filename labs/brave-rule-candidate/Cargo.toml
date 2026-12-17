@@ -1,0 +1,16 @@
+[package]
+name = "adskill-brave-host-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["single-thread"]
+single-thread = ["adblock/single-thread"]
+
+[dependencies]
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver"] }
+
+[profile.release]
+strip = "symbols"
+
