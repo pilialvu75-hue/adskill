@@ -2,6 +2,7 @@
 import http.server
 import socketserver
 import ssl
+import time
 import sys
 from urllib.parse import urlsplit
 
@@ -24,6 +25,7 @@ function probe() {
 <a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Sito riservato QA</a>
 <a href="/everyday.txt" style="display:inline-block;padding:8px">Allegato QA</a>
 <a href="/refuse.txt" style="display:inline-block;padding:8px">Allegato con redirect QA</a>
+<a href="/slow.txt" style="display:inline-block;padding:8px">Allegato lento QA</a>
 """
 CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
@@ -61,8 +63,11 @@ class Proxy(socketserver.StreamRequestHandler):
                 return
             if host == "www.iana.org" and path == "/redirected.txt":
                 print("ATTACH_REDIRECT_FOLLOWED", flush=True)
-            if host == "www.mozilla.org" and path == "/everyday.txt":
+            if host == "www.mozilla.org" and path in {"/everyday.txt","/slow.txt"}:
                 anonymous = not headers.get(b"cookie") and not headers.get(b"authorization")
+                if path == "/slow.txt":
+                    print("ATTACH_SLOW_SEEN", flush=True)
+                    time.sleep(5)
                 print("ATTACH_ANONYMOUS" if anonymous else "ATTACH_LEAK", flush=True)
                 content = b"ADS Kill everyday anonymous attachment\n"
                 conn.sendall(("HTTP/1.1 " + ("200 OK" if anonymous else "403 Forbidden") +
