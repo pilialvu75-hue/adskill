@@ -598,7 +598,7 @@ public final class ProtectedBrowserActivity extends Activity {
         long selection = selectionEpoch;
         new AlertDialog.Builder(this)
             .setTitle("Apri in Tor Browser")
-            .setMessage("Apri questo indirizzo nell’app Tor Browser separata? ADS Kill resta fuori da Tor."
+            .setMessage("Apri questo indirizzo nell’app Tor Browser separata? La visita già fatta in ADS Kill non passa da Tor."
                 + "\n\n" + target + "\n\nI parametri e il frammento dell’indirizzo non saranno inviati.")
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Apri in Tor Browser", (dialog, button) -> {
