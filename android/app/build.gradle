@@ -3,6 +3,11 @@ plugins {
 }
 def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
+def braveLab = providers.gradleProperty('adskillBraveLab').orNull == 'true'
+if (braveLab && otaBeta) throw new GradleException('Browser engine fixture cannot use the OTA beta identity')
+if (braveLab && System.getenv('ADS_KILL_KEYSTORE_PATH'))
+    throw new GradleException('Browser engine fixture cannot consume signing credentials')
+
 android {
     namespace 'dev.aivexus.adskill'
     compileSdk {
@@ -17,6 +22,7 @@ android {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        if (braveLab) ndk { abiFilters 'x86_64' }
         minSdk 29
         targetSdk 35
         versionCode 27
@@ -36,7 +42,19 @@ android {
             }
         }
     }
+    if (braveLab) {
+        sourceSets.debug {
+            java.srcDir('../../labs/gecko-trusted-request/fixture/src/main/java')
+            assets.srcDir('../../labs/gecko-trusted-request/fixture/src/main/assets')
+            jniLibs.srcDir('../../labs/gecko-trusted-request/fixture/src/main/jniLibs')
+            manifest.srcFile('src/braveLab/AndroidManifest.xml')
+        }
+    }
+
     buildTypes {
+        debug {
+            if (braveLab) applicationIdSuffix '.bravelab'
+        }
         release {
             if (System.getenv('ADS_KILL_KEYSTORE_PATH')) {
                 signingConfig signingConfigs.adsKillRelease
@@ -53,7 +71,12 @@ android {
     }
 }
 
+androidComponents {
+    if (braveLab) beforeVariants(selector().withBuildType("release")) { it.enable = false }
+}
+
 dependencies {
+    if (braveLab) debugImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
     implementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
