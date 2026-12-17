@@ -54,16 +54,39 @@ public final class AbiUpdateSelectorTest {
             && Set.of("dedicated-beta").equals(incoming.signers())
             && c.matchesNativeCode(incoming.nativeCode(), Set.of("arm64-v8a"));
     }
+    record Published(String version, String tag, int order, List<AbiUpdateSelector.Asset> assets) {}
+    static Published newest(List<Published> feed, String prefix) {
+        return feed.stream().filter(r -> r.tag().equals(prefix + r.version()))
+            .max(java.util.Comparator.comparingInt(Published::order)).orElseThrow();
+    }
+
     static void migrationModel() {
-        var bridge = asset("");
-        yes(pick("legacy", bridge).abi() == null);
-        yes(mayInstall(new Archive(UpdateChannel.BETA, 27, Set.of("dedicated-beta"),
-            Set.of("arm64-v8a", "armeabi-v7a", "x86_64")), 26, pick("legacy", bridge)));
+        var bridge = new Published(VERSION, TAG, 27, List.of(asset("")));
         var template = asset("arm64-v8a");
-        var large = new AbiUpdateSelector.Asset(template.name(), template.url(), SHA, 127_686_839);
-        rejects(() -> pick("arm64-v8a", large));
-        var engine = AbiUpdateSelector.chooseWithLimit(BETA, VERSION, TAG, new String[]{"arm64-v8a"},
-            List.of(large), 160L * 1024 * 1024);
+        String engineVersion = "0.1.26-beta1";
+        String engineTag = AbiUpdateSelector.ENGINE_TAG_PREFIX + engineVersion;
+        String base = PREFIX.replace(TAG, engineTag);
+        String name = template.name().replace(VERSION, engineVersion);
+        var large = new AbiUpdateSelector.Asset(name, base + name, SHA, 127_686_839);
+        String genericName = BETA.assetName(engineVersion);
+        var compatible = new AbiUpdateSelector.Asset(genericName, base + genericName, SHA, 1024);
+        var engineRelease = new Published(engineVersion, engineTag, 28, List.of(large, compatible));
+        var feed = List.of(engineRelease, bridge); // Both releases are already visible.
+        var seenBy24 = newest(feed, BETA.tagPrefix);
+        yes(seenBy24 == bridge);
+        // .24 looks only for the one generic filename in the one newest legacy release.
+        var bridgeChoice = AbiUpdateSelector.choose(BETA, seenBy24.version(), seenBy24.tag(), new String[0], seenBy24.assets());
+        yes(bridgeChoice.abi() == null);
+        yes(mayInstall(new Archive(UpdateChannel.BETA, bridge.order(), Set.of("dedicated-beta"),
+            Set.of("arm64-v8a", "armeabi-v7a", "x86_64")), 26, bridgeChoice));
+        rejects(() -> AbiUpdateSelector.choose(BETA, engineVersion, engineTag, new String[0], engineRelease.assets()));
+        var seenByBridge = newest(feed, AbiUpdateSelector.ENGINE_TAG_PREFIX);
+        yes(seenByBridge == engineRelease);
+        var engine = AbiUpdateSelector.chooseEngine(seenByBridge.version(), seenByBridge.tag(),
+            new String[]{"arm64-v8a"}, seenByBridge.assets());
+        yes(AbiUpdateSelector.chooseEngine(engineVersion, engineTag,
+            new String[]{"x86_64"}, engineRelease.assets()).asset() == compatible);
+        rejects(() -> AbiUpdateSelector.chooseEngine(VERSION, TAG, new String[]{"arm64-v8a"}, bridge.assets()));
         yes(engine.asset() == large);
         yes(mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of("dedicated-beta"), Set.of("arm64-v8a")), 27, engine));
         yes(!mayInstall(new Archive(UpdateChannel.BETA, 28, Set.of(), Set.of("arm64-v8a")), 27, engine));
