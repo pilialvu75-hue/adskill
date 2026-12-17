@@ -51,7 +51,13 @@ public final class BrowserPasswordAutofillTest {
             assertEquals(YES, web.getImportantForAutofill());
             assertFalse(address.isImportantForAutofill());
 
-            assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web, externalUrl()));
+            assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web, externalUrl(true)));
+            assertEquals(NO, web.getImportantForAutofill());
+            web.getWebViewClient().onPageStarted(web, page, null);
+            web.getWebViewClient().onPageCommitVisible(web, page);
+            assertEquals(YES, web.getImportantForAutofill());
+
+            assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web, externalUrl(false)));
             assertEquals(NO, web.getImportantForAutofill());
             web.getWebViewClient().onPageStarted(web, page, null);
             assertEquals(NO, web.getImportantForAutofill());
@@ -90,12 +96,12 @@ public final class BrowserPasswordAutofillTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
-    private static WebResourceRequest externalUrl() {
+    private static WebResourceRequest externalUrl(boolean redirected) {
         return new WebResourceRequest() {
             @Override public Uri getUrl() { return Uri.parse("https://external.example/login"); }
             @Override public boolean isForMainFrame() { return true; }
-            @Override public boolean isRedirect() { return false; }
-            @Override public boolean hasGesture() { return true; }
+            @Override public boolean isRedirect() { return redirected; }
+            @Override public boolean hasGesture() { return !redirected; }
             @Override public String getMethod() { return "GET"; }
             @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
         };
