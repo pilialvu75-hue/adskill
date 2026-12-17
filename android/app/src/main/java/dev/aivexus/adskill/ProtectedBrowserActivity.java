@@ -578,6 +578,8 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
         menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
         menuAction(pageMenu, "Apri in Tor Browser", torTarget(tab) != null, () -> confirmTorHandoff(tab));
+        menuAction(pageMenu, "Copia link senza tracciamento", cleanCopyTarget(tab) != null,
+            () -> copyCleanLink(tab));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen, this::saveCurrentPage);
@@ -587,6 +589,27 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         popup.show();
+    }
+
+    private String cleanCopyTarget(Tab tab) {
+        if (!isActive(tab) || !resumed || tab.mainFrameFailed || tab.guard.pending() != null
+                || tab.visiblePage == null || !tab.visiblePage.equals(tab.web.getUrl())
+                || !tab.visiblePage.equals(address.getText().toString())) return null;
+        return CleanCopyLink.forVisiblePage(tab.visiblePage, tab.guard.origin());
+    }
+
+    private void copyCleanLink(Tab tab) {
+        // Recheck because the menu can outlive the page/tab it was opened on.
+        String clean = cleanCopyTarget(tab);
+        if (clean == null) return;
+        android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+        if (clipboard == null) return;
+        var clip = android.content.ClipData.newPlainText("Link ADS Kill", clean);
+        var extras = new android.os.PersistableBundle();
+        extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
+        if (android.os.Build.VERSION.SDK_INT < 33) setStatus(tab, "Link copiato");
     }
 
     private String torTarget(Tab tab) {
