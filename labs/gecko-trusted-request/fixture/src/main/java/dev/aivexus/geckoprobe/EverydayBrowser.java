@@ -30,6 +30,8 @@ public final class EverydayBrowser extends Activity {
     private TextView status;
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
+    private static final int PICK_SAVED = 420;
+    private Button saveSite;
     private WebExtension extension;
     private boolean visible, ready, on;
     private long generation;
@@ -91,6 +93,22 @@ public final class EverydayBrowser extends Activity {
         picker.setText("Schede Gecko");
         picker.setOnClickListener(v -> showTabs());
         root.addView(picker);
+        saveSite = new Button(this);
+        saveSite.setText("Salva sito");
+        saveSite.setEnabled(false);
+        saveSite.setOnClickListener(v -> {
+            String origin = currentSavableOrigin();
+            if (origin != null)
+                dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
+        });
+        var favorites = new Button(this);
+        favorites.setText("Link salvati");
+        favorites.setOnClickListener(v -> startActivityForResult(new android.content.Intent(this,
+                dev.aivexus.adskill.SavedLinksActivity.class), PICK_SAVED));
+        var links = new LinearLayout(this);
+        links.addView(saveSite);
+        links.addView(favorites);
+        root.addView(links);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         openTab();
         connectFilter(runtime);
@@ -168,6 +186,34 @@ public final class EverydayBrowser extends Activity {
             }).show();
     }
 
+    private static String publicOrigin(String url) {
+        if (url == null || !EverydayAddress.allowed(url)) return null;
+        try {
+            var uri = java.net.URI.create(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) return null;
+            return "https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + (uri.getPort() < 0 || uri.getPort() == 443 ? "" : ":" + uri.getPort()) + "/";
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private String currentSavableOrigin() {
+        var proof = browserCommit;
+        if (!visible || proof == null || !proof.ordinary() || session == null
+                || !tabs.containsKey(session) || tabs.get(session).proof != proof) return null;
+        return publicOrigin(tabs.get(session).location);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_SAVED || resultCode != RESULT_OK || data == null || session == null) return;
+        String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
+        String origin = publicOrigin(link);
+        if (origin == null || !(origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))) return;
+        address.setText(origin);
+        submit();
+    }
+
     private void submit() {
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
@@ -182,6 +228,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderShield() {
+        if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
         if (shield == null) return;
         shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
         shield.setEnabled(visible && ready && browserCommit != null);
