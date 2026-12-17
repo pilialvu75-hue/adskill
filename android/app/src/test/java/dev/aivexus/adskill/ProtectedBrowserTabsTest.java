@@ -168,6 +168,28 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
+    @Test public void torHandoffWithNoInstalledTorNeverFallsBack() {
+        var application = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication());
+        application.checkActivities(true);
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            ProtectedBrowserActivity activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            String loaded = "https://example.test/reader?secret=token";
+            find(root, EditText.class, null, false).setText(loaded);
+            find(root, Button.class, "Apri indirizzo", false).performClick();
+            WebView web = find(root, WebView.class, null, true);
+            web.getWebViewClient().onPageCommitVisible(web, loaded);
+            tapMenu(root, "Apri in Tor Browser");
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
+                .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
+            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
+        } finally {
+            application.checkActivities(false);
+        }
+    }
+
     private static android.view.MenuItem torMenuItem(View root) {
         find(root, Button.class, "Menu del browser", true).performClick();
         var popup = ShadowPopupMenu.getLatestPopupMenu();
