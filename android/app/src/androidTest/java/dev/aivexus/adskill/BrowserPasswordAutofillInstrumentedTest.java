@@ -1,6 +1,7 @@
 package dev.aivexus.adskill;
 
 import static org.junit.Assert.*;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.BroadcastReceiver;
@@ -35,6 +36,14 @@ public final class BrowserPasswordAutofillInstrumentedTest {
         var manager = app.getSystemService(AutofillManager.class);
         assertNotNull(manager);
         assertTrue("Install and select the AndroidTest-only fixture AutofillService first.", manager.isEnabled());
+        var service = manager.getAutofillServiceComponentName();
+        assertNotNull("No selected test AutofillService", service);
+        assertEquals("Fixture must never use a real password provider.",
+            test.getContext().getPackageName(), service.getPackageName());
+        assertEquals(FixtureWebAutofillService.class.getName(), service.getClassName());
+        var access = ui.getServiceInfo();
+        access.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(access);
         var saveOffered = new CountDownLatch(1);
         var saved = new CountDownLatch(1);
         var fillOffered = new CountDownLatch(1);
