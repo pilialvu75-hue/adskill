@@ -113,8 +113,10 @@ public final class ProtectedBrowserTabsTest {
             assertEquals(5, groups.size());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
-            assertEquals("Trova nella pagina", groups.getItem(1).getSubMenu().getItem(0).getTitle());
-            assertFalse(groups.getItem(1).getSubMenu().getItem(0).isEnabled());
+            Menu pageActions = groups.getItem(1).getSubMenu();
+            var findOnPage = pageActions.getItem(pageActions.size() - 1);
+            assertEquals("Trova nella pagina", findOnPage.getTitle());
+            assertFalse(findOnPage.isEnabled());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
             assertEquals("Tor", groups.getItem(4).getTitle());

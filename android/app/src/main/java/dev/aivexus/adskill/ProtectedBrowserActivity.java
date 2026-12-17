@@ -527,6 +527,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void disposeTab(Tab tab) {
+        if (findTab == tab) closeFindBar();
         tab.guard.close();
         tab.redirectOffer = null;
         tab.accessOffer = null;
@@ -823,7 +824,6 @@ public final class ProtectedBrowserActivity extends Activity {
             menuAction(tabMenu, "Annulla reindirizzamento", true, () -> cancelRedirectTab(tab));
 
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
-        menuAction(pageMenu, "Trova nella pagina", overlayPage(tab) != null, () -> showFindBar(tab));
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
         menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
         menuAction(pageMenu, "Apri in Tor Browser", torTarget(tab) != null, () -> confirmTorHandoff(tab));
@@ -834,6 +834,8 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean addressAtBottom = visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false);
         menuAction(pageMenu, addressAtBottom ? "Barra indirizzi in alto" : "Barra indirizzi in basso",
             true, () -> changeAddressBarPosition(!addressAtBottom));
+
+        menuAction(pageMenu, "Trova nella pagina", overlayPage(tab) != null, () -> showFindBar(tab));
 
         Menu library = menu.addSubMenu("Preferiti e cronologia");
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
