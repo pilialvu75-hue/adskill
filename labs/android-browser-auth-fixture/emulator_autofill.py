@@ -51,10 +51,36 @@ def main():
     tap_node(fixture_field(True), "fixture password editor")
     type_fixture(FIXTURE_PASSWORD)
     tap("Fixture sign in")
-    save = wait_android_control(
-        lambda node: node.get("resource-id") == "android:id/autofill_save_yes"
-        and node.get("package") in {"android", "com.android.systemui"}, "Android Save")
-    tap_node(save, "Android Save")
+    def is_system_save(node):
+        return (node.get("resource-id") == "android:id/autofill_save_yes"
+                and node.get("enabled") == "true"
+                and node.get("package") in {"android", "com.android.systemui"})
+    wait_android_control(is_system_save, "Android Save")
+    def save_completed():
+        return any(line.strip().endswith(" fixture_saved") for line in
+                   adb("logcat", "-d", "-s", "AdsKillFixtureAutofill:I").splitlines())
+    # System save surface can move while the keyboard/dim animation finishes.
+    # Retry only while the same visible OS control is still present, not after
+    # a confirmed save. Never accept a missing provider callback as a pass.
+    saved = False
+    for attempt in range(3):
+        time.sleep(.5)
+        if save_completed():
+            saved = True
+            break
+        node = next((node for node in snapshot().iter("node") if is_system_save(node)), None)
+        if node is not None:
+            tap_node(node, "Android Save")
+            print("Confirmed visible Android Save control", flush=True)
+        for _ in range(12):
+            if save_completed():
+                saved = True
+                break
+            time.sleep(.25)
+        if saved:
+            break
+    if not saved:
+        raise AssertionError("Android Save was shown but the synthetic provider never confirmed saving")
     wait_for("Fixture login succeeded")
     tap("Sign out of fixture")
     wait_for("ADS Kill QA login")
