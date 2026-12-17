@@ -145,6 +145,8 @@ jobs:
             cat "$d/tabs.log"
             return 1
           }
+          tap_label 'Link salvati'
+          tap_label 'Salva pagina'
           tap_label Schede
           tap_label 'Nuova scheda'
           wait_log SELECT_TAB=2
@@ -187,3 +189,12 @@ jobs:
           test "$(grep -Fxc /page "$d/server.log")" = 2
           if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
           echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          tap_label 'Link salvati'
+          test "$(grep -Fxc /page "$d/server.log")" = 2
+          tap_label 'Pagina di prova'
+          wait_log 'COMMITTED_TOOLBAR_DOCUMENT tab=2 filtered=false'
+          test "$(grep -Fxc /page "$d/server.log")" = 3
+          adb -s emulator-5554 shell run-as dev.aivexus.adskill.bravelab cat shared_prefs/gecko_fixture_saved_links.xml > "$d/saved.xml"
+          python3 -c 'import sys, xml.etree.ElementTree as E; assert [(e.tag, e.attrib) for e in E.parse(sys.argv[1]).getroot()] == [("boolean", {"name":"fixture_page","value":"true"})]' "$d/saved.xml"
+          echo 'Saved link persists across process restart; opening its picker sends no request; explicit reopen commits exact trusted HTTPS document; only fixture Boolean persisted, no app history.' | tee -a "$GITHUB_STEP_SUMMARY"
