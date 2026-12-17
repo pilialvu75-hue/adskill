@@ -1,0 +1,82 @@
+name: ADS Kill - isolated Android 15 browser smoke
+on:
+  push:
+    branches: ['test/android-browser-role-emulator-25']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Set up Android API 35 on the hosted runner
+        run: |
+          set -euxo pipefail
+          sdk=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+          "$sdk" 'platforms;android-35' 'build-tools;35.0.0' platform-tools emulator 'system-images;android-35;google_apis;x86_64'
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          echo no | "$(dirname "$sdk")/avdmanager" create avd --name adskill-fixture --package 'system-images;android-35;google_apis;x86_64' --force
+      - name: Build unsigned release-path-free debug application
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Check system role and real browser menu on the disposable guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd adskill-fixture -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'tail -80 "$RUNNER_TEMP/emulator.log"; "$adb" -s emulator-5554 emu kill || true' EXIT
+          adb() { "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 "$@"; }
+          timeout 150 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device
+          for i in {1..100}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          adb shell cmd role add-role-holder --user 0 android.app.role.BROWSER dev.aivexus.adskill
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/ | grep -Fx 'dev.aivexus.adskill/.SystemBrowserEntryActivity'
+          adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/
+          node_xy() {
+            local label="$1"
+            adb shell uiautomator dump /sdcard/adskill-smoke.xml >/dev/null
+            adb pull /sdcard/adskill-smoke.xml "$RUNNER_TEMP/adskill-smoke.xml" >/dev/null 2>&1
+            python - "$RUNNER_TEMP/adskill-smoke.xml" "$label" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          for node in ET.parse(sys.argv[1]).iter("node"):
+              if sys.argv[2] in (node.get("text"), node.get("content-desc")):
+                  a,b,c,d=map(int,re.findall(r'\d+',node.get("bounds","")))
+                  if c>a and d>b:
+                      print((a+c)//2,(b+d)//2)
+                      raise SystemExit(0)
+          raise SystemExit("Missing visible control: " + sys.argv[2])
+          PY
+          }
+          tap() {
+            local xy
+            xy="$(node_xy "$1")"
+            adb shell input tap ${xy}
+          }
+          tap 'Menu del browser'
+          tap 'Pagina e zoom'
+          tap 'Barra indirizzi in basso'
+          tap 'Menu del browser'
+          tap 'Pagina e zoom'
+          tap 'Barra indirizzi in alto'
+          tap 'Menu del browser'
+          tap 'Tor Browser · app separata'
+          tap 'Avvia Tor Browser senza indirizzo'
+          node_xy 'Tor Browser non disponibile'
+          echo 'PASS: HTTP(S) role registration, real Android toolbar toggles, separate Tor menu with no Tor installed'
