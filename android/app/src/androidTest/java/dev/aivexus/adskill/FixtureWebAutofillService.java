@@ -99,14 +99,21 @@ public final class FixtureWebAutofillService extends AutofillService {
         String domain = node.getWebDomain();
         if (domain != null) {
             String scheme = node.getWebScheme();
-            fixture = FIXTURE_ORIGIN.equals(domain) && (scheme == null || "https".equals(scheme));
+            fixture = (FIXTURE_ORIGIN.equals(domain) || "https://127.0.0.1:18443/".equals(domain))
+                && (scheme == null || "https".equals(scheme));
         }
         ViewStructure.HtmlInfo html = node.getHtmlInfo();
-        if (fixture && html != null && node.getAutofillId() != null && html.getAttributes() != null) {
-            for (android.util.Pair<String, String> attribute : html.getAttributes()) {
-                if (!"autocomplete".equals(attribute.first)) continue;
-                if ("username".equals(attribute.second)) fields.user = node;
-                if ("current-password".equals(attribute.second)) fields.password = node;
+        if (fixture && html != null && "input".equals(html.getTag()) && node.getAutofillId() != null) {
+            String[] hints = node.getAutofillHints();
+            if (hints != null) for (String hint : hints) {
+                if ("username".equals(hint)) fields.user = node;
+                if ("current-password".equals(hint)) fields.password = node;
+            }
+            if (html.getAttributes() != null) for (android.util.Pair<String, String> attribute : html.getAttributes()) {
+                if ("name".equals(attribute.first)) {
+                    if ("username".equals(attribute.second)) fields.user = node;
+                    if ("password".equals(attribute.second)) fields.password = node;
+                }
             }
         }
         for (int i = 0; i < node.getChildCount(); i++) walk(node.getChildAt(i), fixture, fields);
