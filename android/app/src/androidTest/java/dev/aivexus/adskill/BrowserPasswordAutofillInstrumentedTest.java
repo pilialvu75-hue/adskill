@@ -71,18 +71,18 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             assertTrue("The synthetic AutofillService is not enabled for the browser activity.",
                 activityManager.isEnabled());
             open(test, activity, URL);
-            waitVisible(ui, "Fixture username");
+            waitVisible(ui, "ADS Kill QA login");
 
             tap(ui, "Menu del browser");
             tap(ui, "Pagina e zoom");
             tap(ui, "Password e compilazione automatica");
             tap(ui, "Attiva");
 
-            tap(ui, "Fixture username");
+            tapFixtureField(test, activity, ui, false);
             assertTrue("No native save response for the synthetic HTTPS form", saveOffered.await(12, TimeUnit.SECONDS));
             shell(ui, "input text " + FixtureWebAutofillService.USER);
             assertFixtureField(test, activity, "user", FixtureWebAutofillService.USER);
-            tap(ui, "Fixture password");
+            tapFixtureField(test, activity, ui, true);
             shell(ui, "input text " + FixtureWebAutofillService.PASSWORD);
             assertFixtureField(test, activity, "password", FixtureWebAutofillService.PASSWORD);
             shell(ui, "input keyevent 4"); // hide the IME so the submit button is visible
@@ -103,7 +103,7 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             waitVisible(ui, "Fixture login succeeded");
 
             tap(ui, "Sign out of fixture"); // require a new login; a session cookie is not Autofill proof
-            tap(ui, "Fixture username");
+            tapFixtureField(test, activity, ui, false);
             assertTrue("No saved synthetic dataset was offered", fillOffered.await(12, TimeUnit.SECONDS));
             tap(ui, FixtureWebAutofillService.ACCOUNT);
             // After Autofill, a keyboard may stay open; only dismiss it when actually visible.
@@ -153,11 +153,49 @@ public final class BrowserPasswordAutofillInstrumentedTest {
     }
 
     private static void tap(UiAutomation ui, String label) throws IOException {
-        AccessibilityNodeInfo node = waitVisible(ui, label);
+        tapNode(ui, waitVisible(ui, label), label);
+    }
+
+    private static void tapNode(UiAutomation ui, AccessibilityNodeInfo node, String label) throws IOException {
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
         assertFalse("Empty tap bounds for " + label, bounds.isEmpty());
         shell(ui, "input tap " + bounds.centerX() + " " + bounds.centerY());
+    }
+
+    private static void tapFixtureField(Instrumentation test, ProtectedBrowserActivity activity,
+            UiAutomation ui, boolean password) throws Exception {
+        waitVisible(ui, "ADS Kill QA login");
+        test.runOnMainSync(() -> {
+            var web = findView(activity.getWindow().getDecorView(), android.webkit.WebView.class, null);
+            assertNotNull(web);
+            assertEquals("Fixture renderer changed unexpectedly before tapping the login field", URL, web.getUrl());
+        });
+        String role = password ? "fixture password editor" : "fixture username editor";
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        do {
+            var matches = new java.util.ArrayList<AccessibilityNodeInfo>();
+            findEditors(ui.getRootInActiveWindow(), password, matches);
+            if (matches.size() == 1) {
+                tapNode(ui, matches.get(0), role);
+                return;
+            }
+            assertTrue("Multiple accessible " + role + " nodes on synthetic page", matches.size() < 2);
+            SystemClock.sleep(120);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Could not find accessible " + role);
+    }
+
+    private static void findEditors(AccessibilityNodeInfo node, boolean password,
+            java.util.List<AccessibilityNodeInfo> result) {
+        if (node == null) return;
+        // Chromium may not expose an HTML <label> as the editor's text/description.
+        // On this verified fixture only, use the actual editor role; exclude native address chrome.
+        if (node.isVisibleToUser() && node.isEditable() && node.isPassword() == password
+                && !labelEquals(node.getContentDescription(), "Cerca o digita un URL"))
+            result.add(node);
+        for (int i = 0; i < node.getChildCount(); i++)
+            findEditors(node.getChild(i), password, result);
     }
 
     private static AccessibilityNodeInfo waitVisible(UiAutomation ui, String label) {
@@ -177,9 +215,7 @@ public final class BrowserPasswordAutofillInstrumentedTest {
 
     private static AccessibilityNodeInfo find(AccessibilityNodeInfo node, String label) {
         if (node == null) return null;
-        boolean webField = "Fixture username".equals(label) || "Fixture password".equals(label);
-        boolean rightType = !webField || node.isEditable();
-        if (rightType && node.isVisibleToUser() && (labelEquals(node.getText(), label)
+        if (node.isVisibleToUser() && (labelEquals(node.getText(), label)
                 || labelEquals(node.getContentDescription(), label)
                 || (label.startsWith("android:id/") && label.equals(node.getViewIdResourceName())))) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
