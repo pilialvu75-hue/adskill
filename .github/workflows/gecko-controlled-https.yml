@@ -187,6 +187,7 @@ jobs:
           test "$(grep -Fxc /page "$d/server.log")" = 2
           if grep -F NAVIGATION_FROM_TOOLBAR "$d/tabs.log"; then exit 1; fi
           echo 'Two actual Gecko sessions: exact same TLS document in both, only granted tab cancels; switching does not reload, close and cold restart retain no second tab.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s emulator-5554 shell input keyevent 4
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'https://localhost:18443/page'
           tap_label 'Apri indirizzo'
