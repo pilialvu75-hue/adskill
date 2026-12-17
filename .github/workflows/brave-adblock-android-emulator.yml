@@ -1,0 +1,104 @@
+name: Brave adblock-rust Android x86_64 emulator probe
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/brave-adblock-android-emulator.yml'
+      - 'labs/brave-adblock-rust/**'
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NDK_VERSION: '28.2.13676358'
+      ANDROID_PROBE_API: '29'
+    defaults:
+      run:
+        shell: bash
+        working-directory: labs/brave-adblock-rust
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check that the free x86_64 runner has KVM
+        id: kvm
+        run: |
+          set -euo pipefail
+          if [[ -c /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+            echo 'usable=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'usable=false' >> "$GITHUB_OUTPUT"
+            echo 'NOT RUN: this runner has no /dev/kvm. No emulator evidence.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Link, boot and exercise the exact exported Android C ABI in a disposable guest
+        if: steps.kvm.outputs.usable == 'true'
+        run: |
+          set -euo pipefail
+          export ANDROID_USER_HOME="$RUNNER_TEMP/brave-android-home"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "ndk;$NDK_VERSION" emulator platform-tools "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          rustup target add x86_64-linux-android
+          cargo fetch --locked --target x86_64-linux-android
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android${ANDROID_PROBE_API}-clang"
+          export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+          export AR_x86_64_linux_android="$bin/llvm-ar"
+          cat >"$RUNNER_TEMP/loader.c" <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          int main(int argc, char **argv) {
+              if (argc != 2) return 2;
+              void *so = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+              if (!so) { fprintf(stderr, "%s\n", dlerror()); return 3; }
+              int (*probe)(void) = (int (*)(void))dlsym(so, "adskill_brave_synthetic_probe");
+              if (!probe) return 4;
+              int status = probe();
+              // End the process after each probe rather than unloading code that
+              // may still have its own thread-local destructors.
+              printf("Android guest C ABI returned %d\n", status);
+              return status;
+          }
+          C
+          "$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER" -O2 -Wl,-s "$RUNNER_TEMP/loader.c" -ldl -o "$RUNNER_TEMP/loader"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name brave-probe --package "$image" --path "$ANDROID_AVD_HOME/brave-probe.avd"
+          # Some cmdline-tools versions write the .ini to the default Android
+          # user directory instead of honoring ANDROID_AVD_HOME.
+          if [[ ! -f "$ANDROID_AVD_HOME/brave-probe.ini" && -f "$HOME/.android/avd/brave-probe.ini" ]]; then
+            cp "$HOME/.android/avd/brave-probe.ini" "$ANDROID_AVD_HOME/brave-probe.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/brave-probe.ini"
+          emulator -list-avds | grep -Fx brave-probe
+          adb start-server
+          emulator -avd brave-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$RUNNER_TEMP/brave-emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 40 "$RUNNER_TEMP/brave-emulator.log"' EXIT
+          for attempt in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s emulator-5554 shell 'getprop ro.build.version.sdk; getprop ro.product.cpu.abi'
+          adb -s emulator-5554 push "$RUNNER_TEMP/loader" /data/local/tmp/brave-probe-loader
+          adb -s emulator-5554 shell chmod 0700 /data/local/tmp/brave-probe-loader
+          for variant in strict shared; do
+            flags=()
+            if [[ "$variant" = shared ]]; then flags+=(--no-default-features); fi
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/brave-emulator-$variant"
+            cargo rustc --release --locked --offline --target x86_64-linux-android --lib "${flags[@]}" --crate-type cdylib
+            so="$CARGO_TARGET_DIR/x86_64-linux-android/release/libadskill_brave_host_probe.so"
+            adb -s emulator-5554 push "$so" "/data/local/tmp/libbrave-$variant.so"
+            adb -s emulator-5554 shell timeout 30 /data/local/tmp/brave-probe-loader "/data/local/tmp/libbrave-$variant.so"
+            echo "PASS: $variant, Android x86_64 guest only; ARM64 not executed." | tee -a "$GITHUB_STEP_SUMMARY"
+          done
