@@ -11,6 +11,8 @@ android {
         }
     }
 
+    buildFeatures { resValues = true }
+
     defaultConfig {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
