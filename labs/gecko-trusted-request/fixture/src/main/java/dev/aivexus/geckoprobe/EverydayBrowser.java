@@ -104,7 +104,8 @@ public final class EverydayBrowser extends Activity {
         var favorites = new Button(this);
         favorites.setText("Link salvati");
         favorites.setOnClickListener(v -> startActivityForResult(new android.content.Intent(this,
-                dev.aivexus.adskill.SavedLinksActivity.class), PICK_SAVED));
+                dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
+                        dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
         var links = new LinearLayout(this);
         links.addView(saveSite);
         links.addView(favorites);
