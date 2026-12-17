@@ -10,6 +10,7 @@ import java.io.FileOutputStream;
 public final class Probe extends Activity {
     private static final String TAG = "ADSKILL_GECKO";
     private GeckoSession session;
+    private static GeckoRuntime fixtureRuntime;
     private android.widget.EditText address;
     private volatile boolean rendererReady;
     private int observedMainTab = -1;
@@ -29,14 +30,18 @@ public final class Probe extends Activity {
             Log.i(TAG, "START_ACTIVITY");
             System.loadLibrary("brave_probe");
             Log.i(TAG, "NATIVE_LOADED");
-            var profile = new File(getFilesDir(), "synthetic");
-            if (!profile.isDirectory() && !profile.mkdirs()) throw new IllegalStateException();
-            try (var source = getAssets().open("cert9.db");
-                 var sink = new FileOutputStream(new File(profile, "cert9.db"))) {
-                source.transferTo(sink);
+            if (fixtureRuntime == null) {
+                var context = getApplicationContext();
+                var profile = new File(context.getFilesDir(), "synthetic");
+                if (!profile.isDirectory() && !profile.mkdirs()) throw new IllegalStateException();
+                try (var source = context.getAssets().open("cert9.db");
+                     var sink = new FileOutputStream(new File(profile, "cert9.db"))) {
+                    source.transferTo(sink);
+                }
+                fixtureRuntime = GeckoRuntime.create(context, new GeckoRuntimeSettings.Builder()
+                        .arguments(new String[] { "-profile", profile.getAbsolutePath() }).build());
             }
-            var runtime = GeckoRuntime.create(this, new GeckoRuntimeSettings.Builder()
-                    .arguments(new String[] { "-profile", profile.getAbsolutePath() }).build());
+            var runtime = fixtureRuntime;
             var view = new GeckoView(this);
             session = new GeckoSession();
             session.open(runtime);
@@ -79,6 +84,7 @@ public final class Probe extends Activity {
             runtime.getWebExtensionController().ensureBuiltIn(
                     "resource://android/assets/probe/", "controlled-probe@aivexus.test")
                 .accept(extension -> {
+                    if (isDestroyed()) return;
                     Log.i(TAG, "EXTENSION_READY");
                     extension.setMessageDelegate(new WebExtension.MessageDelegate() {
                         @Override public GeckoResult<Object> onMessage(String app, Object payload,
