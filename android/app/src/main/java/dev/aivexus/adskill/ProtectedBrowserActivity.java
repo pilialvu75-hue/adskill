@@ -132,24 +132,7 @@ public final class ProtectedBrowserActivity extends Activity {
         addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        address = new EditText(this);
-        address.setSaveEnabled(false);
-        address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setSingleLine(true);
-        address.setHint("Cerca o digita un URL");
-        address.setTextSize(16);
-        address.setPadding(dp(12), 0, dp(12), 0);
-        android.graphics.drawable.GradientDrawable addressBackground =
-            new android.graphics.drawable.GradientDrawable();
-        addressBackground.setColor(0xfff1f3f5);
-        addressBackground.setCornerRadius(dp(22));
-        address.setBackground(addressBackground);
-        address.setContentDescription("Cerca o digita un URL");
-        address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        tools.setPadding(dp(8), dp(2), dp(4), dp(2));
-        tools.addView(address, new LinearLayout.LayoutParams(0, dp(44), 1));
-        toolbarButton(tools, "→", "Apri indirizzo", this::submitAddress);
+        address = BrowserAddressToolbar.attach(this, tools, this::submitAddress);
         listTabs = toolbarButton(tools, "1", "Schede", this::showTabPicker);
         Button menu = toolbarButton(tools, "⋮", "Menu del browser", () -> {});
         menu.setOnClickListener(this::showBrowserMenu);

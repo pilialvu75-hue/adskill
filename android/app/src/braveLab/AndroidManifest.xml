@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Opt-in .bravelab debug variant only; accepts no Intent extras. -->
+        <activity android:name="dev.aivexus.geckoprobe.Probe" android:exported="true"/>
+    </application>
+</manifest>

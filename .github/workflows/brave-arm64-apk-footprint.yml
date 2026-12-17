@@ -1,0 +1,71 @@
+name: ADS Kill internal ARM64 16 KiB and APK footprint
+on:
+  pull_request:
+    paths:
+      - .github/workflows/brave-arm64-apk-footprint.yml
+      - labs/gecko-trusted-request/fixture/native/**
+      - labs/gecko-trusted-request/fixture/verify_abi16.py
+      - android/app/build.gradle
+permissions:
+  contents: read
+jobs:
+  arm64-packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Build controlled ARM64 packages and compare identical packaging modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" "platforms;android-37.2" "ndk;28.2.13676358"
+          fixture="$PWD/labs/gecko-trusted-request/fixture"
+          (cd "$fixture" && bash native/build.sh arm64-v8a)
+          d="$RUNNER_TEMP/arm64-size"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
+          test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
+          git worktree add --detach "$d/baseline" FETCH_HEAD
+          python3 - "$d/baseline/android/app/build.gradle" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          source = p.read_text()
+          assert source.count('    defaultConfig {') == 1
+          p.write_text(source.replace('    defaultConfig {',
+            '    packaging { jniLibs { useLegacyPackaging = providers.gradleProperty("armPacking").orNull == "true" } }\n'
+            '    defaultConfig {\n        ndk { abiFilters "arm64-v8a" }'))
+          PY
+          zipalign="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -n 1)"
+          test -x "$zipalign"
+          alignment_pass=true
+          for mode in raw deflate; do
+            legacy=false
+            if [[ "$mode" = deflate ]]; then legacy=true; fi
+            gradle -p "$d/baseline/android" --no-daemon :app:clean :app:assembleDebug -ParmPacking="$legacy"
+            gradle -p android --no-daemon :app:clean :app:assembleDebug \
+              -PadskillBraveLab=true -PadskillBraveLabAbi=arm64-v8a -PadskillBraveLabDeflate="$legacy"
+            copy_apk() {
+              local root="$1" to="$2"
+              cp "$(find "$root/app/build/outputs/apk/debug" -name '*-debug.apk' -print -quit)" "$to"
+            }
+            copy_apk "$d/baseline/android" "$d/baseline-$mode.apk"
+            copy_apk android "$d/lab-$mode.apk"
+            printf 'Mode=%s baseline=%s lab=%s APK bytes\n' "$mode" "$(stat -c %s "$d/baseline-$mode.apk")" "$(stat -c %s "$d/lab-$mode.apk")" | tee -a "$GITHUB_STEP_SUMMARY"
+            if ! "$zipalign" -c -P 16 4 "$d/baseline-$mode.apk"; then alignment_pass=false; fi
+            if ! "$zipalign" -c -P 16 4 "$d/lab-$mode.apk"; then alignment_pass=false; fi
+            if ! python3 "$fixture/verify_abi16.py" "$d/baseline-$mode.apk" "$mode" | tee -a "$GITHUB_STEP_SUMMARY"; then alignment_pass=false; fi
+            if ! python3 "$fixture/verify_abi16.py" "$d/lab-$mode.apk" "$mode" libxul.so libbrave_probe.so | tee -a "$GITHUB_STEP_SUMMARY"; then alignment_pass=false; fi
+          done
+          echo "ARM64 Android package+ELF qualification only. No app installation or physical runtime test." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$alignment_pass" = true
