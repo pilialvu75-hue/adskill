@@ -60,3 +60,10 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
+
+tasks.withType(Test).configureEach {
+    // Robolectric 4.14 runs against Android 14/15 stubs on the established Java 17 runtime.
+    javaLauncher = project.extensions.getByType(org.gradle.jvm.toolchain.JavaToolchainService).launcherFor {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
