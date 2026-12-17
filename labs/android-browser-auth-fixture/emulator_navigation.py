@@ -18,20 +18,21 @@ def snapshot():
     return ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/adskill-auth.xml"))
 
 
-def match(root, label):
+def match(root, label, editable):
     wanted = label.casefold()
     return next((node for node in root.iter("node") if node.get("package") == PACKAGE
+                 and (not editable or node.get("class") == "android.widget.EditText")
                  and any((node.get(key) or "").casefold() == wanted for key in ("text", "content-desc"))), None)
 
 
-def wait_for(label, attempts=8, scroll=False):
+def wait_for(label, attempts=8, scroll=False, editable=False):
     for _ in range(attempts):
         try:
             root = snapshot()
         except (ET.ParseError, subprocess.SubprocessError):
             time.sleep(.5)
             continue
-        node = match(root, label)
+        node = match(root, label, editable)
         if node is not None:
             return node
         if scroll:
@@ -49,8 +50,8 @@ def wait_for(label, attempts=8, scroll=False):
     raise AssertionError("Did not see this ADS Kill control: " + label)
 
 
-def tap(label, scroll=False):
-    node = wait_for(label, scroll=scroll)
+def tap(label, scroll=False, editable=False):
+    node = wait_for(label, scroll=scroll, editable=editable)
     b = [int(x) for x in re.findall(r"\d+", node.get("bounds", ""))]
     if len(b) != 4 or b[0] == b[2] or b[1] == b[3]:
         raise AssertionError("Invalid bounds for " + label)
@@ -74,10 +75,17 @@ def main():
     tap("Continua in ADS Kill")
     tap("Consenti e continua")
     print("Approved fixture identity origin", flush=True)
-    tap("Fixture username")
+    tap("Fixture username", editable=True)
     type_fixture(FIXTURE_USER)
-    tap("Fixture password")
+    wait_for(FIXTURE_USER, editable=True)
+    print("Synthetic username entered in an editable form field", flush=True)
+    tap("Fixture password", editable=True)
     type_fixture(FIXTURE_PASSWORD)
+    lines = snapshot().iter("node")
+    if not any(node.get("package") == PACKAGE and node.get("password") == "true"
+               and node.get("focused") == "true" for node in lines):
+        raise AssertionError("Synthetic password field did not gain input focus")
+    print("Synthetic password field has input focus", flush=True)
     tap("Fixture sign in")
     print("Submitted synthetic login form", flush=True)
     wait_for("Fixture login succeeded")
