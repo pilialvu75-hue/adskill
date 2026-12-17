@@ -1,0 +1,71 @@
+"""Drive only a disposable emulator and its exact synthetic Android provider."""
+import re, subprocess, sys, time
+import xml.etree.ElementTree as ET
+
+APP = "dev.aivexus.adskill.bravelab"
+COMPONENT = APP + ".test/dev.aivexus.adskill.FixtureWebAutofillService"
+TAG = "AdsKillFixtureAutofill"
+def adb(*args):
+    return subprocess.check_output(["adb", "-s", "emulator-5554", *args], text=True)
+def tree():
+    adb("shell", "uiautomator", "dump", "/sdcard/gecko_auth_ui.xml")
+    return ET.fromstring(adb("shell", "cat", "/sdcard/gecko_auth_ui.xml").strip())
+def wait(predicate, name, seconds=45):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            for n in tree().iter("node"):
+                if predicate(n): return n
+        except (ET.ParseError, subprocess.SubprocessError):
+            pass
+        time.sleep(.3)
+    raise RuntimeError("missing expected UI control: " + name)
+def label(n, text):
+    return n.get("text") == text or n.get("content-desc") == text
+def tap(n):
+    x, y, xx, yy = map(int, re.findall(r"\d+", n.get("bounds")))
+    adb("shell", "input", "tap", str((x+xx)//2), str((y+yy)//2))
+def named(text):
+    return wait(lambda n: label(n, text), text)
+def field(password=False):
+    return wait(lambda n: n.get("class") == "android.widget.EditText"
+        and n.get("password") == ("true" if password else "false")
+        and n.get("content-desc") != "Cerca o digita un URL", "password" if password else "username")
+def enter(s):
+    adb("shell","input","text",s)
+def checked_provider():
+    assert adb("shell", "settings", "get", "secure", "autofill_service").strip() == COMPONENT
+def stage(text, seconds=15):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if any(line.strip().endswith(" " + text) for line in adb("logcat", "-d", "-s", TAG + ":I").splitlines()):
+            return
+        time.sleep(.25)
+    raise AssertionError("provider stage missing: " + text)
+assert adb("shell","getprop","ro.kernel.qemu").strip() == "1"
+checked_provider()
+adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.AuthProbe")
+tap(named("Cerca o digita un URL"))
+enter("https://localhost:18443/login")
+tap(named("Apri indirizzo"))
+named("ADS Kill Gecko QA login")
+tap(field())
+enter("fixture-user")
+tap(field(True))
+enter("fixture-only-42")
+tap(named("Fixture sign in"))
+named("Fixture login succeeded")
+print("PASS real Gecko HTTPS synthetic POST and exact-origin redirect", flush=True)
+def is_save(n):
+    return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
+tap(wait(is_save, "Android native Save"))
+stage("fixture_saved")
+tap(named("Sign out of fixture"))
+named("ADS Kill Gecko QA login")
+checked_provider()
+tap(field())
+tap(named("ADS Kill fixture account"))
+stage("fill_offered")
+tap(named("Fixture sign in"))
+named("Fixture login succeeded")
+print("PASS Android native password save and subsequent synthetic Gecko refill without typing", flush=True)
