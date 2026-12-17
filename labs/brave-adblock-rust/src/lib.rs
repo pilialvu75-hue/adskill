@@ -1,17 +1,15 @@
-//! Host-only test of Brave's upstream network rules on synthetic URLs.
-//!
-//! The pinned configuration uses the optimization called `single-thread`.
-//! Keep these compile-fail tests separate to check both trait boundaries.
-//!
-//! ```compile_fail
-//! fn assert_send<T: Send>() {}
-//! assert_send::<adblock::Engine>();
-//! ```
-//!
-//! ```compile_fail
-//! fn assert_sync<T: Sync>() {}
-//! assert_sync::<adblock::Engine>();
-//! ```
+#![cfg_attr(feature = "single-thread", doc = r#"
+Strict Engine trait boundaries. Each block must fail independently.
+
+```compile_fail
+fn assert_send<T: Send>() {}
+assert_send::<adblock::Engine>();
+```
+```compile_fail
+fn assert_sync<T: Sync>() {}
+assert_sync::<adblock::Engine>();
+```
+"#)]
 
 use adblock::{
     Engine, FilterSet,
@@ -110,4 +108,38 @@ mod tests {
     fn synthetic_third_party_cases() {
         assert_eq!(check_cases(&make_engine(), &make_requests()), 7);
     }
+}
+
+
+// This build is a closed synthetic probe. No pointers, URLs, external resources,
+// callbacks or JNI cross this C ABI. Exit 0 means success, 1 means failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn adskill_brave_synthetic_probe() -> i32 {
+    let checked = std::panic::catch_unwind(run_thread_policy);
+    if matches!(checked, Ok(true)) { 0 } else { 1 }
+}
+
+#[cfg(feature = "single-thread")]
+fn run_thread_policy() -> bool {
+    // Construct, use and drop the !Send/!Sync Engine inside its owner thread.
+    // The test transfers only its outcome. No callback queue is implemented.
+    std::thread::spawn(|| check_cases(&make_engine(), &make_requests()) == 7)
+        .join().unwrap_or(false)
+}
+
+#[cfg(not(feature = "single-thread"))]
+fn run_thread_policy() -> bool {
+    fn assert_send_and_sync<T: Send + Sync>() {}
+    assert_send_and_sync::<Engine>();
+    let engine = make_engine();
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| check_cases(&engine, &make_requests()));
+        let b = scope.spawn(|| check_cases(&engine, &make_requests()));
+        [a, b].into_iter().map(|t| t.join().unwrap_or(0)).sum::<usize>() == 14
+    })
+}
+
+#[test]
+fn exported_thread_policy_entry_point() {
+    assert_eq!(adskill_brave_synthetic_probe(), 0);
 }
