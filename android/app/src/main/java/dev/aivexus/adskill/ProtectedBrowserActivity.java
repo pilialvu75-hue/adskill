@@ -19,7 +19,10 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ArrayAdapter;
+import android.widget.ImageButton;
+import android.widget.PopupMenu;
+import android.view.Menu;
+import android.view.View;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -51,6 +54,9 @@ public final class ProtectedBrowserActivity extends Activity {
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
     private Button listTabs;
+    private ImageButton backControl;
+    private ImageButton forwardControl;
+    private ImageButton reloadControl;
     private Tab savedLinkTab;
     private boolean resumed;
     private long selectionEpoch;
@@ -81,12 +87,22 @@ public final class ProtectedBrowserActivity extends Activity {
         address = new EditText(this);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
-        address.setHint("Cerca sul web o inserisci un indirizzo");
+        address.setHint("Cerca o digita un URL");
+        address.setTextSize(16);
+        address.setPadding(dp(12), 0, dp(12), 0);
+        android.graphics.drawable.GradientDrawable addressBackground =
+            new android.graphics.drawable.GradientDrawable();
+        addressBackground.setColor(0xfff1f3f5);
+        addressBackground.setCornerRadius(dp(22));
+        address.setBackground(addressBackground);
+        address.setContentDescription("Cerca o digita un URL");
         address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        tools.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
+        tools.setPadding(dp(8), dp(2), dp(4), dp(2));
+        tools.addView(address, new LinearLayout.LayoutParams(0, dp(44), 1));
         toolbarButton(tools, "→", "Apri indirizzo", this::submitAddress);
         listTabs = toolbarButton(tools, "1", "Schede", this::showTabPicker);
-        toolbarButton(tools, "⋮", "Menu del browser", this::showBrowserMenu);
+        Button menu = toolbarButton(tools, "⋮", "Menu del browser", () -> {});
+        menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
         loading = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setVisibility(android.view.View.GONE);
@@ -102,6 +118,20 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         pages = new FrameLayout(this);
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+        View divider = new View(this);
+        divider.setBackgroundColor(0xffe2e5e9);
+        shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setBackgroundColor(0xfff8f9fa);
+        shell.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
+        backControl = navigationButton(navigation, R.drawable.browser_back, "Indietro",
+            ignored -> visitHistory(-1));
+        forwardControl = navigationButton(navigation, R.drawable.browser_forward, "Avanti",
+            ignored -> visitHistory(1));
+        reloadControl = navigationButton(navigation, R.drawable.browser_reload, "Ricarica",
+            ignored -> reloadActivePage());
+        navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
+        navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
         setContentView(shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
@@ -204,10 +234,14 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (!tab.mainFrameFailed && url.equals(view.getUrl())) recordVisit(tab, url);
 
                 applyReader(tab, view, url);
+                renderNavigation(tab);
             }
 
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (!tab.guard.closed()) applyReader(tab, view, url);
+                if (!tab.guard.closed()) {
+                    applyReader(tab, view, url);
+                    renderNavigation(tab);
+                }
             }
 
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
@@ -268,6 +302,19 @@ public final class ProtectedBrowserActivity extends Activity {
         URI pending = tab.guard.pending();
         if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
         approve.setVisibility(pending != null ? Button.VISIBLE : Button.GONE);
+        renderNavigation(tab);
+    }
+
+    private void renderNavigation(Tab tab) {
+        if (!isActive(tab)) return;
+        enableShortcut(backControl, historyTarget(tab, -1) != null);
+        enableShortcut(forwardControl, historyTarget(tab, 1) != null);
+        enableShortcut(reloadControl, activeReaderPage(tab) != null);
+    }
+
+    private static void enableShortcut(View view, boolean enabled) {
+        view.setEnabled(enabled);
+        view.setAlpha(enabled ? 1f : .45f);
     }
 
     private void deactivate(Tab tab) {
@@ -324,7 +371,10 @@ public final class ProtectedBrowserActivity extends Activity {
                 tabs.select(selected);
                 refreshTabUi();
             })
-            .setNegativeButton("Annulla", null).show();
+            .setNeutralButton("Chiudi scheda", (dialog, which) -> closeActiveTab())
+            .setPositiveButton("Nuova scheda", (dialog, which) -> addTab())
+            .setNegativeButton("Annulla", null).show().getButton(AlertDialog.BUTTON_POSITIVE)
+            .setEnabled(tabs.canAdd());
     }
 
     private void disposeTab(Tab tab) {
@@ -461,81 +511,103 @@ public final class ProtectedBrowserActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void styleShortcut(View view, String description, View.OnClickListener action) {
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
+            view.setBackgroundResource(ripple.resourceId);
+        }
+        view.setContentDescription(description);
+        view.setTooltipText(description);
+        view.setOnClickListener(action);
+    }
+
     private Button toolbarButton(LinearLayout row, String label, String description, Runnable action) {
         Button button = new Button(this);
         button.setText(label);
-        button.setContentDescription(description);
+        button.setTextSize(18);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setPadding(0, 0, 0, 0);
-        button.setOnClickListener(v -> action.run());
+        styleShortcut(button, description, v -> action.run());
         row.addView(button, new LinearLayout.LayoutParams(dp(48), dp(48)));
         return button;
     }
 
-    private void showBrowserMenu() {
+    private ImageButton navigationButton(LinearLayout row, int icon, String title, View.OnClickListener action) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(icon);
+        styleShortcut(button, title, action);
+        row.addView(button, new LinearLayout.LayoutParams(0, dp(48), 1));
+        return button;
+    }
+
+    private void reloadActivePage() {
+        Tab tab = tabs.active();
+        if (activeReaderPage(tab) == null) return;
+        tab.guard.clearPending();
+        renderApproval(tab);
+        tab.web.reload();
+    }
+
+    private void openBookmarks() {
+        Tab tab = tabs.active();
+        if (tab == null) return;
+        savedLinkTab = tab;
+        startActivityForResult(new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK);
+    }
+
+    private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
-        var actions = new java.util.ArrayList<BrowserMenuAction>();
-        menuAction(actions, "Indietro", historyTarget(tab, -1) != null, () -> visitHistory(-1));
-        menuAction(actions, "Avanti", historyTarget(tab, 1) != null, () -> visitHistory(1));
-        menuAction(actions, "Ricarica", pageOpen, () -> {
-            tab.guard.clearPending();
-            renderApproval(tab);
-            tab.web.reload();
-        });
-        menuAction(actions, "Nuova scheda", tabs.canAdd(), () -> addTab());
-        menuAction(actions, "Chiudi scheda", tab != null, this::closeActiveTab);
-        menuAction(actions, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
-        menuAction(actions, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
-        menuAction(actions, "Salva pagina", pageOpen, this::saveCurrentPage);
-        menuAction(actions, "Salva link copiato", tab != null, () ->
+        PopupMenu popup = new PopupMenu(this, anchor);
+        Menu menu = popup.getMenu();
+        Menu tabMenu = menu.addSubMenu("Schede");
+        menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
+        menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
+
+        Menu pageMenu = menu.addSubMenu("Pagina e zoom");
+        menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
+        menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
+
+        Menu library = menu.addSubMenu("Preferiti e cronologia");
+        menuAction(library, "Salva pagina", pageOpen, this::saveCurrentPage);
+        menuAction(library, "Salva link copiato", tab != null, () ->
             SavedLinksActivity.saveCopied(this, feedback -> setStatus(tab, feedback)));
-        menuAction(actions, "Link salvati", tab != null, () -> {
-            savedLinkTab = tab;
-            startActivityForResult(new Intent(this, SavedLinksActivity.class), OPEN_SAVED_LINK);
-        });
-        menuAction(actions, "Cronologia", tab != null, this::showHistory);
-        menuAction(actions, tab != null && tab.picking ? "Annulla selezione" : "Nascondi un riquadro",
+        menuAction(library, "Link salvati", tab != null, this::openBookmarks);
+        menuAction(library, "Cronologia", tab != null, this::showHistory);
+        addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        popup.show();
+    }
+
+    private void showProtectionMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        addProtectionItems(popup.getMenu(), tabs.active());
+        popup.show();
+    }
+
+    private void addProtectionItems(Menu menu, Tab tab) {
+        boolean pageOpen = activeReaderPage(tab) != null;
+        menuAction(menu, tab != null && tab.picking ? "Annulla selezione" : "Nascondi un riquadro",
                 pageOpen && readerScript != null, () -> {
             tab.picking = !tab.picking;
             setStatus(tab, tab.picking ? "Tocca il riquadro da nascondere: sarà ricordato solo se riconoscibile"
                 : "Selezione annullata");
         });
-        menuAction(actions, "Regole ricordate", pageOpen && readerScript != null, this::showRememberedRules);
-        menuAction(actions, autoHide ? "Disattiva filtro ManhuaPlus" : "Attiva filtro ManhuaPlus",
+        menuAction(menu, "Regole ricordate", pageOpen && readerScript != null, this::showRememberedRules);
+        menuAction(menu, autoHide ? "Disattiva filtro ManhuaPlus" : "Attiva filtro ManhuaPlus",
                 readerScript != null, () -> {
             autoHide = !autoHide;
             visits.edit().putBoolean(AUTO_HIDE, autoHide).apply();
             for (Tab live : tabs.snapshot()) syncReader(live);
         });
-        String[] labels = new String[actions.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = actions.get(i).title;
-        var adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
-            @Override public boolean areAllItemsEnabled() { return false; }
-            @Override public boolean isEnabled(int position) { return actions.get(position).enabled; }
-        };
-        new AlertDialog.Builder(this).setTitle("Menu del browser")
-            .setAdapter(adapter, (dialog, index) -> {
-                BrowserMenuAction item = actions.get(index);
-                if (item.enabled) item.run.run();
-            }).setNegativeButton("Chiudi", null).show();
     }
 
-    private static final class BrowserMenuAction {
-        final String title;
-        final boolean enabled;
-        final Runnable run;
-        BrowserMenuAction(String title, boolean enabled, Runnable run) {
-            this.title = title;
-            this.enabled = enabled;
-            this.run = run;
-        }
-    }
-
-    private static void menuAction(java.util.List<BrowserMenuAction> menu, String title,
-            boolean enabled, Runnable action) {
-        menu.add(new BrowserMenuAction(title, enabled, action));
+    private void menuAction(Menu menu, String title, boolean enabled, Runnable action) {
+        Tab tab = tabs.active();
+        menu.add(Menu.NONE, Menu.FIRST + menu.size(), Menu.NONE, title).setEnabled(enabled).setOnMenuItemClickListener(item -> {
+            if (isActive(tab) && item.isEnabled()) action.run();
+            return true;
+        });
     }
 
     private void submitAddress() {
