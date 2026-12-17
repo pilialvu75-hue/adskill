@@ -1,4 +1,4 @@
-name: ADS Kill HTTPS download SAF emulator
+name: ADS Kill dormant tab restore Android 15 emulator
 on:
   pull_request:
     paths:
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - mode: approved-navigation
+          - mode: tab-restore
             source: f13522328af95cc025cd6de7200636b0e9fa5e2b
     env:
       ADS_APP_SOURCE: ${{ matrix.source }}
@@ -57,7 +57,7 @@ jobs:
             sleep .2
           done
           PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/smoke.py" "$tls/ca.pem"
-      - name: Boot the official Android guest and test actual ADS Kill navigation
+      - name: Boot the official Android guest and test ADS Kill restoration after process stop
         shell: bash
         run: |
           set -euo pipefail
@@ -92,7 +92,8 @@ jobs:
           adb start-server
           emulator -avd adskill-auth -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$RUNNER_TEMP/adskill-auth-emulator.log" 2>&1 &
           emu_pid=$!
-          PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/server.py" --cert "$tls/server.pem" --key "$tls/server.key" &
+          events="$RUNNER_TEMP/fixture-tab-requests.txt"
+          PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/restore_fixture.py" --cert "$tls/server.pem" --key "$tls/server.key" --events "$events" &
           server_pid=$!
           trap 'kill "$server_pid" "$emu_pid" 2>/dev/null || true; tail -n 25 "$RUNNER_TEMP/adskill-auth-emulator.log"' EXIT
           tasks=(assembleDebug)
@@ -108,13 +109,4 @@ jobs:
           adb -s emulator-5554 reverse tcp:18443 tcp:18443
           adb -s emulator-5554 reverse tcp:19443 tcp:19443
           adb -s emulator-5554 install -g "$app/app/build/outputs/apk/debug/app-debug.apk"
-          if [[ "$ADS_FIXTURE_MODE" == approved-navigation ]]; then
-            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_download.py"
-          else
-            adb -s emulator-5554 install -t "$app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
-            adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.test/dev.aivexus.adskill.FixtureWebAutofillService
-            result=0
-            PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_autofill.py" || result=$?
-            adb -s emulator-5554 logcat -d -s AdsKillFixtureAutofill:I | grep -Eo 'fixture_service_connected|fill_request|fill_response_returned|save_offered|save_request|fixture_saved|fill_offered|reject_[a-z_]+' || true
-            exit "$result"
-          fi
+          PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/emulator_restore.py" --events "$events"
