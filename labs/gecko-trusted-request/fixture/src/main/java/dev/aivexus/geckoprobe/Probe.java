@@ -15,6 +15,7 @@ public final class Probe extends Activity {
     private Tab selected;
     private int serial;
     private android.widget.Button tabButton;
+    private static final String FIXTURE_SAVED_LINKS = "gecko_fixture_saved_links";
     private static final class Tab {
         final GeckoSession session = new GeckoSession();
         final RequestBoundary boundary = new RequestBoundary(true);
@@ -75,6 +76,10 @@ public final class Probe extends Activity {
             tabButton.setOnClickListener(v -> showTabs());
             tools.addView(tabButton);
             shell.addView(tools);
+            var savedLinks = new android.widget.Button(this);
+            savedLinks.setText("Link salvati");
+            savedLinks.setOnClickListener(v -> showSavedLinks());
+            shell.addView(savedLinks);
             shell.addView(view, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
             setContentView(shell);
             address.setEnabled(false);
@@ -263,9 +268,41 @@ public final class Probe extends Activity {
         Log.i(TAG, "CLOSED_TAB=" + tab.id);
     }
 
-    private void openFromToolbar() {
+    // Disposable fixture storage only: store a Boolean, never raw page data or WebView state.
+    // A real engine must supply an approved committed document before calling the shared
+    // Saved Links store, and route reopen through its normal top-level navigation gate.
+    private void showSavedLinks() {
         var tab = selected;
-        if (!rendererReady || tab == null || tab.navigating || !TOP.equals(address.getText().toString())) return;
+        var prefs = getSharedPreferences(FIXTURE_SAVED_LINKS, MODE_PRIVATE);
+        boolean saved = prefs.getBoolean("fixture_page", false);
+        var dialog = new android.app.AlertDialog.Builder(this).setTitle("Link salvati");
+        if (saved) {
+            dialog.setItems(new String[]{"Pagina di prova"}, (d, i) -> {
+                if (!rendererReady || tabs.size() >= 2) return;
+                addTab(false);
+                openApprovedFixture(selected, TOP);
+            });
+            dialog.setNeutralButton("Rimuovi link", (d, i) ->
+                    prefs.edit().remove("fixture_page").apply());
+        } else if (rendererReady && tab != null && tab.committed && tab.engineTab >= 0) {
+            dialog.setMessage("Nessun link salvato");
+            dialog.setPositiveButton("Salva pagina", (d, i) -> {
+                if (selected == tab && tab.committed && tab.engineTab >= 0)
+                    prefs.edit().putBoolean("fixture_page", true).apply();
+            });
+        } else {
+            dialog.setMessage("Nessuna pagina approvata da salvare");
+        }
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void openFromToolbar() {
+        openApprovedFixture(selected, address.getText().toString());
+    }
+
+    private void openApprovedFixture(Tab tab, String target) {
+        if (!rendererReady || tab == null || selected != tab || tab.navigating || !TOP.equals(target)) return;
+        address.setText(target);
         tab.boundary.invalidate();
         tab.navigating = true;
         address.clearFocus();
