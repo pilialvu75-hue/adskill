@@ -57,6 +57,7 @@ jobs:
           adb shell cmd role add-role-holder --user 0 android.app.role.BROWSER dev.aivexus.adskill
           adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/ | grep -Fx 'dev.aivexus.adskill/.SystemBrowserEntryActivity'
           adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.test/
+          sleep 3
           node_xy() {
             local label="$1"
             adb shell uiautomator dump /sdcard/adskill-smoke.xml >/dev/null
@@ -74,8 +75,14 @@ jobs:
           }
           tap() {
             local xy
-            xy="$(node_xy "$1")"
-            adb shell input tap ${xy}
+            for i in {1..5}; do
+              if xy="$(node_xy "$1")"; then
+                adb shell input tap ${xy}
+                return 0
+              fi
+              sleep 1
+            done
+            return 1
           }
           if adb shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
             echo "Guest must not have Tor Browser installed"; exit 1
