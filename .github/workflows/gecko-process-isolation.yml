@@ -172,6 +172,8 @@ jobs:
             sleep 1
           done
           test "$everyday_opened" = true
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'example.com'
           tap_label 'Apri indirizzo'
@@ -239,6 +241,21 @@ jobs:
           tap_label 'Invia sonda'
           wait_pixel COLLECTOR_GET 1
           wait_pixel NEUTRAL_GET 1
+          confirm_pixels
+          tap_label Cronologia
+          adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
+          python3 tab_coords.py "$d/history.xml" 'https://www.mozilla.org/'
+          test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 1
+          tap_label 'Disattiva e svuota'
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
+          tap_label Cronologia
+          adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
+          python3 tab_coords.py "$d/history.xml" 'Nessun sito registrato nella scheda' 'https://www.mozilla.org/'
+          tap_label Chiudi
+          echo 'Opt-in recent sites: exact verified HTTPS home, no load listing, disabled and erased immediately.' | tee -a "$GITHUB_STEP_SUMMARY"
           confirm_pixels
           tap_label 'Invia sonda'
           wait_pixel NEUTRAL_GET 2
@@ -313,6 +330,13 @@ jobs:
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
           tap_label 'Menu del browser'
           tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
+          tap_label Cronologia
+          adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
+          python3 tab_coords.py "$d/history.xml" 'Nessun sito registrato nella scheda'
+          tap_label Chiudi
           tap_label 'Link salvati'
           test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log" || true)" = 0
           test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 4
