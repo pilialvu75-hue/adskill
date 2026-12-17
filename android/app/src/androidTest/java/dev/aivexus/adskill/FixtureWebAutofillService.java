@@ -27,6 +27,7 @@ public final class FixtureWebAutofillService extends AutofillService {
     static final String ACCOUNT = "ADS Kill fixture account";
     private static final String FIXTURE_ORIGIN = "127.0.0.1";
     private static final String PREFS = "synthetic_provider";
+    private static final String TAG = "AdsKillFixtureAutofill";
 
     private static final class Fields {
         AssistStructure.ViewNode user;
@@ -34,11 +35,19 @@ public final class FixtureWebAutofillService extends AutofillService {
         boolean complete() { return user != null && password != null; }
     }
 
+    @Override public void onConnected() {
+        super.onConnected();
+        android.util.Log.i(TAG, "fixture_service_connected");
+    }
+
     @SuppressWarnings("deprecation") // Dataset/RemoteViews constructor is supported at minSdk 29.
     @Override public void onFillRequest(FillRequest request, CancellationSignal cancellation,
             FillCallback callback) {
+        android.util.Log.i(TAG, "fill_request");
         Fields fields = findFields(request.getFillContexts());
         if (!fields.complete() || cancellation.isCanceled()) {
+            android.util.Log.i(TAG, cancellation.isCanceled() ? "fill_request_cancelled"
+                : "fill_request_no_fixture_form");
             callback.onSuccess(null);
             return;
         }
@@ -59,11 +68,14 @@ public final class FixtureWebAutofillService extends AutofillService {
             signal("save_offered");
         }
         callback.onSuccess(result.build());
+        android.util.Log.i(TAG, "fill_response_returned");
     }
 
     @Override public void onSaveRequest(SaveRequest request, SaveCallback callback) {
+        android.util.Log.i(TAG, "save_request");
         Fields fields = findFields(request.getFillContexts());
         if (!fields.complete() || !equalsValue(fields.user, USER) || !equalsValue(fields.password, PASSWORD)) {
+            android.util.Log.i(TAG, "save_request_not_synthetic");
             callback.onFailure("This provider accepts only the synthetic fixture.");
             return;
         }
@@ -79,6 +91,8 @@ public final class FixtureWebAutofillService extends AutofillService {
     }
 
     private void signal(String stage) {
+        // Only fixed stage markers, no credential values, XHTML, addresses or form IDs.
+        android.util.Log.i(TAG, stage);
         sendBroadcast(new Intent(EVENT).setPackage(APP).putExtra("stage", stage));
     }
 
