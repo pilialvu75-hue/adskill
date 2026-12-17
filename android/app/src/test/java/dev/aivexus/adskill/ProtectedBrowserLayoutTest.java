@@ -6,6 +6,8 @@ import android.content.Context;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.graphics.Insets;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.EditText;
@@ -38,6 +40,14 @@ public final class ProtectedBrowserLayoutTest {
             assertSame(address, find(root, EditText.class, null));
             assertEquals("https://example.test/bozza", address.getText().toString());
             assertNotNull(find(root, ImageButton.class, "Indietro"));
+            var insetBuilder = new WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 36));
+            shell.dispatchApplyWindowInsets(insetBuilder.build());
+            assertEquals(36, shell.getPaddingBottom());
+            shell.dispatchApplyWindowInsets(insetBuilder
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 210)).build());
+            assertEquals(210, shell.getPaddingBottom());
+            assertEquals(24, shell.getPaddingTop());
             assertNotNull(find(root, Button.class, "Schede (1/8)"));
         }
 

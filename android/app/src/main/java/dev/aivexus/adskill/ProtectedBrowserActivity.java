@@ -101,7 +101,20 @@ public final class ProtectedBrowserActivity extends Activity {
         LinearLayout shell = new LinearLayout(this);
         browserShell = shell;
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setFitsSystemWindows(true);
+        // A bottom toolbar must remain above the keyboard and system navigation.
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            shell.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safeArea = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout()
+                    | android.view.WindowInsets.Type.ime());
+                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        } else {
+            shell.setFitsSystemWindows(true);
+        }
         LinearLayout tools = new LinearLayout(this);
         addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
