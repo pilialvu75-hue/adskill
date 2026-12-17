@@ -9,8 +9,16 @@ HOSTS = {"www.mozilla.org", "support.mozilla.org", "www.google-analytics.com"}
 PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Pixel QA</title><h1>Pixel QA</h1>
 <style>button{display:block;margin:10px;padding:13px;font-size:18px}</style>
-<button onclick="let i=new Image();i.src='https://www.google-analytics.com/collect?fixture=1';
-let n=new Image();n.src='https://www.google-analytics.com/neutral.png?fixture=1'">Invia sonda</button>
+<script>let serial = Date.now();
+function probe() {
+  const stamp = ++serial;
+  for (const path of ['/collect', '/neutral.png']) {
+    const i = new Image(); i.hidden = true;
+    document.body.append(i);
+    i.src = 'https://www.google-analytics.com' + path + '?fixture=' + stamp;
+  }
+}</script>
+<button onclick="probe()">Invia sonda</button>
 <button onclick="location.reload()">Ricarica pagina QA</button>
 <a href="https://support.mozilla.org/qa" style="display:block;padding:14px">Altro sito QA</a>
 """

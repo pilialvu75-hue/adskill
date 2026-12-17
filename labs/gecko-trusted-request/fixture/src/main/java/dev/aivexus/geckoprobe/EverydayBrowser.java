@@ -170,6 +170,7 @@ public final class EverydayBrowser extends Activity {
                         try {
                             worker.execute(() -> {
                                 int verdict = matchEveryday(input.target(), input.source());
+                                android.util.Log.i("ADSKILL_PIXEL_INTERNAL", verdict == 1 ? "PIXEL_MATCH_BLOCK" : "PIXEL_MATCH_FALLBACK");
                                 runOnUiThread(() -> reply.complete(verdict == 1 && visible && on
                                         && policy.current(engine.getSession(), input)));
                             });
