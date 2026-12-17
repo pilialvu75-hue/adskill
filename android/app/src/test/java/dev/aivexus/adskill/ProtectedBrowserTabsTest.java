@@ -122,6 +122,45 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
+    @Test public void freshTorAddressDoesNotVisitWebViewOrDispatchWithoutConfirmation() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            ProtectedBrowserActivity activity = controller.get();
+            View root = activity.getWindow().getDecorView();
+            EditText address = find(root, EditText.class, null, false);
+            WebView web = find(root, WebView.class, null, true);
+            String startingPage = web.getUrl();
+            String startingAddress = address.getText().toString();
+            var app = org.robolectric.Shadows.shadowOf(activity);
+
+            tapMenu(root, "Nuovo indirizzo in Tor Browser");
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            var entry = ShadowAlertDialog.getLatestAlertDialog();
+            EditText input = find(entry.getWindow().getDecorView(), EditText.class,
+                "Indirizzo HTTPS per Tor Browser", false);
+            assertNotNull(input);
+            input.setText("test non valido");
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
+            assertNotNull(input.getError());
+            assertNull(app.getNextStartedActivity());
+
+            input.setText("https://first.example/a%2Fb?secret=token#fragment");
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
+            assertNull(app.getNextStartedActivity());
+            assertEquals(startingPage, web.getUrl());
+            assertEquals(startingAddress, address.getText().toString());
+            tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
+
+            var outbound = app.getNextStartedActivity();
+            assertNotNull(outbound);
+            assertEquals("org.torproject.torbrowser", outbound.getPackage());
+            assertEquals("https://first.example/a%2Fb", outbound.getDataString());
+            assertNull(outbound.getExtras());
+            assertNull(app.getNextStartedActivity());
+            assertEquals(startingPage, web.getUrl());
+            assertEquals(startingAddress, address.getText().toString());
+        }
+    }
+
     @Test public void torHandoffUsesOnlyConfirmedVisibleHttpsPage() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             ProtectedBrowserActivity activity = controller.get();
