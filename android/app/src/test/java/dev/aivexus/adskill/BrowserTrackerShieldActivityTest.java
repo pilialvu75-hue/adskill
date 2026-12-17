@@ -45,7 +45,7 @@ public final class BrowserTrackerShieldActivityTest {
             assertFalse(blockedResource(web, "https://www.clarity.ms.example/collect", "POST", false));
             openShield(root);
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertFalse(blockedResource(web, tracker));
             assertFalse(blockedResource(web, clarity, "POST", false));
             assertTrue(blockedResource(web, knownAd));
@@ -58,7 +58,7 @@ public final class BrowserTrackerShieldActivityTest {
             assertFalse(blockedResource(web, tracker));
             openShield(root);
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertTrue(blockedResource(web, tracker));
         }
     }

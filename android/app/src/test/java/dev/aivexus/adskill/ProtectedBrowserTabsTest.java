@@ -134,7 +134,7 @@ public final class ProtectedBrowserTabsTest {
             View root = activity.getWindow().getDecorView();
             find(root, EditText.class, null, false).setText("https://normal.example/");
             tapMenu(root, "Lettore Tor integrato");
-            var launched = org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+            var launched = TestShadows.shadowOf(activity).getNextStartedActivity();
             assertNotNull(launched);
             assertEquals(TorReaderActivity.class.getName(), launched.getComponent().getClassName());
             assertNull(launched.getData());
@@ -150,10 +150,10 @@ public final class ProtectedBrowserTabsTest {
             WebView web = find(root, WebView.class, null, true);
             String startingPage = web.getUrl();
             String startingAddress = address.getText().toString();
-            var app = org.robolectric.Shadows.shadowOf(activity);
+            var app = TestShadows.shadowOf(activity);
 
             tapMenu(root, "Nuovo indirizzo in Tor Browser");
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             var entry = ShadowAlertDialog.getLatestAlertDialog();
             EditText input = find(entry.getWindow().getDecorView(), EditText.class,
                 "Indirizzo HTTPS per Tor Browser", false);
@@ -197,7 +197,7 @@ public final class ProtectedBrowserTabsTest {
             component.enabled = true;
             var resolved = new android.content.pm.ResolveInfo();
             resolved.activityInfo = component;
-            org.robolectric.Shadows.shadowOf(activity.getPackageManager())
+            TestShadows.shadowOf(activity.getPackageManager())
                 .addResolveInfoForIntent(query, resolved);
             View root = activity.getWindow().getDecorView();
             EditText address = find(root, EditText.class, null, false);
@@ -206,7 +206,7 @@ public final class ProtectedBrowserTabsTest {
             String startingUrl = web.getUrl();
 
             tapMenu(root, "Avvia Tor Browser senza indirizzo");
-            var launched = org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+            var launched = TestShadows.shadowOf(activity).getNextStartedActivity();
             assertNotNull(launched);
             assertEquals(android.content.Intent.ACTION_MAIN, launched.getAction());
             assertEquals(pkg, launched.getComponent().getPackageName());
@@ -221,8 +221,8 @@ public final class ProtectedBrowserTabsTest {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             var activity = controller.get();
             tapMenu(activity.getWindow().getDecorView(), "Avvia Tor Browser senza indirizzo");
-            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
-            assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
+            assertEquals("Tor Browser non disponibile", TestShadows
                 .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
         }
     }
@@ -233,7 +233,7 @@ public final class ProtectedBrowserTabsTest {
             View root = activity.getWindow().getDecorView();
             EditText address = find(root, EditText.class, null, false);
             WebView web = find(root, WebView.class, null, true);
-            var app = org.robolectric.Shadows.shadowOf(activity);
+            var app = TestShadows.shadowOf(activity);
             String loaded = "https://example.test/a%2Fb?secret=token#fragment";
             address.setText(loaded);
             find(root, Button.class, "Apri indirizzo", false).performClick();
@@ -271,7 +271,7 @@ public final class ProtectedBrowserTabsTest {
     }
 
     @Test public void torHandoffWithNoInstalledTorNeverFallsBack() {
-        var application = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication());
+        var application = TestShadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication());
         application.checkActivities(true);
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             ProtectedBrowserActivity activity = controller.get();
@@ -283,9 +283,9 @@ public final class ProtectedBrowserTabsTest {
             web.getWebViewClient().onPageCommitVisible(web, loaded);
             tapMenu(root, "Apri in Tor Browser");
             tapTorDialog(android.app.AlertDialog.BUTTON_POSITIVE);
-            assertEquals("Tor Browser non disponibile", org.robolectric.Shadows
+            assertEquals("Tor Browser non disponibile", TestShadows
                 .shadowOf(ShadowAlertDialog.getLatestAlertDialog()).getTitle().toString());
-            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity());
+            assertNull(TestShadows.shadowOf(activity).getNextStartedActivity());
         } finally {
             application.checkActivities(false);
         }
@@ -294,7 +294,7 @@ public final class ProtectedBrowserTabsTest {
     private static void tapTorDialog(int button) {
         ShadowAlertDialog.getLatestAlertDialog().getButton(button).performClick();
         // AlertController dispatches its button listener using a main-looper Handler.
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        TestShadows.shadowOf(android.os.Looper.getMainLooper()).idle();
     }
 
     private static android.view.MenuItem torMenuItem(View root) {

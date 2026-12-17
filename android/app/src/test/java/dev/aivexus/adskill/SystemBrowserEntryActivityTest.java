@@ -8,7 +8,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -23,7 +22,7 @@ public final class SystemBrowserEntryActivityTest {
         try (var controller = Robolectric.buildActivity(SystemBrowserEntryActivity.class, incoming).setup()) {
             var activity = controller.get();
             assertTrue(activity.isFinishing());
-            Intent outgoing = Shadows.shadowOf(activity).getNextStartedActivity();
+            Intent outgoing = TestShadows.shadowOf(activity).getNextStartedActivity();
             assertNotNull(outgoing);
             assertEquals(ProtectedBrowserActivity.class.getName(), outgoing.getComponent().getClassName());
             assertEquals(SystemBrowserEntryActivity.SYSTEM_HTTPS, outgoing.getAction());
@@ -41,7 +40,7 @@ public final class SystemBrowserEntryActivityTest {
         }) {
             var incoming = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             try (var controller = Robolectric.buildActivity(SystemBrowserEntryActivity.class, incoming).setup()) {
-                assertNull(Shadows.shadowOf(controller.get()).getNextStartedActivity());
+                assertNull(TestShadows.shadowOf(controller.get()).getNextStartedActivity());
             }
         }
         assertNull(InboundBrowserUrl.accepts("https://example.test/" + "a".repeat(9000)));
