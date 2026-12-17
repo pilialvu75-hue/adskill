@@ -1,0 +1,106 @@
+name: Disposable Android signed install-over proof
+on:
+  pull_request:
+    paths: ['.github/workflows/android-ephemeral-install-over.yml','labs/android-ephemeral-install-over/**']
+permissions:
+  contents: read
+jobs:
+  api35:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Disposable keys, exact bridge archive validation, and Android install-over
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/ephemeral"
+          mkdir -p "$d" "$HOME/.android"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$d/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          git fetch --depth=1 --no-tags origin 65e4af6c5f98c57108447825f52af446fc1a3115
+          git worktree add --detach "$d/bridge" 65e4af6c5f98c57108447825f52af446fc1a3115
+          dst="$d/bridge/android/app/src/androidTest/java/dev/aivexus/adskill"
+          mkdir -p "$dst"
+          cp labs/android-ephemeral-install-over/EphemeralInstallGateTest.java "$dst/"
+          rm -f "$HOME/.android/debug.keystore"
+          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -dname 'CN=Disposable QA Only' -validity 2
+          keytool -genkeypair -keystore "$d/other.jks" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -dname 'CN=Different Disposable QA' -validity 2
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' platform-tools emulator "$image"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n install-proof -k "$image" -p "$ANDROID_AVD_HOME/install-proof.avd"
+          if [[ ! -e "$ANDROID_AVD_HOME/install-proof.ini" && -e "$HOME/.android/avd/install-proof.ini" ]]; then
+            cp "$HOME/.android/avd/install-proof.ini" "$ANDROID_AVD_HOME/"
+          fi
+          emulator -avd install-proof -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$HOME/.android/debug.keystore"; rm -rf "$d"' EXIT
+          (cd "$d/bridge/android" && gradle --no-daemon -PadskillOtaBeta=true :app:assembleDebug :app:assembleDebugAndroidTest)
+          pkg=dev.aivexus.adskill.beta
+          fixture() {
+            local name="$1" code="$2" key="$3"
+            cat >"$d/AndroidManifest.xml" <<EOF
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg"
+              android:versionCode="$code" android:versionName="0.1.25-beta1">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+            <application android:debuggable="true" android:hasCode="false" android:label="Ephemeral OTA fixture"/>
+          </manifest>
+          EOF
+            "$bt/aapt" package -f -M "$d/AndroidManifest.xml" \
+              -I "$ANDROID_HOME/platforms/android-35/android.jar" -F "$d/unsigned-$name.apk"
+            if [[ "$key" = none ]]; then cp "$d/unsigned-$name.apk" "$d/$name.apk"; return; fi
+            "$bt/zipalign" -f 4 "$d/unsigned-$name.apk" "$d/aligned-$name.apk"
+            "$bt/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android \
+              --key-pass pass:android --out "$d/$name.apk" "$d/aligned-$name.apk"
+            "$bt/apksigner" verify "$d/$name.apk"
+          }
+          fixture good 27 "$HOME/.android/debug.keystore"
+          fixture wrong 28 "$d/other.jks"
+          fixture same 26 "$HOME/.android/debug.keystore"
+          fixture older 25 "$HOME/.android/debug.keystore"
+          fixture unsigned 29 none
+          for i in {1..105}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r' | grep -Fx 1
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install "$d/bridge/android/app/build/outputs/apk/debug/app-debug.apk"
+          adb -s emulator-5554 install -t "$d/bridge/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          for name in good wrong same older unsigned; do adb -s emulator-5554 push "$d/$name.apk" "/data/local/tmp/ads-fixture-$name.apk"; done
+          adb -s emulator-5554 shell am instrument -w -e class dev.aivexus.adskill.EphemeralInstallGateTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$d/result"
+          grep -F 'OK (1 test)' "$d/result"
+          adb -s emulator-5554 shell run-as "$pkg" mkdir -p files
+          printf '%s' synthetic-preserved-across-update | adb -s emulator-5554 shell -T run-as "$pkg" sh -c "'cat > files/ota-seed'"
+          require_seed() { test "$(adb -s emulator-5554 exec-out run-as "$pkg" cat files/ota-seed)" = synthetic-preserved-across-update; }
+          require_seed
+          adb -s emulator-5554 install -r "$d/good.apk" | grep -Fx Success
+          require_seed
+          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -m1 'versionCode=27'
+          for name in wrong older unsigned; do
+            if adb -s emulator-5554 install -r "$d/$name.apk" > "$d/$name.failure" 2>&1; then
+              echo "Unexpected Android acceptance: $name"; exit 1
+            fi
+            grep -E 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE|INSTALL_PARSE_FAILED_NO_CERTIFICATES' "$d/$name.failure"
+            require_seed
+          done
+          echo 'PASS: Android 15 ascending same-package/signer install-over preserves seed; wrong signer, downgrade, unsigned refused. Equal code refused by exact app check.' | tee -a "$GITHUB_STEP_SUMMARY"
