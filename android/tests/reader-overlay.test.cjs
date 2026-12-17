@@ -3,8 +3,11 @@ const { brandedBox, userBox, hide } = require('../app/src/main/assets/reader-ove
 const win = {innerWidth: 400, innerHeight: 800, getComputedStyle: n => ({position:n.pos})};
 function elem(tagName, pos, parentElement, textContent = '', width = 300, height = 180) {
   return {tagName, pos, parentElement, textContent, hidden:false,
+    closest: () => null, querySelector: () => null,
     getBoundingClientRect: () => ({width, height}),
-    style: {setProperty(...args) { this.args = args; }}};
+    style: {setProperty(...args) { this.args = args; },
+      getPropertyValue() { return this.args?.[1] || ''; },
+      getPropertyPriority() { return this.args?.[2] || ''; }}};
 }
 const body = elem('BODY', 'static', null);
 const article = elem('ARTICLE', 'static', body);
@@ -50,6 +53,25 @@ assert.equal(frameAdBox(withAttrs(elem('IFRAME','static',overlay),
   {src:'https://doubleclick.net.example/player', title:'Video player'}), win), null);
 assert.equal(frameAdBox(withAttrs(elem('IFRAME','static',article),
   {src:'https://ad.doubleclick.net/banner'}), win), null);
+const brandedTray = withAttrs(elem('DIV', 'fixed', body), {id:'dadanews-widget'});
+assert.equal(frameAdBox(brandedTray, win), brandedTray);
+const unrelatedTray = withAttrs(elem('DIV', 'fixed', body), {id:'notdadanews-widget'});
+assert.equal(frameAdBox(unrelatedTray, win), null);
+const protectedTray = withAttrs(elem('DIV', 'fixed', article), {id:'dadanews-widget'});
+protectedTray.closest = () => article;
+assert.equal(frameAdBox(protectedTray, win), null);
+const withClasses = (box, ...classes) => Object.assign(box, {
+  classList:Object.assign(classes, {contains: cls => classes.includes(cls)})
+});
+const stickyVendor = withClasses(withAttrs(elem('DIV', 'fixed', body)), 'pubadx-adcash-sticky');
+assert.equal(frameAdBox(stickyVendor, win), stickyVendor);
+const vendorSlot = withClasses(withAttrs(elem('INS', 'fixed', body), {'data-zoneid':'10516'}), 'pubadx-slot');
+assert.equal(frameAdBox(vendorSlot, win), vendorSlot);
+const vendorWrapper = withClasses(withAttrs(elem('DIV', 'fixed', body)), 'pax3wrap-k42');
+assert.equal(frameAdBox(vendorWrapper, win), vendorWrapper);
+const normalReader = withClasses(withAttrs(elem('DIV','fixed',body)), 'reader-sticky');
+assert.equal(frameAdBox(normalReader, win), null);
+assert.equal(frameAdBox(stickyVendor, {...win,location:{hostname:'example.org'}}), null);
 restore(overlay,'block','');
 assert.equal(overlay.hidden,false);
 assert.deepEqual(overlay.style.args,['display','block','']);
@@ -74,14 +96,21 @@ win.setTimeout = cb => { pending = cb; };
 install(win);
 assert.match(meta.content, /user-scalable=yes/);
 win.__adsKillReader.setAuto(true);
-assert.equal(scanCount, 1);
+assert.equal(scanCount, 2);
 assert.equal(overlay.hidden, false);
 list = [markedFrame];
 callback();
 callback();
 pending();
-assert.equal(scanCount, 2);
+assert.equal(scanCount, 4);
 assert.equal(overlay.hidden, true);
+// The widget can remove the app's hidden attribute and overwrite its style.
+overlay.hidden = false;
+overlay.style.setProperty('display', 'block', 'important');
+callback();
+pending();
+assert.equal(overlay.hidden, true);
+assert.equal(overlay.style.args[1], 'none');
 win.__adsKillReader.setAuto(false);
 assert.equal(overlay.hidden,false);
 assert.deepEqual(overlay.style.args,['display','grid','']);
@@ -164,6 +193,11 @@ reopened.load([originalRule]);
 assert.equal(reopened.ad.hidden, true);
 assert.equal(reopened.other.hidden, false);
 assert.equal(reopened.main.hidden, false);
+reopened.ad.style.setProperty('display', 'flex', 'important');
+reopened.ad.hidden = false;
+reopened.mutate();
+assert.equal(reopened.ad.hidden, true);
+assert.equal(reopened.ad.style.getPropertyValue(), 'none');
 const duplicate = reopened.node('dadanews-ad-tray');
 reopened.nodes.push(duplicate);
 reopened.mutate();
