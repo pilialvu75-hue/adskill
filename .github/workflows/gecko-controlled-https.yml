@@ -98,7 +98,11 @@ jobs:
             if grep -Fq BRAVE_TOOLBAR_READY "$d/observed.log"; then break; fi
             sleep 1
           done
-          grep -Fq BRAVE_TOOLBAR_READY "$d/observed.log"
+          cat "$d/observed.log"
+          if ! grep -Fq BRAVE_TOOLBAR_READY "$d/observed.log"; then
+            adb -s emulator-5554 logcat -d -t 300 -s AndroidRuntime:E Gecko:E GeckoConsole:E
+            exit 1
+          fi
           adb -s emulator-5554 shell uiautomator dump /sdcard/toolbar.xml
           adb -s emulator-5554 pull /sdcard/toolbar.xml "$d/toolbar.xml"
           read -r ax ay gx gy < <(python3 ui_coords.py "$d/toolbar.xml")

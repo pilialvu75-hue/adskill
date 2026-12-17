@@ -26,7 +26,9 @@ public final class Probe extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         try {
+            Log.i(TAG, "START_ACTIVITY");
             System.loadLibrary("brave_probe");
+            Log.i(TAG, "NATIVE_LOADED");
             var profile = new File(getFilesDir(), "synthetic");
             if (!profile.isDirectory() && !profile.mkdirs()) throw new IllegalStateException();
             try (var source = getAssets().open("cert9.db");
@@ -38,6 +40,7 @@ public final class Probe extends Activity {
             var view = new GeckoView(this);
             session = new GeckoSession();
             session.open(runtime);
+            Log.i(TAG, "SESSION_OPEN");
             view.setSession(session);
             var shell = new android.widget.LinearLayout(this);
             shell.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -76,6 +79,7 @@ public final class Probe extends Activity {
             runtime.getWebExtensionController().ensureBuiltIn(
                     "resource://android/assets/probe/", "controlled-probe@aivexus.test")
                 .accept(extension -> {
+                    Log.i(TAG, "EXTENSION_READY");
                     extension.setMessageDelegate(new WebExtension.MessageDelegate() {
                         @Override public GeckoResult<Object> onMessage(String app, Object payload,
                                 WebExtension.MessageSender sender) {
@@ -156,7 +160,7 @@ public final class Probe extends Activity {
                     });
                 }, error -> Log.i(TAG, "INSTALL_ERROR:" + error.getClass().getSimpleName()));
         } catch (Exception | LinkageError e) {
-            Log.i(TAG, "START_ERROR:" + e.getClass().getSimpleName());
+            Log.e(TAG, "START_ERROR:" + e.getClass().getSimpleName(), e);
         }
     }
     private void openFromToolbar() {
