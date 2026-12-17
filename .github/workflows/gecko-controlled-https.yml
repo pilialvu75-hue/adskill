@@ -146,6 +146,8 @@ jobs:
               sleep 1
             done
             cat "$d/tabs.log"
+            cat "$d/server.log"
+            adb -s emulator-5554 logcat -d -s GeckoConsole:E Gecko:E AndroidRuntime:E
             return 1
           }
           tap_label Schede
@@ -196,6 +198,7 @@ jobs:
           tap_label 'Apri indirizzo'
           wait_log 'COMMITTED_TOOLBAR_DOCUMENT tab=1 filtered=true'
           tap_label 'Apri pagina B'
+          wait_log 'NAV_ADMISSION fixture=B decision=PROMPT'
           tap_label 'Resta qui'
           wait_log ORIGIN_CONSENT_DENIED
           if grep -Fx /cross "$d/server.log"; then exit 1; fi
@@ -206,6 +209,7 @@ jobs:
           grep -Fx /cross "$d/server.log"
           grep -Fx CROSS_COOKIE_ISOLATED "$d/server.log"
           if grep -F CROSS_COOKIE_NONEMPTY "$d/server.log"; then exit 1; fi
+          wait_log 'CAN_BACK tab=1 enabled=true'
           location_changed() {
             for i in {1..35}; do
               adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"

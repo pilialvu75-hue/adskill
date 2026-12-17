@@ -9,7 +9,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         collector = "https://localhost:18444"
         snippets = {
-            "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<a href="https://127.0.0.1:18444/cross">Apri pagina B</a><script>setTimeout(() => {'
+            "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<a style="display:block;padding:18px;font-size:20px;margin:8px 0" href="https://127.0.0.1:18444/cross">Apri pagina B</a><script>setTimeout(() => {'
                 'for (const [i,path] of ["/denied.js","/denied-exception.js","/script.js","/hop"].entries()) { setTimeout(() => {'
                 'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node); }, i*160); }'
                 'const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image);'
