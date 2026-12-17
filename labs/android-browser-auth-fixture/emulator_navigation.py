@@ -37,6 +37,15 @@ def wait_for(label, attempts=8, scroll=False):
         if scroll:
             adb("shell", "input", "swipe", "420", "1080", "420", "620", "350")
         time.sleep(.5)
+    safe_text = ("Passaggio bloccato", "Reindirizzamento HTTPS", "Browser protetto",
+                 "Unknown synthetic credential", "Fixture login succeeded", "ADS Kill QA login",
+                 "Pagina web non disponibile", "net::ERR", "ERR_", "Continua in ADS Kill")
+    try:
+        labels = {node.get("text", "").strip() for node in snapshot().iter("node")}
+        print("Visible status classes:", [word for word in safe_text
+                                         if any(word.casefold() in label.casefold() for label in labels)])
+    except (ET.ParseError, subprocess.SubprocessError):
+        pass
     raise AssertionError("Did not see this ADS Kill control: " + label)
 
 
@@ -64,11 +73,13 @@ def main():
     tap("Apri indirizzo")
     tap("Continua in ADS Kill")
     tap("Consenti e continua")
+    print("Approved fixture identity origin", flush=True)
     tap("Fixture username")
     type_fixture(FIXTURE_USER)
     tap("Fixture password")
     type_fixture(FIXTURE_PASSWORD)
     tap("Fixture sign in")
+    print("Submitted synthetic login form", flush=True)
     wait_for("Fixture login succeeded")
     print("PASS: ADS Kill stayed foreground, approved the HTTPS identity hop and returned to the site after synthetic POST")
 
