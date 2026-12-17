@@ -10,8 +10,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         collector = "https://localhost:18444"
         snippets = {
             "/page": ("text/html", '<body>ADS Kill controlled HTTPS fixture<a href="https://127.0.0.1:18444/cross">Apri pagina B</a><script>setTimeout(() => {'
-                'for (const path of ["/script.js","/hop","/denied.js","/denied-exception.js"]) {'
-                'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node);}'
+                'for (const [i,path] of ["/denied.js","/denied-exception.js","/script.js","/hop"].entries()) { setTimeout(() => {'
+                'const node = document.createElement("script"); node.src = "https://localhost:18444" + path; document.body.append(node); }, i*160); }'
                 'const image = new Image(); image.src="https://localhost:18444/image"; document.body.append(image);'
                 'const frame = document.createElement("iframe"); frame.src="https://localhost:18444/frame"; document.body.append(frame);'
                 '}, 2300);</script></body>'),
