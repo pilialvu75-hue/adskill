@@ -32,10 +32,12 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: |
+            17
+            25
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.6.0'
       - name: Scope fixture trust to the temporary debug APK and verify the host fixture
         shell: bash
         run: |
@@ -73,7 +75,7 @@ jobs:
           sdk_ready=false
           for delay in 0 5 10; do
             sleep "$delay"
-            if timeout 160 "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" emulator platform-tools "$image"; then
+            if timeout 160 "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;35.0.0" "build-tools;36.0.0" emulator platform-tools "$image"; then
               sdk_ready=true
               break
             fi
