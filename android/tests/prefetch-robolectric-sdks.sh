@@ -7,7 +7,7 @@ fetch_sdk() {
   local version="$1" digest="$2" artifact="android-all-instrumented"
   local file="${artifact}-${version}.jar"
   local target="${HOME}/.m2/repository/org/robolectric/${artifact}/${version}"
-  local base="https://repo.maven.apache.org/maven2/org/robolectric/${artifact}/${version}"
+  local relative="org/robolectric/${artifact}/${version}"
   mkdir -p "$target"
   if [[ -f "$target/$file" ]] && printf '%s  %s\n' "$digest" "$target/$file" | sha512sum -c --status; then
     printf 'Verified cached Robolectric SDK: %s\n' "$version"
@@ -16,9 +16,17 @@ fetch_sdk() {
   local staging
   staging=$(mktemp "$target/.adskill-XXXXXX")
   trap 'rm -f -- "$staging"' RETURN
-  curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 \
-    --connect-timeout 15 --max-time 180 --proto '=https' "$base/$file" -o "$staging"
-  printf '%s  %s\n' "$digest" "$staging" | sha512sum -c --status
+  local host verified=false
+  for host in 'https://maven-central.storage-download.googleapis.com/maven2' 'https://repo.maven.apache.org/maven2'; do
+    if curl --fail --silent --show-error --retry 1 --retry-max-time 45 \
+        --connect-timeout 10 --max-time 75 --proto '=https' "$host/$relative/$file" -o "$staging" &&
+        printf '%s  %s\n' "$digest" "$staging" | sha512sum -c --status; then
+      verified=true
+      break
+    fi
+    printf 'Robolectric SDK %s could not be verified using %s\n' "$version" "$host" >&2
+  done
+  [[ "$verified" == true ]]
   mv -f -- "$staging" "$target/$file"
   trap - RETURN
   printf 'Fetched and verified Robolectric SDK: %s\n' "$version"
