@@ -1,4 +1,4 @@
-name: ADS Kill single APK qualification
+name: ADS Kill lossless ARM64 cap lab
 on:
   pull_request:
     paths: ['.github/workflows/android-universal-apk-qualification.yml']
@@ -20,65 +20,85 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - name: Verify exact inputs and enumerate official ABIs
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b 11d9228a4da2380291606125248c15a3b2974cad
-          git worktree add --detach "$RUNNER_TEMP/baseline" f13522328af95cc025cd6de7200636b0e9fa5e2b
-          git worktree add --detach "$RUNNER_TEMP/engine" 11d9228a4da2380291606125248c15a3b2974cad
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --retry 4 --proto '=https' \
-            'https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/162.0.20261214154921/geckoview-162.0.20261214154921.aar' -o gecko.aar
-          curl --fail --silent --show-error --location --retry 4 --proto '=https' \
-            'https://repo.maven.apache.org/maven2/info/guardianproject/tor-android/0.4.9.18.1/tor-android-0.4.9.18.1.aar' -o tor.aar
-          sha256sum gecko.aar tor.aar | tee -a "$GITHUB_STEP_SUMMARY"
-          for name in gecko tor; do
-            unzip -Z1 "$name.aar" | awk -F/ '$1=="jni" && $3 ~ /[.]so$/ {print $2}' | sort -u | tee "$name-abis"
-            echo "$name ABIs: $(paste -sd, "$name-abis")" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-      - name: Build debug-only compressed baseline and single three-ABI candidate
+      - name: Compare original packaging to one lossless Deflate-9 repack
+        shell: bash
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           "$sdk" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
-          cd "$RUNNER_TEMP"
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('baseline/android/app/build.gradle')
-          s = p.read_text()
-          assert s.count('    defaultConfig {') == 1
-          p.write_text(s.replace('    defaultConfig {', '    packaging { jniLibs { useLegacyPackaging = true } }\n    defaultConfig {'))
-          p = Path('engine/android/app/build.gradle')
-          s = p.read_text()
-          assert s.count('if (braveLab) ndk { abiFilters braveLabAbi }') == 1
-          p.write_text(s.replace('if (braveLab) ndk { abiFilters braveLabAbi }',
-                                 "if (braveLab) ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }"))
-          p = Path('engine/labs/gecko-trusted-request/fixture/native/build.sh')
-          s = p.read_text()
-          assert s.count('  *) exit 2 ;;') == 1
-          p.write_text(s.replace('  *) exit 2 ;;',
-              '  armeabi-v7a) rust_target=armv7-linux-androideabi; clang_target=armv7a-linux-androideabi29 ;;\n  *) exit 2 ;;'))
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/arm64-cap"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin 11d9228a4da2380291606125248c15a3b2974cad
+          git worktree add --detach "$d/input" 11d9228a4da2380291606125248c15a3b2974cad
+          fixture="$d/input/labs/gecko-trusted-request/fixture"
+          (cd "$fixture" && bash native/build.sh arm64-v8a)
+          gradle -p "$d/input/android" --no-daemon :app:assembleDebug \
+            -PadskillBraveLab=true -PadskillBraveLabAbi=arm64-v8a -PadskillBraveLabDeflate=true
+          input="$(find "$d/input/android/app/build/outputs/apk/debug" -name '*-debug.apk' -print -quit)"
+          python3 - "$input" "$d/repack.zip" <<'PY'
+          import hashlib, sys, zipfile
+          def signature(n):
+              return n.upper().startswith("META-INF/") and n.upper().endswith((".SF", ".RSA", ".DSA", ".EC", "/MANIFEST.MF"))
+          with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], 'w') as dest:
+              rows = sorted(source.infolist(), key=lambda i: i.compress_size, reverse=True)
+              for i in rows[:20]:
+                  print("ZIP_MEMBER", i.compress_size, i.file_size, i.filename)
+              for row in source.infolist():
+                  if signature(row.filename): continue
+                  # Preserve names, payloads, and compression methods; rebuilt APK gets fresh signatures.
+                  dest.writestr(row, source.read(row.filename), compress_type=row.compress_type, compresslevel=9)
           PY
-          for abi in arm64-v8a x86_64 armeabi-v7a; do
-            grep -Fx "$abi" gecko-abis
-            grep -Fx "$abi" tor-abis
-            (cd engine/labs/gecko-trusted-request/fixture && bash native/build.sh "$abi")
-          done
-          gradle -p baseline/android --no-daemon :app:assembleDebug
-          gradle -p engine/android --no-daemon :app:assembleDebug -PadskillBraveLab=true -PadskillBraveLabDeflate=true
-          for build in baseline engine; do
-            apk="$(find "$build/android/app/build/outputs/apk/debug" -name '*-debug.apk' -print -quit)"
-            test -s "$apk"
-            echo "$build compressed APK bytes: $(stat -c %s "$apk")" | tee -a "$GITHUB_STEP_SUMMARY"
-            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$build.badging"
-            grep -E '^package:|^sdkVersion:|^native-code:' "$build.badging" | tee -a "$GITHUB_STEP_SUMMARY"
-            unzip -lv "$apk" | grep -E 'lib(geckoview|xul|tor|brave_probe)\.so' | tee "$build-libs"
-          done
-          for abi in arm64-v8a x86_64 armeabi-v7a; do
-            for lib in libxul.so libbrave_probe.so; do
-              grep -F "lib/$abi/$lib" engine-libs
-            done
-          done
-          grep -F "dev.aivexus.adskill.bravelab" engine.badging
-          grep -F "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86_64'" engine.badging
-          echo 'Packaging only; no installation, runtime, signing or release claims.' | tee -a "$GITHUB_STEP_SUMMARY"
+          "$bt/zipalign" -f -P 16 4 "$d/repack.zip" "$d/aligned.apk"
+          keytool -genkeypair -keystore "$d/repack-ephemeral.jks" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -dname 'CN=Disposable Packaging QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/repack-ephemeral.jks" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$d/repacked.apk" "$d/aligned.apk"
+          "$bt/apksigner" verify "$d/repacked.apk"
+          "$bt/zipalign" -c -P 16 4 "$d/repacked.apk"
+          python3 "$fixture/verify_abi16.py" "$d/repacked.apk" deflate libxul.so libbrave_probe.so
+          python3 - "$input" "$d/repacked.apk" <<'PY'
+          import hashlib, os, sys, zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:(hashlib.sha256(z.read(n)).hexdigest(), z.getinfo(n).compress_type)
+                          for n in z.namelist()
+                          if not (n.upper().startswith("META-INF/") and n.upper().endswith((".SF", ".RSA", ".DSA", ".EC", "/MANIFEST.MF")))}
+          before, after = sys.argv[1:]
+          assert payload(before) == payload(after), "non-signing entry changed"
+          old, new = map(os.path.getsize, (before, after))
+          print("LOSSLESS_ARM64_BYTES", old, new, "CAP", 120 * 1024 * 1024, "FITS", new <= 120 * 1024 * 1024)
+          PY
+          cp "$input" "$d/original.apk"
+          ! grep -R -F 'android:useEmbeddedDex="true"' "$d/input/android/app/src"
+          python3 - "$d/input/android/app/build.gradle" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          source = p.read_text()
+          marker = 'packaging { jniLibs { useLegacyPackaging = braveLabDeflate } }'
+          assert source.count(marker) == 1
+          p.write_text(source.replace(marker,
+            'packaging { jniLibs { useLegacyPackaging = braveLabDeflate }; dex { useLegacyPackaging = true } }'))
+          PY
+          gradle -p "$d/input/android" --no-daemon :app:assembleDebug \
+            -PadskillBraveLab=true -PadskillBraveLabAbi=arm64-v8a -PadskillBraveLabDeflate=true
+          "$bt/apksigner" verify "$input"
+          "$bt/zipalign" -c -P 16 4 "$input"
+          python3 "$fixture/verify_abi16.py" "$input" deflate libxul.so libbrave_probe.so
+          python3 - "$d/original.apk" "$input" <<'PY'
+          import hashlib, os, re, sys, zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:(hashlib.sha256(z.read(n)).hexdigest(), z.getinfo(n).compress_type)
+                          for n in z.namelist()
+                          if not (n.upper().startswith("META-INF/") and n.upper().endswith((".SF", ".RSA", ".DSA", ".EC", "/MANIFEST.MF")))}
+          before, after = sys.argv[1:]
+          left, right = payload(before), payload(after)
+          assert left.keys() == right.keys()
+          for name in left:
+              assert left[name][0] == right[name][0], name
+              if not re.fullmatch(r"classes[0-9]*[.]dex", name): assert left[name][1] == right[name][1], name
+          old, new = map(os.path.getsize, (before, after))
+          print("AGP_DEX_ARM64_BYTES", old, new, "CAP", 120 * 1024 * 1024, "FITS", new <= 120 * 1024 * 1024)
+          PY
