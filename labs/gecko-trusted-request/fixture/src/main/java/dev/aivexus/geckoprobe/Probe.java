@@ -37,7 +37,13 @@ public final class Probe extends Activity {
     static GeckoRuntime openEverydayRuntime(android.content.Context context) {
         if (fixtureRuntime != null) return null;
         if (everydayRuntime == null) {
-            var profile = new File(context.getFilesDir(), "everyday-no-fixture-root");
+            // Only the emulator's app-private test harness can select this separate profile.
+            // No Intent flag and never import the root into the ordinary profile.
+            var candidate = new File(context.getFilesDir(), "everyday-controlled-https");
+            boolean controlled = "ranchu".equals(android.os.Build.HARDWARE)
+                    && (context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                    && new File(candidate, "run-controlled").isFile();
+            var profile = controlled ? candidate : new File(context.getFilesDir(), "everyday-no-fixture-root");
             if (!profile.isDirectory() && !profile.mkdirs()) return null;
             everydayRuntime = GeckoRuntime.create(context, new GeckoRuntimeSettings.Builder()
                     .arguments(new String[]{"-profile", profile.getAbsolutePath()}).build());
