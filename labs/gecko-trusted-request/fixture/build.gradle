@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' version '9.4.0' }
+android {
+  namespace 'dev.aivexus.geckoprobe'
+  compileSdk {
+    version = release(37) { it.minorApiLevel = 2 }
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+  defaultConfig {
+    applicationId 'dev.aivexus.geckoprobe'
+    minSdk 29
+    targetSdk 35
+    versionCode 1
+    versionName '1'
+    ndk { abiFilters 'x86_64' }
+  }
+}
+dependencies { implementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921' }

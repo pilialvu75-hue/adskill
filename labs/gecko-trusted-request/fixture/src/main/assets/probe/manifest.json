@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Controlled HTTPS Gecko probe (fixture only)",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "controlled-probe@aivexus.test" } },
+  "permissions": ["nativeMessaging", "geckoViewAddons", "webRequest", "webRequestBlocking", "https://localhost/*"],
+  "background": { "scripts": ["observe.js"] }
+}
