@@ -67,6 +67,8 @@ jobs:
           javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,CommittedPublicDocument}.java test/{NavigationCheck,CommittedPublicDocumentCheck}.java
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.NavigationCheck
           java -cp "$d/hostclasses" dev.aivexus.geckoprobe.CommittedPublicDocumentCheck
+          javac -d "$d/hostclasses" src/main/java/dev/aivexus/geckoprobe/{HttpsNavigation,EverydayAddress}.java test/EverydayAddressCheck.java
+          java -cp "$d/hostclasses" dev.aivexus.geckoprobe.EverydayAddressCheck
           bash native/build.sh
           git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b
           test "$(git rev-parse FETCH_HEAD)" = f13522328af95cc025cd6de7200636b0e9fa5e2b
@@ -156,3 +158,24 @@ jobs:
           done
           grep -E "topResumedActivity.*ProtectedBrowserActivity" "$d/foreground.log"
           echo 'Single internal APK: real launcher and normal browser reach Gecko in the same application PID; Tor reader stays in a separate PID, with no network session started.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s emulator-5554 shell am force-stop "$app"
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          tap_label 'Navigazione protetta (beta)'
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'example.com'
+          tap_label 'Apri indirizzo'
+          loaded=false
+          for i in {1..12}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+            if python3 tab_coords.py "$d/tabs.xml" 'Example Domain' >/dev/null 2>&1; then loaded=true; break; fi
+            sleep 1
+          done
+          if [[ "$loaded" != true ]]; then
+            adb -s emulator-5554 logcat -d -s Gecko:E GeckoConsole:E AndroidRuntime:E
+            exit 1
+          fi
+          python3 tab_coords.py "$d/tabs.xml" 'Anteprima interna · Filtro Brave non ancora attivo'
+          echo 'Fresh ordinary Gecko profile: actual HTTPS example.com content through the user toolbar; no fixture trust or credentials.' | tee -a "$GITHUB_STEP_SUMMARY"
