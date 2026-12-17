@@ -5,12 +5,14 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -33,13 +35,12 @@ public final class BrowserPasswordAutofillInstrumentedTest {
         Instrumentation test = InstrumentationRegistry.getInstrumentation();
         Context app = test.getTargetContext();
         UiAutomation ui = test.getUiAutomation();
-        var manager = app.getSystemService(AutofillManager.class);
-        assertNotNull(manager);
-        var service = manager.getAutofillServiceComponentName();
-        assertNotNull("No selected test AutofillService", service);
-        assertEquals("Fixture must never use a real password provider.",
-            test.getContext().getPackageName(), service.getPackageName());
-        assertEquals(FixtureWebAutofillService.class.getName(), service.getClassName());
+        var expectedService = new ComponentName(test.getContext().getPackageName(),
+            FixtureWebAutofillService.class.getName());
+        String selected = Settings.Secure.getString(app.getContentResolver(), "autofill_service");
+        assertNotNull("Select the lab-only AutofillService on an isolated emulator first.", selected);
+        assertTrue("Fixture must never use a real password provider.",
+            expectedService.equals(ComponentName.unflattenFromString(selected)));
         var access = ui.getServiceInfo();
         access.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
@@ -68,8 +69,7 @@ public final class BrowserPasswordAutofillInstrumentedTest {
                 new Intent(app, ProtectedBrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             var activityManager = activity.getSystemService(AutofillManager.class);
             assertNotNull(activityManager);
-            assertTrue("The synthetic AutofillService is not enabled for the browser activity.",
-                activityManager.isEnabled());
+            awaitFixtureProvider(activityManager, expectedService);
             open(test, activity, URL);
             waitVisible(ui, "ADS Kill QA login");
 
@@ -117,6 +117,18 @@ public final class BrowserPasswordAutofillInstrumentedTest {
             }
             app.unregisterReceiver(events);
         }
+    }
+
+    private static void awaitFixtureProvider(AutofillManager manager, ComponentName expected) {
+        long deadline = SystemClock.elapsedRealtime() + 15000;
+        do {
+            ComponentName selected = manager.getAutofillServiceComponentName();
+            if (selected != null && !expected.equals(selected))
+                throw new AssertionError("Fixture must never use a real password provider.");
+            if (expected.equals(selected) && manager.isEnabled()) return;
+            SystemClock.sleep(150);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("The Android fixture AutofillService was not enabled for the browser activity.");
     }
 
     // Fixture-only diagnostic. Compare fixed synthetic test strings in the loopback
