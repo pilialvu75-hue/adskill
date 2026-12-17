@@ -34,7 +34,7 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           sudo apt-get -qq update
-          sudo apt-get -qq install libnss3-tools
+          sudo apt-get -qq install libnss3-tools ffmpeg
           d="$RUNNER_TEMP/gecko-probe"
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
@@ -78,7 +78,8 @@ jobs:
           grep -Fx lib/x86_64/libbrave_probe.so "$d/native-paths"
           grep -Fx lib/x86_64/libxul.so "$d/native-paths"
           if unzip -Z1 "$baseline" | grep -E 'lib(xul|brave_probe)\.so'; then exit 1; fi
-          python3 server.py "$d/server.pem" "$d/server.key" > "$d/server.log" &
+          ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=160x90:rate=24' -t 4 -an -c:v libvpx -b:v 100k "$d/playback.webm"
+          python3 server.py "$d/server.pem" "$d/server.key" "$d/playback.webm" > "$d/server.log" &
           server_pid=$!
           emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
           emulator_pid=$!
@@ -114,11 +115,13 @@ jobs:
             if grep -Fq 'matcher fixture=2 result=' "$d/observed.log" &&
                grep -Fq 'frame.js' "$d/observed.log" &&
                grep -Fq 'final.js' "$d/observed.log" &&
+               grep -Fxq /media-ready "$d/server.log" &&
                grep -Fxq /denied-exception.js "$d/server.log"; then break; fi
             sleep 1
           done
           grep -Fq NAVIGATION_FROM_TOOLBAR "$d/observed.log"
           grep -Fq COMMITTED_TOOLBAR_DOCUMENT "$d/observed.log"
+          cat "$d/server.log"
           python3 check.py "$d/observed.log"
           if grep -Fxq /denied.js "$d/server.log"; then
             echo "Cancellation ineffective" >&2
@@ -136,6 +139,17 @@ jobs:
             read -r px py < <(python3 tab_coords.py "$d/tabs.xml" "$1" "${2:-}")
             adb -s emulator-5554 shell input tap "$px" "$py"
           }
+          grep -Fx /media-ready "$d/server.log"
+          tap_label 'Riproduci video di prova'
+          for i in {1..25}; do
+            if grep -Fxq MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log" ||
+               grep -Fxq /media-error "$d/server.log"; then break; fi
+            sleep 1
+          done
+          cat "$d/server.log"
+          grep -Fx MEDIA_BYTES_SERVED "$d/server.log"
+          grep -Fx MEDIA_PLAYING_160x90_TIME_ADVANCING "$d/server.log"
+          echo "Controlled HTTPS VP8 playback advanced with Brave active; the synthetic unwanted script never reached the server." | tee -a "$GITHUB_STEP_SUMMARY"
           wait_log() {
             for i in {1..35}; do
               adb -s emulator-5554 logcat -d -s ADSKILL_GECKO:I > "$d/tabs.log"
