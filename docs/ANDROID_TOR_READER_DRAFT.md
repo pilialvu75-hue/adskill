@@ -32,3 +32,7 @@ Il ramo di prova aggiorna AGP/Gradle/JDK per i soli workflow PR di collaudo, sen
 alzare target/minimum SDK dell'app né toccare il canale di distribuzione. L'AAR
 scaricato da Maven Central aveva SHA-256
 `85083f2e4dcffdda46849b10cda81cbfaf7e484fb0fad3c23b91ee5f7c9ab061`.
+
+## Candidata 0.1.25-beta1
+
+Il lettore fa parte di ADS Kill Beta (stesso pacchetto della .24, versionCode 27), non richiede l’APK separato Tor Test. Il canale `Aggiorna` non cambia dal solo draft. Prove reali del lettore su Android 15 emulato: [HTTPS](https://github.com/pilialvu75-hue/adskill/actions/runs/50086192744) e [sito .onion ufficiale](https://github.com/pilialvu75-hue/adskill/actions/runs/50089619960), senza app Tor esterna; non valgono come verifica sul Galaxy. La firma stabile deve essere verificata nel workflow protetto prima della consegna di un aggiornamento sovrapponibile. Brave Shields e il blocco pubblicità in-video non sono inclusi.
