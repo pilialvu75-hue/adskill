@@ -79,6 +79,8 @@ jobs:
           printf '%s\n' "$badging" | grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$CODE' versionName='$VERSION'"
           printf '%s\n' "$badging" | grep -Fx "application-label:'ADS Kill'"
           [[ "$CODE" -gt 22 && "$VERSION" == "0.1.21-beta1" ]]
+      - name: Prime the pinned Robolectric SDKs for the UI tests
+        run: bash android/tests/prefetch-robolectric-sdks.sh
       - name: Test tab policy, browser UI and saved links
         working-directory: android
         env:
