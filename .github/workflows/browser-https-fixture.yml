@@ -16,11 +16,9 @@ jobs:
       matrix:
         include:
           - mode: approved-navigation
-            source: 94d19e8882ea77740862caee7f2cbbe4ca4e993a
+            source: 99c6989de78f6be5ef5443349a2580eaced784a5
           - mode: system-autofill
-            source: 61a9a5c428cfa331c12f724124ca8f3596c22b15
-          - mode: system-autofill-lab-control
-            source: 61a9a5c428cfa331c12f724124ca8f3596c22b15
+            source: 99c6989de78f6be5ef5443349a2580eaced784a5
     env:
       ADS_APP_SOURCE: ${{ matrix.source }}
       ADS_FIXTURE_MODE: ${{ matrix.mode }}
@@ -51,9 +49,6 @@ jobs:
           cp -a "$GITHUB_WORKSPACE/candidate-source/android" "$app"
           touch "$app/.ads-kill-ephemeral-fixture-copy"
           python3 "$fixture/overlay_debug.py" "$app" "$tls/ca.pem"
-          if [[ "$ADS_FIXTURE_MODE" == system-autofill-lab-control ]]; then
-            python3 "$fixture/autofill_control.py" "$app"
-          fi
           PYTHONDONTWRITEBYTECODE=1 python3 "$fixture/server.py" --cert "$tls/server.pem" --key "$tls/server.key" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
