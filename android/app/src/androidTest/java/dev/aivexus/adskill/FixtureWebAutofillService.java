@@ -17,15 +17,16 @@ import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillValue;
 import android.widget.RemoteViews;
 import java.util.List;
+import java.util.Set;
 
 /** Synthetic AndroidTest provider. Accepts only the test app origin and fixture inputs. */
 public final class FixtureWebAutofillService extends AutofillService {
-    static final String APP = "dev.aivexus.adskill";
+    static final String APP = "dev.aivexus.adskill.bravelab";
     static final String EVENT = APP + ".fixture.AUTOFILL";
-    static final String USER = "fixture-user";
-    static final String PASSWORD = "fixture-only-42";
+    static final String USER = "246802468024";
+    static final String PASSWORD = "135791357913579";
     static final String ACCOUNT = "ADS Kill fixture account";
-    private static final String FIXTURE_ORIGIN = "127.0.0.1";
+    private static final String FIXTURE_ORIGIN = "localhost";
     private static final String PREFS = "synthetic_provider";
     private static final String TAG = "AdsKillFixtureAutofill";
 
@@ -100,7 +101,8 @@ public final class FixtureWebAutofillService extends AutofillService {
         for (int i = contexts.size() - 1; i >= 0; i--) {
             AssistStructure structure = contexts.get(i).getStructure();
             if (structure.getActivityComponent() == null
-                    || !APP.equals(structure.getActivityComponent().getPackageName())) continue;
+                    || !APP.equals(structure.getActivityComponent().getPackageName())
+                    || !"dev.aivexus.geckoprobe.AuthProbe".equals(structure.getActivityComponent().getClassName())) continue;
             Fields fields = new Fields();
             for (int w = 0; w < structure.getWindowNodeCount(); w++)
                 walk(structure.getWindowNodeAt(w).getRootViewNode(), false, fields);
@@ -113,17 +115,17 @@ public final class FixtureWebAutofillService extends AutofillService {
         String domain = node.getWebDomain();
         if (domain != null) {
             String scheme = node.getWebScheme();
-            fixture = (FIXTURE_ORIGIN.equals(domain) || "https://127.0.0.1:18443/".equals(domain))
+            fixture = (FIXTURE_ORIGIN.equals(domain) || Set.of("localhost:18443", "https://localhost:18443/", "https://localhost:18443").contains(domain))
                 && (scheme == null || "https".equals(scheme));
         }
         ViewStructure.HtmlInfo html = node.getHtmlInfo();
-        if (fixture && html != null && "input".equals(html.getTag()) && node.getAutofillId() != null) {
+        if (fixture && node.getAutofillId() != null) {
             String[] hints = node.getAutofillHints();
             if (hints != null) for (String hint : hints) {
                 if ("username".equals(hint)) fields.user = node;
-                if ("current-password".equals(hint)) fields.password = node;
+                if ("current-password".equals(hint) || "password".equals(hint)) fields.password = node;
             }
-            if (html.getAttributes() != null) for (android.util.Pair<String, String> attribute : html.getAttributes()) {
+            if (html != null && "input".equals(html.getTag()) && html.getAttributes() != null) for (android.util.Pair<String, String> attribute : html.getAttributes()) {
                 if ("name".equals(attribute.first)) {
                     if ("username".equals(attribute.second)) fields.user = node;
                     if ("password".equals(attribute.second)) fields.password = node;
