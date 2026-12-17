@@ -35,7 +35,6 @@ public final class BrowserPasswordAutofillInstrumentedTest {
         UiAutomation ui = test.getUiAutomation();
         var manager = app.getSystemService(AutofillManager.class);
         assertNotNull(manager);
-        assertTrue("Install and select the AndroidTest-only fixture AutofillService first.", manager.isEnabled());
         var service = manager.getAutofillServiceComponentName();
         assertNotNull("No selected test AutofillService", service);
         assertEquals("Fixture must never use a real password provider.",
@@ -66,6 +65,10 @@ public final class BrowserPasswordAutofillInstrumentedTest {
                 .remove("android_password_autofill_enabled").commit();
             activity = (ProtectedBrowserActivity) test.startActivitySync(
                 new Intent(app, ProtectedBrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            var activityManager = activity.getSystemService(AutofillManager.class);
+            assertNotNull(activityManager);
+            assertTrue("The synthetic AutofillService is not enabled for the browser activity.",
+                activityManager.isEnabled());
             open(test, activity, URL);
             waitVisible(ui, "Fixture username");
 
