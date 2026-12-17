@@ -1,0 +1,24 @@
+name: ADS Kill ABI selector lab
+on:
+  pull_request:
+    paths: ['.github/workflows/android-abi-selector-lab.yml', 'android/**/AbiUpdateSelector*.java']
+permissions:
+  contents: read
+jobs:
+  selector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/selector"
+          mkdir -p "$target"
+          sources=android/app/src/main/java/dev/aivexus/adskill
+          javac -d "$target" "$sources/UpdateChannel.java" "$sources/AbiUpdateSelector.java" android/tests/AbiUpdateSelectorTest.java
+          java -cp "$target" dev.aivexus.adskill.AbiUpdateSelectorTest
