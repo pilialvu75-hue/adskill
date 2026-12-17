@@ -1,0 +1,78 @@
+name: ADS Kill single APK qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/android-universal-apk-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Verify exact inputs and enumerate official ABIs
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin f13522328af95cc025cd6de7200636b0e9fa5e2b 11d9228a4da2380291606125248c15a3b2974cad
+          git worktree add --detach "$RUNNER_TEMP/baseline" f13522328af95cc025cd6de7200636b0e9fa5e2b
+          git worktree add --detach "$RUNNER_TEMP/engine" 11d9228a4da2380291606125248c15a3b2974cad
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 4 --proto '=https' \
+            'https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/162.0.20261214154921/geckoview-162.0.20261214154921.aar' -o gecko.aar
+          curl --fail --silent --show-error --location --retry 4 --proto '=https' \
+            'https://repo.maven.apache.org/maven2/info/guardianproject/tor-android/0.4.9.18.1/tor-android-0.4.9.18.1.aar' -o tor.aar
+          sha256sum gecko.aar tor.aar | tee -a "$GITHUB_STEP_SUMMARY"
+          for name in gecko tor; do
+            unzip -Z1 "$name.aar" | awk -F/ '$1=="jni" && $3 ~ /[.]so$/ {print $2}' | sort -u | tee "$name-abis"
+            echo "$name ABIs: $(paste -sd, "$name-abis")" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Build debug-only compressed baseline and single dual-ABI candidate
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdk" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('baseline/android/app/build.gradle')
+          s = p.read_text()
+          assert s.count('    defaultConfig {') == 1
+          p.write_text(s.replace('    defaultConfig {', '    packaging { jniLibs { useLegacyPackaging = true } }\n    defaultConfig {'))
+          p = Path('engine/android/app/build.gradle')
+          s = p.read_text()
+          assert s.count('if (braveLab) ndk { abiFilters braveLabAbi }') == 1
+          p.write_text(s.replace('if (braveLab) ndk { abiFilters braveLabAbi }',
+                                 "if (braveLab) ndk { abiFilters 'arm64-v8a', 'x86_64' }"))
+          PY
+          for abi in arm64-v8a x86_64; do
+            grep -Fx "$abi" gecko-abis
+            grep -Fx "$abi" tor-abis
+            (cd engine/labs/gecko-trusted-request/fixture && bash native/build.sh "$abi")
+          done
+          gradle -p baseline/android --no-daemon :app:assembleDebug
+          gradle -p engine/android --no-daemon :app:assembleDebug -PadskillBraveLab=true -PadskillBraveLabDeflate=true
+          for build in baseline engine; do
+            apk="$(find "$build/android/app/build/outputs/apk/debug" -name '*-debug.apk' -print -quit)"
+            test -s "$apk"
+            echo "$build compressed APK bytes: $(stat -c %s "$apk")" | tee -a "$GITHUB_STEP_SUMMARY"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$build.badging"
+            grep -E '^package:|^sdkVersion:|^native-code:' "$build.badging" | tee -a "$GITHUB_STEP_SUMMARY"
+            unzip -lv "$apk" | grep -E 'lib(geckoview|xul|tor|brave_probe)\.so' | tee "$build-libs"
+          done
+          for abi in arm64-v8a x86_64; do
+            for lib in libxul.so libbrave_probe.so; do
+              grep -F "lib/$abi/$lib" engine-libs
+            done
+          done
+          grep -F "dev.aivexus.adskill.bravelab" engine.badging
+          echo 'Packaging only; no installation, runtime, signing or release claims.' | tee -a "$GITHUB_STEP_SUMMARY"
