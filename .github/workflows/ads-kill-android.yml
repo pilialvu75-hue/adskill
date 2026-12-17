@@ -66,6 +66,11 @@ jobs:
             android/tests/BrowserGuardTest.java
           java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.BrowserGuardTest
           java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.BrowserBookmarksTest
+          javac -d "$RUNNER_TEMP/adskill-tests" \
+            -cp "$RUNNER_TEMP/adskill-tests" \
+            android/app/src/main/java/dev/aivexus/adskill/BrowserTrackerShield.java \
+            android/tests/BrowserTrackerShieldTest.java
+          java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.BrowserTrackerShieldTest
           node android/tests/reader-overlay.test.cjs
       - name: Test Starter Pack diagnostics and original signing checks
         shell: bash

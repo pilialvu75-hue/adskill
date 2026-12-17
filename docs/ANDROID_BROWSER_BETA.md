@@ -33,3 +33,20 @@ Brave, GeckoView, Tor ed estensioni non fanno parte di questa beta.
   firmata senza disinstallare, verificare preferiti esistenti, aprire/cambiare
   schede, provare un popup e avviare/arrestare la VPN. La compilazione debug
   in CI non dimostra l'installazione sul Galaxy.
+
+## Protezione anti-tracciamento del browser (candidato, non rilascio)
+
+Il pulsante **Protezione pagina** apre anche una scheda con il numero di richieste
+a collettori noti che ADS Kill ha intercettato per il sito nella scheda corrente.
+Questo filtro locale aggiuntivo verifica solo alcuni endpoint documentati di terze
+parti, senza importare elenchi, script o codice da altri progetti. Non modifica
+indirizzi visitati, HTTPS, cookie di terze parti, DNS/VPN o il filtro ManhuaPlus.
+Per compatibilità si può mettere in pausa solo il filtro aggiuntivo per l'origine
+corrente e riattivarlo da lì. L'eccezione resta sul telefono e non vale altrove.
+Non vengono salvati gli indirizzi delle richieste intercettate. Il conteggio
+non stima né tutte le richieste né le informazioni sottratte a ogni servizio.
+Non è Brave Shields, non garantisce l'assenza di annunci video e non protegge
+un'altra app.
+
+Endpoint di riferimento: [Google Analytics Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference),
+[Microsoft Universal Event Tracking](https://learn.microsoft.com/advertising/guides/universal-event-tracking).

@@ -117,7 +117,7 @@ public final class ProtectedBrowserTabsTest {
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
             popup.dismiss();
             protection.performClick();
-            assertEquals(3, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
+            assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
         }
     }

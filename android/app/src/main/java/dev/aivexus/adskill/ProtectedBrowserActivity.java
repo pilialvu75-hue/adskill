@@ -42,6 +42,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private static final class Tab {
         final WebView web;
         final BrowserTabGuard guard = new BrowserTabGuard();
+        volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
         String visiblePage;
         String status = DEFAULT_STATUS;
@@ -70,6 +71,8 @@ public final class ProtectedBrowserActivity extends Activity {
     private static final String HISTORY_ENTRIES = "entries";
     private static final int MAX_HISTORY = 100;
     private static final String AUTO_HIDE = "auto_hide_reader_overlays";
+    private static final String TRACKER_EXCEPTIONS = "tracker_shield_origin_exceptions";
+    private static final int MAX_TRACKER_EXCEPTIONS = 100;
     private boolean autoHide = true;
     private String readerScript;
     private ReaderOverlayRules overlayRules;
@@ -214,8 +217,9 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(
                     WebView view, WebResourceRequest request) {
                 URI target = BrowserGuard.https(request.getUrl().toString());
-                if (!tab.guard.blocks(target, request.isForMainFrame()))
-                    return null;
+                boolean mainFrame = request.isForMainFrame();
+                if (!tab.guard.blocks(target, mainFrame)
+                        && !tab.trackerShield.intercept(target, mainFrame)) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
@@ -628,6 +632,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void addProtectionItems(Menu menu, Tab tab) {
         boolean pageOpen = activeReaderPage(tab) != null;
+        menuAction(menu, "Protezione anti-tracciamento", pageOpen, () -> showTrackerShield(tab));
         menuAction(menu, tab != null && tab.picking ? "Annulla selezione" : "Nascondi un riquadro",
                 pageOpen && readerScript != null, () -> {
             tab.picking = !tab.picking;
@@ -641,6 +646,55 @@ public final class ProtectedBrowserActivity extends Activity {
             visits.edit().putBoolean(AUTO_HIDE, autoHide).apply();
             for (Tab live : tabs.snapshot()) syncReader(live);
         });
+    }
+
+    private java.util.Set<String> trackerExceptions() {
+        return new java.util.HashSet<>(visits.getStringSet(TRACKER_EXCEPTIONS, java.util.Collections.emptySet()));
+    }
+
+    private boolean authorizeTab(Tab tab, URI target) {
+        if (!tab.guard.authorize(target)) return false;
+        String origin = tab.guard.origin();
+        boolean enabled = !trackerExceptions().contains(origin);
+        var previous = tab.trackerShield;
+        if (!origin.equals(previous.origin) || enabled != previous.enabled)
+            tab.trackerShield = new BrowserTrackerShield(origin, enabled);
+        return true;
+    }
+
+    private void showTrackerShield(Tab tab) {
+        if (!isActive(tab) || activeReaderPage(tab) == null) return;
+        var current = tab.trackerShield;
+        if (current.origin == null) return;
+        new AlertDialog.Builder(this).setTitle("Protezione anti-tracciamento")
+            .setMessage((current.enabled ? "Filtro tracker: attivo" : "Filtro tracker: in pausa per questo sito")
+                + "\nSito: " + current.origin
+                + "\nRichieste di tracciamento bloccate in questa scheda: " + current.count()
+                + "\nI cookie di terze parti restano bloccati. Il filtro DNS e le altre protezioni non cambiano.")
+            .setNegativeButton("Chiudi", null)
+            .setPositiveButton(current.enabled ? "Metti in pausa per questo sito" : "Riattiva per questo sito",
+                (dialog, which) -> setTrackerShieldForOrigin(tab, current))
+            .show();
+    }
+
+    private void setTrackerShieldForOrigin(Tab tab, BrowserTrackerShield previous) {
+        if (!isActive(tab) || tab.trackerShield != previous
+                || !previous.origin.equals(tab.guard.origin())) return;
+        var exceptions = trackerExceptions();
+        if (previous.enabled && exceptions.size() >= MAX_TRACKER_EXCEPTIONS) {
+            setStatus(tab, "Limite di eccezioni raggiunto. Riattiva il filtro su un altro sito.");
+            return;
+        }
+        if (previous.enabled) exceptions.add(previous.origin);
+        else exceptions.remove(previous.origin);
+        visits.edit().putStringSet(TRACKER_EXCEPTIONS, exceptions).apply();
+        // Refresh any other open tab on this exact origin; nothing is sent out.
+        for (Tab live : tabs.snapshot()) {
+            if (previous.origin.equals(live.guard.origin()))
+                live.trackerShield = new BrowserTrackerShield(previous.origin, !previous.enabled);
+        }
+        setStatus(tab, previous.enabled ? "Filtro tracker in pausa per questo sito"
+            : "Filtro tracker attivo per le prossime richieste");
     }
 
     private void menuAction(Menu menu, String title, boolean enabled, Runnable action) {
@@ -685,7 +739,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
-        tab.guard.authorize(target);
+        if (!authorizeTab(tab, target)) return;
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
@@ -797,7 +851,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.readerNavigation++;
         tab.picking = false;
         tab.web.stopLoading();
-        if (!tab.guard.authorize(target)) return;
+        if (!authorizeTab(tab, target)) return;
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
