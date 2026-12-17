@@ -14,13 +14,17 @@ public final class Probe extends Activity {
     private final java.util.ArrayList<Tab> tabs = new java.util.ArrayList<>();
     private Tab selected;
     private int serial;
-    private android.widget.Button tabButton;
+    private android.widget.Button tabButton, backButton, forwardButton;
+    private android.app.AlertDialog consent;
     private static final class Tab {
         final GeckoSession session = new GeckoSession();
         final RequestBoundary boundary = new RequestBoundary(true);
         final boolean filtering;
         final int id;
-        boolean navigating, committed;
+        final HttpsNavigation policy = new HttpsNavigation(true);
+        String loading = "", location = "";
+        boolean navigating, committed, back, forward;
+        long epoch;
         int engineTab = -1;
         Tab(int id, boolean filtering) { this.id = id; this.filtering = filtering; }
     }
@@ -75,6 +79,10 @@ public final class Probe extends Activity {
             tabButton.setOnClickListener(v -> showTabs());
             tools.addView(tabButton);
             shell.addView(tools);
+            var nav = new android.widget.LinearLayout(this);
+            backButton = navigationButton(nav, "←", "Indietro", false);
+            forwardButton = navigationButton(nav, "→", "Avanti", true);
+            shell.addView(nav);
             shell.addView(view, new android.widget.LinearLayout.LayoutParams(-1, 0, 1));
             setContentView(shell);
             address.setEnabled(false);
@@ -106,7 +114,6 @@ public final class Probe extends Activity {
                             var boundary = tab.boundary;
                             if ("main_frame".equals(row.optString("type"))) {
                                 boundary.invalidate();
-                                tab.committed = false;
                                 return GeckoResult.fromValue(null);
                             }
                             RequestBoundary.Kind kind = switch (row.optString("type")) {
@@ -204,14 +211,38 @@ public final class Probe extends Activity {
         }, "bind");
         tab.session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest request) {
-                return source == tab.session && tab.navigating && !tab.committed && TOP.equals(request.uri)
-                        ? GeckoResult.allow() : GeckoResult.deny();
+                return source == tab.session && tabs.contains(tab) ? requestNavigation(tab, request)
+                        : GeckoResult.deny();
+            }
+            @Override public void onCanGoBack(GeckoSession source, boolean value) {
+                tab.back = value; if (selected == tab) syncNavigation();
+            }
+            @Override public void onCanGoForward(GeckoSession source, boolean value) {
+                tab.forward = value; if (selected == tab) syncNavigation();
+            }
+            @Override public void onLocationChange(GeckoSession source, String url,
+                    java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
+                if (source != tab.session || !tabs.contains(tab)) return;
+                if (!tab.location.equals(url)) {
+                    tab.boundary.invalidate();
+                    tab.epoch++;
+                }
+                tab.location = tab.policy.parse(url) == null ? "" : url;
+                if (selected == tab) address.setText(tab.location);
+                Log.i(TAG, "LOCATION tab=" + tab.id + " fixture=" + fixtureLabel(tab.location));
             }
         });
         tab.session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override public void onPageStart(GeckoSession source, String url) {
+                if (source != tab.session || !tabs.contains(tab)) return;
+                tab.boundary.invalidate();
+                tab.epoch++;
+                tab.loading = tab.policy.parse(url) == null ? "" : url;
+            }
             @Override public void onPageStop(GeckoSession source, boolean success) {
                 if (source != tab.session || !tabs.contains(tab)) return;
-                tab.committed = tab.navigating && success;
+                tab.committed = tab.navigating && success && TOP.equals(tab.loading) && TOP.equals(tab.location);
+                if (success && tab.loading.equals(tab.location)) tab.policy.committed(tab.location);
                 if (tab.committed) maybeAuthorize(tab);
                 else tab.boundary.invalidate();
             }
@@ -233,7 +264,9 @@ public final class Probe extends Activity {
         }
         selected = tab;
         view.setSession(tab.session);
-        address.setText(tab.navigating ? TOP : "");
+        if (consent != null) consent.dismiss();
+        address.setText(tab.location);
+        syncNavigation();
         Log.i(TAG, "SELECT_TAB=" + tab.id);
     }
 
@@ -263,20 +296,86 @@ public final class Probe extends Activity {
         Log.i(TAG, "CLOSED_TAB=" + tab.id);
     }
 
+    private static String fixtureLabel(String url) {
+        return TOP.equals(url) ? "A" : "https://127.0.0.1:18444/cross".equals(url) ? "B" : "other";
+    }
+
+    private android.widget.Button navigationButton(android.widget.LinearLayout row, String glyph,
+            String label, boolean forward) {
+        var button = new android.widget.Button(this);
+        button.setEnabled(false);
+        button.setText(glyph);
+        button.setContentDescription(label);
+        button.setOnClickListener(v -> {
+            var tab = selected;
+            if (tab == null || !(forward ? tab.forward : tab.back)) return;
+            if (consent != null) consent.dismiss();
+            tab.boundary.invalidate();
+            tab.epoch++;
+            tab.policy.historyGesture();
+            if (forward) tab.session.goForward(); else tab.session.goBack();
+        });
+        row.addView(button);
+        return button;
+    }
+
+    private void syncNavigation() {
+        backButton.setEnabled(selected != null && selected.back);
+        forwardButton.setEnabled(selected != null && selected.forward);
+    }
+
+    private GeckoResult<AllowOrDeny> requestNavigation(Tab tab, GeckoSession.NavigationDelegate.LoadRequest r) {
+        var result = tab.policy.decide(r.uri, tab.location, r.triggerUri, r.isDirectNavigation,
+                r.isRedirect, r.hasUserGesture, r.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW);
+        if (result == HttpsNavigation.Decision.PROMPT && selected == tab) requestConsent(tab, r.uri);
+        if (result != HttpsNavigation.Decision.ALLOW) return GeckoResult.deny();
+        tab.boundary.invalidate();
+        tab.epoch++;
+        return GeckoResult.allow();
+    }
+
+    private void requestConsent(Tab tab, String next) {
+        if (consent != null) consent.dismiss();
+        long epoch = tab.epoch;
+        consent = new android.app.AlertDialog.Builder(this).setTitle("Aprire un altro sito?")
+                .setMessage(tab.policy.parse(next).origin())
+                .setNegativeButton("Resta qui", (d, which) -> Log.i(TAG, "ORIGIN_CONSENT_DENIED"))
+                .setPositiveButton("Apri sito", (d, which) -> {
+                    if (selected == tab && tabs.contains(tab) && tab.epoch == epoch && !isDestroyed()) {
+                        Log.i(TAG, "ORIGIN_CONSENT_ACCEPTED");
+                        loadFromUi(tab, next);
+                    }
+                }).create();
+        consent.show();
+    }
+
     private void openFromToolbar() {
         var tab = selected;
-        if (!rendererReady || tab == null || tab.navigating || !TOP.equals(address.getText().toString())) return;
+        String next = address.getText().toString().strip();
+        if (!rendererReady || tab == null || tab.policy.parse(next) == null) return;
+        var origin = tab.policy.parse(tab.location);
+        if (origin != null && !origin.origin().equals(tab.policy.parse(next).origin())) {
+            requestConsent(tab, next);
+            return;
+        }
+        loadFromUi(tab, next);
+    }
+
+    private void loadFromUi(Tab tab, String next) {
         tab.boundary.invalidate();
+        tab.epoch++;
         tab.navigating = true;
+        tab.policy.direct(next);
         address.clearFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(address.getWindowToken(), 0);
-        tab.session.loadUri(TOP);
+        tab.session.loadUri(next);
         Log.i(TAG, "NAVIGATION_FROM_TOOLBAR tab=" + tab.id);
     }
 
     @Override protected void onDestroy() {
         rendererReady = false;
+        if (consent != null) consent.dismiss();
         if (extension != null) extension.setMessageDelegate(null, "probe");
         if (selected != null) view.releaseSession();
         for (Tab tab : new java.util.ArrayList<>(tabs)) destroyTab(tab);
