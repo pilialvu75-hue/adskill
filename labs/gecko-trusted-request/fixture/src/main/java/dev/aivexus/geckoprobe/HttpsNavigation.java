@@ -57,7 +57,7 @@ final class HttpsNavigation {
         if (next == null || newWindow) return Decision.DENY;
         if (direct && !redirect && raw.equals(exact)) return Decision.ALLOW;
         if (now == null) return Decision.DENY;
-        if (next.origin.equals(now.origin)) return allow(raw);
+        if (next.origin.equals(now.origin)) return Decision.ALLOW;
         if (redirect) return Decision.DENY;
         if (deadline != 0 && System.nanoTime() - deadline <= 0 && raw.equals(adjacent))
             return Decision.ALLOW;
