@@ -26,11 +26,11 @@ public final class NavigationCheck {
         p.direct(B);
         require(p.decide(B,A,A,true,false,false,false), ALLOW);
         p.committed(B);
-        p.historyGesture();
+        require(p.historyGesture(A), true);
         require(p.decide(A,B,null,false,false,false,false), ALLOW);
         require(p.decide(A,B,null,false,false,false,false), DENY);
         var otherTab = new HttpsNavigation(true);
-        otherTab.historyGesture();
+        require(otherTab.historyGesture(A), false);
         require(otherTab.decide(A,B,null,true,false,true,false), DENY);
         System.out.println("HTTPS navigation policy passed (synthetic parser/intent/state checks)");
     }

@@ -12,6 +12,7 @@ final class HttpsNavigation {
     private final LinkedHashSet<String> history = new LinkedHashSet<>();
     private String exactDirect;
     private long historyDeadline;
+    private String exactHistory;
 
     HttpsNavigation(boolean fixtureOnly) { this.fixtureOnly = fixtureOnly; }
 
@@ -33,17 +34,22 @@ final class HttpsNavigation {
     void direct(String url) {
         exactDirect = url;
         historyDeadline = 0;
+        exactHistory = null;
     }
 
-    void historyGesture() {
+    boolean historyGesture(String target) {
         exactDirect = null;
-        historyDeadline = System.nanoTime() + 2_000_000_000L;
+        exactHistory = history.contains(target) ? target : null;
+        historyDeadline = exactHistory == null ? 0 : System.nanoTime() + 2_000_000_000L;
+        return exactHistory != null;
     }
 
     Decision decide(String raw, String current, String trigger, boolean direct,
                     boolean redirect, boolean userGesture, boolean newWindow) {
         long deadline = historyDeadline;
         historyDeadline = 0;
+        String adjacent = exactHistory;
+        exactHistory = null;
         String exact = exactDirect;
         exactDirect = null;
         var next = parse(raw);
@@ -53,7 +59,7 @@ final class HttpsNavigation {
         if (now == null) return Decision.DENY;
         if (next.origin.equals(now.origin)) return allow(raw);
         if (redirect) return Decision.DENY;
-        if (deadline != 0 && System.nanoTime() - deadline <= 0 && history.contains(raw))
+        if (deadline != 0 && System.nanoTime() - deadline <= 0 && raw.equals(adjacent))
             return Decision.ALLOW;
         var causedBy = parse(trigger);
         // Do not replay query data or a fragment from an untrusted page as a new GET.

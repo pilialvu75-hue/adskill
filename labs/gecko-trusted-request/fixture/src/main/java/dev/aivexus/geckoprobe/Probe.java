@@ -25,6 +25,7 @@ public final class Probe extends Activity {
         String loading = "", location = "";
         boolean navigating, committed, back, forward;
         long epoch;
+        GeckoSession.HistoryDelegate.HistoryList historyState;
         int engineTab = -1;
         Tab(int id, boolean filtering) { this.id = id; this.filtering = filtering; }
     }
@@ -116,6 +117,7 @@ public final class Probe extends Activity {
                                 boundary.invalidate();
                                 return GeckoResult.fromValue(null);
                             }
+                            if (tab != selected) return GeckoResult.fromValue(null);
                             RequestBoundary.Kind kind = switch (row.optString("type")) {
                                 case "script" -> RequestBoundary.Kind.SCRIPT;
                                 case "image" -> RequestBoundary.Kind.IMAGE;
@@ -132,6 +134,7 @@ public final class Probe extends Activity {
                                     Log.i(TAG, "NO_GRANT_TAB=" + tab.id);
                                 return GeckoResult.fromValue(null);
                             }
+                            final Tab decisionTab = tab;
                             final int uiTab = tab.id;
                             int which = switch (row.optString("case")) {
                                 case "/denied.js" -> 1;
@@ -147,7 +150,7 @@ public final class Probe extends Activity {
                                     long micros = (System.nanoTime() - start) / 1000;
                                     Log.i(TAG, "matcher fixture=" + which + " result=" + verdict
                                             + " callback_us=" + micros + " ui_tab=" + uiTab);
-                                    runOnUiThread(() -> decision.complete(verdict == 1 && boundary.current(input)));
+                                    runOnUiThread(() -> decision.complete(verdict == 1 && selected == decisionTab && boundary.current(input)));
                                 });
                             } catch (java.util.concurrent.RejectedExecutionException busy) {
                                 return GeckoResult.fromValue(null);
@@ -232,6 +235,11 @@ public final class Probe extends Activity {
                 Log.i(TAG, "LOCATION tab=" + tab.id + " fixture=" + fixtureLabel(tab.location));
             }
         });
+        tab.session.setHistoryDelegate(new GeckoSession.HistoryDelegate() {
+            @Override public void onHistoryStateChange(GeckoSession source, HistoryList history) {
+                if (source == tab.session && tabs.contains(tab)) tab.historyState = history;
+            }
+        });
         tab.session.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override public void onPageStart(GeckoSession source, String url) {
                 if (source != tab.session || !tabs.contains(tab)) return;
@@ -312,7 +320,13 @@ public final class Probe extends Activity {
             if (consent != null) consent.dismiss();
             tab.boundary.invalidate();
             tab.epoch++;
-            tab.policy.historyGesture();
+            var history = tab.historyState;
+            if (history == null) return;
+            int current = history.getCurrentIndex();
+            int next = current + (forward ? 1 : -1);
+            if (current < 0 || current >= history.size() || next < 0 || next >= history.size()
+                    || !tab.location.equals(history.get(current).getUri())
+                    || !tab.policy.historyGesture(history.get(next).getUri())) return;
             if (forward) tab.session.goForward(); else tab.session.goBack();
         });
         row.addView(button);
