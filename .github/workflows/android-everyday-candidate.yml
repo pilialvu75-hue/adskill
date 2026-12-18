@@ -182,6 +182,13 @@ jobs:
           tap_label 'Sul dispositivo'
           tap_label 'Attiva sul dispositivo'
           printf 'enabled/v1\n' > "$d/expected-history"
+          # input tap returns before the dialog callback's atomic write is committed.
+          enabled=false
+          for i in {1..8}; do
+            if adb -s "$serial" shell run-as "$app" test -f no_backup/everyday-history-v1; then enabled=true; break; fi
+            sleep 1
+          done
+          test "$enabled" = true
           adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
           cmp "$d/expected-history" "$d/current-history"
           adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/?dailyqa=1#exercise' -p "$app" >/dev/null
@@ -239,7 +246,12 @@ jobs:
           tap_label 'Sul dispositivo'
           get_label 'https://example.com/' >/dev/null
           tap_label 'Disattiva e cancella'
-          adb -s "$serial" shell run-as "$app" test ! -e no_backup/everyday-history-v1
+          deleted=false
+          for i in {1..8}; do
+            if adb -s "$serial" shell run-as "$app" test ! -e no_backup/everyday-history-v1; then deleted=true; break; fi
+            sleep 1
+          done
+          test "$deleted" = true
           echo 'Local history is off by default, persistently stores only the verified public home after opt-in, excludes AIVEXUS Access, and deletes on disable.' | tee -a "$GITHUB_STEP_SUMMARY"
           adb -s "$serial" shell input keyevent KEYCODE_BACK
           legacy=false
