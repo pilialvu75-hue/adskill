@@ -38,9 +38,11 @@ git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_prox
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
 python3 compat_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
-emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+sudo python3 compat_dns.py > "$d/dns.log" &
+dns=$!
+emulator -dns-server 127.0.0.1 -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
 ep=$!
-trap 'kill "$pp" "$ep" 2>/dev/null || true' EXIT
+trap 'kill "$pp" "$ep" "$dns" 2>/dev/null || true' EXIT
 test -n "$ep"
 serial=emulator-5554
 for i in {1..90}; do
@@ -59,7 +61,7 @@ cat <<'PREF' | adb -s "$serial" shell "run-as $app sh -c 'cat > $profile/user.js
 user_pref("network.proxy.type", 1);
 user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 18445);
-user_pref("network.proxy.no_proxies_on", "");
+user_pref("network.proxy.no_proxies_on", "missing-name.invalid");
 user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 PREF
@@ -109,3 +111,38 @@ if grep -Fxq WRONG_CERT_GET "$d/pixels.log"; then exit 1; fi
 open_page 'http://www.mozilla.org/'
 tap 'Questo browser apre solo indirizzi HTTPS. Nessun passaggio automatico a HTTP.'
 echo 'Bare HTTPS, default port, query + fragment, canonical and cross-site HTTPS redirects, rejected TLS certificate and explicit HTTP tested without external traffic.' | tee -a "$GITHUB_STEP_SUMMARY"
+open_page 'https://missing-name.invalid/'
+tap 'Sito non trovato'
+if grep -Fxq CONTROLLED_NXDOMAIN "$d/dns.log"; then
+  echo 'The loopback DNS fixture returned NXDOMAIN and Gecko showed the DNS explanation.'
+else
+  echo 'The reserved .invalid name was rejected before the stub; DNS explanation verified, packet not observed.'
+fi
+adb -s "$serial" shell cmd connectivity airplane-mode enable
+adb -s "$serial" shell svc wifi disable
+adb -s "$serial" shell svc data disable
+network_gone=false
+for i in {1..12}; do
+  adb -s "$serial" shell dumpsys connectivity > "$d/connectivity"
+  if grep -Eq 'Active default network: none|Active default network: null' "$d/connectivity"; then network_gone=true; break; fi
+  sleep 1
+done
+if [[ "$network_gone" != true ]]; then echo 'Emulator did not report loss of default network; offline branch unqualified'; exit 1; fi
+# adb reverse keeps loopback working even without an Android default network.
+adb -s "$serial" reverse --remove tcp:18445
+open_page 'https://www.iana.org/cross?offline=1'
+result=''
+for i in {1..12}; do
+  adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
+  adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
+  for candidate in 'Connessione assente' 'Connessione al sito non riuscita'; do
+    if python3 "$d/tab_coords.py" "$d/ui.xml" "$candidate" >/dev/null 2>&1; then result="$candidate"; break; fi
+  done
+  if [[ -n "$result" ]]; then break; fi
+  sleep 1
+done
+case "$result" in
+  'Connessione assente') echo 'Gecko reported offline and the browser showed the offline explanation.' ;;
+  'Connessione al sito non riuscita') echo 'Android had no default network; Gecko reported a broken proxy/connection, not OFFLINE. Connection explanation verified; Gecko OFFLINE remains unqualified.' ;;
+  *) echo 'No expected Gecko error page observed after detaching the test proxy.'; exit 1 ;;
+esac

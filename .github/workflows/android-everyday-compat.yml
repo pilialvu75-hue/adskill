@@ -1,4 +1,4 @@
-name: ADS Kill Everyday HTTPS compatibility (closed TLS)
+name: ADS Kill Everyday HTTPS compatibility (closed TLS and DNS)
 on:
   pull_request:
     paths:
