@@ -156,6 +156,7 @@ public final class ProtectedBrowserActivity extends Activity {
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
         setContentView(shell);
+        BrowserStart.fit(this, shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -691,6 +692,7 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
         Menu menu = popup.getMenu();
+        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);

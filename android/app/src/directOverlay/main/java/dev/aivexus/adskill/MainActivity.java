@@ -86,6 +86,11 @@ public final class MainActivity extends Activity {
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(stateBundle);
         NativeStarterPack.start(this);
+        if (BrowserStart.isLauncher(getIntent())) {
+            BrowserStart.open(this, BrowserRoute.everyday(this));
+            finish();
+            return;
+        }
         getWindow().setStatusBarColor(UiPrefs.background(this));
         getWindow().setNavigationBarColor(UiPrefs.background(this));
         if (!UiPrefs.dark(this)) {
@@ -641,6 +646,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
         IntentFilter filter = new IntentFilter(AdsVpnService.STATUS);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(statusChanged, filter, Context.RECEIVER_NOT_EXPORTED);

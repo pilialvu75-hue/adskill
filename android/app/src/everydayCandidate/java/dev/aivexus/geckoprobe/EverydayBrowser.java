@@ -61,6 +61,7 @@ public final class EverydayBrowser extends Activity {
 
 
     @Override protected void onCreate(Bundle state) {
+        dev.aivexus.adskill.BrowserStart.theme(this);
         super.onCreate(state);
         localHistory = new EverydayLocalHistory(this);
         var root = new LinearLayout(this);
@@ -76,6 +77,7 @@ public final class EverydayBrowser extends Activity {
         titleView.setText("Pagina: nuova scheda");
         root.addView(titleView);
         setContentView(root);
+        dev.aivexus.adskill.BrowserStart.fit(this, root);
         runtime = EverydayRuntime.open(getApplicationContext());
         if (runtime == null) {
             status.setText("Motore Gecko non disponibile.");
@@ -409,6 +411,8 @@ public final class EverydayBrowser extends Activity {
                     if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
                 });
         popup.heading(menuText("Privacy e impostazioni", "Confidentialité et réglages", "Privacy and settings", "Privacidad y ajustes"));
+        popup.item("⚙", dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
+                () -> dev.aivexus.adskill.BrowserStart.settings(this));
         popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));

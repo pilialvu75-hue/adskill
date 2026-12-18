@@ -19,7 +19,8 @@ public final class EverydayHomeView extends ScrollView {
         super(context);
         setFillViewport(true);
         var backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff111c2c, 0xff233a54, 0xff174245});
+                UiPrefs.dark(context) ? new int[]{0xff111c2c, 0xff233a54, 0xff174245}
+                        : new int[]{0xfff8fbff, 0xffe6f0f9, 0xffe4f4f0});
         setBackground(backdrop);
         var content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -73,7 +74,7 @@ public final class EverydayHomeView extends ScrollView {
         var t = new TextView(getContext());
         t.setText(text);
         t.setTextSize(sp);
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(UiPrefs.dark(getContext()) ? Color.WHITE : Color.rgb(25, 45, 59));
         t.setGravity(Gravity.CENTER);
         return t;
     }
