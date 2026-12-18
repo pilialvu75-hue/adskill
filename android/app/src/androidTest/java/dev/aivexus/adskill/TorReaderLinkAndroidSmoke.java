@@ -27,6 +27,7 @@ public final class TorReaderLinkAndroidSmoke {
             var result = TorReaderLinks.render(address, new TorReaderClient.Page(html, true),
                 (text, target) -> calls.add(target));
             TextView view = new TextView(instrument.getTargetContext());
+            view.setLayoutParams(new android.view.ViewGroup.LayoutParams(680, 600));
             view.setText(result, TextView.BufferType.SPANNABLE);
             view.setMovementMethod(LinkMovementMethod.getInstance());
             view.measure(View.MeasureSpec.makeMeasureSpec(680, View.MeasureSpec.EXACTLY),
