@@ -1,7 +1,7 @@
 # Tor per app — gates before shipping
 
 This opt-in preview debugs only consent and app selection, inside the ADS Kill project.
-`gradle -p android :app:assembleDebug :app:testDebugUnitTest -PadskillTorPerAppPreview=true`
+`gradle -p android :app:assembleDebug -PadskillTorPerAppPreview=true`
 produces an isolated debug ID, not an OTA, with no Internet permission or VPN service. The
 stored app-private list is never consumed by DNS, the browser reader, or a router.
 Only launcher-visible installed apps in the current profile are candidates; other profiles and
@@ -18,6 +18,9 @@ is BSD-3-Clause style; if later adapting anything, pin the upstream revision and
 and source obligations of every binary/dependency independently. This preview imports none.
 
 ## Next controlled lab (not run, no tunnel implemented)
+
+`python3 tools/qa/tor_per_app_counter_gate.py` checks the verifier with synthetic counters only.
+With a JSON file argument it checks future sanitized observer counts; it cannot authenticate provenance.
 
 Use a disposable API 35 guest with selected and unselected synthetic app UIDs and only
 host-local dual-stack endpoints (no real client traffic, public DNS, public relay, or credentials).
