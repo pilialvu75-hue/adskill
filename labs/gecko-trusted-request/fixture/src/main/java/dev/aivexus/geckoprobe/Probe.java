@@ -166,11 +166,12 @@ public final class Probe extends Activity {
                             try {
                                 work.execute(() -> {
                                     long start = System.nanoTime();
+                                    long cpuStart = android.os.Debug.threadCpuTimeNanos();
                                     int verdict = boundary.current(input)
                                         ? runMatcher(input.target(), input.source(), input.kind().ordinal()) : -1;
                                     long micros = (System.nanoTime() - start) / 1000;
                                     Log.i(TAG, "matcher fixture=" + which + " result=" + verdict
-                                            + " callback_us=" + micros + " ui_tab=" + uiTab);
+                                            + " callback_us=" + micros + " worker_cpu_us=" + (android.os.Debug.threadCpuTimeNanos() - cpuStart) / 1000 + " ui_tab=" + uiTab);
                                     runOnUiThread(() -> decision.complete(verdict == 1 && selected == decisionTab && boundary.current(input)));
                                 });
                             } catch (java.util.concurrent.RejectedExecutionException busy) {

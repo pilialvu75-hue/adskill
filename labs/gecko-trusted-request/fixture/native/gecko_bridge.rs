@@ -3,7 +3,12 @@
 use std::{ffi::{CStr, c_char}, sync::OnceLock};
 use crate::live::{Matcher, Outcome, PublicSubresource, Resource};
 
-static MATCHER: OnceLock<Matcher> = OnceLock::new();
+// Only the fixture Java executor owns this engine; the Everyday matcher below is untouched.
+// As in the original, the engine never crosses thread boundaries. Removing the second
+// dispatch removes scheduling jitter while preserving exact pre/post acceptance checks.
+thread_local! {
+    static FIXTURE_ENGINE: std::cell::OnceCell<adblock::Engine> = const { std::cell::OnceCell::new() };
+}
 static EVERYDAY_MATCHER: OnceLock<Matcher> = OnceLock::new();
 // Project-authored projection of exact collectors already reviewed in BrowserTrackerShield.
 const EVERYDAY_RULES: &str = concat!(
@@ -21,7 +26,15 @@ const RULES: &str = concat!(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn adskill_gecko_start() -> i32 {
-    start(&MATCHER, RULES)
+    std::panic::catch_unwind(|| FIXTURE_ENGINE.with(|owner| {
+        owner.get_or_init(|| {
+            use adblock::lists::{ParseOptions, RuleTypes};
+            let mut list = adblock::FilterSet::new(false);
+            list.add_filter_list(RULES.to_owned(), ParseOptions {rule_types:RuleTypes::NetworkOnly, ..ParseOptions::default()});
+            adblock::Engine::new_with_filter_set(list)
+        });
+        1
+    })).unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
@@ -39,7 +52,21 @@ fn start(slot: &OnceLock<Matcher>, rules: &str) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn adskill_gecko_match(target: *const c_char, source: *const c_char, kind: i32) -> i32 {
-    evaluate(&MATCHER, target, source, kind)
+    let limit = std::time::Instant::now() + std::time::Duration::from_millis(5);
+    std::panic::catch_unwind(|| {
+        if target.is_null() || source.is_null() { return -1; }
+        let (Ok(t), Ok(s)) = (unsafe { CStr::from_ptr(target) }.to_str(),
+            unsafe { CStr::from_ptr(source) }.to_str()) else { return -1; };
+        if [t,s].into_iter().any(|url| !url.starts_with("https://") || url.len() > 4096 ||
+            url.bytes().any(|b| b.is_ascii_control())) || std::time::Instant::now() >= limit { return -1; }
+        let mode = match kind {0=>"script",1=>"image",2=>"stylesheet",_=>return -1};
+        FIXTURE_ENGINE.with(|owner| {
+            let Some(engine) = owner.get() else { return -1; };
+            let Ok(req) = adblock::request::Request::new(t,s,mode,"GET") else { return -1; };
+            let block = engine.check_network_request(&req).should_block();
+            if std::time::Instant::now() >= limit { -1 } else if block { 1 } else { 0 }
+        })
+    }).unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]
