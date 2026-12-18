@@ -30,7 +30,7 @@ pub extern "C" fn adskill_gecko_start() -> i32 {
         owner.get_or_init(|| {
             use adblock::lists::{ParseOptions, RuleTypes};
             let mut list = adblock::FilterSet::new(false);
-            list.add_filter_list(RULES, ParseOptions {rule_types:RuleTypes::NetworkOnly, ..ParseOptions::default()});
+            list.add_filter_list(RULES.to_owned(), ParseOptions {rule_types:RuleTypes::NetworkOnly, ..ParseOptions::default()});
             adblock::Engine::new_with_filter_set(list)
         });
         1
