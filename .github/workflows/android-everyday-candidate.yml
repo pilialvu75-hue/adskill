@@ -1,4 +1,4 @@
-name: ADS Kill Everyday fixture-free candidate
+name: ADS Kill Everyday exact-APK Tor live reader QA
 on:
   pull_request:
     paths:
@@ -16,7 +16,7 @@ jobs:
       matrix:
         abi: [arm64-v8a, x86_64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
         with:
@@ -156,3 +156,77 @@ jobs:
           done
           test "$rendered" = true
           echo 'Fixture-free Everyday Android candidate rendered ordinary HTTPS via the real app launcher and toolbar.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # The same installed APK, never a second package or a Tor Browser handoff.
+          sha256sum "$apk" | cut -d' ' -f1 | sed 's/^/DAILYQA_TESTED_SHA256 /' | tee -a "$GITHUB_STEP_SUMMARY"
+          if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
+            echo 'Refusing a guest with external Tor Browser installed'; exit 1
+          fi
+          tap_label() {
+            local xy
+            for i in {1..5}; do
+              if xy=$(get_label "$1" 2>/dev/null); then
+                read -r px py <<<"$xy"
+                adb -s "$serial" shell input tap "$px" "$py"
+                return
+              fi
+              sleep 1
+            done
+            echo "Control unavailable: $1"; return 1
+          }
+          test_tor() {
+            local label="$1" address="$2" marker="$3" started=false boot_pid=""
+            adb -s "$serial" shell am force-stop "$app"
+            adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+            for i in {1..9}; do
+              if xy=$(get_label 'Navigazione protetta (beta)' 2>/dev/null); then
+                read -r px py <<<"$xy"
+                if [[ "$py" -lt 595 ]]; then
+                  adb -s "$serial" shell input tap "$px" "$py"
+                  started=true
+                  break
+                fi
+              fi
+              adb -s "$serial" shell input swipe 160 520 160 295 350
+              sleep 1
+            done
+            test "$started" = true
+            tap_label 'Menu del browser'
+            tap_label 'Tor'
+            tap_label 'Lettore Tor integrato'
+            get_label 'Tor fermo.' >/dev/null
+            get_label 'Lettore Tor integrato • solo testo' >/dev/null
+            grep -F 'Non è Tor Browser' "$d/ui.xml" >/dev/null
+            local ordinary_pid
+            ordinary_pid=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
+            boot_pid=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
+            test -n "$ordinary_pid"
+            test -n "$boot_pid"
+            test "$ordinary_pid" != "$boot_pid"
+            echo "TOR_PROCESS $label ordinary=$ordinary_pid reader=$boot_pid" | tee -a "$GITHUB_STEP_SUMMARY"
+            tap_label 'https://… oppure http://…onion'
+            adb -s "$serial" shell input text "$address"
+            tap_label 'Apri tramite Tor'
+            local passed=false
+            for i in {1..30}; do
+              if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1; then
+                if grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
+                   ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then passed=true; fi
+                break
+              fi
+              if grep -F 'Nessun tentativo fuori da Tor.' "$d/ui.xml" >/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ "$passed" != true ]]; then
+              grep -oE 'Connessione Tor non pronta[^"]*|Nessun tentativo fuori da Tor[.]' "$d/ui.xml" | head -5 || true
+              adb -s "$serial" logcat -d --pid="$boot_pid" | grep -Ei 'Bootstrapped|Problem bootstrapping' | tail -12 || true
+              echo "TOR_NOT_VERIFIED $label; stopped without fallback or network changes" | tee -a "$GITHUB_STEP_SUMMARY"
+              return 1
+            fi
+            adb -s "$serial" logcat -d --pid="$boot_pid" | grep -Ei 'Bootstrapped' | tail -8 || true
+            echo "PASS $label: circuit-established gate, public response as plain text, no WebView or external Tor package" | tee -a "$GITHUB_STEP_SUMMARY"
+            tap_label 'Chiudi sessione Tor'
+            get_label 'Menu del browser' >/dev/null
+          }
+          test_tor HTTPS https://check.torproject.org/ 'Congratulations'
+          test_tor ONION http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/ 'Tor Project'
