@@ -72,17 +72,52 @@ jobs:
             adb -s emulator-5554 shell uiautomator dump /sdcard/combined.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/combined.xml > "$d/ui.xml"
           }
+          pick_node() {
+            python3 - "$d/ui.xml" "$1" <<'PY'
+          import sys, re, xml.etree.ElementTree as E
+          actions = {"clear": {"Clear address", "Cancella indirizzo", "Effacer l’adresse", "Borrar dirección"},
+                     "field": {"Cerca o digita un URL"}, "go": {"Apri indirizzo"}}
+          root = E.parse(sys.argv[1])
+          for n in root.iter("node"):
+              if n.get("content-desc") not in actions[sys.argv[2]]: continue
+              x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
+              print((x+X)//2, (y+Y)//2)
+              break
+          else: sys.exit(1)
+          PY
+          }
+          tap_node() {
+            local x y
+            read -r x y < <(pick_node "$1")
+            adb -s emulator-5554 shell input tap "$x" "$y"
+          }
           ready=false
           for i in {1..15}; do
             get_ui
-            if grep -Fq 'Example Domain' "$d/ui.xml" && grep -Fq 'content-desc="Clear address"' "$d/ui.xml"; then ready=true; break; fi
+            if grep -Fq 'Example Domain' "$d/ui.xml" && pick_node clear >/dev/null; then ready=true; break; fi
             sleep 1
           done
-          "$ready"
-          read -r x y < <(python3 -c 'import re,sys,xml.etree.ElementTree as E; n=next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Clear address"); x,y,X,Y=map(int,re.findall(r"[0-9]+",n.get("bounds"))); print((x+X)//2,(y+Y)//2)' "$d/ui.xml")
-          adb -s emulator-5554 shell input tap "$x" "$y"
+          if ! "$ready"; then
+            # Some system VIEW paths leave the first input focused. Drive explicit toolbar navigation.
+            tap_node field
+            adb -s emulator-5554 shell input keyevent KEYCODE_MOVE_END
+            for i in {1..36}; do adb -s emulator-5554 shell input keyevent KEYCODE_DEL; done
+            adb -s emulator-5554 shell input text 'https://example.org/'
+            get_ui
+            tap_node go
+            for i in {1..15}; do
+              get_ui
+              if grep -Fq 'Example Domain' "$d/ui.xml" && pick_node clear >/dev/null; then ready=true; break; fi
+              sleep 1
+            done
+          fi
+          if ! "$ready"; then
+            grep -Eo 'text="[^"]{1,90}"|content-desc="[^"]{1,75}"' "$d/ui.xml" | head -n 50 || true
+            exit 1
+          fi
+          tap_node clear
           get_ui
           grep -Fq 'Example Domain' "$d/ui.xml"
-          ! grep -Fq 'content-desc="Clear address"' "$d/ui.xml" || exit 1
+          ! pick_node clear >/dev/null || exit 1
           python3 -c 'import sys,xml.etree.ElementTree as E; n=next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Cerca o digita un URL"); assert n.get("focused")=="true" and not n.get("text","").startswith("http")' "$d/ui.xml"
           echo 'PASS exact combined generic APK: accessible X clears/focuses address without losing the loaded Classic HTTPS page.'
