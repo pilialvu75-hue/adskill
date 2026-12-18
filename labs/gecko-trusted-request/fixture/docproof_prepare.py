@@ -121,12 +121,16 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
             }
             const tab = request?.tab;''')
 with (p/"assets/public-tracker/prove.js").open("a") as out:
- out.write('\\nwindow.addEventListener("pageshow",event=>{if(event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});\\n'.replace("\\\\n","\\n"))
+ out.write("""
+window.addEventListener("pageshow",event=>{if(event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
+""")
 activity=p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java"
 one(activity, '        root.addView(shield);','''        root.addView(shield);
         var shadowRow = new LinearLayout(this);
         action(shadowRow,"Consenso shadow QA", () -> {
             var c = browserCommit;
+            android.util.Log.i("ADSKILL_DOC", "shadow_click visible=" + visible + " proof=" + (c != null)
+                    + " port=" + (downloadProofPort != null));
             if (visible && c != null && downloadProofPort != null) {
                 var m = new org.json.JSONObject();
                 try {
