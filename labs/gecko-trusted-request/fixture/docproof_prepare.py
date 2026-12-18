@@ -6,7 +6,7 @@ def one(path,a,b):
  path.write_text(s.replace(a,b))
 js=p/"assets/public-tracker/filter.js"
 one(js,"browser.runtime.onMessage.addListener((type, sender) => {",'''const observedSenders = new Map();
-let shadow = null, qaEvaluate = null, shadowEpoch = 0, raceRelease = null;
+let shadow = null, qaEvaluate = null, shadowEpoch = 0, raceRelease = null, postAckProbe = null;
 async function sendShadow(values) {
     try { await browser.runtime.sendNativeMessage("docgate",values); } catch (_) {}
 }
@@ -117,6 +117,8 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                     }
                     shadow = null; shadowEpoch++;
                     await sendShadow({shadowRetire:request.reason});
+                    if (request.reason === "pause" && old && request.transition)
+                        postAckProbe={ticket:request.transition,tab:old.tab,id:old.commit.id};
                     if (request.transition) {
                         if (request.reason === "testlost") {
                             await sendShadow({shadowAckLost:true});
@@ -124,8 +126,11 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                             port.postMessage({shadowAck:request.transition});
                         }
                     }
-                    if (request.reason === "pause" && old)
-                        await browser.tabs.sendMessage(old.tab,{qaShadowRace:"after_ack"},{documentId:old.commit.id});
+                } else if (request.shadowOp === "afterAck") {
+                    const pending = postAckProbe;
+                    postAckProbe = null;
+                    if (pending && pending.ticket === request.transition)
+                        await browser.tabs.sendMessage(pending.tab,{qaShadowRace:"after_ack"},{documentId:pending.id});
                 } else if (request.shadowOp === "grant") {
                     shadow = null;
                     const started = ++shadowEpoch;
@@ -292,6 +297,11 @@ one(activity,'    private void retireShadow(String reason) {','''    private lon
         shadowSession = null;
         status.setText("Revoca confermata QA");
         android.util.Log.i("ADSKILL_DOC","pre_ack_confirmed=" + reason);
+        if ("pause".equals(reason)) {
+            var proof = new org.json.JSONObject();
+            try { proof.put("shadowOp","afterAck"); proof.put("transition",ticket); channel.postMessage(proof); }
+            catch (org.json.JSONException | RuntimeException ignored) {}
+        }
         if (action != null) action.run();
     }
 
