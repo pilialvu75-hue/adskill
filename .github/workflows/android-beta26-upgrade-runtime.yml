@@ -1,0 +1,87 @@
+name: ADS Kill .25 to .26 Android upgrade with disposable signature
+on:
+  pull_request:
+    paths: ['.github/workflows/android-beta26-upgrade-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Install authentic source builds in sequence with a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin 2d61ef8ade838f2b4f54437cac8fd422c0181fe7
+          git worktree add --detach "$d/input" 2d61ef8ade838f2b4f54437cac8fd422c0181fe7
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          (cd "$d/input" && bash android/signing/build_classic_x86.sh)
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input")
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true
+          candidate="$PWD/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta1
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/candidate.apk" "$candidate"
+          "$bt/apksigner" verify "$d/candidate.apk"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/first"
+          grep -E 'versionCode=28( |$)' "$d/first"
+          boot_first="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/first" | head -n 1 | tr -d '\r')"
+          test -n "$boot_first"
+          sleep 2
+          adb -s emulator-5554 install -r "$d/candidate.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/next"
+          grep -E 'versionCode=29( |$)' "$d/next"
+          boot_next="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/next" | head -n 1 | tr -d '\r')"
+          test "$boot_first" = "$boot_next"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.com/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
+          for i in {1..12}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta | grep -F 'primaryCpuAbi=x86_64'
+          echo 'PASS: test-signed .25(28) to .26(29) install-over retained firstInstallTime; x86_64 routes to Classic. Not the production certificate. No APK uploaded.'
