@@ -101,6 +101,27 @@ jobs:
           gradle -p android --no-daemon :tortouch:assembleDebug :tortouch:assembleDebugAndroidTest -PadskillDirectArm64=true -PadskillOtaBeta=true
           adb -s "$serial" install android/tortouch/build/outputs/apk/debug/tortouch-debug.apk
           adb -s "$serial" install -t android/tortouch/build/outputs/apk/androidTest/debug/tortouch-debug-androidTest.apk
+          # The shim build/install can consume much of the screen-awake budget.
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" shell input keyevent KEYCODE_MENU
+          stage=launch
+          diagnostics() {
+            local rc=$?
+            if [[ "$rc" = 0 ]]; then return; fi
+            echo "QA_FAILED stage=$stage status=$rc"
+            adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -4 || true
+            adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
+            adb -s "$serial" shell dumpsys activity activities | sed -nE 's/.*topResumedActivity.*(MainActivity|ProtectedBrowserActivity|TorReaderActivity).*/QA_FOREGROUND \1/p' | head -2 || true
+            adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null || true
+            local root
+            root="$d/ui.xml"
+            if [[ -s "$root" ]]; then
+              for label in 'Navigazione protetta (beta)' 'Menu del browser' 'Lettore Tor integrato (solo testo)' 'Ricevuta tramite Tor. Solo testo.' 'Nessun tentativo fuori da Tor.'; do
+                if grep -Fq "$label" "$root"; then echo "QA_KNOWN_LABEL $label"; fi
+              done
+            fi
+          }
+          trap diagnostics ERR
           adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           get_label() {
             adb -s "$serial" shell uiautomator dump /sdcard/torqa.xml >/dev/null
@@ -129,6 +150,7 @@ jobs:
             done
             echo "Missing visible control: $1"; return 1
           }
+          stage=dashboard_find_browser
           opened=false
           for i in {1..9}; do
             if xy=$(get_label 'Navigazione protetta (beta)' 2>/dev/null); then
@@ -140,10 +162,12 @@ jobs:
             adb -s "$serial" shell input swipe 160 520 160 290 350
             sleep 1
           done
-          test "$opened" = true
+          [[ "$opened" = true ]] || { echo "QA_DASHBOARD_ENTRY_NOT_FOUND"; false; }
+          stage=browser_menu
           tap 'Menu del browser'
           tap 'Tor'
           tap 'Lettore Tor integrato (solo testo)'
+          stage=reader_open
           get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null
           normal=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
           reader=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
@@ -179,11 +203,14 @@ jobs:
           adb -s "$serial" shell input text 'https://check.torproject.org/'
           started=$(date +%s%3N)
           tap 'Apri tramite Tor'
+          stage=initial_https
           wait_page INITIAL 'Congratulations' "$started"
           started=$(date +%s%3N)
+          stage=first_link
           link 'Forum'
           wait_page LINK_ONE 'Tor Project Forum' "$started"
           started=$(date +%s%3N)
+          stage=back_and_idle
           tap 'Indietro'
           wait_page BACK 'Congratulations' "$started"
           no_tor_service
@@ -191,8 +218,10 @@ jobs:
           started=$(date +%s%3N)
           wait_page AFTER_PAUSE 'Congratulations' "$started"
           started=$(date +%s%3N)
+          stage=second_link
           link 'Volunteer'
           wait_page LINK_TWO 'Tor Project' "$started"
+          stage=home
           adb -s "$serial" shell input keyevent KEYCODE_HOME
           no_tor_service
           echo 'PASS: fresh link, Back, foreground idle with no Tor binding, second link, Home teardown'
