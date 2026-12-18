@@ -35,6 +35,18 @@ jobs:
           mkdir -p "$d"
           git fetch --no-tags --depth=1 origin b5bc3ad85acc26a6ceeddd75b22d51eee34bc4a7
           git worktree add --detach "$d/input" b5bc3ad85acc26a6ceeddd75b22d51eee34bc4a7
+          # Rebuild the old source with the same pinned versions and Mozilla-only
+          # GeckoView lookup, avoiding flaky requests for it to Maven Central.
+          python3 - "$d/input/android/settings.gradle" <<'PYREPO'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          before = "            maven { url 'https://maven.mozilla.org/maven2/'; content { includeGroup 'org.mozilla.geckoview' } }"
+          after = "            exclusiveContent {\n                forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }\n                filter { includeGroup 'org.mozilla.geckoview' }\n            }"
+          source = p.read_text()
+          assert source.count(before) == 1
+          p.write_text(source.replace(before, after))
+          PYREPO
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
