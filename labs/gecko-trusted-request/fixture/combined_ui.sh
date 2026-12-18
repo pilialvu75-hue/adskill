@@ -85,7 +85,6 @@ wait_pixel A_PAGE_GET "$((before_a + 1))"
 tap_label 'Pagina: Pixel A'
 tap_label 'Zoom e copia della pagina'
 tap_label 'Aumenta zoom'
-adb -s emulator-5554 shell input swipe 140 530 140 375 300
 tap_label 'Misura zoom QA'
 wait_pixel ZOOM_110 1
 tap_label 'Schede Gecko'
@@ -94,7 +93,6 @@ tap_label 'Cerca o digita un URL'
 adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
 tap_label 'Apri indirizzo'
 wait_pixel A_PAGE_GET "$((before_a + 2))"
-adb -s emulator-5554 shell input swipe 140 530 140 375 300
 tap_label 'Misura zoom QA'
 wait_pixel ZOOM_100 1
 tap_label 'Schede Gecko'

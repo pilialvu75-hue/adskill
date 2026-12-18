@@ -19,6 +19,7 @@ function probe() {
     i.src = 'https://www.google-analytics.com' + path + '?fixture=' + stamp;
   }
 }</script>
+<button onclick="fetch('/qa-zoom?v='+Math.round(Number(getComputedStyle(document.documentElement).zoom)*100))">Misura zoom QA</button>
 <button onclick="probe()">Invia sonda</button>
 <button onclick="location.reload()">Ricarica pagina QA</button>
 <a href="https://www.iana.org/qa" style="display:block;padding:14px">Altro sito QA</a>
@@ -26,7 +27,7 @@ function probe() {
 <a href="/everyday.txt" style="display:inline-block;padding:8px">Allegato QA</a>
 <a href="/refuse.txt" style="display:inline-block;padding:8px">Allegato con redirect QA</a>
 <a href="/slow.txt" style="display:inline-block;padding:8px">Allegato lento QA</a>
-<button onclick="fetch('/qa-zoom?v='+Math.round(Number(getComputedStyle(document.documentElement).zoom)*100))">Misura zoom QA</button>
+
 """
 CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
