@@ -82,6 +82,10 @@ test "$(grep -Fxc WASM_COLLECTOR "$d/pixels.log" || true)" = 0
 test "$(grep -Fxc WASM_NEUTRAL "$d/pixels.log")" = 40
 wait_doc closed_cancel=true 40
 wait_doc closed_cancel=false 40
+tap 'Iframe chiuso QA'
+wait_marker WASM_IFRAME_COLLECTOR
+test "$(grep -Fxc WASM_IFRAME_COLLECTOR "$d/pixels.log")" = 1
+wait_doc closed_cancel=false 41
 tap 'Pausa shadow QA'
 wait_doc pre_ack_confirmed=pause 1
 tap 'Sonda chiusa QA'
@@ -125,14 +129,15 @@ for i in {1..10}; do
   sleep 1
 done
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 5
-wait_doc 'closed_cancel=false' 45
+wait_doc 'closed_cancel=false' 46
 python3 - "$d/doc" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
 import re,sys
 s=open(sys.argv[1]).read()
-for verdict,count in (("true",40),("false",45)):
+for verdict,count in (("true",40),("false",46)):
     vals=sorted(map(int,re.findall(r"closed_cancel="+verdict+r" us=(\d+)",s)))
     assert len(vals)==count,(verdict,len(vals))
     print(f"WASM Gecko cancel={verdict}, n={count}, median_us={vals[len(vals)//2]}, max_us={vals[-1]}")
 print("Proxy: 0/40 burst collector, 40/40 neutral; all five post-revoke/unapproved/expired collector requests reached TLS.")
+print("Untrusted iframe collector under a valid top-level grant reached TLS and was not canceled.")
 print("BFCache was observed" if "history_stage=persisted" in s else "BFCache was not observed in this run")
 PY

@@ -7,7 +7,14 @@ s=s[:start]+'''PAGE = b"""<!doctype html><meta name=viewport content="width=devi
 <title>Closed WASM QA</title><a href="https://www.iana.org/qa">Altro sito chiuso QA</a>
 <button onclick="go(40,'burst')">Burst chiuso QA</button>
 <button onclick="go(1,'single')">Sonda chiusa QA</button>
+<button onclick="frameRun()">Iframe chiuso QA</button>
 <script>
+function frameRun(){
+ const i=document.createElement('iframe');
+ i.hidden=true;
+ i.src='/iframe-check';
+ document.body.append(i);
+}
 function go(n,mode){
  const pending=[];
  for(let i=0;i<n;i++) for(const path of mode==='burst'?['/collect','/neutral.png']:['/collect']){
@@ -23,12 +30,19 @@ function go(n,mode){
 needle='            if host == "www.mozilla.org" and path == "/qa-zoom":'
 assert s.count(needle)==1
 s=s.replace(needle,'''
+            if host=="www.mozilla.org" and path=="/iframe-check":
+                body=b'<html><body><img src="https://www.google-analytics.com/collect?closedWasm=iframe"></body></html>'
+                conn.sendall(("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nCache-Control: no-store\\r\\n"
+                              f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n\\r\\n").encode()+body)
+                return
             if host in {"www.mozilla.org","www.iana.org"} and path in {"/wasm-burst-done","/wasm-single-done"}:
                 print("WASM_BURST_DONE" if "burst" in path else "WASM_SINGLE_DONE",flush=True)
             if host=="www.google-analytics.com" and path in {"/collect","/neutral.png"}:
                 query=urlsplit(line[1]).query
                 if query.startswith("closedWasm=burst&"):
                     print("WASM_COLLECTOR" if path=="/collect" else "WASM_NEUTRAL",flush=True)
+                elif query=="closedWasm=iframe":
+                    print("WASM_IFRAME_COLLECTOR",flush=True)
                 elif query.startswith("closedWasm=single&"):
                     print("WASM_SINGLE_COLLECTOR",flush=True)
             if host in {"www.mozilla.org","www.iana.org"} and path == "/qa":
