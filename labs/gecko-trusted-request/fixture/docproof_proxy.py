@@ -8,6 +8,7 @@ s=s[:start]+'''PAGE = b"""<!doctype html><meta name=viewport content="width=devi
 <button onclick="go(40,'burst')">Burst chiuso QA</button>
 <button onclick="go(1,'single')">Sonda chiusa QA</button>
 <button id="qa-on-hidden" hidden onclick="go(1,'hidden')">Invio al background</button>
+<a target="_blank" rel="noopener" href="https://www.iana.org/external-new">Nuova finestra esterna QA</a>
 <button onclick="frameRun()">Iframe chiuso QA</button>
 <script>
 function frameRun(){
@@ -36,6 +37,8 @@ s=s.replace(needle,'''
                 conn.sendall(("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nCache-Control: no-store\\r\\n"
                               f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n\\r\\n").encode()+body)
                 return
+            if host=="www.iana.org" and path=="/external-new":
+                print("WASM_EXTERNAL_TARGET",flush=True)
             if host=="www.mozilla.org" and path=="/wasm-hidden-done":
                 print("WASM_HIDDEN_DONE",flush=True)
             if host in {"www.mozilla.org","www.iana.org"} and path in {"/wasm-burst-done","/wasm-single-done"}:

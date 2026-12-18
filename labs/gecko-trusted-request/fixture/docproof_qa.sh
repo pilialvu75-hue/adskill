@@ -79,6 +79,13 @@ wait_doc shadow_grant=true 1
 tap 'Sonda chiusa QA'
 wait_doc 'background_probe=single would=true' 1
 wait_marker WASM_SINGLE_DONE
+pid_first="$(adb -s "$serial" shell pidof "$app" | tr -d '\r')"
+test -n "$pid_first"
+tap 'Nuova finestra esterna QA'
+sleep 2
+adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser' >/dev/null
+if grep -Fq WASM_EXTERNAL_TARGET "$d/pixels.log"; then echo 'Unexpected external-target TLS hit'; exit 1; fi
+echo 'Real external target=_blank tap neither left the activity nor reached the destination TLS origin.'
 adb -s "$serial" shell input keyevent KEYCODE_HOME
 wait_doc android_background 1
 test "$(adb -s "$serial" shell dumpsys activity activities | grep -Ec 'topResumedActivity.*EverydayBrowser' || true)" = 0
@@ -95,6 +102,7 @@ adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.inte
 if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser' >/dev/null; then
   echo 'Resume did not restore the same browser Activity'; exit 1
 fi
+test "$(adb -s "$serial" shell pidof "$app" | tr -d '\r')" = "$pid_first"
 tap 'Sonda chiusa QA'
 wait_doc 'background_probe=single would=false' 1
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2
@@ -102,6 +110,8 @@ adb -s "$serial" shell am force-stop "$app"
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
 tap 'Apri browser'
 open_site 'https://www.mozilla.org/qa'
+pid_new="$(adb -s "$serial" shell pidof "$app" | tr -d '\r')"
+test -n "$pid_new" && test "$pid_new" != "$pid_first"
 tap 'Sonda chiusa QA'
 wait_doc 'background_probe=single would=false' 2
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 3
