@@ -120,7 +120,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+    @Test public void commonActionsVisibleAndOverflowRetainsFourGroupsPlusSettings() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -149,7 +149,7 @@ public final class ProtectedBrowserTabsTest {
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
             popup.dismiss();
             protection.performClick();
-            assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
+            assertEquals(5, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
         }
     }

@@ -692,7 +692,6 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
         Menu menu = popup.getMenu();
-        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
@@ -716,6 +715,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
 
