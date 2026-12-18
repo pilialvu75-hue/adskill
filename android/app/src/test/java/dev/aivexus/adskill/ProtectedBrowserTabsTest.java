@@ -120,7 +120,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowHasFourGroups() {
+    @Test public void commonActionsVisibleAndOverflowRetainsFourGroupsPlusSettings() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -142,7 +142,8 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(4, groups.size());
+            assertEquals(5, groups.size());
+            assertEquals(BrowserStart.settingsLabel(controller.get()), groups.getItem(4).getTitle());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
