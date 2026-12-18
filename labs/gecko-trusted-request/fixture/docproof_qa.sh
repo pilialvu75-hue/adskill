@@ -36,7 +36,7 @@ user_pref("network.proxy.no_proxies_on", "");
 user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 PREF
-adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
 tap() {
   local coords
   for i in {1..15}; do
@@ -99,7 +99,7 @@ tap 'Sonda chiusa QA'
 wait_doc 'background_probe=single would=false' 1
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2
 adb -s "$serial" shell am force-stop "$app"
-adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
 tap 'Apri browser'
 open_site 'https://www.mozilla.org/qa'
 tap 'Sonda chiusa QA'
