@@ -21,6 +21,7 @@ public final class EverydayBrowser extends Activity {
     private static final class Tab {
         final int label;
         String address = "", title = "";
+        String addressError;
         boolean back, forward;
         int zoomLevel = 100;
         String verifiedForCopy;
@@ -214,6 +215,10 @@ public final class EverydayBrowser extends Activity {
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
+        if (tab.addressError != null) {
+            titleView.setText(tab.addressError);
+            return;
+        }
         titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
@@ -251,6 +256,7 @@ public final class EverydayBrowser extends Activity {
                     resetCommit();
                     return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
                 }
+                tab.addressError = null;
                 tab.proof = null;
                 tab.verifiedForCopy = null;
                 tab.zoomLevel = 100;
@@ -492,7 +498,10 @@ public final class EverydayBrowser extends Activity {
         }
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
-            address.setError(EverydayAddress.invalidHint(address.getText().toString()));
+            String hint = EverydayAddress.invalidHint(address.getText().toString());
+            address.setError(hint);
+            if (tab != null) tab.addressError = hint;
+            renderPosition();
             return;
         }
         address.clearFocus();
@@ -505,6 +514,8 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(session);
         if (tab == null) return;
         resetCommit();
+        tab.addressError = null;
+        renderPosition();
         if (tab.access.begin(url)) {
             tab.address = "";
             tab.title = "";
