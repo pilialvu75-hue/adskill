@@ -74,6 +74,8 @@ jobs:
           adb -s emulator-5554 shell wm size 480x900
           adb -s emulator-5554 shell wm density 240
           adb -s emulator-5554 shell settings put system font_scale 2.0
+          adb -s emulator-5554 shell cmd overlay enable com.android.internal.display.cutout.emulation.tall
+          adb -s emulator-5554 shell cmd overlay list | grep -F '[x] com.android.internal.display.cutout.emulation.tall'
           adb -s emulator-5554 shell cmd connectivity airplane-mode enable
           adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.aivexus.adskill.beta/dev.aivexus.adskill.MainActivity
           tap_label() {
@@ -123,7 +125,7 @@ jobs:
           n, = fields
           assert n.get("text") == "qa-draft-everyday" and n.get("focused") == "true"
           x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
-          assert X > x and Y > y and y >= 24 and Y < 450
+          assert X > x and Y > y and y >= 60 and Y < 450
           PY
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Browser menu'
@@ -141,6 +143,12 @@ jobs:
           # Turn networking back on only for the explicit neutral VIEW, never for the fresh home.
           adb -s emulator-5554 shell cmd connectivity airplane-mode disable
           adb -s emulator-5554 shell svc wifi enable
+          ready=false
+          for i in {1..35}; do
+            if adb -s emulator-5554 shell ping -c 1 -W 1 example.org 2>/dev/null | grep -F 'PING example.org ('; then ready=true; break; fi
+            sleep 1
+          done
+          "$ready"
           adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
           tap_label 'Example Domain'
           adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
