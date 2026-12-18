@@ -12,14 +12,22 @@ import android.widget.TextView;
 
 /** Local new-tab surface: no page content, external artwork or network fetches. */
 public final class EverydayHomeView extends ScrollView {
-    private static final String HIDE_DNS = "everyday_home_hide_dns";
-    private final TextView dns;
-    private final Button toggle;
-    public EverydayHomeView(Context context, Runnable focusSearch, Runnable openSaved) {
+    private final LinearLayout shortcuts;
+    private final java.util.function.Function<String, String> validate;
+    private final java.util.function.Consumer<String> open;
+    private long loadGeneration;
+    private java.util.List<String> rendered = java.util.List.of();
+
+    public EverydayHomeView(Context context, Runnable openSaved,
+                            java.util.function.Function<String, String> validate,
+                            java.util.function.Consumer<String> open) {
         super(context);
+        this.validate = validate;
+        this.open = open;
         setFillViewport(true);
         var backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff111c2c, 0xff233a54, 0xff174245});
+                UiPrefs.dark(context) ? new int[]{0xff111c2c, 0xff233a54, 0xff174245}
+                        : new int[]{0xfff8fbff, 0xffe6f0f9, 0xffe4f4f0});
         setBackground(backdrop);
         var content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -30,36 +38,41 @@ public final class EverydayHomeView extends ScrollView {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setAccessibilityHeading(true);
         content.addView(title);
-        var search = button(word("Cerca o scrivi un indirizzo", "Rechercher ou saisir une adresse",
-                "Search or enter an address", "Buscar o escribir una dirección"), focusSearch);
-        var searchParams = new LinearLayout.LayoutParams(-1, -2);
-        searchParams.topMargin = dp(18);
-        content.addView(search, searchParams);
-        content.addView(button(word("Link salvati", "Liens enregistrés", "Saved links", "Enlaces guardados"),
+        shortcuts = new LinearLayout(context);
+        shortcuts.setOrientation(LinearLayout.VERTICAL);
+        shortcuts.setPadding(0, dp(18), 0, 0);
+        content.addView(shortcuts, new LinearLayout.LayoutParams(-1, -2));
+        content.addView(button(word("Preferiti", "Favoris", "Bookmarks", "Favoritos"),
                 openSaved), new LinearLayout.LayoutParams(-1, -2));
-        dns = label("", 17);
-        dns.setPadding(0, dp(18), 0, dp(4));
-        content.addView(dns);
-        toggle = button("", () -> {
-            boolean hidden = UiPrefs.preferences(context).getBoolean(HIDE_DNS, false);
-            UiPrefs.preferences(context).edit().putBoolean(HIDE_DNS, !hidden).apply();
-            refreshStats();
-        });
-        content.addView(toggle);
-        refreshStats();
     }
-    public void refreshStats() {
-        var prefs = UiPrefs.preferences(getContext());
-        boolean hidden = prefs.getBoolean(HIDE_DNS, false);
-        dns.setVisibility(hidden ? GONE : VISIBLE);
-        if (!hidden) {
-            var locale = getResources().getConfiguration().getLocales().get(0);
-            String count = java.text.NumberFormat.getIntegerInstance(locale).format(prefs.getLong("blocked", 0L));
-            dns.setText(word("Richieste DNS bloccate: ", "Requêtes DNS bloquées : ",
-                    "Blocked DNS requests: ", "Solicitudes DNS bloqueadas: ") + count);
-        }
-        toggle.setText(hidden ? word("Mostra statistiche DNS", "Afficher les statistiques DNS", "Show DNS statistics", "Mostrar estadísticas DNS")
-                : word("Nascondi statistiche DNS", "Masquer les statistiques DNS", "Hide DNS statistics", "Ocultar estadísticas DNS"));
+
+    public void refreshShortcuts() {
+        long request = ++loadGeneration;
+        SavedLinkDatabase.IO.execute(() -> {
+            var links = new java.util.LinkedHashSet<String>();
+            try {
+                for (var entry : SavedLinkDatabase.get(getContext()).page("", 0).links) {
+                    String link = validate.apply(entry.url);
+                    if (link != null) links.add(link);
+                    if (links.size() == 4) break;
+                }
+            } catch (RuntimeException unavailable) {
+                links.clear();
+            }
+            var result = java.util.List.copyOf(links);
+            post(() -> {
+                if (request != loadGeneration || result.equals(rendered)) return;
+                rendered = result;
+                shortcuts.removeAllViews();
+                for (String link : result) {
+                    // Show only the verified origin, never the saved path, query or private title.
+                    var uri = java.net.URI.create(link);
+                    String name = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
+                    shortcuts.addView(button(name, () -> open.accept(link)),
+                            new LinearLayout.LayoutParams(-1, -2));
+                }
+            });
+        });
     }
     private Button button(String text, Runnable click) {
         var b = new Button(getContext());
@@ -73,7 +86,7 @@ public final class EverydayHomeView extends ScrollView {
         var t = new TextView(getContext());
         t.setText(text);
         t.setTextSize(sp);
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(UiPrefs.dark(getContext()) ? Color.WHITE : Color.rgb(25, 45, 59));
         t.setGravity(Gravity.CENTER);
         return t;
     }

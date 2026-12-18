@@ -29,7 +29,7 @@ final class EverydayMenuSheet {
         panel = column();
         panel.setPadding(dp(12), dp(8), dp(12), dp(8));
         var bg = new GradientDrawable();
-        bg.setColor(Color.rgb(32, 33, 36));
+        bg.setColor(color(Color.rgb(32, 33, 36), Color.rgb(246, 248, 252)));
         bg.setCornerRadius(dp(20));
         panel.setBackground(bg);
         scroll = new ScrollView(activity);
@@ -45,7 +45,7 @@ final class EverydayMenuSheet {
     void heading(String label) {
         var heading = new TextView(activity);
         heading.setText(label);
-        heading.setTextColor(Color.rgb(195, 206, 225));
+        heading.setTextColor(color(Color.rgb(195, 206, 225), Color.rgb(57, 75, 100)));
         heading.setTextSize(14);
         heading.setTypeface(null, Typeface.BOLD);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
@@ -58,7 +58,7 @@ final class EverydayMenuSheet {
         var mark = new TextView(activity);
         mark.setText(icon);
         mark.setTextSize(18);
-        mark.setTextColor(Color.WHITE);
+        mark.setTextColor(color(Color.WHITE, Color.rgb(30, 49, 72)));
         mark.setGravity(Gravity.CENTER);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         var line = new LinearLayout(activity);
@@ -81,14 +81,15 @@ final class EverydayMenuSheet {
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         int width = Math.max(dp(1), Math.min(dp(460), frame.width() - dp(12)));
-        int height = Math.max(dp(1), Math.min(dp(540), frame.height() * 3 / 4));
+        int height = Math.max(dp(1), Math.min(dp(540), frame.height() * 2 / 3));
         window.setLayout(width, height);
     }
 
     private Button button(String label, boolean enabled, Runnable route) {
         var button = new Button(activity);
         button.setText(label);
-        button.setTextColor(enabled ? Color.WHITE : Color.rgb(155, 155, 155));
+        button.setTextColor(enabled ? color(Color.WHITE, Color.rgb(30, 49, 72))
+                : color(Color.rgb(155, 155, 155), Color.rgb(92, 102, 117)));
         button.setTextSize(16);
         button.setAllCaps(false);
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -104,6 +105,10 @@ final class EverydayMenuSheet {
         var column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
         return column;
+    }
+
+    private int color(int dark, int light) {
+        return dev.aivexus.adskill.BrowserStart.dark(activity) ? dark : light;
     }
 
     private int dp(int value) {
