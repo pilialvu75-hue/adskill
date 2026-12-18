@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [regression, history, zoom]
+        scenario: [regression, history, zoom, local-history]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
