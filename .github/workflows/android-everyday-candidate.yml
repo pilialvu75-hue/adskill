@@ -124,6 +124,7 @@ jobs:
           done
           test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
           apk="$(find android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
+          default_before="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER 2>/dev/null || true)"
           adb -s "$serial" install "$apk"
           app=dev.aivexus.adskill.dailyqa
           adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
@@ -135,7 +136,7 @@ jobs:
           opened=false
           for i in {1..8}; do
             if get_label 'Cerca o digita un URL' >/dev/null 2>&1; then opened=true; break; fi
-            if coord=$(get_label 'Browser Everyday interno' 2>/dev/null); then
+            if coord=$(get_label 'Apri browser' 2>/dev/null); then
               read -r px py <<<"$coord"
               if [[ "$py" -lt 595 ]]; then adb -s "$serial" shell input tap "$px" "$py"; else
                 adb -s "$serial" shell input swipe 160 520 160 300 350
@@ -156,6 +157,17 @@ jobs:
           done
           test "$rendered" = true
           echo 'Fixture-free Everyday Android candidate rendered ordinary HTTPS via the real app launcher and toolbar.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Android VIEW selected explicitly for this gate; no system browser role write.
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.org/' -p "$app" >/dev/null
+          rendered=false
+          for i in {1..15}; do
+            if get_label 'Example Domain' >/dev/null 2>&1 && get_label 'https://example.org/' >/dev/null 2>&1; then rendered=true; break; fi
+            sleep 1
+          done
+          test "$rendered" = true
+          default_after="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER 2>/dev/null || true)"
+          test "$default_before" = "$default_after"
+          echo 'Android HTTPS VIEW rendered inside Everyday; Android browser role unchanged.' | tee -a "$GITHUB_STEP_SUMMARY"
           # Real public AIVEXUS entry, no credentials, submit, code, cookie transfer or external browser.
           read -r px py <<<"$(get_label 'Cerca o digita un URL')"
           adb -s "$serial" shell input tap "$px" "$py"

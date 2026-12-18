@@ -19,8 +19,9 @@ public final class SystemBrowserEntryActivity extends Activity {
                 ? InboundBrowserUrl.accepts(source.getDataString()) : null;
             if (target != null) {
                 // URI only: never copy flags, headers, referrer, ClipData, grants or extras.
-                startActivity(new Intent(this, ProtectedBrowserActivity.class)
-                    .setAction(SYSTEM_HTTPS).setData(Uri.parse(target.toASCIIString())));
+                Intent browser = BrowserRoute.everyday(this);
+                if (browser == null) browser = new Intent(this, ProtectedBrowserActivity.class);
+                startActivity(browser.setAction(SYSTEM_HTTPS).setData(Uri.parse(target.toASCIIString())));
             } else {
                 Toast.makeText(this, "Link non aperto: ADS Kill accetta solo normali indirizzi HTTPS.",
                     Toast.LENGTH_LONG).show();
