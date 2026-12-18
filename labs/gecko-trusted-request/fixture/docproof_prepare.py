@@ -122,7 +122,7 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
             const tab = request?.tab;''')
 with (p/"assets/public-tracker/prove.js").open("a") as out:
  out.write("""
-window.addEventListener("pageshow",event=>{if(event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
+window.addEventListener("pageshow",event=>{if(event.isTrusted&&event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
 """)
 activity=p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java"
 one(activity, '        root.addView(shield);','''        root.addView(shield);
