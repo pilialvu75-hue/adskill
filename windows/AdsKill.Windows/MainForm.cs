@@ -23,7 +23,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "Ads Kill — Windows 0.2.1 beta";
+        Text = "Ads Kill — Windows 0.2.2 beta";
         Width = 635;
         Height = 835;
         MinimumSize = new Size(580, 465);
@@ -57,7 +57,7 @@ public sealed class MainForm : Form
         }
 
         AddLabel("Ads Kill", 25, true, 49);
-        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.1", 11, false, 34);
+        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.2", 11, false, 34);
         _status = AddLabel("Verifica protezione...", 17, true, 39);
         _rules = AddLabel("Regole: " + HostsSections.Domains.Length + " domini", 11, false, 32);
 
@@ -111,6 +111,10 @@ public sealed class MainForm : Form
             "il file HOSTS del PC. Questa beta Windows NON filtra il traffico dentro " +
             "l'emulatore. Per testare WeWard li serve un blocco configurato nel sistema Android.",
             10, false, 110);
+        var savedLinks = new Button { Text = "Siti salvati", Width = 172, Height = 38 };
+        savedLinks.Click += (_, _) => { using var dialog = new SavedSitesDialog(); dialog.ShowDialog(this); };
+        outer.Controls.Add(savedLinks);
+
         AddLabel("AGGIORNAMENTI ADS KILL", 15, true, 35);
         _updateStatus = AddLabel("Controllo automatico delle beta su GitHub...", 11, false, 45);
         var updatesRow = new FlowLayoutPanel {

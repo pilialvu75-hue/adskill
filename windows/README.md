@@ -1,8 +1,14 @@
-# ADS Kill Windows 0.2.1 Beta 1
+# ADS Kill Windows 0.2.2 Beta 1 (candidate)
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
 ## What's new
+
+### 0.2.2 — siti salvati in ADS Kill
+
+- **Siti salvati** riprende la funzione di conservare le home HTTPS: salva, copia o rimuove dalla stessa app Windows. Nessuna sincronizzazione, cronologia o apertura automatica. URL con credenziali, query, frammenti o porte non standard vengono rifiutati.
+- Restano il filtro HOSTS esistente e **Controlla aggiornamenti**. Questo non aggiunge Gecko, Tor, Brave o un browser interno; l'EXE resta non firmato. L'installazione è manuale e il canale Windows non cambia.
+
 
 ### 0.2.1 — verificare se il blocco raggiunge davvero il programma
 

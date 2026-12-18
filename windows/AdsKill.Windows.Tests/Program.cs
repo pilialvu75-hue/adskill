@@ -52,10 +52,28 @@ Verify(utf16Rejected, "reject UTF-16 to prevent corruption");
 
 Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2"), "detect next beta");
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1"), "detect stable");
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1"), "detect new minor version");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta1"), "ignore current");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1"), "ignore current");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete");
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
+
+var testPath = Path.Combine(Path.GetTempPath(), "adskill-" + Guid.NewGuid(), "sites.txt");
+try {
+    var sites = new SavedSites(testPath);
+    Verify(sites.Read().Count == 0, "missing favorites is empty");
+    Verify(sites.Save("https://example.com/news"), "save HTTPS home");
+    Verify(!sites.Save("https://EXAMPLE.COM/other"), "deduplicate home");
+    Verify(!sites.Save("https://example.com/share?token=sample"), "reject sensitive query");
+    Verify(!sites.Save("https://name:secret@example.com/"), "reject credentials");
+    Verify(!sites.Save("http://example.com/"), "reject HTTP");
+    Verify(!sites.Save("https://example.com:444/"), "reject nonstandard port");
+    Verify(!sites.Save("https://example.com/#fragment"), "reject fragment");
+    Verify(!sites.Save("https://127.0.0.1/"), "reject literal address");
+    Verify(!sites.Save("https://sample.onion/"), "reject onion");
+    Verify(new SavedSites(testPath).Read().SequenceEqual(new [] {"https://example.com/"}), "persist only exact home");
+    Verify(sites.Remove("https://example.com/") && sites.Read().Count == 0, "remove saved site");
+}
+finally { if (Directory.Exists(Path.GetDirectoryName(testPath))) Directory.Delete(Path.GetDirectoryName(testPath)!, true); }
