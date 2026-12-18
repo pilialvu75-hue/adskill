@@ -23,6 +23,7 @@ public final class EverydayBrowser extends Activity {
         String address = "", title = "";
         String addressError;
         boolean back, forward;
+        boolean localStart = true;
         boolean mozillaTracking;
         int zoomLevel = 100;
         String verifiedForCopy;
@@ -32,6 +33,7 @@ public final class EverydayBrowser extends Activity {
         Tab(int label) { this.label = label; }
     }
     private GeckoView engine;
+    private dev.aivexus.adskill.EverydayHomeView home;
     private EditText address;
     private dev.aivexus.adskill.AddressClearControl addressClear;
     private String current = "";
@@ -134,7 +136,15 @@ public final class EverydayBrowser extends Activity {
         pageTools.setContentDescription(menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"));
         pageTools.setOnClickListener(v -> showPageTools());
         stateRow.addView(pageTools);
-        root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
+        var canvas = new android.widget.FrameLayout(this);
+        canvas.addView(engine, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        home = new dev.aivexus.adskill.EverydayHomeView(this, () -> {
+            if (!address.requestFocus()) return;
+            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.showSoftInput(address, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }, this::openSavedSites);
+        canvas.addView(home, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         downloads = new EverydayAttachment(this, runtime);
         openTab();
         connectFilter(runtime);
@@ -195,6 +205,10 @@ public final class EverydayBrowser extends Activity {
         if (addressClear != null) addressClear.refresh();
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
+        boolean start = tab.localStart && !tab.access.active();
+        home.setVisibility(start ? android.view.View.VISIBLE : android.view.View.GONE);
+        engine.setVisibility(start ? android.view.View.GONE : android.view.View.VISIBLE);
+        if (start) home.refreshStats();
         if (tabsButton != null) {
             tabsButton.setText(Integer.toString(tabs.size()));
             tabsButton.setContentDescription("Scegli scheda");
@@ -371,6 +385,12 @@ public final class EverydayBrowser extends Activity {
         };
     }
 
+    private void openSavedSites() {
+        startActivityForResult(new android.content.Intent(this,
+                dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
+                        dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED);
+    }
+
     private void showPageTools() {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
@@ -382,9 +402,7 @@ public final class EverydayBrowser extends Activity {
         popup.heading(menuText("Raccolta", "Bibliothèque", "Library", "Biblioteca"));
         popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
         popup.item("☆", menuText("Link salvati", "Liens enregistrés", "Saved links", "Enlaces guardados"), true,
-                () -> startActivityForResult(new android.content.Intent(this,
-                        dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
-                                dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
+                this::openSavedSites);
         popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
                 currentSavableOrigin() != null, () -> {
                     String origin = currentSavableOrigin();
@@ -602,6 +620,7 @@ public final class EverydayBrowser extends Activity {
             if (tab == null) return;
         }
         resetCommit();
+        tab.localStart = false;
         tab.addressError = null;
         renderPosition();
         if (tab.access.begin(url)) {
@@ -744,6 +763,7 @@ public final class EverydayBrowser extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
+        if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshStats();
         renderShield();
     }
 
