@@ -31,16 +31,21 @@ internal sealed class BrowserForm : Form
         string stage = "runtime-version";
 #endif
         try {
-            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            var runtimeVersion = CoreWebView2Environment.GetAvailableBrowserVersionString();
+#if ADSKILL_UI_SMOKE
+            SmokeLog("EVERGREEN_RUNTIME=" + runtimeVersion);
+#endif
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "AdsKill", "browser-profile");
 #if ADSKILL_UI_SMOKE
-            if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal)) {
-                folder = Path.Combine(Path.GetTempPath(), "AdsKill-ui-smoke-" + Guid.NewGuid().ToString("N"));
+            if (IsDisposableSmoke) {
+                folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AdsKill", "browser-profile");
+                Directory.CreateDirectory(folder);
+                SmokeLog("WEBVIEW_PROFILE=" + folder);
             }
             stage = "environment";
             var options = new CoreWebView2EnvironmentOptions();
-            if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal))
+            if (IsDisposableSmoke)
                 options.AdditionalBrowserArguments = "--host-resolver-rules=\"MAP browser-qa.example.test 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder, options: options);
 #else
@@ -78,8 +83,7 @@ internal sealed class BrowserForm : Form
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
         } catch (Exception ex) {
 #if ADSKILL_UI_SMOKE
-            var report = Environment.GetEnvironmentVariable("ADSKILL_SMOKE_RESULT");
-            if (report is not null) File.AppendAllText(report, $"INIT_STAGE={stage} type={ex.GetType().Name} hr=0x{ex.HResult:X8}" + Environment.NewLine);
+            SmokeLog($"INIT_STAGE={stage} type={ex.GetType().Name} hr=0x{ex.HResult:X8}");
 #endif
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
@@ -102,13 +106,21 @@ internal sealed class BrowserForm : Form
     }
 
 #if ADSKILL_UI_SMOKE
+    private static bool IsDisposableSmoke => Environment.UserName.StartsWith("AdsKillQA", StringComparison.Ordinal) &&
+        File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Environment.UserName, "result.txt"));
+    private static void SmokeLog(string line)
+    {
+        if (IsDisposableSmoke) File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Environment.UserName, "result.txt"), line + Environment.NewLine);
+    }
     internal int SmokeResult { get; private set; } = 8;
     internal async Task RunSmokeAsync()
     {
-        void Record(string line) { File.AppendAllText(Environment.GetEnvironmentVariable("ADSKILL_SMOKE_RESULT")!, line + Environment.NewLine); }
+        void Record(string line) => SmokeLog(line);
         const string home = "https://browser-qa.example.test";
         try {
             Record("NON_ELEVATED=" + !HostsElevation.IsElevated());
+            Record("IDENTITY_SID=" + System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value);
+            Record("USERPROFILE=" + Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             Record("SESSION=" + System.Diagnostics.Process.GetCurrentProcess().SessionId + " INTERACTIVE=" + Environment.UserInteractive);
             for (int i = 0; i < 80 && !_open.Enabled; i++) await Task.Delay(250);
             if (!_open.Enabled) throw new InvalidOperationException(_status.Text);
