@@ -1,0 +1,118 @@
+name: ADS Kill .26 beta 3 exact upgrade and French browser QA
+on:
+  pull_request:
+    paths: ['.github/workflows/ads-kill-beta26b3-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Install authentic source builds in sequence with a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin b5bc3ad85acc26a6ceeddd75b22d51eee34bc4a7
+          git worktree add --detach "$d/input" b5bc3ad85acc26a6ceeddd75b22d51eee34bc4a7
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          (cd "$d/input" && bash android/signing/build_classic_x86.sh)
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta2)
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true
+          candidate="$PWD/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta3
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/candidate.apk" "$candidate"
+          "$bt/apksigner" verify "$d/candidate.apk"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/first"
+          grep -E 'versionCode=30( |$)' "$d/first"
+          boot_first="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/first" | head -n 1 | tr -d '\r')"
+          test -n "$boot_first"
+          # Seed only an isolated emulator using synthetic UI preferences, never user data.
+          adb -s emulator-5554 root
+          adb -s emulator-5554 wait-for-device
+          test "$(adb -s emulator-5554 shell id -u | tr -d '\r')" = 0
+          pkg=dev.aivexus.adskill.beta
+          app="/data/user/0/$pkg"
+          app_uid="$(adb -s emulator-5554 shell stat -c %u "$app" | tr -d '\r')"
+          [[ "$app_uid" =~ ^[0-9]+$ ]]
+          test "$app_uid" -gt 10000
+          adb -s emulator-5554 shell am force-stop "$pkg"
+          adb -s emulator-5554 shell mkdir -p "$app/shared_prefs"
+          printf '%s\n' '<map><string name="ui_language">fr</string><string name="ui_theme">dark</string><boolean name="auto_check" value="false" /></map>' > "$d/fixture.xml"
+          adb -s emulator-5554 push "$d/fixture.xml" /data/local/tmp/adskill-fixture.xml
+          adb -s emulator-5554 shell cp /data/local/tmp/adskill-fixture.xml "$app/shared_prefs/ads_kill.xml"
+          adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/shared_prefs"
+          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml"
+          adb -s emulator-5554 shell restorecon -R "$app/shared_prefs"
+          adb -s emulator-5554 shell rm /data/local/tmp/adskill-fixture.xml
+          sleep 2
+          adb -s emulator-5554 install -r "$d/candidate.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/next"
+          grep -E 'versionCode=31( |$)' "$d/next"
+          boot_next="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/next" | head -n 1 | tr -d '\r')"
+          test "$boot_first" = "$boot_next"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/dev.aivexus.adskill.MainActivity"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
+          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -F 'primaryCpuAbi=x86_64'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/french.xml"
+          python3 - "$d/french.xml" <<'PYCODE'
+          import sys, re, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          def unique(label):
+              matched=[n for n in nodes if n.get("content-desc")==label]
+              assert len(matched)==1,label
+              return matched[0]
+          address=unique("Rechercher ou saisir une adresse")
+          submit=unique("Ouvrir l’adresse")
+          tabs=unique("Onglets (1/8)")
+          rect=lambda n: list(map(int,re.findall(r"[0-9]+",n.get("bounds"))))
+          a,b,c=map(rect,(address,submit,tabs))
+          assert a[1]==b[1] and a[2]<=b[0] and c[1]>a[3],(a,b,c)
+          assert any(n.get("text")=="Favoris" for n in nodes)
+          PYCODE
+          echo 'PASS: Classic Android 15 upgrade 30→31 retained install identity and French settings; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"
