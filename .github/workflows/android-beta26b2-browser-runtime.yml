@@ -1,0 +1,196 @@
+name: ADS Kill .26 beta 2 browser-first runtime QA
+on:
+  pull_request:
+    paths: ['.github/workflows/android-beta26b2-browser-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [classic, gecko]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Check browser home, tabs and Settings
+        env:
+          BROWSER: ${{ matrix.browser }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin 7447553648c8dc4180a271f1f5bcc6783ca7831a
+          git worktree add --detach "$d/input" 7447553648c8dc4180a271f1f5bcc6783ca7831a
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          # Only the ABI packaging list differs; no app Java, manifests, trust or routes patched.
+          if [[ "$BROWSER" == gecko ]]; then
+          python3 - "$d/input/android/app/build.gradle" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          original = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+          assert s.count(original) == 1
+          p.write_text(s.replace(original, "['armeabi-v7a', 'x86'].each { abi ->"))
+          PY
+          fi
+          (cd "$d/input" && bash android/signing/build_classic_x86.sh)
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          unzip -Z1 "$input" > "$d/native-inventory"
+          if [[ "$BROWSER" == gecko ]]; then
+            grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+            expected=EverydayBrowser
+            plus="New tab"
+          else
+            ! grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+            expected=ProtectedBrowserActivity
+            plus="Nuova scheda"
+          fi
+          grep -Fx lib/arm64-v8a/libxul.so "$d/native-inventory"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell wm size 480x900
+          adb -s emulator-5554 shell wm density 240
+          adb -s emulator-5554 shell settings put system font_scale 2.0
+          adb -s emulator-5554 shell cmd overlay enable com.android.internal.display.cutout.emulation.tall
+          adb -s emulator-5554 shell cmd overlay list | grep -F '[x] com.android.internal.display.cutout.emulation.tall'
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.aivexus.adskill.beta/dev.aivexus.adskill.MainActivity
+          tap_label() {
+            local xy x y
+            for i in {1..5}; do
+              adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
+              adb -s emulator-5554 exec-out cat /sdcard/qa.xml > "$d/qa.xml"
+              if xy="$(python3 - "$d/qa.xml" "$1" <<'PY'
+          import sys, re, xml.etree.ElementTree as E
+          for n in E.parse(sys.argv[1]).iter("node"):
+              if sys.argv[2] not in (n.get("text"), n.get("content-desc")): continue
+              x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
+              assert X > x and Y > y and y >= 24 and Y < 899
+              print((x+X)//2, (y+Y)//2)
+              break
+          else: sys.exit(1)
+          PY
+              )"; then
+                read -r x y <<<"$xy"
+                adb -s emulator-5554 shell input tap "$x" "$y"
+                return
+              fi
+              if [[ "$1" == Settings ]]; then
+                local start end sx
+                read -r sx start end < <(python3 - "$d/qa.xml" <<'PY'
+          import sys, re, xml.etree.ElementTree as E
+          n = next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("class") == "android.widget.ScrollView")
+          x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
+          print(x+(X-x)//3, y + (Y-y)*7//8, y+(Y-y)//8)
+          PY
+                )
+                adb -s emulator-5554 shell input swipe "$sx" "$start" "$sx" "$end" 450
+              fi
+            done
+            grep -Eo 'text="[^"]+"|content-desc="[^"]+"' "$d/qa.xml" | head -n 40 || true
+            return 1
+          }
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          tap_label "$plus"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/qa.xml > "$d/qa-chrome.xml"
+          python3 - "$d/qa-chrome.xml" "$BROWSER" <<'PY'
+          import sys, re, xml.etree.ElementTree as E
+          nodes = list(E.parse(sys.argv[1]).iter("node"))
+          def unique(label):
+              matched = [n for n in nodes if n.get("content-desc") == label]
+              assert len(matched) == 1, label
+              return matched[0]
+          def rect(node):
+              return tuple(map(int, re.findall(r"[0-9]+", node.get("bounds"))))
+          address = rect(unique("Cerca o digita un URL"))
+          if sys.argv[2] == "gecko":
+              labels = ("Back", "Forward", "Reload", "New tab", "Choose tab", "Browser menu")
+          else:
+              labels = ("Indietro", "Avanti", "Ricarica", "Nuova scheda", "Schede (2/8)", "Menu del browser")
+              labels = tuple(next(n.get("content-desc") for n in nodes
+                  if n.get("content-desc", "").startswith("Schede (2/")) if x.startswith("Schede (") else x for x in labels)
+          toolbar = [unique(label) for label in labels]
+          positions = [rect(n) for n in toolbar]
+          print("Toolbar bounds:", address, positions)
+          assert 24 <= address[1] < 300, address
+          assert all(650 < y < Y < 899 and Y-y >= 65 for _,y,_,Y in positions), positions
+          assert [x for x,_,_,_ in positions] == sorted(x for x,_,_,_ in positions)
+          assert toolbar[4].get("text") == "2"
+          assert any(n.get("text") == "ADS Kill" for n in nodes)
+          assert any(n.get("text") == "Bookmarks" for n in nodes)
+          assert not any(n.get("text") in ("Search or enter an address", "Blocked DNS requests:", "Show DNS statistics") for n in nodes)
+          PY
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'qa-draft-browser'
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          if [[ "$BROWSER" == gecko ]]; then
+            tap_label 'Browser menu'
+          else
+            tap_label 'Menu del browser'
+          fi
+          tap_label 'Settings'
+          sleep 1
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/qa.xml > "$d/qa-return.xml"
+          grep -Fq 'qa-draft-browser' "$d/qa-return.xml"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta | grep -F 'versionCode=30'
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta | grep -F 'primaryCpuAbi=x86_64'
+          # Turn networking back on only for the explicit neutral VIEW, never for the fresh home.
+          adb -s emulator-5554 shell cmd connectivity airplane-mode disable
+          adb -s emulator-5554 shell svc wifi enable
+          ready=false
+          for i in {1..35}; do
+            if grep -F 'PING example.org (' <<<"$(adb -s emulator-5554 shell ping -c 1 -W 1 example.org 2>/dev/null || true)"; then ready=true; break; fi
+            sleep 1
+          done
+          "$ready"
+          adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
+          if [[ "$BROWSER" == gecko ]]; then tap_label 'Example Domain'; fi
+          adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/qa.xml > "$d/qa-view.xml"
+          grep -Fq 'https://example.org/' "$d/qa-view.xml"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          echo "PASS $BROWSER: offline local home, direct new tab, Settings/Back preserves draft, system HTTPS VIEW." | tee -a "$GITHUB_STEP_SUMMARY"
