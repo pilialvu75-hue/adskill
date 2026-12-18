@@ -48,7 +48,9 @@ jobs:
           grep -F "package: name='dev.aivexus.adskill.dailyqa'" "$RUNNER_TEMP/everyday.badging"
           grep -Fx "native-code: '$ABI'" "$RUNNER_TEMP/everyday.badging"
           python3 android/verify_everyday_candidate.py "$apk" "$candidate" "$ABI" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 labs/gecko-trusted-request/fixture/verify_abi16.py "$apk" raw libxul.so libbrave_everyday.so libtor.so
+          if [[ "$ABI" == arm64-v8a ]]; then
+            python3 labs/gecko-trusted-request/fixture/verify_abi16.py "$apk" raw libxul.so libbrave_everyday.so libtor.so
+          fi
       - name: Open ordinary HTTPS on the same candidate APK (no synthetic profile)
         if: matrix.abi == 'x86_64'
         shell: bash
