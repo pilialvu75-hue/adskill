@@ -112,13 +112,20 @@ fixture_tap("logout")
 named("ADS Kill Gecko QA login")
 checked_provider()
 fixture_tap("user")
+refill_start = len(Path(sys.argv[1]).read_text())
 tap(named("ADS Kill fixture account"))
 stage("fill_offered")
 if "--everyday" in sys.argv:
-    time.sleep(1)
-    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    tap(named("Fixture sign in"))
+    for _ in range(30):
+        new = Path(sys.argv[1]).read_text()[refill_start:].splitlines()
+        if "fixture_status length user 12" in new and "fixture_status length pw 15" in new:
+            break
+        time.sleep(.3)
+    else:
+        raise AssertionError("native dataset did not refill both synthetic inputs")
+    # The virtual field remains focused after choosing the system dataset.
+    # Trigger native form submission like a physical keyboard, avoiding any IME overlay.
+    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
 else:
     fixture_tap("submit")
 named("Fixture login succeeded")
