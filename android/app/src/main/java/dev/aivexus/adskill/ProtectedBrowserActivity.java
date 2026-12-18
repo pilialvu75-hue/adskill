@@ -71,6 +71,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private boolean resumed;
     private long selectionEpoch;
     private EditText address;
+    private AddressClearControl addressClear;
     private TextView status;
     private Button approve;
     private android.widget.ProgressBar loading;
@@ -116,6 +117,10 @@ public final class ProtectedBrowserActivity extends Activity {
         address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
         tools.setPadding(dp(8), dp(2), dp(4), dp(2));
         tools.addView(address, new LinearLayout.LayoutParams(0, dp(44), 1));
+        addressClear = AddressClearControl.attach(tools, address, () -> {
+            Tab tab = tabs.active();
+            return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null;
+        });
         toolbarButton(tools, "→", "Apri indirizzo", this::submitAddress);
         listTabs = toolbarButton(tools, "1", "Schede", this::showTabPicker);
         Button menu = toolbarButton(tools, "⋮", "Menu del browser", () -> {});
@@ -373,7 +378,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 tab.mainFrameFailed = false;
                 setStatus(tab, DEFAULT_STATUS);
                 tab.address = tab.privateEntry ? "https://" + BrowserGuard.origin(target) : url;
-                if (isActive(tab)) address.setText(tab.address);
+                if (isActive(tab) && (tab.privateEntry || !address.hasFocus())) address.setText(tab.address);
             }
         });
         return tab;
@@ -402,6 +407,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void renderApproval(Tab tab) {
+        if (addressClear != null) addressClear.refresh();
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
         if (pending != null) approve.setText("Apri " + BrowserGuard.origin(pending));
