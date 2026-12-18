@@ -38,6 +38,7 @@ public final class EverydayBrowser extends Activity {
     private static final int PICK_SAVED = 420;
     private Button saveSite, pageTools;
     private boolean keepRecent;
+    private EverydayLocalHistory localHistory;
     private WebExtension extension;
     private boolean visible, ready, on;
     private long generation;
@@ -53,6 +54,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        localHistory = new EverydayLocalHistory(this);
         var root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
@@ -398,13 +400,49 @@ public final class EverydayBrowser extends Activity {
                 for (Tab each : tabs.values()) each.recent.clear();
             });
         }
+        if (keepRecent) dialog.setPositiveButton("Sul dispositivo", (d, i) -> showLocalHistory());
+        else dialog.setNeutralButton("Sul dispositivo", (d, i) -> showLocalHistory());
         dialog.setNegativeButton("Chiudi", null).show();
     }
 
+    private void showLocalHistory() {
+        var dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Cronologia sul dispositivo");
+        if (!localHistory.enabled()) {
+            dialog.setMessage("Disattivata. Ricorda fino a 30 home HTTPS su questo dispositivo, "
+                    + "senza sincronizzarle o recuperare la vecchia cronologia.")
+                    .setPositiveButton("Attiva sul dispositivo", (d, i) -> {
+                        if (!localHistory.enable()) historyWarning();
+                    });
+        } else {
+            String[] entries = localHistory.entries();
+            if (entries.length == 0) dialog.setMessage("Nessun sito sul dispositivo");
+            else dialog.setItems(entries, (d, i) -> {
+                if (session == null || !localHistory.contains(entries[i])) return;
+                address.setText(entries[i]);
+                submit();
+            });
+            dialog.setNeutralButton("Disattiva e cancella", (d, i) -> {
+                if (!localHistory.disable()) historyWarning();
+            });
+            dialog.setPositiveButton("Svuota cronologia", (d, i) -> {
+                if (!localHistory.clear()) historyWarning();
+            });
+        }
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void historyWarning() {
+        android.widget.Toast.makeText(this, "Impossibile aggiornare la cronologia locale",
+                android.widget.Toast.LENGTH_LONG).show();
+    }
+
     private void recordRecent(Tab tab) {
-        if (!keepRecent || !visible || tabs.get(session) != tab) return;
+        if ((!keepRecent && !localHistory.enabled()) || !visible || tabs.get(session) != tab) return;
         String origin = currentSavableOrigin();
         if (origin == null) return;
+        localHistory.record(origin);
+        if (!keepRecent) return;
         tab.recent.remove(origin);
         tab.recent.add(origin);
         if (tab.recent.size() > 30) tab.recent.remove(tab.recent.iterator().next());

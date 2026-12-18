@@ -25,3 +25,15 @@ comparison APK with the same sources; it is not a second release channel.
 The qualification gate compares content hashes and verifies native alignment
 in both builds. ARM64 inventory/signature results are cross-build evidence;
 ordinary HTTPS runtime smoke uses the compressed x86_64 APK on an emulator.
+
+In DailyQA, **Apri browser** is the normal dashboard action; **Browser classico
+(WebView)** is a separate explicit route with its own data. Android's existing
+browser selection remains in control. The system entry passes only a validated
+HTTPS URI, not grants, headers, referrer, actions or caller extras. Site popups
+remain denied; this is not a switch of the released engine.
+
+History supports off, tab-local RAM, and a separate explicit local opt-in. Local
+history stores up to 30 verified public HTTPS homes in Android's no-backup
+folder. It does not save full URLs, queries, fragments, access pages or legacy
+WebView history. Unlike classic history, reopening shows the site's home, not a
+previous article. Clear and disable/delete are available independently of RAM.
