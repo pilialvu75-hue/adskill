@@ -115,7 +115,7 @@ public final class FixtureWebAutofillService extends AutofillService {
         String domain = node.getWebDomain();
         if (domain != null) {
             String scheme = node.getWebScheme();
-            fixture = (FIXTURE_ORIGIN.equals(domain) || Set.of("www.mozilla.org", "https://www.mozilla.org", "https://www.mozilla.org/", "localhost:18443", "https://localhost:18443/", "https://localhost:18443").contains(domain))
+            fixture = (FIXTURE_ORIGIN.equals(domain) || Set.of("localhost:18443", "https://localhost:18443/", "https://localhost:18443").contains(domain))
                 && (scheme == null || "https".equals(scheme));
         }
         ViewStructure.HtmlInfo html = node.getHtmlInfo();
