@@ -12,7 +12,7 @@ import org.mozilla.geckoview.*;
 public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
-    private Button back, forward, reload;
+    private Button back, forward, reload, tabsButton;
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
@@ -120,7 +120,7 @@ public final class EverydayBrowser extends Activity {
         reload = action(navigation, "Ricarica", () -> {
             if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
         });
-        action(navigation, "Schede Gecko", this::showTabs);
+        tabsButton = action(navigation, "0", this::showTabs);
         root.addView(navigation);
         saveSite = new Button(this);
         saveSite.setText("Salva sito");
@@ -209,6 +209,10 @@ public final class EverydayBrowser extends Activity {
     private void renderPosition() {
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
+        if (tabsButton != null) {
+            tabsButton.setText(Integer.toString(tabs.size()));
+            tabsButton.setContentDescription("Scegli scheda");
+        }
         if (tab.access.active()) {
             titleView.setText("AIVEXUS · scheda di accesso");
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
@@ -310,21 +314,37 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void showTabs() {
+        var cards = new java.util.ArrayList<EverydayTabOverview.Card>();
+        for (var entry : tabs.entrySet()) {
+            var selected = entry.getKey();
+            var tab = entry.getValue();
+            boolean managed = tab.access.active();
+            cards.add(new EverydayTabOverview.Card(tab.label, managed ? "" : tab.title,
+                    managed ? "" : EverydayTabOverview.host(tab.address), selected == session, managed,
+                    () -> { if (selected != session) chooseTab(selected); },
+                    () -> closeOverviewTab(selected)));
+        }
+        EverydayTabOverview.show(this, cards, tabs.size() < MAX_TABS ? this::openTab : null);
+    }
+
+    private void closeOverviewTab(GeckoSession closed) {
+        if (!tabs.containsKey(closed)) return;
         var choices = new java.util.ArrayList<>(tabs.keySet());
-        String[] labels = choices.stream().map(item -> "Scheda Gecko " + tabs.get(item).label)
-                .toArray(String[]::new);
-        new android.app.AlertDialog.Builder(this).setTitle("Schede Gecko")
-            .setItems(labels, (dialog, index) -> chooseTab(choices.get(index)))
-            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < MAX_TABS) openTab(); })
-            .setNegativeButton("Chiudi scheda Gecko", (dialog, which) -> {
-                var closed = session;
-                engine.releaseSession();
-                session = null;
-                tabs.remove(closed);
-                if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
-                closed.close();
-                if (tabs.isEmpty()) openTab(); else chooseTab(tabs.keySet().iterator().next());
-            }).show();
+        int index = choices.indexOf(closed);
+        boolean active = closed == session;
+        if (active) {
+            engine.releaseSession();
+            session = null;
+        }
+        tabs.remove(closed);
+        if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+        closed.close();
+        if (active) {
+            choices.remove(closed);
+            if (choices.isEmpty()) openTab();
+            else chooseTab(choices.get(Math.min(index, choices.size() - 1)));
+        } else renderPosition();
+        showTabs();
     }
 
     private String cleanCopy() {
