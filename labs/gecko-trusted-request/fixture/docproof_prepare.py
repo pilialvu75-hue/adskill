@@ -29,6 +29,10 @@ one(p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java",'                }, "pi
                     @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                         if (!"docgate".equals(app) || sender.session != null || !(message instanceof org.json.JSONObject row))
                             return GeckoResult.fromValue(false);
+                        if (row.has("wasmSelftest")) {
+                            android.util.Log.i("ADSKILL_DOC", "wasm_selftest=" + row.optBoolean("wasmSelftest"));
+                            return GeckoResult.fromValue(true);
+                        }
                         boolean first = row.optBoolean("first");
                         android.util.Log.i("ADSKILL_DOC", (first ? "first" : "reload") + " same=" + row.optBoolean("same")
                             + (first ? "" : " different=" + row.optBoolean("different"))
@@ -36,3 +40,32 @@ one(p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java",'                }, "pi
                         return GeckoResult.fromValue(true);
                     }
                 }, "docgate");''')
+
+import json
+manifest=p/"assets/public-tracker/manifest.json"
+m=json.loads(manifest.read_text())
+m["content_security_policy"]="script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+manifest.write_text(json.dumps(m))
+with js.open("a") as out:
+ out.write("""
+(async () => {
+    let ok = false;
+    try {
+        const res = await fetch(browser.runtime.getURL("diagnostic-brave.wasm"));
+        const {instance} = await WebAssembly.instantiate(await res.arrayBuffer(), {});
+        const {start,buffer,decide,memory} = instance.exports;
+        const enc = new TextEncoder();
+        function evaluate(target,source) {
+            const t=enc.encode(target), s=enc.encode(source), ptr=buffer();
+            const b=new Uint8Array(memory.buffer,ptr,8192);
+            b.set(t); b.set(s,4096);
+            return decide(t.length,s.length);
+        }
+        const target="https://www.google-analytics.com/collect", source="https://www.mozilla.org/qa";
+        ok=start()===1 && evaluate(target,source)===1 && evaluate(target+"/extra",source)===0
+           && evaluate(target,"https://analytics.google-analytics.com/home")===0
+           && evaluate(target+"?forbidden=1",source)===-1;
+    } catch (_) {}
+    browser.runtime.sendNativeMessage("docgate",{wasmSelftest:ok}).catch(()=>{});
+})();
+""")

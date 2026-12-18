@@ -4,6 +4,7 @@ d="$RUNNER_TEMP/gecko-probe"
 export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 python3 docproof_prepare.py
+bash docproof_wasm_asset.sh
 (cd ../../../android/app/src/everydayCandidate && bash native/build.sh x86_64)
 gradle -p ../../../android --no-daemon :app:assembleDebug -PadskillEverydayCandidate=true -PadskillBraveLabAbi=x86_64
 apk="$(find ../../../android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
@@ -77,6 +78,7 @@ for i in {1..12}; do
   sleep 1
 done
 cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
+grep -Fq 'wasm_selftest=true' "$d/doc"
 grep -Fq 'first same=true' "$d/doc"
 grep -Fq 'reload same=true different=true' "$d/doc"
 test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 2
