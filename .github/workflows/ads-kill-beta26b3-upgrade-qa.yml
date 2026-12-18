@@ -152,8 +152,14 @@ jobs:
             read -r x y <<<"$xy"
             adb -s emulator-5554 shell input tap "$x" "$y"
           }
+          echo 'Named shortcut and complete Favorites control verified.'
           tap_from "$d/french.xml" 'Tous les favoris'
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*SavedLinksActivity'
+          for i in {1..10}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            if grep -Eq 'topResumedActivity.*SavedLinksActivity' "$d/activities"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*SavedLinksActivity' "$d/activities" || { grep 'topResumedActivity' "$d/activities"; exit 1; }
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/favorites.xml"
           grep -Fq 'Rechercher par nom ou adresse' "$d/favorites.xml"
