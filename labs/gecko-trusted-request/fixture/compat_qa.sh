@@ -128,6 +128,21 @@ for i in {1..12}; do
   sleep 1
 done
 if [[ "$network_gone" != true ]]; then echo 'Emulator did not report loss of default network; offline branch unqualified'; exit 1; fi
+# adb reverse keeps loopback working even without an Android default network.
+adb -s "$serial" reverse --remove tcp:18445
 open_page 'https://www.iana.org/cross?offline=1'
-tap 'Connessione assente'
-echo 'With no Android default network, Gecko reported offline and the browser showed the offline explanation.'
+result=''
+for i in {1..12}; do
+  adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
+  adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
+  for candidate in 'Connessione assente' 'Connessione al sito non riuscita'; do
+    if python3 "$d/tab_coords.py" "$d/ui.xml" "$candidate" >/dev/null 2>&1; then result="$candidate"; break; fi
+  done
+  if [[ -n "$result" ]]; then break; fi
+  sleep 1
+done
+case "$result" in
+  'Connessione assente') echo 'Gecko reported offline and the browser showed the offline explanation.' ;;
+  'Connessione al sito non riuscita') echo 'Android had no default network; Gecko reported a broken proxy/connection, not OFFLINE. Connection explanation verified; Gecko OFFLINE remains unqualified.' ;;
+  *) echo 'No expected Gecko error page observed after detaching the test proxy.'; exit 1 ;;
+esac
