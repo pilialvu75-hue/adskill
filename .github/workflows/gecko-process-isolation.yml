@@ -43,7 +43,7 @@ jobs:
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
-          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          printf 'subjectAltName=DNS:aivexus.pages.dev,DNS:aivexus-pages.cloudflareaccess.com,DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
           openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
           certutil -N -d "sql:$d/nss" --empty-password
           certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
@@ -62,3 +62,23 @@ jobs:
         env:
           ADSKILL_UI_SCENARIO: ${{ matrix.scenario }}
         run: bash combined_ui.sh
+
+          adb -s emulator-5554 shell am force-stop "$app"
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://aivexus.pages.dev/protected-qa'
+          tap_label 'Apri indirizzo'
+          wait_pixel ACCESS_FRONT_START 1
+          wait_pixel ACCESS_IDENTITY_QUERY_GET 1
+          test "$(grep -Fxc ACCESS_EXPLICIT_POST "$d/pixels.log" || true)" = 0
+          tap_label 'AIVEXUS · scheda di accesso'
+          tap_label 'Entra nella prova'
+          wait_pixel ACCESS_EXPLICIT_POST 1
+          wait_pixel ACCESS_FRONT_EXACT_RETURN 1
+          tap_label 'AIVEXUS fixture accepted'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/access.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/access.xml "$d/access.xml" >/dev/null
+          ! grep -E 'cloudflareaccess\.com|fixture=synthetic' "$d/access.xml"
+          echo 'AIVEXUS native tab: GET with exact TLS identity query, user POST, exact return; no credential or external browser.' | tee -a "$GITHUB_STEP_SUMMARY"
