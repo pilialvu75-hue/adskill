@@ -6,7 +6,7 @@ def one(path,a,b):
  path.write_text(s.replace(a,b))
 js=p/"assets/public-tracker/filter.js"
 one(js,"browser.runtime.onMessage.addListener((type, sender) => {",'''const observedSenders = new Map();
-let shadow = null, qaEvaluate = null, shadowEpoch = 0;
+let shadow = null, qaEvaluate = null, shadowEpoch = 0, raceRelease = null;
 async function sendShadow(values) {
     try { await browser.runtime.sendNativeMessage("docgate",values); } catch (_) {}
 }
@@ -33,7 +33,9 @@ async function observe(e, commit) {
         const target=new URL(e.url);
         try { would=qaEvaluate(target.origin+target.pathname,commit.url)===1; } catch (_) {}
     }
-    await sendShadow({shadowProbe:true,would});
+    const phase = new URL(e.url).searchParams.get("shadowphase");
+    await sendShadow({shadowProbe:true,would,phase:phase === "in_transit" ? 1 : phase === "after_ack" ? 2 : 0});
+    if (phase === "in_transit" && raceRelease) raceRelease();
     const same = !!commit && validId(e.documentId) && e.documentId === commit.id
         && e.frameId === 0 && e.parentFrameId === -1 && e.incognito === false
         && e.documentUrl === commit.url && e.originUrl === commit.url
@@ -105,8 +107,18 @@ with js.open("a") as out:
 one(js,"        (async () => {\n            const tab = request?.tab;",'''        (async () => {
             if (request?.shadowOp) {
                 if (request.shadowOp === "retire") {
+                    const old = shadow;
+                    if (request.reason === "pause" && old) {
+                        const released = new Promise(resolve => { raceRelease=resolve; });
+                        try {
+                            await browser.tabs.sendMessage(old.tab,{qaShadowRace:"in_transit"},{documentId:old.commit.id});
+                            await Promise.race([released,new Promise(resolve=>setTimeout(resolve,1600))]);
+                        } finally { raceRelease=null; }
+                    }
                     shadow = null; shadowEpoch++;
                     await sendShadow({shadowRetire:request.reason});
+                    if (request.reason === "pause" && old)
+                        await browser.tabs.sendMessage(old.tab,{qaShadowRace:"after_ack"},{documentId:old.commit.id});
                 } else if (request.shadowOp === "grant") {
                     shadow = null;
                     const started = ++shadowEpoch;
@@ -116,6 +128,25 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                         && observedSenders.get(request.tab) === current && started === shadowEpoch)
                         shadow = {tab:request.tab,commit:current};
                     await sendShadow({shadowGrant:!!shadow});
+                } else if (request.shadowOp === "generation") {
+                    const captured = commits.get(request.tab);
+                    if (!captured || captured.id !== request.id || shadow) return;
+                    let nextCommit;
+                    const committed = new Promise(resolve => { nextCommit=resolve; });
+                    const listener = event => {
+                        if (event.tabId === request.tab && event.frameId === 0
+                            && event.url === captured.url && validId(event.documentId)
+                            && event.documentId !== captured.id) nextCommit(event.documentId);
+                    };
+                    browser.webNavigation.onCommitted.addListener(listener);
+                    let advanced;
+                    const before = shadowEpoch;
+                    try {
+                        await browser.tabs.reload(request.tab, {bypassCache:true});
+                        advanced = await Promise.race([committed,new Promise(resolve=>setTimeout(()=>resolve(null),10000))]);
+                    } finally { browser.webNavigation.onCommitted.removeListener(listener); }
+                    const rejected = !!advanced && shadowEpoch > before && !shadow && !await isCurrent(request.tab,captured);
+                    await sendShadow({shadowGeneration:rejected});
                 }
                 return;
             }
@@ -123,6 +154,13 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
 with (p/"assets/public-tracker/prove.js").open("a") as out:
  out.write("""
 window.addEventListener("pageshow",event=>{if(event.isTrusted&&event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
+browser.runtime.onMessage.addListener(message=>{
+    if (!["in_transit","after_ack"].includes(message?.qaShadowRace)) return undefined;
+    const button = document.getElementById("shadow-"+message.qaShadowRace);
+    if (!button) return Promise.resolve(false);
+    button.click();
+    return Promise.resolve(true);
+});
 """)
 activity=p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java"
 one(activity, '        root.addView(shield);','''        root.addView(shield);
@@ -141,6 +179,16 @@ one(activity, '        root.addView(shield);','''        root.addView(shield);
             }
         });
         action(shadowRow,"Pausa shadow QA", () -> retireShadow("pause"));
+        action(shadowRow,"Generazione QA", () -> {
+            var c = browserCommit;
+            if (visible && c != null && downloadProofPort != null) {
+                var m = new org.json.JSONObject();
+                try {
+                    m.put("shadowOp","generation"); m.put("tab",c.tab()); m.put("id",c.documentId());
+                    downloadProofPort.postMessage(m);
+                } catch (org.json.JSONException ignored) {}
+            }
+        });
         root.addView(shadowRow);''')
 one(activity,"    private void chooseTab(GeckoSession next) {",'''    private void retireShadow(String reason) {
         if (downloadProofPort == null) return;
@@ -152,7 +200,11 @@ one(activity,"    private void chooseTab(GeckoSession next) {",'''    private vo
     private void chooseTab(GeckoSession next) {
         retireShadow("tab");''')
 one(activity,"                        if (row.has(\"wasmSelftest\")) {",'''                        if (row.optBoolean("shadowProbe")) {
-                            android.util.Log.i("ADSKILL_DOC", "shadow_would=" + row.optBoolean("would"));
+                            android.util.Log.i("ADSKILL_DOC", "shadow_would=" + row.optBoolean("would") + " phase=" + row.optInt("phase"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("shadowGeneration")) {
+                            android.util.Log.i("ADSKILL_DOC", "shadow_stale_lookup_rejected=" + row.optBoolean("shadowGeneration"));
                             return GeckoResult.fromValue(true);
                         }
                         if (row.has("shadowGrant") || row.optBoolean("shadowNav") || row.optBoolean("shadowBfcache") || row.has("shadowRetire")) {

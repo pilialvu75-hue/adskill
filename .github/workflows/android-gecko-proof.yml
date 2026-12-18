@@ -51,5 +51,5 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Observe shadow grant ordering without request cancellation
+      - name: Force a revoke/request race without cancellation
         run: bash docproof_qa.sh
