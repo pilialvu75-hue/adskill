@@ -45,11 +45,19 @@ adb -s emulator-5554 reverse tcp:18443 tcp:18443
 adb -s emulator-5554 reverse tcp:18444 tcp:18444
 adb -s emulator-5554 install "$candidate"
 tap_label() {
-  adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
-  adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
-  local px py
-  read -r px py < <(python3 tab_coords.py "$d/tabs.xml" "$1" "${2:-}")
-  adb -s emulator-5554 shell input tap "$px" "$py"
+    local px py coords
+    for attempt in {1..4}; do
+        adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+        adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+        if coords="$(python3 tab_coords.py "$d/tabs.xml" "$1" "${2:-}" 2>"$d/ui-label-error")"; then
+            read -r px py <<< "$coords"
+            adb -s emulator-5554 shell input tap "$px" "$py"
+            return
+        fi
+        sleep 0.4
+    done
+    cat "$d/ui-label-error" >&2
+    return 1
 }
 wait_log() {
   for i in {1..35}; do
