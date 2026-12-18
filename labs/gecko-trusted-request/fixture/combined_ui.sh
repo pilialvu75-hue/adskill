@@ -179,6 +179,44 @@ if [[ "${ADSKILL_UI_SCENARIO:-regression}" == youtube-cards ]]; then
   echo 'PASS Everyday Android local YouTube CSS: sponsor cards hidden; normal and player intact.' | tee -a "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
+if [[ "$ADSKILL_UI_SCENARIO" = local-history ]]; then
+  open_history_browser
+  open_local_history() { tap_label Cronologia; tap_label 'Sul dispositivo'; }
+  open_local_history
+  tap_label 'Attiva sul dispositivo'
+  tap_label 'Cerca o digita un URL'
+  adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+  tap_label 'Apri indirizzo'
+  wait_pixel A_PAGE_GET 1
+  home_saved=false
+  for i in {1..30}; do
+    if adb -s emulator-5554 shell run-as "$app" cat no_backup/everyday-history-v1 | grep -Fxq 'https://www.mozilla.org/'; then
+      home_saved=true
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$home_saved" != true ]]; then echo 'Verified HTTPS home was not persisted' >&2; exit 1; fi
+  adb -s emulator-5554 shell am force-stop "$app"
+  open_history_browser
+  open_local_history
+  test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log" || true)" = 0
+  test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 1
+  tap_label 'https://www.mozilla.org/'
+  wait_pixel BOOKMARK_HOME_GET 1
+  open_local_history
+  tap_label 'Disattiva e cancella'
+  adb -s emulator-5554 shell run-as "$app" test ! -f no_backup/everyday-history-v1
+  adb -s emulator-5554 shell am force-stop "$app"
+  open_history_browser
+  open_local_history
+  tap_label 'Attiva sul dispositivo'
+  open_local_history
+  tap_label 'Nessun sito sul dispositivo'
+  test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log")" = 1
+  echo 'Local history: default opt-in, verified no-backup HTTPS home persisted; no network until tap; disable removed it across restart.' | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 if [[ "$ADSKILL_UI_SCENARIO" = zoom ]]; then
   run_zoom_copy
   exit 0
