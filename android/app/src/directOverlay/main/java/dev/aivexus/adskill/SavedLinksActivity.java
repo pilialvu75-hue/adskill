@@ -36,12 +36,16 @@ public final class SavedLinksActivity extends Activity {
     private EditText search;
     private TextView status;
     private Button previous;
+    private LinearLayout pagination;
     private Button next;
     private long before;
     private long generation;
     private String feedback = "";
 
+    private String t(String key) { return UiPrefs.text(this, key); }
+
     @Override public void onCreate(Bundle state) {
+        BrowserStart.theme(this);
         super.onCreate(state);
         store = SavedLinkDatabase.get(this);
         LinearLayout shell = new LinearLayout(this);
@@ -49,12 +53,20 @@ public final class SavedLinksActivity extends Activity {
         shell.setFitsSystemWindows(true);
         int padding = Math.round(12 * getResources().getDisplayMetrics().density);
         shell.setPadding(padding, padding, padding, padding);
+        shell.setBackgroundColor(UiPrefs.background(this));
+        var heading = new LinearLayout(this);
+        heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        var back = button("‹", this::finish);
+        back.setContentDescription(t("browser_back"));
+        heading.addView(back, new LinearLayout.LayoutParams(Math.round(padding * 4f), -2));
         TextView title = new TextView(this);
-        title.setText("Link salvati");
+        title.setText(t("favorites_title"));
         title.setTextSize(24);
         title.setAccessibilityHeading(true);
-        shell.addView(title);
-        Button save = button("Salva link copiato", () -> saveCopied(this, message -> {
+        title.setTextColor(UiPrefs.textColor(this));
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        shell.addView(heading);
+        Button save = button(t("favorites_add"), () -> saveCopied(this, message -> {
             feedback = message;
             before = 0;
             earlier.clear();
@@ -63,29 +75,39 @@ public final class SavedLinksActivity extends Activity {
         if (!getIntent().getBooleanExtra(GECKO_HOME_ONLY, false)) shell.addView(save);
         search = new EditText(this);
         search.setSingleLine(true);
-        search.setHint("Cerca per nome o indirizzo");
-        search.setContentDescription("Cerca nei link salvati");
+        search.setHint(t("favorites_search"));
+        search.setContentDescription(t("favorites_search"));
+        search.setTextColor(UiPrefs.textColor(this));
+        search.setHintTextColor(UiPrefs.secondary(this));
+        search.setPadding(padding, padding / 2, padding, padding / 2);
+        var searchBackground = new android.graphics.drawable.GradientDrawable();
+        searchBackground.setColor(UiPrefs.card(this));
+        searchBackground.setCornerRadius(padding * 1.5f);
+        search.setBackground(searchBackground);
         search.setFilters(new InputFilter[] { new InputFilter.LengthFilter(256) });
         if (state != null) search.setText(state.getString("search", ""));
         shell.addView(search);
         status = new TextView(this);
+        status.setTextColor(UiPrefs.secondary(this));
+        status.setPadding(padding, padding / 2, padding, padding / 2);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         shell.addView(status);
         list = new ListView(this);
         shell.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout nav = new LinearLayout(this);
-        previous = button("Precedenti", () -> {
+        pagination = new LinearLayout(this);
+        pagination.setVisibility(View.GONE);
+        previous = button(t("favorites_previous"), () -> {
             if (earlier.isEmpty()) return;
             before = earlier.remove(earlier.size() - 1);
             refresh();
         });
-        next = button("Successivi", () -> {});
-        nav.addView(previous, new LinearLayout.LayoutParams(0, -2, 1));
-        nav.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
-        shell.addView(nav);
-        shell.addView(button("Indietro", this::finish));
+        next = button(t("favorites_next"), () -> {});
+        pagination.addView(previous, new LinearLayout.LayoutParams(0, -2, 1));
+        pagination.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+        shell.addView(pagination);
         shell.setFocusableInTouchMode(true);
         setContentView(shell);
+        BrowserStart.fit(this, shell);
         shell.requestFocus();
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -114,7 +136,10 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private Button button(String text, Runnable click) {
-        Button result = new Button(this);
+        Button result = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        result.setAllCaps(false);
+        result.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+        result.setTextColor(UiPrefs.textColor(this));
         result.setText(text);
         result.setOnClickListener(v -> click.run());
         return result;
@@ -124,7 +149,8 @@ public final class SavedLinksActivity extends Activity {
         list.setEnabled(false);
         previous.setEnabled(false);
         next.setEnabled(false);
-        status.setText("Caricamento…");
+        status.setVisibility(View.VISIBLE);
+        status.setText(t("favorites_loading"));
     }
 
     private void refresh() {
@@ -148,8 +174,9 @@ public final class SavedLinksActivity extends Activity {
             } catch (RuntimeException error) {
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed() && token == generation) {
-                        status.setText("Impossibile leggere i link salvati");
-                        next.setText("Riprova");
+                        status.setText(t("favorites_failed"));
+                        pagination.setVisibility(View.VISIBLE);
+                        next.setText(t("favorites_retry"));
                         next.setOnClickListener(v -> refresh());
                         next.setEnabled(true);
                     }
@@ -161,9 +188,11 @@ public final class SavedLinksActivity extends Activity {
     private void show(SavedLinkDatabase.Page page, String query) {
         List<SavedLinkDatabase.Entry> links = page.links;
         String info = links.isEmpty()
-                ? (query.isEmpty() ? "Nessun link salvato" : "Nessun risultato")
-                : "Pagina " + (earlier.size() + 1);
-        status.setText(feedback.isEmpty() ? info : feedback + " · " + info);
+                ? (query.isEmpty() ? t("favorites_empty") : t("favorites_no_result"))
+                : (page.hasNext || !earlier.isEmpty()
+                    ? UiPrefs.format(this, "favorites_page", earlier.size() + 1) : "");
+        status.setText(feedback.isEmpty() ? info : info.isEmpty() ? feedback : feedback + " · " + info);
+        status.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
         feedback = "";
         list.setAdapter(new ArrayAdapter<SavedLinkDatabase.Entry>(this,
                 android.R.layout.simple_list_item_2, android.R.id.text1, links) {
@@ -175,7 +204,8 @@ public final class SavedLinksActivity extends Activity {
                 primary.setText(entry.label());
                 primary.setMaxLines(2);
                 primary.setEllipsize(TextUtils.TruncateAt.END);
-                secondary.setText(entry.title.isEmpty() ? "" : entry.url);
+                var site = BrowserGuard.https(entry.url);
+                secondary.setText(entry.title.isEmpty() || site == null ? "" : site.getHost());
                 secondary.setVisibility(entry.title.isEmpty() ? View.GONE : View.VISIBLE);
                 secondary.setMaxLines(2);
                 secondary.setEllipsize(TextUtils.TruncateAt.END);
@@ -184,8 +214,9 @@ public final class SavedLinksActivity extends Activity {
         });
         list.setOnItemClickListener((parent, row, index, id) -> actions(links.get(index)));
         list.setEnabled(true);
+        pagination.setVisibility(page.hasNext || !earlier.isEmpty() ? View.VISIBLE : View.GONE);
         previous.setEnabled(!earlier.isEmpty());
-        next.setText("Successivi");
+        next.setText(t("favorites_next"));
         next.setEnabled(page.hasNext);
         next.setOnClickListener(v -> {
             if (!page.hasNext || links.isEmpty()) return;
@@ -198,19 +229,25 @@ public final class SavedLinksActivity extends Activity {
     private void actions(SavedLinkDatabase.Entry entry) {
         if (getIntent().getBooleanExtra(MANAGE_ONLY, false)) {
             new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
-                .setItems(new String[] {"Rinomina…", "Elimina…"},
-                        (d, which) -> { if (which == 0) rename(entry); else confirmDelete(entry); })
+                .setItems(new String[] {t("favorites_rename"), t("favorites_delete"), t("favorites_address")},
+                        (d, which) -> { if (which == 0) rename(entry); else if (which == 1) confirmDelete(entry); else showAddress(entry); })
                 .setNegativeButton("Annulla", null).show();
             return;
         }
         new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
-            .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
+            .setItems(new String[] {t("favorites_open"), t("favorites_rename"), t("favorites_delete"), t("favorites_address")},
                 (dialog, which) -> {
                     if (which == 0) open(entry.url);
                     else if (which == 1) rename(entry);
                     else if (which == 2) confirmDelete(entry);
+                    else showAddress(entry);
                 })
             .setNegativeButton("Annulla", null).show();
+    }
+
+    private void showAddress(SavedLinkDatabase.Entry entry) {
+        new AlertDialog.Builder(this).setTitle(t("favorites_address")).setMessage(entry.url)
+                .setPositiveButton(android.R.string.ok, null).show();
     }
 
     private void rename(SavedLinkDatabase.Entry entry) {

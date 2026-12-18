@@ -179,15 +179,6 @@ public final class ProtectedBrowserActivity extends Activity {
             for (int n; (n = asset.read(buffer)) != -1; ) bytes.write(buffer, 0, n);
             readerScript = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException ignored) { readerScript = null; }
-        address.setOnEditorActionListener((v, action, event) -> {
-            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_GO
-                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
-                        && event.getAction() == android.view.KeyEvent.ACTION_UP)) {
-                submitAddress();
-                return true;
-            }
-            return false;
-        });
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;

@@ -3,7 +3,6 @@ package dev.aivexus.adskill;
 import android.content.Context;
 import android.text.InputType;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 
@@ -37,20 +36,37 @@ public final class BrowserAddressToolbar {
         tools.setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4));
         tools.addView(field, new LinearLayout.LayoutParams(0, dp(context, 48), 1));
         field.addView(address, new LinearLayout.LayoutParams(0, -1, 1));
-        var go = new Button(context, null, android.R.attr.borderlessButtonStyle);
-        go.setText("→");
-        go.setTextSize(18);
-        go.setMinWidth(0);
-        go.setMinimumWidth(0);
-        go.setPadding(0, 0, 0, 0);
-        var ripple = new android.util.TypedValue();
-        if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
-            go.setBackgroundResource(ripple.resourceId);
-        String open = UiPrefs.text(context, "address_go");
-        go.setContentDescription(open);
-        go.setTooltipText(open);
-        go.setOnClickListener(v -> submit.run());
-        field.addView(go, new LinearLayout.LayoutParams(dp(context, 48), dp(context, 48)));
+        address.setOnEditorActionListener((view, action, event) -> {
+            if (event != null && (event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled())
+                    submit.run();
+                return true;
+            }
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_GO) {
+                submit.run();
+                return true;
+            }
+            return false;
+        });
+        // Keep the action reachable for accessibility services without a second visible button.
+        address.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        R.id.browser_submit_address, UiPrefs.text(context, "address_go")));
+            }
+
+            @Override
+            public boolean performAccessibilityAction(View view, int action, android.os.Bundle arguments) {
+                if (action == R.id.browser_submit_address && view.isEnabled()) {
+                    submit.run();
+                    return true;
+                }
+                return super.performAccessibilityAction(view, action, arguments);
+            }
+        });
         return address;
     }
     private static int dp(Context context, int value) {

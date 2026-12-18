@@ -108,11 +108,42 @@ jobs:
               assert len(matched)==1,label
               return matched[0]
           address=unique("Rechercher ou saisir une adresse")
-          submit=unique("Ouvrir l’adresse")
           tabs=unique("Onglets (1/8)")
           rect=lambda n: list(map(int,re.findall(r"[0-9]+",n.get("bounds"))))
-          a,b,c=map(rect,(address,submit,tabs))
-          assert a[1]==b[1] and a[2]<=b[0] and c[1]>a[3],(a,b,c)
+          a,c=map(rect,(address,tabs))
+          assert c[1]>a[3],(a,c)
+          assert not any(n.get("content-desc")=="Ouvrir l’adresse" for n in nodes), "extra Go button"
           assert any(n.get("text")=="Favoris" for n in nodes)
           PYCODE
-          echo 'PASS: Classic Android 15 upgrade 30→31 retained install identity and French settings; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"
+          tap_from() {
+            local xy x y
+            xy="$(python3 - "$1" "$2" <<'PY'
+          import sys, re, xml.etree.ElementTree as ET
+          n=next(n for n in ET.parse(sys.argv[1]).iter("node") if sys.argv[2] in (n.get("content-desc"),n.get("text")) and n.get("clickable")=="true")
+          a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds")))
+          print((a+c)//2,(b+d)//2)
+          PY
+            )"
+            read -r x y <<<"$xy"
+            adb -s emulator-5554 shell input tap "$x" "$y"
+          }
+          tap_from "$d/french.xml" 'Favoris'
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*SavedLinksActivity'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/favorites.xml"
+          grep -Fq 'Rechercher par nom ou adresse' "$d/favorites.xml"
+          ! grep -Fq 'Précédents' "$d/favorites.xml"
+          ! grep -Fq 'Suivants' "$d/favorites.xml"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/back.xml"
+          tap_from "$d/back.xml" 'Rechercher ou saisir une adresse'
+          adb -s emulator-5554 shell input text 'example.org'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/focused.xml"
+          grep -Fq 'Effacer l’adresse' "$d/focused.xml"
+          adb -s emulator-5554 shell input keyevent KEYCODE_ENTER
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/navigated.xml"
+          grep -Fq 'https://example.org/' "$d/navigated.xml"
+          echo 'PASS: Classic Android 15 upgrade 30→31 retained install identity and French settings; compact Favorites and physical Enter passed; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"
