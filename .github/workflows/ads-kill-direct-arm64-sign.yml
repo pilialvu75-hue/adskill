@@ -1,0 +1,90 @@
+name: ADS Kill .25 direct ARM64 sign-only
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  require-reviewed-main:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      EXPECTED: ${{ inputs.expected_main_sha }}
+    steps:
+      - run: |
+          test "$EXPECTED" = "$GITHUB_SHA"
+  signed-direct-arm64:
+    needs: require-reviewed-main
+    if: github.ref == 'refs/heads/main' && needs.require-reviewed-main.result == 'success'
+    environment: android-beta-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Build native ARM64 matcher without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+          (cd android/app/src/everydayCandidate && bash native/build.sh arm64-v8a)
+      - name: Build only the official Beta install-over file
+        shell: bash
+        env:
+          BETA_KEY_B64: ${{ secrets.ADS_KILL_BETA_KEYSTORE_BASE64 }}
+          ADS_KILL_STORE_PASSWORD: ${{ secrets.ADS_KILL_BETA_STORE_PASSWORD }}
+          ADS_KILL_KEY_ALIAS: ${{ secrets.ADS_KILL_BETA_KEY_ALIAS }}
+          ADS_KILL_KEY_PASSWORD: ${{ secrets.ADS_KILL_BETA_KEY_PASSWORD }}
+          CERT: ${{ vars.ADS_KILL_BETA_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in BETA_KEY_B64 ADS_KILL_STORE_PASSWORD ADS_KILL_KEY_ALIAS ADS_KILL_KEY_PASSWORD CERT; do test -n "${!name}"; done
+          umask 077
+          export ADS_KILL_KEYSTORE_PATH="$RUNNER_TEMP/adskill-direct-beta.p12"
+          trap 'rm -f "$ADS_KILL_KEYSTORE_PATH"' EXIT
+          printf '%s' "$BETA_KEY_B64" | base64 --decode > "$ADS_KILL_KEYSTORE_PATH"
+          unset BETA_KEY_B64
+          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+          mkdir -p "$RUNNER_TEMP/direct"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/direct/AdsKill-Android-Beta-v0.1.25-beta1-arm64-v8a-direct-signed.apk"
+      - name: Verify exact signed .24 continuity, identity, ABI, size and 16 KiB
+        shell: bash
+        env:
+          CERT: ${{ vars.ADS_KILL_BETA_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          direct="$RUNNER_TEMP/direct"
+          apk="$direct/AdsKill-Android-Beta-v0.1.25-beta1-arm64-v8a-direct-signed.apk"
+          bash android/signing/check_direct_arm64.sh "$apk"
+          old="$RUNNER_TEMP/signed-24"
+          gh release download adskill-android-beta-v0.1.24-beta1 --repo "$GITHUB_REPOSITORY" \
+            -p AdsKill-Android-Beta-v0.1.24-beta1-signed.apk -p ads-kill-ota-receipt.json -D "$old"
+          prior="$old/AdsKill-Android-Beta-v0.1.24-beta1-signed.apk"
+          verify() {
+            python3 android/signing/verify_apk.py --apk "$1" --version-code "$2" --previous-code "$3" --receipt "$4" \
+              --aapt "$bt/aapt" --apksigner "$bt/apksigner" --package-id dev.aivexus.adskill.beta --certificate "$CERT"
+          }
+          verify "$prior" 26 0 "$RUNNER_TEMP/verified24.json"
+          python3 android/signing/beta_ota.py verify "$old/ads-kill-ota-receipt.json" "$prior" 26 "$CERT"
+          verify "$apk" 27 26 "$direct/direct-arm64-receipt.json"
+          printf '%s\n' "$GITHUB_SHA" > "$direct/source-commit.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adskill-025-direct-arm64-signed-QA-only
+          path: ${{ runner.temp }}/direct/
+          if-no-files-found: error
+          retention-days: 7
