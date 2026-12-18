@@ -69,7 +69,7 @@ test = """if [[ "$ADSKILL_UI_SCENARIO" = home-local ]]; then
   tap_label 'Hide DNS statistics'
   tap_label 'Show DNS statistics'
   tap_label 'Saved links'
-  adb -s emulator-5554 shell dumpsys activity activities | grep -E 'mResumedActivity.*SavedLinksActivity|topResumedActivity.*SavedLinksActivity'
+  tap_label 'Link salvati'
   adb -s emulator-5554 shell input keyevent KEYCODE_BACK
   tap_label 'Search or enter an address'
   test ! -s "$d/pixels.log"
