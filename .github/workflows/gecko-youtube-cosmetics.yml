@@ -1,0 +1,27 @@
+name: ADS Kill Everyday existing YouTube card cosmetics QA
+on:
+  pull_request:
+    paths:
+      - .github/workflows/gecko-youtube-cosmetics.yml
+      - labs/gecko-trusted-request/fixture/src/main/assets/public-tracker/**
+      - labs/gecko-youtube-cosmetics/**
+permissions:
+  contents: read
+jobs:
+  local-firefox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/cosmetics/node_modules"
+          npm install --prefix "$RUNNER_TEMP/cosmetics" --ignore-scripts playwright@1.57.0
+          "$NODE_PATH/.bin/playwright" install --with-deps firefox
+          node labs/gecko-youtube-cosmetics/local.cjs
