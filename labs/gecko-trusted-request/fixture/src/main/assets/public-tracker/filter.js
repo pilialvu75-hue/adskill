@@ -66,7 +66,15 @@ function connectAttachment() {
         (async () => {
             const tab = request?.tab;
             const commit = commits.get(tab);
-            const ok = !!commit && commit.id === request.id && commit.url === request.url && await isCurrent(tab,commit);
+            let ok = !!commit && commit.id === request.id && commit.url === request.url && await isCurrent(tab,commit);
+            if (ok && Object.hasOwn(request,"zoom")) {
+                ok = false;
+                if ([80,90,100,110,125,150,175].includes(request.zoom)) {
+                    const applied = await browser.tabs.sendMessage(tab,{kind:"adskill-document-zoom",level:request.zoom,
+                        url:commit.url},{documentId:commit.id});
+                    ok = applied === true && await isCurrent(tab,commit);
+                }
+            }
             port.postMessage({nonce:request?.nonce,current:ok});
         })().catch(() => {});
     });
