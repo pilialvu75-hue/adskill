@@ -81,8 +81,8 @@ public final class EverydayHomeView extends ScrollView {
                     for (int j = 0; j < columns; j++) {
                         int index = i + j;
                         android.view.View cell = index < result.size()
-                                ? tile(result.get(index)) : new android.view.View(getContext());
-                        var size = new LinearLayout.LayoutParams(0, -2, 1);
+                                ? tile(result.get(index)) : new android.widget.Space(getContext());
+                        var size = new LinearLayout.LayoutParams(0, index < result.size() ? -2 : 0, 1);
                         size.setMargins(dp(2), dp(4), dp(2), dp(4));
                         row.addView(cell, size);
                     }
