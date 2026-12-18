@@ -12,7 +12,7 @@ import org.mozilla.geckoview.*;
 public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
-    private Button back, forward, reload;
+    private Button back, forward, reload, tabsButton;
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
@@ -21,7 +21,9 @@ public final class EverydayBrowser extends Activity {
     private static final class Tab {
         final int label;
         String address = "", title = "";
+        String addressError;
         boolean back, forward;
+        boolean mozillaTracking;
         int zoomLevel = 100;
         String verifiedForCopy;
         PublicTrackerGrant.Commit proof;
@@ -31,6 +33,7 @@ public final class EverydayBrowser extends Activity {
     }
     private GeckoView engine;
     private EditText address;
+    private dev.aivexus.adskill.AddressClearControl addressClear;
     private String current = "";
     private Button shield;
     private TextView status;
@@ -109,6 +112,10 @@ public final class EverydayBrowser extends Activity {
         var toolbar = new LinearLayout(this);
         toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
+        addressClear = dev.aivexus.adskill.AddressClearControl.attach(toolbar, address, () -> {
+            var tab = tabs.get(session);
+            return tab != null && !tab.access.active();
+        });
         root.addView(toolbar);
         var navigation = new LinearLayout(this);
         back = action(navigation, "Indietro", () -> {
@@ -120,7 +127,7 @@ public final class EverydayBrowser extends Activity {
         reload = action(navigation, "Ricarica", () -> {
             if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
         });
-        action(navigation, "Schede Gecko", this::showTabs);
+        tabsButton = action(navigation, "0", this::showTabs);
         root.addView(navigation);
         saveSite = new Button(this);
         saveSite.setText("Salva sito");
@@ -207,13 +214,26 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderPosition() {
+        if (addressClear != null) addressClear.refresh();
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
+        if (tabsButton != null) {
+            tabsButton.setText(Integer.toString(tabs.size()));
+            tabsButton.setContentDescription("Scegli scheda");
+        }
         if (tab.access.active()) {
+            titleView.setSingleLine(true);
             titleView.setText("AIVEXUS · scheda di accesso");
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
+        if (tab.addressError != null) {
+            titleView.setSingleLine(false);
+            titleView.setMaxLines(3);
+            titleView.setText(tab.addressError);
+            return;
+        }
+        titleView.setSingleLine(true);
         titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
@@ -246,16 +266,30 @@ public final class EverydayBrowser extends Activity {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
                 if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
+                if (tab.mozillaTracking && EverydayMozillaProtection.excluded(req.uri)) {
+                    if (source == session && visible)
+                        android.widget.Toast.makeText(EverydayBrowser.this,
+                                "Per accedere ad AIVEXUS usa una nuova scheda senza protezione Mozilla.",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    return GeckoResult.deny();
+                }
                 if (tab.access.active()) {
                     if (source != session) return GeckoResult.deny();
                     resetCommit();
                     return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
                 }
+                tab.addressError = null;
                 tab.proof = null;
                 tab.verifiedForCopy = null;
                 tab.zoomLevel = 100;
                 if (source == session) resetCommit();
                 return GeckoResult.allow();
+            }
+            @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
+                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                var explanation = EverydayLoadError.explain(error);
+                // No URL, certificate data, origin exception, outbound fallback or copied secrets.
+                return explanation == null ? null : GeckoResult.fromValue(explanation.html());
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
@@ -310,21 +344,37 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void showTabs() {
+        var cards = new java.util.ArrayList<EverydayTabOverview.Card>();
+        for (var entry : tabs.entrySet()) {
+            var selected = entry.getKey();
+            var tab = entry.getValue();
+            boolean managed = tab.access.active();
+            cards.add(new EverydayTabOverview.Card(tab.label, managed ? "" : tab.title,
+                    managed ? "" : EverydayTabOverview.host(tab.address), selected == session, managed,
+                    () -> { if (selected != session) chooseTab(selected); },
+                    () -> closeOverviewTab(selected)));
+        }
+        EverydayTabOverview.show(this, cards, tabs.size() < MAX_TABS ? this::openTab : null);
+    }
+
+    private void closeOverviewTab(GeckoSession closed) {
+        if (!tabs.containsKey(closed)) return;
         var choices = new java.util.ArrayList<>(tabs.keySet());
-        String[] labels = choices.stream().map(item -> "Scheda Gecko " + tabs.get(item).label)
-                .toArray(String[]::new);
-        new android.app.AlertDialog.Builder(this).setTitle("Schede Gecko")
-            .setItems(labels, (dialog, index) -> chooseTab(choices.get(index)))
-            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < MAX_TABS) openTab(); })
-            .setNegativeButton("Chiudi scheda Gecko", (dialog, which) -> {
-                var closed = session;
-                engine.releaseSession();
-                session = null;
-                tabs.remove(closed);
-                if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
-                closed.close();
-                if (tabs.isEmpty()) openTab(); else chooseTab(tabs.keySet().iterator().next());
-            }).show();
+        int index = choices.indexOf(closed);
+        boolean active = closed == session;
+        if (active) {
+            engine.releaseSession();
+            session = null;
+        }
+        tabs.remove(closed);
+        if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+        closed.close();
+        if (active) {
+            choices.remove(closed);
+            if (choices.isEmpty()) openTab();
+            else chooseTab(choices.get(Math.min(index, choices.size() - 1)));
+        } else renderPosition();
+        showTabs();
     }
 
     private String cleanCopy() {
@@ -336,6 +386,40 @@ public final class EverydayBrowser extends Activity {
 
     private void showPageTools(android.view.View anchor) {
         var popup = new android.widget.PopupMenu(this, anchor);
+        var selected = session;
+        var selectedTab = tabs.get(selected);
+        if (selectedTab != null && EverydayMozillaProtection.standard(runtime)) {
+            popup.getMenu().add(selectedTab.mozillaTracking
+                    ? "Disattiva protezione Mozilla per questa scheda"
+                    : "Attiva protezione Mozilla per questa scheda")
+                    .setEnabled(selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab))
+                    .setOnMenuItemClickListener(item -> {
+                        if (selected != session || tabs.get(selected) != selectedTab || !visible) return true;
+                        if (selectedTab.mozillaTracking) {
+                            selected.getSettings().setUseTrackingProtection(false);
+                            selectedTab.mozillaTracking = false;
+                            renderShield();
+                        } else if (canEnableMozilla(selected, selectedTab)) {
+                            var proof = browserCommit;
+                            long selection = selectionEpoch;
+                            new android.app.AlertDialog.Builder(this)
+                                    .setTitle("Protezione antitracciamento Mozilla")
+                                    .setMessage("Modalità standard, solo per questa scheda finché resta aperta. "
+                                            + "Non è Brave Shields e non blocca gli annunci nei video. "
+                                            + "Non si applica alla scheda di accesso AIVEXUS o a Tor.")
+                                    .setNegativeButton("Annulla", null)
+                                    .setPositiveButton("Attiva", (dialog, which) -> {
+                                        if (selection == selectionEpoch && proof == browserCommit
+                                                && canEnableMozilla(selected, selectedTab)) {
+                                            selected.getSettings().setUseTrackingProtection(true);
+                                            selectedTab.mozillaTracking = true;
+                                            renderShield();
+                                        }
+                                    }).show();
+                        }
+                        return true;
+                    });
+        }
         popup.getMenu().add("Aumenta zoom").setEnabled(browserCommit != null)
                 .setOnMenuItemClickListener(item -> { zoom(1); return true; });
         popup.getMenu().add("Riduci zoom").setEnabled(browserCommit != null)
@@ -486,7 +570,10 @@ public final class EverydayBrowser extends Activity {
         }
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
-            address.setError("Usa un indirizzo HTTPS pubblico o digita una ricerca");
+            String hint = EverydayAddress.invalidHint(address.getText().toString());
+            address.setError(hint);
+            if (tab != null) tab.addressError = hint;
+            renderPosition();
             return;
         }
         address.clearFocus();
@@ -495,10 +582,29 @@ public final class EverydayBrowser extends Activity {
         loadAddress(destination.url());
     }
 
+    private boolean canEnableMozilla(GeckoSession selected, Tab tab) {
+        var proof = browserCommit;
+        return visible && selected != null && selected == session && tabs.get(selected) == tab
+                && !tab.access.active() && proof != null && proof.session() == selected
+                && proof.document().equals(current) && CommittedPublicDocument.ordinaryAddress(current)
+                && !EverydayMozillaProtection.excluded(current);
+    }
+
     private void loadAddress(String url) {
         var tab = tabs.get(session);
         if (tab == null) return;
+        if (tab.mozillaTracking && EverydayMozillaProtection.excluded(url)) {
+            if (tabs.size() >= MAX_TABS || !EverydayMozillaProtection.aivexusEntry(url)) {
+                address.setError("Apri AIVEXUS in una nuova scheda senza protezione Mozilla");
+                return;
+            }
+            openTab(); // A new GeckoSession, never grant inheritance or a dynamic downgrade.
+            tab = tabs.get(session);
+            if (tab == null) return;
+        }
         resetCommit();
+        tab.addressError = null;
+        renderPosition();
         if (tab.access.begin(url)) {
             tab.address = "";
             tab.title = "";
@@ -512,7 +618,13 @@ public final class EverydayBrowser extends Activity {
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
-        if (shield == null || !experimentalFilterBuild()) return;
+        if (!experimentalFilterBuild()) {
+            var tab = tabs.get(session);
+            status.setText(tab != null && tab.mozillaTracking
+                    ? "Protezione Mozilla · questa scheda" : "Browser ADS Kill");
+            return;
+        }
+        if (shield == null) return;
         shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
         shield.setEnabled(visible && ready && browserCommit != null);
         status.setText(on ? "Filtro pixel mirato attivo per questo documento" : "Anteprima interna · Filtro pixel disattivato");
