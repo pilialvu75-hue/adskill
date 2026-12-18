@@ -6,7 +6,7 @@ import time
 import sys
 from urllib.parse import urlsplit
 
-HOSTS = {"www.mozilla.org", "www.iana.org", "support.mozilla.org", "www.google-analytics.com"}
+HOSTS = {"www.youtube.com", "www.mozilla.org", "www.iana.org", "support.mozilla.org", "www.google-analytics.com"}
 PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Pixel QA</title><h1>Pixel QA</h1>
 <style>button{display:block;margin:10px;padding:13px;font-size:18px}</style>
@@ -57,6 +57,30 @@ class Proxy(socketserver.StreamRequestHandler):
                     if not h or h == b"\r\n": break
             if len(line) < 3 or line[0] != "GET": return
             path = urlsplit(line[1]).path
+            if host == "www.youtube.com":
+                content_type = "text/html"
+                if path == "/qa-cards":
+                    print("YOUTUBE_FIXTURE_GET", flush=True)
+                    body = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Cards QA</title>
+<ytd-browse><ytd-promoted-sparkles-web-renderer class=sponsor>A</ytd-promoted-sparkles-web-renderer><div class=ordinary>Browse ordinary</div></ytd-browse>
+<ytm-search><ytm-promoted-sparkles-web-renderer class=sponsor>B</ytm-promoted-sparkles-web-renderer><div class=ordinary>Search ordinary</div></ytm-search>
+<div id=movie_player><video controls muted width=160 height=90></video><ytd-promoted-sparkles-web-renderer id=outside>Player-adjacent preserved</ytd-promoted-sparkles-web-renderer></div>
+<script>let count=0;const loop=setInterval(()=>{
+const visible=e=>getComputedStyle(e).display!=='none';
+const ok=[...document.querySelectorAll('.sponsor')].every(e=>!visible(e))&&
+[...document.querySelectorAll('.ordinary')].every(visible)&&visible(document.querySelector('#outside'))&&
+visible(document.querySelector('video'))&&document.querySelector('video').controls&&
+!document.querySelector('video').getAttribute('src')&&!!document.querySelector('#ads-kill-youtube-sponsored-cards');
+if(ok || ++count>=35){clearInterval(loop);fetch(ok?'/qa-cards-pass':'/qa-cards-fail');}
+},250);</script>"""
+                elif path in {"/qa-cards-pass", "/qa-cards-fail"}:
+                    print("YOUTUBE_COSMETICS_PASS" if path.endswith("-pass") else "YOUTUBE_COSMETICS_FAIL", flush=True)
+                    body = b""
+                else:
+                    body = b""
+                conn.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n"
+                    f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").encode() + body)
+                return
             if host == "www.mozilla.org" and path == "/refuse.txt":
                 print("ATTACH_REDIRECT_SEEN", flush=True)
                 conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://www.iana.org/redirected.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
