@@ -64,6 +64,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
+    private EverydayHomeView localHome;
     private LinearLayout browserShell;
     private LinearLayout addressTools;
     private View navigationDivider;
@@ -139,9 +140,6 @@ public final class ProtectedBrowserActivity extends Activity {
             Tab tab = tabs.active();
             return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null;
         });
-        listTabs = toolbarButton(tools, "1", "Schede", this::showTabPicker);
-        Button menu = toolbarButton(tools, "⋮", "Menu del browser", () -> {});
-        menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
         loading = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setVisibility(android.view.View.GONE);
@@ -157,6 +155,11 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         createFindBar(shell);
         pages = new FrameLayout(this);
+        localHome = new EverydayHomeView(this, this::openBookmarks, RestoredBrowserTabs::fromStored, link -> {
+            Tab tab = tabs.active();
+            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(RestoredBrowserTabs.fromStored(link)));
+        });
+        pages.addView(localHome, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
         navigationDivider = divider;
@@ -173,8 +176,9 @@ public final class ProtectedBrowserActivity extends Activity {
         reloadControl = navigationButton(navigation, R.drawable.browser_reload, "Ricarica",
             ignored -> reloadActivePage());
         newTabControl = navigationButton(navigation, R.drawable.browser_add, "Nuova scheda", ignored -> addTab());
-        navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
-        navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
+        listTabs = toolbarButton(navigation, "1", "Schede", this::showTabPicker);
+        Button menu = toolbarButton(navigation, "⋮", "Menu del browser", () -> {});
+        menu.setOnClickListener(this::showBrowserMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
@@ -465,8 +469,24 @@ public final class ProtectedBrowserActivity extends Activity {
         persistNormalTabs();
     }
 
+    private static boolean isHome(Tab tab) {
+        return tab != null && !tab.privateEntry && tab.dormantSite == null && tab.guard.origin() == null;
+    }
+
+    private void renderHome(Tab tab) {
+        if (localHome == null) return;
+        boolean home = isHome(tab);
+        localHome.setVisibility(home ? View.VISIBLE : View.GONE);
+        tab.web.setVisibility(home ? View.GONE : View.VISIBLE);
+        if (home) {
+            localHome.bringToFront();
+            localHome.refreshShortcuts();
+        }
+    }
+
     private void renderNavigation(Tab tab) {
         if (!isActive(tab)) return;
+        renderHome(tab);
         tab.web.updateAutofillImportance();
         enableShortcut(backControl, historyTarget(tab, -1) != null);
         enableShortcut(forwardControl, historyTarget(tab, 1) != null);
@@ -1020,8 +1040,8 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
         menuAction(library, "Salva link copiato", tab != null, () ->
             SavedLinksActivity.saveCopied(this, feedback -> setStatus(tab, feedback)));
-        menuAction(library, "Link salvati", tab != null, this::openBookmarks);
-        menuAction(library, "Cronologia", tab != null, this::showHistory);
+        menuAction(menu, "Preferiti", tab != null, this::openBookmarks);
+        menuAction(menu, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         // Debug-only bridge: no extras, navigation data, or authentication carried into Gecko.
         if (getPackageName().endsWith(".bravelab")

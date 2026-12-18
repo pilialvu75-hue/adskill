@@ -88,7 +88,7 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
             --title "ADS Kill Android Beta 0.1.26-beta2" \
-            --notes "Interfaccia Android: il browser si apre direttamente, con una sola barra e nuova scheda dalla barra di navigazione. Su ARM64 la home mostra collegamenti ai siti HTTPS salvati; il menu separa azioni della pagina, privacy e Impostazioni. Mantiene il lettore Tor testuale sulle piattaforme già supportate. Non include il filtro Brave o la VPN per app." \
+            --notes "Interfaccia Android: il browser si apre direttamente, con una sola barra e nuova scheda dalla barra di navigazione. La home può mostrare i siti HTTPS salvati; il menu separa le azioni della pagina dalle Impostazioni. Mantiene il lettore Tor testuale sulle piattaforme già supportate. Non include il filtro Brave o la VPN per app." \
             "$d/$apk" "$d/$receipt"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p "$apk" -p "$receipt" -D "$RUNNER_TEMP/draft"
           cmp "$d/$receipt" "$RUNNER_TEMP/draft/$receipt"
