@@ -142,14 +142,15 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(4, groups.size());
+            assertEquals(5, groups.size());
+            assertEquals(BrowserStart.settingsLabel(controller.get()), groups.getItem(4).getTitle());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
             popup.dismiss();
             protection.performClick();
-            assertEquals(5, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
+            assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
         }
     }
