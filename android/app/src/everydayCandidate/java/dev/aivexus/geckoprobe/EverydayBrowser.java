@@ -16,6 +16,7 @@ public final class EverydayBrowser extends Activity {
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
+    private static final int MAX_TABS = 4;
     private int serial;
     private static final class Tab {
         final int label;
@@ -167,7 +168,14 @@ public final class EverydayBrowser extends Activity {
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
-        if (newTab) openTab();
+        if (newTab) {
+            if (tabs.size() >= MAX_TABS) {
+                android.widget.Toast.makeText(this, "Chiudi una scheda prima di aprire un nuovo link.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            openTab();
+        }
         loadAddress(target);
     }
 
@@ -304,7 +312,7 @@ public final class EverydayBrowser extends Activity {
                 .toArray(String[]::new);
         new android.app.AlertDialog.Builder(this).setTitle("Schede Gecko")
             .setItems(labels, (dialog, index) -> chooseTab(choices.get(index)))
-            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < 4) openTab(); })
+            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < MAX_TABS) openTab(); })
             .setNegativeButton("Chiudi scheda Gecko", (dialog, which) -> {
                 var closed = session;
                 engine.releaseSession();
