@@ -35,7 +35,12 @@ jobs:
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdk" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+          installed=false
+          for attempt in 1 2 3; do
+            if "$sdk" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"; then installed=true; break; fi
+            sleep 3
+          done
+          test "$installed" = true
           candidate=android/app/src/everydayCandidate
           (cd "$candidate" && bash native/build.sh "$ABI")
           gradle -p android --no-daemon :app:assembleDebug -PadskillEverydayCandidate=true -PadskillBraveLabAbi="$ABI"
@@ -60,6 +65,182 @@ jobs:
             python3 labs/gecko-trusted-request/fixture/verify_abi16.py "$raw" raw libxul.so libbrave_everyday.so libtor.so
             "$bt/apksigner" verify "$raw"
             "$bt/zipalign" -c -P 16 4 "$raw"
+            "$bt/aapt" dump xmltree "$raw" AndroidManifest.xml > "$RUNNER_TEMP/raw-manifest.txt"
+            "$bt/aapt" dump xmltree "$compressed" AndroidManifest.xml > "$RUNNER_TEMP/compressed-manifest.txt"
+            grep -E 'android:extractNativeLibs.*0x0 | tee -a "$GITHUB_STEP_SUMMARY"
+          import hashlib, os, re, sys, zipfile
+          def inventory(path):
+              with zipfile.ZipFile(path) as archive:
+                  return {n:(hashlib.sha256(archive.read(n)).hexdigest(),archive.getinfo(n).compress_type)
+                          for n in archive.namelist()
+                          if not (n.upper().startswith("META-INF/") and n.upper().endswith((".SF",".RSA",".DSA",".EC","/MANIFEST.MF")))}
+          raw, compressed = sys.argv[1:]
+          left, right = inventory(raw), inventory(compressed)
+          assert left.keys() == right.keys()
+          for name in left:
+              if name == "AndroidManifest.xml": continue  # semantic equality except extractNativeLibs proved above
+              assert left[name][0] == right[name][0], name
+              if re.fullmatch(r"classes[0-9]*[.]dex", name) or name.startswith("lib/"):
+                  assert right[name][1] == zipfile.ZIP_DEFLATED, name
+              else:
+                  assert left[name][1] == right[name][1], name
+          sizes = tuple(map(os.path.getsize,(raw,compressed)))
+          assert sizes[1] < sizes[0]
+          print("DAILYQA_ARM64_BYTES", *sizes, "SAVINGS", sizes[0] - sizes[1])
+          print("PASS identical resources/code; only compression and extractNativeLibs changed")
+          PY
+          fi
+      - name: Open ordinary HTTPS on the same candidate APK (no synthetic profile)
+        if: matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/dailyqa-emu"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" platform-tools emulator "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name dailyqa --package "$image" --path "$ANDROID_AVD_HOME/dailyqa.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/dailyqa.ini" && -s "$HOME/.android/avd/dailyqa.ini" ]]; then
+            cp "$HOME/.android/avd/dailyqa.ini" "$ANDROID_AVD_HOME/dailyqa.ini"
+          fi
+          emulator -avd dailyqa -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          serial=emulator-5554
+          for i in {1..90}; do
+            kill -0 "$ep"
+            if [[ "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          apk="$(find android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
+          adb -s "$serial" install "$apk"
+          app=dev.aivexus.adskill.dailyqa
+          adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          get_label() {
+            adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null
+            adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" >/dev/null
+            python3 labs/gecko-trusted-request/fixture/tab_coords.py "$d/ui.xml" "$1"
+          }
+          opened=false
+          for i in {1..8}; do
+            if get_label 'Cerca o digita un URL' >/dev/null 2>&1; then opened=true; break; fi
+            if coord=$(get_label 'Browser Everyday interno' 2>/dev/null); then
+              read -r px py <<<"$coord"
+              if [[ "$py" -lt 595 ]]; then adb -s "$serial" shell input tap "$px" "$py"; else
+                adb -s "$serial" shell input swipe 160 520 160 300 350
+              fi
+            else adb -s "$serial" shell input swipe 160 520 160 300 350; fi
+            sleep 1
+          done
+          test "$opened" = true
+          read -r px py <<<"$(get_label 'Cerca o digita un URL')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          adb -s "$serial" shell input text 'example.com'
+          read -r px py <<<"$(get_label 'Apri indirizzo')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          rendered=false
+          for i in {1..15}; do
+            if get_label 'Example Domain' >/dev/null 2>&1; then rendered=true; break; fi
+            sleep 1
+          done
+          test "$rendered" = true
+          echo 'Fixture-free Everyday Android candidate rendered ordinary HTTPS via the real app launcher and toolbar.' | tee -a "$GITHUB_STEP_SUMMARY"
+ "$RUNNER_TEMP/raw-manifest.txt"
+            if grep -E 'android:extractNativeLibs.*0x0 | tee -a "$GITHUB_STEP_SUMMARY"
+          import hashlib, os, re, sys, zipfile
+          def inventory(path):
+              with zipfile.ZipFile(path) as archive:
+                  return {n:(hashlib.sha256(archive.read(n)).hexdigest(),archive.getinfo(n).compress_type)
+                          for n in archive.namelist()
+                          if not (n.upper().startswith("META-INF/") and n.upper().endswith((".SF",".RSA",".DSA",".EC","/MANIFEST.MF")))}
+          raw, compressed = sys.argv[1:]
+          left, right = inventory(raw), inventory(compressed)
+          assert left.keys() == right.keys()
+          for name in left:
+              assert left[name][0] == right[name][0], name
+              if re.fullmatch(r"classes[0-9]*[.]dex", name) or name.startswith("lib/"):
+                  assert right[name][1] == zipfile.ZIP_DEFLATED, name
+              else:
+                  assert left[name][1] == right[name][1], name
+          sizes = tuple(map(os.path.getsize,(raw,compressed)))
+          assert sizes[1] < sizes[0]
+          print("DAILYQA_ARM64_BYTES", *sizes, "SAVINGS", sizes[0] - sizes[1])
+          print("PASS identical app payload; only native library and DEX compression changed")
+          PY
+          fi
+      - name: Open ordinary HTTPS on the same candidate APK (no synthetic profile)
+        if: matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/dailyqa-emu"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" platform-tools emulator "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name dailyqa --package "$image" --path "$ANDROID_AVD_HOME/dailyqa.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/dailyqa.ini" && -s "$HOME/.android/avd/dailyqa.ini" ]]; then
+            cp "$HOME/.android/avd/dailyqa.ini" "$ANDROID_AVD_HOME/dailyqa.ini"
+          fi
+          emulator -avd dailyqa -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          serial=emulator-5554
+          for i in {1..90}; do
+            kill -0 "$ep"
+            if [[ "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          apk="$(find android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
+          adb -s "$serial" install "$apk"
+          app=dev.aivexus.adskill.dailyqa
+          adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          get_label() {
+            adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null
+            adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" >/dev/null
+            python3 labs/gecko-trusted-request/fixture/tab_coords.py "$d/ui.xml" "$1"
+          }
+          opened=false
+          for i in {1..8}; do
+            if get_label 'Cerca o digita un URL' >/dev/null 2>&1; then opened=true; break; fi
+            if coord=$(get_label 'Browser Everyday interno' 2>/dev/null); then
+              read -r px py <<<"$coord"
+              if [[ "$py" -lt 595 ]]; then adb -s "$serial" shell input tap "$px" "$py"; else
+                adb -s "$serial" shell input swipe 160 520 160 300 350
+              fi
+            else adb -s "$serial" shell input swipe 160 520 160 300 350; fi
+            sleep 1
+          done
+          test "$opened" = true
+          read -r px py <<<"$(get_label 'Cerca o digita un URL')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          adb -s "$serial" shell input text 'example.com'
+          read -r px py <<<"$(get_label 'Apri indirizzo')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          rendered=false
+          for i in {1..15}; do
+            if get_label 'Example Domain' >/dev/null 2>&1; then rendered=true; break; fi
+            sleep 1
+          done
+          test "$rendered" = true
+          echo 'Fixture-free Everyday Android candidate rendered ordinary HTTPS via the real app launcher and toolbar.' | tee -a "$GITHUB_STEP_SUMMARY"
+ "$RUNNER_TEMP/compressed-manifest.txt"; then exit 1; fi
+            diff -u <(grep -v 'android:extractNativeLibs' "$RUNNER_TEMP/raw-manifest.txt") <(grep -v 'android:extractNativeLibs' "$RUNNER_TEMP/compressed-manifest.txt")
             python3 - "$raw" "$compressed" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import hashlib, os, re, sys, zipfile
           def inventory(path):
