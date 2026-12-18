@@ -63,7 +63,7 @@ jobs:
           adb -s emulator-5554 shell wm density 240
           adb -s emulator-5554 shell settings put system font_scale 2.0
           adb -s emulator-5554 shell cmd connectivity airplane-mode enable
-          adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p dev.aivexus.adskill.beta
+          adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.aivexus.adskill.beta/dev.aivexus.adskill.MainActivity
           tap_label() {
             local xy x y
             for i in {1..5}; do
