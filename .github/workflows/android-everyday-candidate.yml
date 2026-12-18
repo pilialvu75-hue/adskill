@@ -185,6 +185,15 @@ jobs:
           adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
           cmp "$d/expected-history" "$d/current-history"
           adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/?dailyqa=1#exercise' -p "$app" >/dev/null
+          queried=false
+          for i in {1..12}; do
+            if get_label 'https://example.com/?dailyqa=1#exercise' >/dev/null 2>&1; then queried=true; break; fi
+            sleep 1
+          done
+          test "$queried" = true
+          adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
+          cmp "$d/expected-history" "$d/current-history"
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/' -p "$app" >/dev/null
           printf 'enabled/v1\nhttps://example.com/\n' > "$d/expected-history"
           saved=false
           for i in {1..12}; do
