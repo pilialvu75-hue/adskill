@@ -150,7 +150,7 @@ jobs:
           for i in {1..25}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
             adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
-            if grep -F 'Attiva filtro pixel per questo sito' "$d/history.xml" | grep -q 'enabled="true"'; then
+            if python3 -c 'import sys,xml.etree.ElementTree as E; assert any(n.get("text","").casefold()=="attiva filtro pixel per questo sito" and n.get("enabled")=="true" for n in E.parse(sys.argv[1]).iter("node"))' "$d/history.xml" 2>/dev/null; then
               break
             fi
             sleep 1
