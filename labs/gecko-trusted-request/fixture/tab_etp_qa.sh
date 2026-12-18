@@ -118,6 +118,17 @@ tap 'Browser ADS Kill'
 tap 'Schede Gecko'
 tap 'Scheda Gecko 1'
 tap 'Protezione Mozilla · questa scheda'
+main_pid="$(adb -s "$serial" shell pidof "$app" | tr -d '\r')"
+tap 'Lettore Tor'
+for i in {1..12}; do
+  tor_pid="$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r' || true)"
+  if [[ -n "$tor_pid" ]]; then break; fi
+  sleep 1
+done
+test -n "$main_pid" && test -n "$tor_pid" && test "$main_pid" != "$tor_pid"
+adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*TorReaderActivity' >/dev/null
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Protezione Mozilla · questa scheda'
 tap 'Zoom e copia della pagina'
 tap 'Disattiva protezione Mozilla per questa scheda'
 tap 'Sonda disattiva'
