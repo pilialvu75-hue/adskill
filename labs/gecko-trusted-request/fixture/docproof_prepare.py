@@ -391,11 +391,35 @@ one(js,'    if (!commit || overflow', '''    // Closed QA only: caller pages/pat
         const us=Math.round((performance.now()-t0)*1000);
         const moment = new URL(e.url).searchParams.get("closedWasm");
         sendShadow({qaClosedCancel:cancel,us,moment,lifecyclePresent:typeof e.documentLifecycle === "string"});
+        // Compare the synchronous browser-owned request payload to a later browser snapshot.
+        if (moment==="single" || moment==="hidden") {
+            const has = k => Object.hasOwn(e,k);
+            const fields = {lifecycle:has("documentLifecycle"),visibility:has("visibilityState")
+                         ||has("documentVisibilityState")||has("visible")||has("active"),
+                         documentId:has("documentId") && validId(e.documentId)};
+            browser.tabs.get(e.tabId).then(tab=>sendShadow({visibilityAudit:true,moment,
+                lifecycle:fields.lifecycle,visibility:fields.visibility,documentId:fields.documentId,
+                tabActive:typeof tab.active==="boolean" ? String(tab.active) : "absent",
+                tabHidden:typeof tab.hidden==="boolean" ? String(tab.hidden) : "absent"}))
+                .catch(()=>sendShadow({visibilityAudit:true,moment,lifecycle:fields.lifecycle,
+                    visibility:fields.visibility,documentId:fields.documentId,tabActive:"error",tabHidden:"error"}));
+        }
         if (moment==="hidden" && globalThis.qaBackgroundRelease) globalThis.qaBackgroundRelease();
         return {};
     }
     if (!commit || overflow''')
-one(activity,'''                        if (row.has("shadowGeneration")) {''','''                        if (row.has("qaClosedCancel")) {
+one(activity,'''                        if (row.has("shadowGeneration")) {''','''                        if (row.optBoolean("visibilityAudit")) {
+                            var mode=row.optString("moment");
+                            if (!mode.equals("single") && !mode.equals("hidden")) return GeckoResult.fromValue(false);
+                            android.util.Log.i("ADSKILL_DOC","visibility_snapshot=" + mode
+                                + " lifecycle=" + row.optBoolean("lifecycle")
+                                + " request_visibility=" + row.optBoolean("visibility")
+                                + " document_id=" + row.optBoolean("documentId")
+                                + " tab_active=" + row.optString("tabActive")
+                                + " tab_hidden=" + row.optString("tabHidden"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("qaClosedCancel")) {
                             var mode = row.optString("moment");
                             if (mode.equals("hidden") || mode.equals("single"))
                                 android.util.Log.i("ADSKILL_DOC","background_probe=" + mode + " would="

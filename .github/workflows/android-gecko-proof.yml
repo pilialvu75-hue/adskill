@@ -8,10 +8,6 @@ permissions:
   contents: read
 jobs:
   emulated-gecko:
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [observe, delay]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
@@ -55,7 +51,5 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Observe Android background, task resume and cold restart without cancel
-        env:
-          ADSKILL_BG_VARIANT: ${{ matrix.mode }}
+      - name: Compare pre-request document metadata to later browser tab snapshot
         run: bash docproof_qa.sh
