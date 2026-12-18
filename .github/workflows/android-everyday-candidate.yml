@@ -260,7 +260,17 @@ jobs:
           done
           if [[ "$legacy" != true ]]; then echo 'Classic dashboard entry did not open WebView'; exit 1; fi
           echo 'Explicit dashboard choice opened classic WebView.'
-          adb -s "$serial" shell input keyevent KEYCODE_BACK
+          # First Back may dismiss the classic page's focused address keyboard.
+          # Never send Back once the dashboard or a different Activity is foreground.
+          for i in {1..4}; do
+            if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+ProtectedBrowserActivity' >/dev/null; then break; fi
+            adb -s "$serial" shell input keyevent KEYCODE_BACK
+            sleep 1
+          done
+          if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+MainActivity' >/dev/null; then
+            echo 'Classic Back did not return to the dashboard'
+            exit 1
+          fi
           opened=false
           for i in {1..8}; do
             if get_label 'Cerca o digita un URL' >/dev/null 2>&1 &&
