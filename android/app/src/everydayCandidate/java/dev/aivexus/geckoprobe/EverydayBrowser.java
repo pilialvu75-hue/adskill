@@ -22,6 +22,7 @@ public final class EverydayBrowser extends Activity {
         final int label;
         String address = "", title = "";
         boolean back, forward;
+        boolean mozillaTracking;
         int zoomLevel = 100;
         String verifiedForCopy;
         PublicTrackerGrant.Commit proof;
@@ -246,6 +247,13 @@ public final class EverydayBrowser extends Activity {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
                 if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
+                if (tab.mozillaTracking && EverydayMozillaProtection.excluded(req.uri)) {
+                    if (source == session && visible)
+                        android.widget.Toast.makeText(EverydayBrowser.this,
+                                "Per accedere ad AIVEXUS usa una nuova scheda senza protezione Mozilla.",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    return GeckoResult.deny();
+                }
                 if (tab.access.active()) {
                     if (source != session) return GeckoResult.deny();
                     resetCommit();
@@ -336,6 +344,40 @@ public final class EverydayBrowser extends Activity {
 
     private void showPageTools(android.view.View anchor) {
         var popup = new android.widget.PopupMenu(this, anchor);
+        var selected = session;
+        var selectedTab = tabs.get(selected);
+        if (selectedTab != null && EverydayMozillaProtection.standard(runtime)) {
+            popup.getMenu().add(selectedTab.mozillaTracking
+                    ? "Disattiva protezione Mozilla per questa scheda"
+                    : "Attiva protezione Mozilla per questa scheda")
+                    .setEnabled(selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab))
+                    .setOnMenuItemClickListener(item -> {
+                        if (selected != session || tabs.get(selected) != selectedTab || !visible) return true;
+                        if (selectedTab.mozillaTracking) {
+                            selected.getSettings().setUseTrackingProtection(false);
+                            selectedTab.mozillaTracking = false;
+                            renderShield();
+                        } else if (canEnableMozilla(selected, selectedTab)) {
+                            var proof = browserCommit;
+                            long selection = selectionEpoch;
+                            new android.app.AlertDialog.Builder(this)
+                                    .setTitle("Protezione antitracciamento Mozilla")
+                                    .setMessage("Modalità standard, solo per questa scheda finché resta aperta. "
+                                            + "Non è Brave Shields e non blocca gli annunci nei video. "
+                                            + "Non si applica alla scheda di accesso AIVEXUS o a Tor.")
+                                    .setNegativeButton("Annulla", null)
+                                    .setPositiveButton("Attiva", (dialog, which) -> {
+                                        if (selection == selectionEpoch && proof == browserCommit
+                                                && canEnableMozilla(selected, selectedTab)) {
+                                            selected.getSettings().setUseTrackingProtection(true);
+                                            selectedTab.mozillaTracking = true;
+                                            renderShield();
+                                        }
+                                    }).show();
+                        }
+                        return true;
+                    });
+        }
         popup.getMenu().add("Aumenta zoom").setEnabled(browserCommit != null)
                 .setOnMenuItemClickListener(item -> { zoom(1); return true; });
         popup.getMenu().add("Riduci zoom").setEnabled(browserCommit != null)
@@ -495,9 +537,26 @@ public final class EverydayBrowser extends Activity {
         loadAddress(destination.url());
     }
 
+    private boolean canEnableMozilla(GeckoSession selected, Tab tab) {
+        var proof = browserCommit;
+        return visible && selected != null && selected == session && tabs.get(selected) == tab
+                && !tab.access.active() && proof != null && proof.session() == selected
+                && proof.document().equals(current) && CommittedPublicDocument.ordinaryAddress(current)
+                && !EverydayMozillaProtection.excluded(current);
+    }
+
     private void loadAddress(String url) {
         var tab = tabs.get(session);
         if (tab == null) return;
+        if (tab.mozillaTracking && EverydayMozillaProtection.excluded(url)) {
+            if (tabs.size() >= MAX_TABS || !EverydayMozillaProtection.aivexusEntry(url)) {
+                address.setError("Apri AIVEXUS in una nuova scheda senza protezione Mozilla");
+                return;
+            }
+            openTab(); // A new GeckoSession, never grant inheritance or a dynamic downgrade.
+            tab = tabs.get(session);
+            if (tab == null) return;
+        }
         resetCommit();
         if (tab.access.begin(url)) {
             tab.address = "";
@@ -512,7 +571,13 @@ public final class EverydayBrowser extends Activity {
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
-        if (shield == null || !experimentalFilterBuild()) return;
+        if (!experimentalFilterBuild()) {
+            var tab = tabs.get(session);
+            status.setText(tab != null && tab.mozillaTracking
+                    ? "Protezione Mozilla · questa scheda" : "Browser ADS Kill");
+            return;
+        }
+        if (shield == null) return;
         shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
         shield.setEnabled(visible && ready && browserCommit != null);
         status.setText(on ? "Filtro pixel mirato attivo per questo documento" : "Anteprima interna · Filtro pixel disattivato");
