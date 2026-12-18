@@ -4,12 +4,18 @@ plugins {
 def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 def braveLab = providers.gradleProperty('adskillBraveLab').orNull == 'true'
+def everydayCandidate = providers.gradleProperty('adskillEverydayCandidate').orNull == 'true'
+if (everydayCandidate && braveLab) throw new GradleException('Candidate and fixture modes are mutually exclusive')
+def geckoInternal = braveLab || everydayCandidate
+def candidateRawForComparison = providers.gradleProperty('adskillEverydayCandidateRaw').orNull == 'true'
+if (candidateRawForComparison && !everydayCandidate)
+    throw new GradleException('Raw comparison applies only to .dailyqa')
 def braveLabAbi = providers.gradleProperty('adskillBraveLabAbi').orElse('x86_64').get()
 def braveLabDeflate = providers.gradleProperty('adskillBraveLabDeflate').orNull == 'true'
-if (braveLab && !(braveLabAbi in ['x86_64', 'arm64-v8a']))
+if (geckoInternal && !(braveLabAbi in ['x86_64', 'arm64-v8a']))
     throw new GradleException('Browser engine fixture ABI not supported')
-if (braveLab && otaBeta) throw new GradleException('Browser engine fixture cannot use the OTA beta identity')
-if (braveLab && System.getenv('ADS_KILL_KEYSTORE_PATH'))
+if (geckoInternal && otaBeta) throw new GradleException('Browser engine fixture cannot use the OTA beta identity')
+if (geckoInternal && System.getenv('ADS_KILL_KEYSTORE_PATH'))
     throw new GradleException('Browser engine fixture cannot consume signing credentials')
 
 android {
@@ -26,7 +32,7 @@ android {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        if (braveLab) ndk { abiFilters braveLabAbi }
+        if (geckoInternal) ndk { abiFilters braveLabAbi }
         minSdk 29
         targetSdk 35
         versionCode 27
@@ -56,9 +62,29 @@ android {
         }
     }
 
+    if (everydayCandidate) {
+        if (!candidateRawForComparison) {
+            packaging {
+                jniLibs { useLegacyPackaging = true }
+                dex { useLegacyPackaging = true }
+            }
+        }
+        sourceSets.debug {
+            java.srcDir('src/everydayCandidate/java')
+            assets.srcDir('src/everydayCandidate/assets')
+            jniLibs.srcDir('src/everydayCandidate/jniLibs')
+            manifest.srcFile('src/everydayCandidate/AndroidManifest.xml')
+        }
+    }
+
     buildTypes {
         debug {
             if (braveLab) applicationIdSuffix '.bravelab'
+            if (everydayCandidate) {
+                applicationIdSuffix '.dailyqa'
+                versionNameSuffix '-internal'
+                resValue('string', 'adskill_launcher_name', 'ADS Kill Everyday QA')
+            }
         }
         release {
             if (System.getenv('ADS_KILL_KEYSTORE_PATH')) {
@@ -77,11 +103,11 @@ android {
 }
 
 androidComponents {
-    if (braveLab) beforeVariants(selector().withBuildType("release")) { it.enable = false }
+    if (geckoInternal) beforeVariants(selector().withBuildType("release")) { it.enable = false }
 }
 
 dependencies {
-    if (braveLab) debugImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
+    if (geckoInternal) debugImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
     implementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
