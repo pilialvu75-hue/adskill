@@ -12,14 +12,15 @@ import org.mozilla.geckoview.*;
 public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
-    private Button back;
+    private Button back, forward, reload;
+    private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
     private int serial;
     private static final class Tab {
         final int label;
-        String address = "";
-        boolean back;
+        String address = "", title = "";
+        boolean back, forward;
         PublicTrackerGrant.Commit proof;
         Tab(int label) { this.label = label; }
     }
@@ -52,6 +53,11 @@ public final class EverydayBrowser extends Activity {
         status = new TextView(this);
         status.setText("Anteprima interna · Filtro pixel disattivato");
         root.addView(status);
+        titleView = new TextView(this);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setText("Pagina: nuova scheda");
+        root.addView(titleView);
         setContentView(root);
         runtime = Probe.openEverydayRuntime(getApplicationContext());
         if (runtime == null) {
@@ -88,15 +94,18 @@ public final class EverydayBrowser extends Activity {
         var toolbar = new LinearLayout(this);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
         root.addView(toolbar);
-        back = new Button(this);
-        back.setText("Indietro");
-        back.setEnabled(false);
-        back.setOnClickListener(v -> session.goBack());
-        root.addView(back);
-        var picker = new Button(this);
-        picker.setText("Schede Gecko");
-        picker.setOnClickListener(v -> showTabs());
-        root.addView(picker);
+        var navigation = new LinearLayout(this);
+        back = action(navigation, "Indietro", () -> {
+            if (session != null && tabs.get(session).back) { resetCommit(); session.goBack(); }
+        });
+        forward = action(navigation, "Avanti", () -> {
+            if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
+        });
+        reload = action(navigation, "Ricarica", () -> {
+            if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
+        });
+        action(navigation, "Schede Gecko", this::showTabs);
+        root.addView(navigation);
         saveSite = new Button(this);
         saveSite.setText("Salva sito");
         saveSite.setEnabled(false);
@@ -111,8 +120,12 @@ public final class EverydayBrowser extends Activity {
                 dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
                         dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
         var links = new LinearLayout(this);
-        links.addView(saveSite);
-        links.addView(favorites);
+        addBalanced(links, saveSite);
+        addBalanced(links, favorites);
+        action(links, "Lettore Tor", () -> {
+            // Intent carries no URL, history, cookies, headers, or session ID.
+            startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class));
+        });
         root.addView(links);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         downloads = new EverydayAttachment(this, runtime);
@@ -120,11 +133,49 @@ public final class EverydayBrowser extends Activity {
         connectFilter(runtime);
     }
 
+    private Button action(LinearLayout row, String label, Runnable click) {
+        var button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(view -> click.run());
+        addBalanced(row, button);
+        return button;
+    }
+
+    private static void addBalanced(LinearLayout row, Button button) {
+        button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(3, 0, 3, 0);
+        row.addView(button, new LinearLayout.LayoutParams(0,-2,1));
+    }
+
+    private static String safeTitle(String title) {
+        if (title == null) return "";
+        var result = new StringBuilder();
+        title.codePoints().filter(ch -> !Character.isISOControl(ch)
+                && Character.getType(ch) != Character.FORMAT).limit(96).forEach(result::appendCodePoint);
+        return result.toString().strip();
+    }
+
+    private void renderPosition() {
+        var tab = tabs.get(session);
+        if (tab == null || titleView == null) return;
+        titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
+        back.setEnabled(tab.back);
+        forward.setEnabled(tab.forward);
+        reload.setEnabled(!tab.address.isEmpty());
+    }
+
     private void openTab() {
         var candidate = new GeckoSession();
         var tab = new Tab(++serial);
         tabs.put(candidate, tab);
         candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onTitleChange(GeckoSession source, String title) {
+                if (source != candidate || !tabs.containsKey(candidate)) return;
+                tab.title = safeTitle(title);
+                if (source == session) renderPosition();
+            }
             @Override public void onContextMenu(GeckoSession source, int x, int y, ContextElement element) {
                 var proof = browserCommit;
                 if (source != candidate || candidate != session || !visible || proof == null || downloads == null)
@@ -149,18 +200,25 @@ public final class EverydayBrowser extends Activity {
                 if (source != candidate || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
                     tab.proof = null;
+                    tab.title = "";
                     if (source == session) resetCommit();
                 }
                 tab.address = url;
                 if (source == session) {
                     current = url;
                     if (!address.hasFocus()) address.setText(current);
+                    renderPosition();
                 }
             }
             @Override public void onCanGoBack(GeckoSession source, boolean canGoBack) {
                 if (source != candidate) return;
                 tab.back = canGoBack;
-                if (source == session) back.setEnabled(canGoBack);
+                if (source == session) renderPosition();
+            }
+            @Override public void onCanGoForward(GeckoSession source, boolean canGoForward) {
+                if (source != candidate) return;
+                tab.forward = canGoForward;
+                if (source == session) renderPosition();
             }
         });
         if (extension != null) bindContent(extension, candidate);
@@ -183,7 +241,7 @@ public final class EverydayBrowser extends Activity {
         engine.setSession(next);
         current = tab.address;
         address.setText(current);
-        back.setEnabled(tab.back);
+        renderPosition();
         renderShield();
     }
 
