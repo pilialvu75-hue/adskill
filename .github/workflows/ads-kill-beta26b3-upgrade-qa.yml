@@ -83,8 +83,12 @@ jobs:
           printf '%s\n' '<map><string name="ui_language">fr</string><string name="ui_theme">dark</string><boolean name="auto_check" value="false" /></map>' > "$d/fixture.xml"
           adb -s emulator-5554 push "$d/fixture.xml" /data/local/tmp/adskill-fixture.xml
           adb -s emulator-5554 shell cp /data/local/tmp/adskill-fixture.xml "$app/shared_prefs/ads_kill.xml"
+          printf '%s\n' '<map><string name="saved_links">https://example.net/read/1&#10;https://example.org/callback?token=synthetic</string></map>' > "$d/test-bookmarks.xml"
+          adb -s emulator-5554 push "$d/test-bookmarks.xml" /data/local/tmp/adskill-bookmarks.xml
+          adb -s emulator-5554 shell cp /data/local/tmp/adskill-bookmarks.xml "$app/shared_prefs/protected_browser.xml"
+          adb -s emulator-5554 shell rm /data/local/tmp/adskill-bookmarks.xml
           adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/shared_prefs"
-          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml"
+          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml" "$app/shared_prefs/protected_browser.xml"
           adb -s emulator-5554 shell restorecon -R "$app/shared_prefs"
           adb -s emulator-5554 shell rm /data/local/tmp/adskill-fixture.xml
           sleep 2
@@ -98,8 +102,11 @@ jobs:
           adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/dev.aivexus.adskill.MainActivity"
           adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
           adb -s emulator-5554 shell dumpsys package "$pkg" | grep -F 'primaryCpuAbi=x86_64'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/french.xml"
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/french.xml"
+            if grep -Fq 'Tous les favoris' "$d/french.xml"; then break; fi
+          done
           python3 - "$d/french.xml" <<'PYCODE'
           import sys, re, xml.etree.ElementTree as ET
           nodes=list(ET.parse(sys.argv[1]).iter("node"))
@@ -113,7 +120,9 @@ jobs:
           a,c=map(rect,(address,tabs))
           assert c[1]>a[3],(a,c)
           assert not any(n.get("content-desc")=="Ouvrir l’adresse" for n in nodes), "extra Go button"
-          assert any(n.get("text")=="Favoris" for n in nodes)
+          assert any(n.get("text")=="Tous les favoris" for n in nodes)
+          unique("example.net")
+          assert not any(n.get("content-desc")=="example.org" for n in nodes)
           PYCODE
           tap_from() {
             local xy x y
@@ -127,7 +136,7 @@ jobs:
             read -r x y <<<"$xy"
             adb -s emulator-5554 shell input tap "$x" "$y"
           }
-          tap_from "$d/french.xml" 'Favoris'
+          tap_from "$d/french.xml" 'Tous les favoris'
           adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*SavedLinksActivity'
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/favorites.xml"
@@ -146,4 +155,14 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/navigated.xml"
           grep -Fq 'https://example.org/' "$d/navigated.xml"
-          echo 'PASS: Classic Android 15 upgrade 30→31 retained install identity and French settings; compact Favorites and physical Enter passed; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"
+          tap_from "$d/navigated.xml" 'Nouvel onglet'
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/shortcut.xml"
+            if grep -Fq 'content-desc="example.net"' "$d/shortcut.xml"; then break; fi
+          done
+          tap_from "$d/shortcut.xml" 'example.net'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
+          grep -Fq 'https://example.net/read/1' "$d/opened.xml"
+          echo 'PASS: Classic Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark shortcut passed; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"

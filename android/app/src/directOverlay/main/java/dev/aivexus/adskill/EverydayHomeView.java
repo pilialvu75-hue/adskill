@@ -13,10 +13,12 @@ import android.widget.TextView;
 /** Local new-tab surface: no page content, external artwork or network fetches. */
 public final class EverydayHomeView extends ScrollView {
     private final LinearLayout shortcuts;
+    private final Button all;
+    private record Shortcut(String url, String title) {}
     private final java.util.function.Function<String, String> validate;
     private final java.util.function.Consumer<String> open;
     private long loadGeneration;
-    private java.util.List<String> rendered = java.util.List.of();
+    private java.util.List<Shortcut> rendered = java.util.List.of();
 
     public EverydayHomeView(Context context, Runnable openSaved,
                             java.util.function.Function<String, String> validate,
@@ -42,47 +44,82 @@ public final class EverydayHomeView extends ScrollView {
         shortcuts.setOrientation(LinearLayout.VERTICAL);
         shortcuts.setPadding(0, dp(18), 0, 0);
         content.addView(shortcuts, new LinearLayout.LayoutParams(-1, -2));
-        content.addView(button(word("Preferiti", "Favoris", "Bookmarks", "Favoritos"),
-                openSaved), centered());
+        all = button(word("Preferiti", "Favoris", "Bookmarks", "Favoritos"), openSaved);
+        content.addView(all, centered());
     }
 
     public void refreshShortcuts() {
         long request = ++loadGeneration;
         SavedLinkDatabase.IO.execute(() -> {
-            var links = new java.util.LinkedHashSet<String>();
+            var links = new java.util.LinkedHashMap<String, Shortcut>();
             try {
                 for (var entry : SavedLinkDatabase.get(getContext()).page("", 0).links) {
                     String link = validate.apply(entry.url);
-                    if (link != null) links.add(link);
-                    if (links.size() == 4) break;
+                    if (link != null) {
+                        String host = java.net.URI.create(link).getHost();
+                        String name = entry.title.isBlank() ? host : entry.title;
+                        links.putIfAbsent(link, new Shortcut(link, name));
+                    }
+                    if (links.size() == 8) break;
                 }
             } catch (RuntimeException unavailable) {
                 links.clear();
             }
-            var result = java.util.List.copyOf(links);
+            var result = java.util.List.copyOf(links.values());
             post(() -> {
                 if (request != loadGeneration || result.equals(rendered)) return;
                 rendered = result;
                 shortcuts.removeAllViews();
-                for (int i = 0; i < result.size(); i += 2) {
-                    var pair = new LinearLayout(getContext());
-                    pair.setGravity(Gravity.CENTER_HORIZONTAL);
-                    shortcuts.addView(pair, new LinearLayout.LayoutParams(-1, -2));
-                    for (int j = i; j < Math.min(i + 2, result.size()); j++) {
-                        String link = result.get(j);
-                        // Show only the verified origin, never the saved path, query or private title.
-                        var uri = java.net.URI.create(link);
-                        String name = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
-                        var item = button(name, () -> open.accept(link));
-                        item.setSingleLine(true);
-                        item.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        var cell = new LinearLayout.LayoutParams(0, -2, 1);
-                        cell.setMargins(dp(4), dp(3), dp(4), dp(3));
-                        pair.addView(item, cell);
+                all.setText(result.isEmpty() ? word("Preferiti", "Favoris", "Bookmarks", "Favoritos")
+                        : word("Tutti i preferiti", "Tous les favoris", "All bookmarks", "Todos los favoritos"));
+                int width = getResources().getConfiguration().screenWidthDp;
+                int columns = width < 360 || getResources().getConfiguration().fontScale >= 1.5f ? 3 : 4;
+                for (int i = 0; i < result.size(); i += columns) {
+                    var row = new LinearLayout(getContext());
+                    row.setGravity(Gravity.CENTER_HORIZONTAL);
+                    shortcuts.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                    for (int j = 0; j < columns; j++) {
+                        int index = i + j;
+                        android.view.View cell = index < result.size()
+                                ? tile(result.get(index)) : new android.view.View(getContext());
+                        var size = new LinearLayout.LayoutParams(0, -2, 1);
+                        size.setMargins(dp(2), dp(4), dp(2), dp(4));
+                        row.addView(cell, size);
                     }
                 }
             });
         });
+    }
+
+    private android.view.View tile(Shortcut shortcut) {
+        var item = new LinearLayout(getContext());
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setPadding(dp(2), dp(6), dp(2), dp(6));
+        item.setMinimumHeight(dp(72));
+        item.setFocusable(true);
+        var ripple = new android.util.TypedValue();
+        if (getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
+            item.setBackgroundResource(ripple.resourceId);
+        item.setContentDescription(shortcut.title());
+        item.setOnClickListener(v -> open.accept(shortcut.url()));
+        String host = java.net.URI.create(shortcut.url()).getHost();
+        String letter = host.replaceFirst("^www[.]", "").substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+        TextView icon = label(letter, 20);
+        icon.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        var circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(UiPrefs.card(getContext()));
+        icon.setBackground(circle);
+        item.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        var text = label(shortcut.title(), 13);
+        text.setPadding(0, dp(4), 0, 0);
+        text.setMaxLines(2);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        item.addView(text, new LinearLayout.LayoutParams(-1, -2));
+        return item;
     }
     private Button button(String text, Runnable click) {
         var b = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);

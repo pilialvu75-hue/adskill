@@ -146,9 +146,9 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         createFindBar(shell);
         pages = new FrameLayout(this);
-        localHome = new EverydayHomeView(this, this::openBookmarks, RestoredBrowserTabs::fromStored, link -> {
+        localHome = new EverydayHomeView(this, this::openBookmarks, SavedHomeShortcut::page, link -> {
             Tab tab = tabs.active();
-            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(RestoredBrowserTabs.fromStored(link)));
+            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(SavedHomeShortcut.page(link)));
         });
         pages.addView(localHome, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
