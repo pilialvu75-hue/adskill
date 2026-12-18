@@ -5,7 +5,7 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
-python3 - "$root/android/app/build.gradle" <<'PY'
+python3 - "$root/android/app/build.gradle" "$root/android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])
@@ -13,8 +13,13 @@ s=p.read_text()
 s=s.replace("applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')",
             "applicationId('dev.aivexus.adskill.etpqa')")
 s=s.replace("else abiFilters 'arm64-v8a'","else abiFilters 'x86_64'")
-s=s.replace("            minifyEnabled false","            signingConfig signingConfigs.debug\n            minifyEnabled false")
+s=s.replace("            minifyEnabled false","            signingConfig signingConfigs.debug\n            debuggable true\n            minifyEnabled false")
 p.write_text(s)
+route=Path(sys.argv[2])
+text=route.read_text()
+assert text.count('"dev.aivexus.adskill.beta"')==1 and text.count('ApplicationInfo.FLAG_DEBUGGABLE) != 0')==1
+route.write_text(text.replace('"dev.aivexus.adskill.beta"','"dev.aivexus.adskill.etpqa"')
+                     .replace('ApplicationInfo.FLAG_DEBUGGABLE) != 0','ApplicationInfo.FLAG_DEBUGGABLE) == 0'))
 PY
 gradle -p "$root/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
 apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
