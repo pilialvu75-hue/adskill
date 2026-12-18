@@ -10,6 +10,10 @@ if (singleFeedBeta2 && !directArm64)
 if (directArm64 && !otaBeta)
     throw new GradleException('Direct ARM64 release requires Beta identity')
 
+def torPerAppPreview = providers.gradleProperty('adskillTorPerAppPreview').orNull == 'true'
+if (torPerAppPreview && (directArm64 || otaBeta))
+    throw new GradleException('Tor per app preview cannot use a production variant')
+
 def mergedDirectJava = layout.buildDirectory.dir('generated/directArm64MainJava')
 if (directArm64) {
     tasks.register('stageDirectArm64MainJava', Sync) {
@@ -86,7 +90,17 @@ android {
         }
     }
 
+    if (torPerAppPreview) {
+        sourceSets.debug {
+            java.srcDir('src/torPerAppPreview/java')
+            manifest.srcFile('src/torPerAppPreview/AndroidManifest.xml')
+        }
+        sourceSets.testDebug.java.srcDir('src/torPerAppPreview/tests')
+    }
     buildTypes {
+        debug {
+            if (torPerAppPreview) applicationIdSuffix '.torperapplab'
+        }
         release {
             if (System.getenv('ADS_KILL_KEYSTORE_PATH')) {
                 signingConfig signingConfigs.adsKillRelease
@@ -104,6 +118,7 @@ android {
 }
 
 androidComponents {
+    if (torPerAppPreview) beforeVariants(selector().withBuildType('release')) { it.enable = false }
     if (directArm64) {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
