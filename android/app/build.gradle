@@ -4,6 +4,9 @@ plugins {
 def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
+def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull == 'true'
+if (singleFeedBeta2 && !directArm64)
+    throw new GradleException('Single-feed Beta requires explicit direct release mode')
 if (directArm64 && !otaBeta)
     throw new GradleException('Direct ARM64 release requires Beta identity')
 
@@ -35,7 +38,10 @@ android {
         applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        if (directArm64) ndk { abiFilters 'arm64-v8a' }
+        if (directArm64) ndk {
+            if (singleFeedBeta2) abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
+            else abiFilters 'arm64-v8a'
+        }
         minSdk 29
         targetSdk 35
         versionCode 26
@@ -57,10 +63,22 @@ android {
     }
     if (directArm64) {
         packaging {
-            jniLibs { useLegacyPackaging = true }
+            jniLibs {
+                useLegacyPackaging = true
+                if (singleFeedBeta2) {
+                    def geckoLibraries = [ 'libEGL_angle.so', 'libGLESv2_angle.so', 'libclearkey.so',
+                        'libcrashhelper.so', 'libcrashtools.so', 'libfreebl3.so', 'libgkcodecs.so',
+                        'liblgpllibs.so', 'libmozavcodec.so', 'libmozavutil.so', 'libmozglue.so',
+                        'libnss3.so', 'libplugin-container.so', 'libsoftokn3.so', 'libxul.so' ]
+                    ['armeabi-v7a', 'x86_64', 'x86'].each { abi ->
+                        geckoLibraries.each { library -> excludes += "lib/${abi}/${library}".toString() }
+                    }
+                }
+            }
             dex { useLegacyPackaging = true }
         }
         sourceSets.release {
+            if (singleFeedBeta2) jniLibs.srcDir(layout.buildDirectory.dir('singleFeedClassicJni').get().asFile)
             java.srcDir('src/everydayCandidate/java')
             assets.srcDir('src/directArm64Assets')
             assets.srcDir('src/directOverlay/main/assets')
@@ -90,8 +108,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(27)
-                it.versionName.set('0.1.25-beta1')
+                it.versionCode.set(singleFeedBeta2 ? 28 : 27)
+                it.versionName.set(singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')
             }
         }
     }

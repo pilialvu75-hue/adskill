@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+APK="$1"
+bt="$ANDROID_HOME/build-tools/36.0.0"
+test -s "$APK"
+test "$(stat -c '%s' "$APK")" -le 125829120
+"$bt/aapt" dump badging "$APK" > "$RUNNER_TEMP/single-feed.badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='28' versionName='0.1.25-beta2'" "$RUNNER_TEMP/single-feed.badging"
+grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" "$RUNNER_TEMP/single-feed.badging"
+! grep -F 'application-debuggable' "$RUNNER_TEMP/single-feed.badging" || exit 1
+"$bt/zipalign" -c -P 16 4 "$APK"
+python3 - "$APK" <<'PY'
+import hashlib, pathlib, sys, zipfile
+expected = {str(p.relative_to("android/app/src/directArm64Assets")): hashlib.sha256(p.read_bytes()).digest()
+    for p in pathlib.Path("android/app/src/directArm64Assets/release-proof").glob("*") if p.is_file()}
+assert set(expected) == {"release-proof/manifest.json", "release-proof/proof.js", "release-proof/prove.js"}
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    names = apk.namelist()
+    assert not any(n.startswith(("assets/probe/", "assets/public-tracker/")) or "libbrave_" in n or n.endswith("cert9.db") for n in names)
+    actual = {n.removeprefix("assets/"): hashlib.sha256(apk.read(n)).digest()
+        for n in names if n.startswith("assets/release-proof/") and not n.endswith("/")}
+    assert actual == expected
+    assert b"Ldev/aivexus/geckoprobe/EverydayBrowser;" in b"".join(apk.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
+PY
+python3 - "$APK" <<'PY'
+import os, re, subprocess, sys, tempfile, zipfile
+expected = {
+ "arm64-v8a": {"libxul.so", "libtor.so"},
+ "armeabi-v7a": {"libtor.so"},
+ "x86_64": {"libtor.so"},
+ "x86": {"libadskill_classic_marker.so"},
+}
+with zipfile.ZipFile(sys.argv[1]) as z, tempfile.TemporaryDirectory() as tmp:
+    names = z.namelist()
+    assert len(set(names)) == len(names)
+    libs = {abi:set() for abi in expected}
+    elf = os.path.join(tmp, "entry.so")
+    for n in names:
+        if not re.fullmatch(r"lib/[^/]+/[^/]+[.]so", n): continue
+        _, abi, lib = n.split("/")
+        libs[abi].add(lib)
+        assert z.getinfo(n).compress_type == zipfile.ZIP_DEFLATED
+        if abi in ("arm64-v8a", "x86_64"):
+            with open(elf, "wb") as file: file.write(z.read(n))
+            loads = [line.split()[-1] for line in subprocess.check_output(["readelf", "-lW", elf], text=True).splitlines()
+                     if line.lstrip().startswith("LOAD ")]
+            assert loads and all(int(x,16)>=0x4000 for x in loads), n
+    for abi, required in expected.items():
+        assert required <= libs[abi], (abi,libs[abi])
+        if abi != "arm64-v8a": assert required == libs[abi], (abi,libs[abi])
+        print(abi, sorted(libs[abi]))
+    assert all(z.getinfo(n).compress_type == zipfile.ZIP_DEFLATED for n in names if re.fullmatch(r"classes[0-9]*[.]dex",n))
+PY
+stat -c 'SINGLE_FEED_APK_BYTES=%s' "$APK"
