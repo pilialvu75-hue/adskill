@@ -20,9 +20,12 @@ def wait(predicate, name, seconds=45):
         except (ET.ParseError, subprocess.SubprocessError):
             pass
         time.sleep(.3)
-    raise RuntimeError("missing expected UI control: " + name)
+    labels = [(n.get("text"), n.get("content-desc")) for n in tree().iter("node")
+              if n.get("class") not in ("android.widget.EditText", "android.view.View")]
+    raise RuntimeError("missing expected UI control: " + name + " controls=" + str(labels))
 def label(n, text):
-    return n.get("text") == text or n.get("content-desc") == text
+    return any(" ".join(value.split()).casefold() == text.casefold() for value in
+        (n.get("text", ""), n.get("content-desc", "")))
 def tap(n):
     x, y, xx, yy = map(int, re.findall(r"\d+", n.get("bounds")))
     adb("shell", "input", "tap", str((x+xx)//2), str((y+yy)//2))
