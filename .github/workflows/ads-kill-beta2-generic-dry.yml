@@ -16,6 +16,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Test in-reader Tor links and bounded back stack offline
+        run: |
+          set -euo pipefail
+          src=android/app/src/directOverlay/main/java/dev/aivexus/adskill
+          javac -d "$RUNNER_TEMP/tor-nav" "$src"/TorReaderClient.java "$src"/TorReaderNavigation.java android/signing/TorNavigationSmoke.java
+          java -cp "$RUNNER_TEMP/tor-nav" dev.aivexus.adskill.TorNavigationSmoke
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
