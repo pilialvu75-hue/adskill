@@ -77,6 +77,9 @@ class Proxy(socketserver.StreamRequestHandler):
             if host == "www.google-analytics.com" and path in {"/collect","/neutral.png"}:
                 print("COLLECTOR_GET" if path == "/collect" else "NEUTRAL_GET", flush=True)
                 body, content_type = PNG, "image/png"
+            elif host == "www.mozilla.org" and path == "/":
+                print("BOOKMARK_HOME_GET", flush=True)
+                body, content_type = b"<html><body>Bookmark home QA</body></html>", "text/html"
             elif host in {"www.mozilla.org","www.iana.org","support.mozilla.org"} and path == "/qa":
                 print({"www.mozilla.org":"A_PAGE_GET","www.iana.org":"B_PAGE_GET","support.mozilla.org":"RESTRICTED_PAGE_GET"}[host], flush=True)
                 body, content_type = PAGE, "text/html"
