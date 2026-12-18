@@ -114,6 +114,12 @@ checked_provider()
 fixture_tap("user")
 tap(named("ADS Kill fixture account"))
 stage("fill_offered")
-fixture_tap("submit")
+if "--everyday" in sys.argv:
+    time.sleep(1)
+    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap(named("Fixture sign in"))
+else:
+    fixture_tap("submit")
 named("Fixture login succeeded")
 print("PASS Android native password save and subsequent synthetic Gecko refill without typing", flush=True)
