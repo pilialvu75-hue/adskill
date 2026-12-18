@@ -106,7 +106,7 @@ public final class MainActivity extends Activity {
             // Keep the normal browser action available when the dashboard's scroll is restored.
             LinearLayout frame = column();
             frame.setBackgroundColor(UiPrefs.background(this));
-            Button browse = actionButton("Apri browser", true);
+            Button browse = actionButton(t("dashboard_open_browser"), true);
             browse.setOnClickListener(v -> startActivity(everyday));
             LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-1, dp(46));
             action.setMargins(dp(17), dp(8), dp(17), dp(2));
@@ -247,11 +247,11 @@ public final class MainActivity extends Activity {
 
         LinearLayout browser = card();
         Button protectedBrowser = actionButton(BrowserRoute.everyday(this) != null
-            ? "Browser classico (WebView)" : "Navigazione protetta (beta)", false);
+            ? t("dashboard_classic_browser") : "Navigazione protetta (beta)", false);
         protectedBrowser.setOnClickListener(v -> startActivity(
             new Intent(this, ProtectedBrowserActivity.class)));
         browser.addView(protectedBrowser);
-        Button savedLinks = actionButton("Link salvati", false);
+        Button savedLinks = actionButton(t("dashboard_saved_links"), false);
         savedLinks.setOnClickListener(v -> startActivity(new Intent(this, SavedLinksActivity.class)));
         browser.addView(savedLinks);
         browser.addView(label("Per siti che aprono popup o ti portano su altre pagine.",

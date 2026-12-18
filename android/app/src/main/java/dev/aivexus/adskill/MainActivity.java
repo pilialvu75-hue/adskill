@@ -236,7 +236,7 @@ public final class MainActivity extends Activity {
         protectedBrowser.setOnClickListener(v -> startActivity(
             new Intent(this, ProtectedBrowserActivity.class)));
         browser.addView(protectedBrowser);
-        Button savedLinks = actionButton("Link salvati", false);
+        Button savedLinks = actionButton(t("dashboard_saved_links"), false);
         savedLinks.setOnClickListener(v -> startActivity(new Intent(this, SavedLinksActivity.class)));
         browser.addView(savedLinks);
         browser.addView(label("Per siti che aprono popup o ti portano su altre pagine.",
