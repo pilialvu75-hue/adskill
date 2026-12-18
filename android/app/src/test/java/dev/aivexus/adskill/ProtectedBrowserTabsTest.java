@@ -23,6 +23,38 @@ import android.view.Menu;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
 public final class ProtectedBrowserTabsTest {
+    @Test public void clearAddressEditsOnlyFieldAndDoesNotReloadOrClose() {
+        try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
+            var activity = controller.get();
+            var view = activity.getWindow().getDecorView();
+            UiPrefs.preferences(activity).edit().putString(UiPrefs.LANG, "fr").commit();
+            // The accessibility label is selected on Activity creation, not when this setting changes.
+            controller.recreate();
+            activity = controller.get();
+            view = activity.getWindow().getDecorView();
+            try {
+                var field = find(view, EditText.class, null, false);
+                var web = find(view, WebView.class, null, true);
+                assertNull(find(view, Button.class, "Effacer l’adresse", true));
+                String loaded = "https://example.test/reader";
+                field.setText(loaded);
+                find(view, Button.class, "Apri indirizzo", true).performClick();
+                assertEquals(loaded, web.getUrl());
+                find(view, Button.class, "Effacer l’adresse", true).performClick();
+                assertTrue(field.hasFocus());
+                assertEquals("", field.getText().toString());
+                assertSame(web, find(view, WebView.class, null, true));
+                assertEquals(loaded, web.getUrl());
+                field.setText("nuova ricerca");
+                web.getWebViewClient().onPageStarted(web, loaded, null);
+                assertEquals("nuova ricerca", field.getText().toString());
+                assertNotNull(find(view, Button.class, "Effacer l’adresse", true));
+            } finally {
+                UiPrefs.preferences(activity).edit().remove(UiPrefs.LANG).commit();
+            }
+        }
+    }
+
     @Test public void foregroundCannotInheritOtherTabApprovalOrPopups() {
         var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup();
         try {

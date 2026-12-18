@@ -31,6 +31,7 @@ public final class EverydayBrowser extends Activity {
     }
     private GeckoView engine;
     private EditText address;
+    private dev.aivexus.adskill.AddressClearControl addressClear;
     private String current = "";
     private Button shield;
     private TextView status;
@@ -109,6 +110,10 @@ public final class EverydayBrowser extends Activity {
         var toolbar = new LinearLayout(this);
         toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
+        addressClear = dev.aivexus.adskill.AddressClearControl.attach(toolbar, address, () -> {
+            var tab = tabs.get(session);
+            return tab != null && !tab.access.active();
+        });
         root.addView(toolbar);
         var navigation = new LinearLayout(this);
         back = action(navigation, "Indietro", () -> {
@@ -207,6 +212,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderPosition() {
+        if (addressClear != null) addressClear.refresh();
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
         if (tab.access.active()) {
