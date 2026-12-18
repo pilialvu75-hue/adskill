@@ -253,4 +253,30 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
+          # Open settings by the real browser menu and check the French report.
+          tap_from "$d/opened.xml" 'Menu du navigateur'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/browser-menu.xml"
+          tap_from "$d/browser-menu.xml" 'Paramètres' row
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings.xml"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+          python3 - "$d/settings.xml" <<'PYSET'
+          import sys, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          settings=[n for n in nodes if n.get("text") == "Paramètres"]
+          assert len(settings)==1 and settings[0].get("clickable")=="false", "Settings should be a heading only"
+          assert any(n.get("text")=="Navigateur par défaut" for n in nodes), "Settings content absent"
+          assert any(n.get("text")=="PROTECTION" and n.get("clickable")=="true" for n in nodes), "Protection navigation absent"
+          PYSET
+          tap_from "$d/settings.xml" 'PROTECTION'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/protection.xml"
+          tap_from "$d/protection.xml" 'Paramètres'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
+          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          echo 'PASS: one Settings heading, direct browser options, and working Protection navigation.'
           echo "PASS: $QA_BROWSER Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
