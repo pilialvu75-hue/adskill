@@ -1,7 +1,7 @@
-name: Android foreground Tor binding lifecycle and repeat-load smoke
+name: Offline Android native Tor link touch
 on:
-  pull_request:
-    paths: ['android/**', '.github/workflows/ads-kill-beta2-generic-dry.yml']
+  push:
+    branches: [qa/android26-tor-rendered-link-motion]
 permissions:
   contents: read
 jobs:
