@@ -12,7 +12,7 @@ pub extern "C" fn start() -> i32 {
     ENGINE.with_borrow_mut(|slot| {
         if slot.is_none() {
             let mut filters = FilterSet::new(false);
-            filters.add_filter_list(EVERYDAY_RULES, ParseOptions { rule_types: RuleTypes::NetworkOnly, ..Default::default() });
+            filters.add_filter_list(EVERYDAY_RULES.to_owned(), ParseOptions { rule_types: RuleTypes::NetworkOnly, ..Default::default() });
             *slot = Some(Engine::new_with_filter_set(filters));
         }
         1
