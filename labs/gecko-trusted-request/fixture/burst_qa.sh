@@ -101,5 +101,9 @@ tap 'Attiva filtro pixel per questo sito'
 tap 'Attiva'
 tap 'Burst con consenso'
 wait_marker BURST_DONE_GRANT
-adb -s "$serial" logcat -d -s ADSKILL_BURST_JAVA:I ADSKILL_BURST_RUST:I > "$d/timing.log"
+for i in {1..12}; do
+  adb -s "$serial" logcat -d -s ADSKILL_BURST_JAVA:I ADSKILL_BURST_RUST:I ADSKILL_BURST_GECKO:I > "$d/timing.log"
+  if [[ "$(grep -Fc 'nativeBlock=' "$d/timing.log" || true)" = 40 ]]; then break; fi
+  sleep 1
+done
 python3 burst_report.py "$d/timing.log" "$d/pixels.log" | tee -a "$GITHUB_STEP_SUMMARY"

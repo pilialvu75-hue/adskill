@@ -116,3 +116,80 @@ if os.environ.get("ADSKILL_BURST_VARIANT") == "coalesce":
     replace(java,'                            android.util.Log.i("ADSKILL_BURST_JAVA", "queue_full");',
             '                            inFlight.remove(flight, reply);\n                            android.util.Log.i("ADSKILL_BURST_JAVA", "queue_full");')
     print("Experiment: share only matching in-flight decisions under the same verified grant; budgets unchanged")
+
+if os.environ.get("ADSKILL_BURST_VARIANT") == "stages":
+    js=p/"assets/public-tracker/filter.js"
+    replace(js, 'const commits = new Map();', """const commits = new Map();
+    // Fixture instrumentation, not compiled into any deliverable.
+    const stageRows = new Map();
+    function measured(event) {
+        if (!new URL(event.url).searchParams.get("burst")?.startsWith("grant")) return null;
+        let row = stageRows.get(event.requestId);
+        if (!row) {
+            row = {start:performance.now(), pre:-1, native:-1, post:-1, timer:-1,
+                   returned:0, winner:0, terminal:0, nativeBlock:0};
+            stageRows.set(event.requestId,row);
+            if (stageRows.size === 40) setTimeout(flushStages,1500);
+        }
+        return row;
+    }
+    function flushStages() {
+        const rows = Array.from(stageRows.values()).map(({start, ...r}) =>
+            Object.fromEntries(Object.entries(r).map(([k,v]) => [k, Math.round(v*1000)])));
+        browser.runtime.sendNativeMessage("burstdebug",{rows}).catch(()=>{});
+    }
+    browser.webRequest.onCompleted.addListener(e => {
+        const row = stageRows.get(e.requestId); if (row) row.terminal=1;
+    },{urls:["https://www.google-analytics.com/*"],types:["image"]});
+    browser.webRequest.onErrorOccurred.addListener(e => {
+        const row = stageRows.get(e.requestId); if (row) row.terminal=2;
+    },{urls:["https://www.google-analytics.com/*"],types:["image"]});""")
+    replace(js, """    const decide = (async () => {
+        if (!await isCurrent(e.tabId,commit)) return {};""","""    const row = measured(e);
+    const decide = (async () => {
+        const pre = performance.now();
+        const preOk = await isCurrent(e.tabId,commit);
+        if (row) row.pre = performance.now()-pre;
+        if (!preOk) return {};""")
+    replace(js, """        const cancel = await browser.runtime.sendNativeMessage""",
+            """        const native = performance.now();
+        const cancel = await browser.runtime.sendNativeMessage""")
+    replace(js, """        return cancel === true && !overflow && !redirects.has(e.requestId)
+            && await isCurrent(e.tabId,commit) ? {cancel:true} : {};
+    })().catch(() => ({}));
+    return Promise.race([decide,new Promise(resolve => setTimeout(() => resolve({}),80))]);""","""        if (row) { row.native = performance.now()-native; row.nativeBlock = cancel === true ? 1 : 0; }
+        if (cancel !== true || overflow || redirects.has(e.requestId)) return {};
+        const post = performance.now();
+        const postOk = await isCurrent(e.tabId,commit);
+        if (row) row.post = performance.now()-post;
+        return postOk ? {cancel:true} : {};
+    })().catch(() => ({}));
+    return Promise.race([decide.then(value => {
+        if (row && !row.winner) { row.winner=1; row.returned=value.cancel ? 1 : 0; }
+        return value;
+    }),new Promise(resolve => setTimeout(() => {
+        if (row) {
+            row.timer=performance.now()-row.start;
+            if (!row.winner) row.winner=2;
+        }
+        resolve({});
+    },80))]);""")
+    replace(java, '                }, "pixelfilter");', """                }, "pixelfilter");
+                installed.setMessageDelegate(new WebExtension.MessageDelegate() {
+                    @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
+                        if (!"burstdebug".equals(app) || sender.session != null || !(message instanceof org.json.JSONObject obj))
+                            return GeckoResult.fromValue(false);
+                        var rows = obj.optJSONArray("rows");
+                        if (rows == null || rows.length() != 40) return GeckoResult.fromValue(false);
+                        for (int i=0; i<rows.length(); i++) {
+                            var row = rows.optJSONObject(i);
+                            if (row == null) continue;
+                            android.util.Log.i("ADSKILL_BURST_GECKO", "pre=" + row.optInt("pre")
+                                    + " native=" + row.optInt("native") + " post=" + row.optInt("post")
+                                    + " timer=" + row.optInt("timer") + " winner=" + row.optInt("winner")
+                                    + " returned=" + row.optInt("returned") + " terminal=" + row.optInt("terminal")
+                                    + " nativeBlock=" + row.optInt("nativeBlock"));
+                        }
+                        return GeckoResult.fromValue(true);
+                    }
+                }, "burstdebug");""")

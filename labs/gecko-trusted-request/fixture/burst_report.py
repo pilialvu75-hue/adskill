@@ -23,3 +23,16 @@ for code in (1,2,3):
           [max((r[i] for r in rows), default=0) for i in range(1,3)])
 assert sum(j[5]=="true" for j in java) > 0
 # Diagnostic intentionally observes fail-open, not a new acceptance threshold.
+
+if os.environ.get("ADSKILL_BURST_VARIANT") == "stages":
+    rows=[tuple(map(int,x)) for x in re.findall(
+        r"pre=(-?\d+) native=(-?\d+) post=(-?\d+) timer=(-?\d+) winner=(\d+) returned=(\d+) terminal=(\d+) nativeBlock=(\d+)",data)]
+    assert len(rows)==40, f"Gecko timing rows={len(rows)}, expected 40"
+    for name,col in (("preFrame",0),("nativeMessage",1),("postFrame",2),("timer",3)):
+        vals=sorted(row[col] for row in rows if row[col]>=0)
+        maxi=vals[-1] if vals else 0
+        med=vals[len(vals)//2] if vals else 0
+        print(f"GECKO {name}: n={len(vals)} median_us={med} max_us={maxi}")
+    print("GECKO winner_decision={} winner_timeout={} returned_cancel={} terminal_completed={} terminal_error={} native_block={}".format(
+        sum(row[4]==1000 for row in rows),sum(row[4]==2000 for row in rows),sum(row[5]==1000 for row in rows),
+        sum(row[6]==1000 for row in rows),sum(row[6]==2000 for row in rows),sum(row[7]==1000 for row in rows)))
