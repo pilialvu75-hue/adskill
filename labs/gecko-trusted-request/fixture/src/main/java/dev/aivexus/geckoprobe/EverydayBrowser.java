@@ -21,6 +21,8 @@ public final class EverydayBrowser extends Activity {
         final int label;
         String address = "", title = "";
         boolean back, forward;
+        int zoomLevel = 100;
+        String verifiedForCopy;
         PublicTrackerGrant.Commit proof;
         final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
         Tab(int label) { this.label = label; }
@@ -33,7 +35,7 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
-    private Button saveSite;
+    private Button saveSite, pageTools;
     private boolean keepRecent;
     private WebExtension extension;
     private boolean visible, ready, on;
@@ -54,7 +56,9 @@ public final class EverydayBrowser extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setText("Anteprima interna · Filtro pixel disattivato");
-        root.addView(status);
+        var stateRow = new LinearLayout(this);
+        stateRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(stateRow);
         titleView = new TextView(this);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -130,6 +134,11 @@ public final class EverydayBrowser extends Activity {
         });
         action(links, "Cronologia", this::showRecent);
         root.addView(links);
+        pageTools = new Button(this);
+        pageTools.setText("Zoom e copia");
+        pageTools.setContentDescription("Zoom e copia della pagina");
+        pageTools.setOnClickListener(v -> showPageTools(v));
+        stateRow.addView(pageTools);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         downloads = new EverydayAttachment(this, runtime);
         openTab();
@@ -195,6 +204,8 @@ public final class EverydayBrowser extends Activity {
                 if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
                 tab.proof = null;
+                tab.verifiedForCopy = null;
+                tab.zoomLevel = 100;
                 if (source == session) resetCommit();
                 return GeckoResult.allow();
             }
@@ -203,6 +214,8 @@ public final class EverydayBrowser extends Activity {
                 if (source != candidate || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
                     tab.proof = null;
+                tab.verifiedForCopy = null;
+                tab.zoomLevel = 100;
                     tab.title = "";
                     if (source == session) resetCommit();
                 }
@@ -264,6 +277,74 @@ public final class EverydayBrowser extends Activity {
                 closed.close();
                 if (tabs.isEmpty()) openTab(); else chooseTab(tabs.keySet().iterator().next());
             }).show();
+    }
+
+    private String cleanCopy() {
+        var tab = tabs.get(session);
+        if (!visible || tab == null || engine == null || engine.getSession() != session
+                || !current.equals(tab.verifiedForCopy)) return null;
+        return CleanPublicCopy.sanitize(current);
+    }
+
+    private void showPageTools(android.view.View anchor) {
+        var popup = new android.widget.PopupMenu(this, anchor);
+        popup.getMenu().add("Aumenta zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(1); return true; });
+        popup.getMenu().add("Riduci zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(-1); return true; });
+        popup.getMenu().add("Ripristina zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(0); return true; });
+        popup.getMenu().add("Copia link pulito").setEnabled(cleanCopy() != null)
+                .setOnMenuItemClickListener(item -> {
+                    var url = cleanCopy();
+                    if (url != null) {
+                        var payload = android.content.ClipData.newPlainText("Link HTTPS", url);
+                        var extras = new android.os.PersistableBundle();
+                        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                        payload.getDescription().setExtras(extras);
+                        var clipboard = getSystemService(android.content.ClipboardManager.class);
+                        clipboard.setPrimaryClip(payload);
+                        if ("ranchu".equals(android.os.Build.HARDWARE)
+                                && new java.io.File(getFilesDir(),"everyday-controlled-https/run-controlled").isFile()
+                                && current.equals("https://www.mozilla.org/qa?utm_source=fixture#fixture-part")) {
+                            var verified = clipboard.getPrimaryClip();
+                            if (verified != null && verified.getItemCount() == 1
+                                    && "https://www.mozilla.org/qa".contentEquals(verified.getItemAt(0).getText())
+                                    && verified.getDescription().getExtras() != null
+                                    && verified.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"))
+                                android.util.Log.i("ADSKILL_EVERYDAY_COPY","EXACT_SAFE_CLIPBOARD");
+                        }
+                        android.widget.Toast.makeText(this,"Link pulito copiato",android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                });
+        popup.show();
+    }
+
+    private void zoom(int direction) {
+        var tab = tabs.get(session);
+        var proof = browserCommit;
+        if (!visible || tab == null || proof == null || tab.proof != proof || downloadProofPort == null) return;
+        int[] levels = {80,90,100,110,125,150,175};
+        int index = 2;
+        for (int i=0;i<levels.length;i++) if (levels[i] == tab.zoomLevel) index = i;
+        int wanted = direction == 0 ? 100 : levels[Math.max(0, Math.min(levels.length-1,index+direction))];
+        long epoch = selectionEpoch;
+        String nonce = java.util.UUID.randomUUID().toString();
+        try {
+            var request = new org.json.JSONObject();
+            request.put("nonce",nonce); request.put("tab",proof.tab());
+            request.put("id",proof.documentId()); request.put("url",proof.document());
+            request.put("zoom",wanted);
+            pendingDownloadProof.put(nonce,() -> {
+                if (visible && browserCommit == proof && tabs.get(session) == tab && epoch == selectionEpoch) {
+                    tab.zoomLevel = wanted;
+                    android.widget.Toast.makeText(this,"Zoom " + wanted + "%",android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
+            downloadUi.postDelayed(() -> pendingDownloadProof.remove(nonce),1500);
+            downloadProofPort.postMessage(request);
+        } catch (org.json.JSONException | RuntimeException ignored) { pendingDownloadProof.remove(nonce); }
     }
 
     private void showRecent() {
@@ -331,6 +412,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderShield() {
+        if (pageTools != null) pageTools.setEnabled(visible && (browserCommit != null || cleanCopy() != null));
         if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
         if (shield == null) return;
         shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
@@ -342,7 +424,10 @@ public final class EverydayBrowser extends Activity {
         invalidateDownloads(false);
         generation++;
         browserCommit = null;
-        if (session != null && tabs.containsKey(session)) tabs.get(session).proof = null;
+        if (session != null && tabs.containsKey(session)) {
+            tabs.get(session).proof = null;
+            tabs.get(session).verifiedForCopy = null;
+        }
         on = false;
         if (policy != null) policy.revoke();
         renderShield();
@@ -358,6 +443,8 @@ public final class EverydayBrowser extends Activity {
                     return GeckoResult.fromValue(false);
                 var documentId = obj.optString("id");
                 int tab = obj.optInt("tab", -1);
+                if (tab < 0 || !documentId.matches("[0-9a-fA-F-]{36}") || !obj.optBoolean("ordinary"))
+                    return GeckoResult.fromValue(false);
                 if (browserCommit != null && browserCommit.documentId().equals(documentId)
                         && tab == browserCommit.tab()) return GeckoResult.fromValue(true);
                 // A new browser-owned commit never inherits this document's grant.
@@ -367,9 +454,10 @@ public final class EverydayBrowser extends Activity {
                 policy.committed(browserCommit);
                 if (!browserCommit.ordinary()) browserCommit = null;
                 tabs.get(candidate).proof = browserCommit;
+                tabs.get(candidate).verifiedForCopy = current;
                 recordRecent(tabs.get(candidate));
                 renderShield();
-                return GeckoResult.fromValue(browserCommit != null);
+                return GeckoResult.fromValue(true);
             }
         }, "pixelproof");
     }

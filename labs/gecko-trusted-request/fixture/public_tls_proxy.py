@@ -19,6 +19,7 @@ function probe() {
     i.src = 'https://www.google-analytics.com' + path + '?fixture=' + stamp;
   }
 }</script>
+<button onclick="fetch('/qa-zoom?v='+Math.round(Number(getComputedStyle(document.documentElement).zoom)*100))">Misura zoom QA</button>
 <button onclick="probe()">Invia sonda</button>
 <button onclick="location.reload()">Ricarica pagina QA</button>
 <a href="https://www.iana.org/qa" style="display:block;padding:14px">Altro sito QA</a>
@@ -26,6 +27,7 @@ function probe() {
 <a href="/everyday.txt" style="display:inline-block;padding:8px">Allegato QA</a>
 <a href="/refuse.txt" style="display:inline-block;padding:8px">Allegato con redirect QA</a>
 <a href="/slow.txt" style="display:inline-block;padding:8px">Allegato lento QA</a>
+
 """
 CONTEXT = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
@@ -57,6 +59,9 @@ class Proxy(socketserver.StreamRequestHandler):
                     if not h or h == b"\r\n": break
             if len(line) < 3 or line[0] != "GET": return
             path = urlsplit(line[1]).path
+            if host == "www.mozilla.org" and path == "/qa-zoom":
+                value = urlsplit(line[1]).query
+                if value in {"v=100","v=110","v=90"}: print("ZOOM_" + value[2:],flush=True)
             if host == "www.mozilla.org" and path == "/refuse.txt":
                 print("ATTACH_REDIRECT_SEEN", flush=True)
                 conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://www.iana.org/redirected.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
