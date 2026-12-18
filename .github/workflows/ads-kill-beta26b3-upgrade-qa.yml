@@ -186,9 +186,9 @@ jobs:
           PYCODE
           tap_from() {
             local xy x y
-            xy="$(python3 - "$1" "$2" <<'PY'
+            xy="$(python3 - "$1" "$2" "${3:-clickable}" <<'PY'
           import sys, re, xml.etree.ElementTree as ET
-          n=next(n for n in ET.parse(sys.argv[1]).iter("node") if sys.argv[2] in (n.get("content-desc"),n.get("text")) and n.get("clickable")=="true")
+          n=next(n for n in ET.parse(sys.argv[1]).iter("node") if sys.argv[2] in (n.get("content-desc"),n.get("text")) and (sys.argv[3]=="row" or n.get("clickable")=="true"))
           a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds")))
           print((a+c)//2,(b+d)//2)
           PY
@@ -210,7 +210,26 @@ jobs:
           ! grep -Fq 'Précédents' "$d/favorites.xml"
           ! grep -Fq 'Suivants' "$d/favorites.xml"
           echo 'French Favorites page has no inert paging shortcuts.'
-          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          # Reproduce opening a non-root HTTPS bookmark through the full list and
+          # its Open action, not merely through a home tile.
+          tap_from "$d/favorites.xml" 'Lecture QA' row
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/actions.xml"
+          tap_from "$d/actions.xml" 'Ouvrir en navigation protégée' row
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/list-opened.xml"
+            if grep -Fq 'https://example.net/read/1' "$d/list-opened.xml"; then break; fi
+          done
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          python3 - "$d/list-opened.xml" <<'PYLIST'
+          import sys, xml.etree.ElementTree as ET
+          assert any(n.get("content-desc") == "Rechercher ou saisir une adresse"
+                     and n.get("text") == "https://example.net/read/1"
+                     for n in ET.parse(sys.argv[1]).iter("node")), "Saved page not passed to the address field"
+          PYLIST
+          echo 'Opening from the full Favorites list submitted the exact saved HTTPS subpage.'
+          tap_from "$d/list-opened.xml" 'Nouvel onglet'
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/back.xml"
           tap_from "$d/back.xml" 'Rechercher ou saisir une adresse'
@@ -234,4 +253,4 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
-          echo "PASS: $QA_BROWSER Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark shortcut passed; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PASS: $QA_BROWSER Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
