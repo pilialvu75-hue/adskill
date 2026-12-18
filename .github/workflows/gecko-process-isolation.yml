@@ -58,7 +58,7 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Run real controlled WebExtension HTTPS roundtrip
+      - name: Run controlled HTTPS on the unified APK (${{ matrix.scenario }})
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/gecko-probe"
