@@ -81,7 +81,11 @@ def stage(text, seconds=15):
     raise AssertionError("provider stage missing: " + text)
 assert adb("shell","getprop","ro.kernel.qemu").strip() == "1"
 checked_provider()
-adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.AuthProbe")
+if "--everyday" in sys.argv:
+    adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry", "--ez", "everyday_qa", "true")
+    tap(named("Attiva compilazione automatica Android"))
+else:
+    adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.AuthProbe")
 tap(named("Cerca o digita un URL"))
 enter("https://localhost:18443/login")
 tap(named("Apri indirizzo"))
