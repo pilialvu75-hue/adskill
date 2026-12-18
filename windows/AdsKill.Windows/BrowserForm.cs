@@ -31,7 +31,17 @@ internal sealed class BrowserForm : Form
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "AdsKill", "browser-profile");
+#if ADSKILL_UI_SMOKE
+            if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal)) {
+                folder = Path.Combine(Path.GetTempPath(), "AdsKill-ui-smoke-" + Guid.NewGuid().ToString("N"));
+            }
+            var options = new CoreWebView2EnvironmentOptions();
+            if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal))
+                options.AdditionalBrowserArguments = "--host-resolver-rules=\"MAP browser-qa.example.test 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder, options: options);
+#else
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
+#endif
             if (IsDisposed) return;
             await _view.EnsureCoreWebView2Async(env);
             if (IsDisposed) return;
@@ -65,6 +75,9 @@ internal sealed class BrowserForm : Form
     {
         if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
             e.Cancel = true;
+#if ADSKILL_UI_SMOKE
+            _smokeDeniedNavigations++;
+#endif
             _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
         }
     }
@@ -76,4 +89,59 @@ internal sealed class BrowserForm : Form
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }
+
+#if ADSKILL_UI_SMOKE
+    private int _smokeDeniedNavigations;
+    internal int SmokeResult { get; private set; } = 8;
+    internal async Task RunSmokeAsync()
+    {
+        void Record(string line) { File.AppendAllText(Environment.GetEnvironmentVariable("ADSKILL_SMOKE_RESULT")!, line + Environment.NewLine); }
+        const string home = "https://browser-qa.example.test";
+        try {
+            Record("NON_ELEVATED=" + !HostsElevation.IsElevated());
+            for (int i = 0; i < 80 && !_open.Enabled; i++) await Task.Delay(250);
+            if (!_open.Enabled) throw new InvalidOperationException(_status.Text);
+            var core = _view.CoreWebView2;
+            if (core.Settings.AreHostObjectsAllowed || core.Settings.IsWebMessageEnabled) throw new InvalidOperationException("HOST_BRIDGE_ENABLED");
+            async Task WaitDocument(string expected) {
+                for (int i = 0; i < 50; i++) {
+                    if (core.Source == home + expected &&
+                        (await core.ExecuteScriptAsync("document.title")) == System.Text.Json.JsonSerializer.Serialize(expected))
+                        return;
+                    await Task.Delay(250);
+                }
+                throw new InvalidOperationException("Expected trusted TLS fixture document not observed");
+            }
+            _address.Text = home + "/one";
+            _open.PerformClick();
+            await WaitDocument("/one");
+            Record("TOOLBAR_TLS_FIRST_OK");
+            string reply = await core.ExecuteScriptAsync("typeof window.chrome?.webview?.postMessage");
+            if (reply != "\"undefined\"") {
+                // In some releases an exposed function rejects rather than disappearing.
+                string rejected = await core.ExecuteScriptAsync(
+                    "(() => { try { window.chrome.webview.postMessage('synthetic-fixture'); return false; } catch (_) { return true; } })()");
+                if (rejected != "true") throw new InvalidOperationException("PAGE_WEB_MESSAGE_ACCEPTED");
+            }
+            Record("HOST_BRIDGE_BLOCKED");
+            await core.ExecuteScriptAsync("document.querySelector('#local').click()");
+            await WaitDocument("/two");
+            core.GoBack();
+            await WaitDocument("/one");
+            core.GoForward();
+            await WaitDocument("/two");
+            core.Reload();
+            await WaitDocument("/two");
+            Record("NAV_BACK_FORWARD_RELOAD_OK");
+            int deniedBefore = _smokeDeniedNavigations;
+            await core.ExecuteScriptAsync("document.querySelector('#cross').click()");
+            for (int i = 0; i < 20 && _smokeDeniedNavigations == deniedBefore; i++) await Task.Delay(100);
+            if (core.Source != home + "/two" || _smokeDeniedNavigations == deniedBefore)
+                throw new InvalidOperationException("Cross-origin navigation not proven refused");
+            Record("CROSS_ORIGIN_BLOCKED");
+            SmokeResult = 0;
+        } catch (Exception ex) { Record("FAIL " + ex.GetType().Name + ": " + ex.Message); }
+        finally { Close(); }
+    }
+#endif
 }

@@ -1,0 +1,28 @@
+name: ADS Kill non-elevated Windows WebView2 smoke
+on:
+  pull_request:
+    paths:
+      - .github/workflows/gecko-windows-ui-smoke.yml
+      - windows/qa/**
+permissions:
+  contents: read
+jobs:
+  browser-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build actual WinForms UI EXE with isolated smoke observer
+        shell: pwsh
+        run: dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DefineConstants=ADSKILL_UI_SMOKE --output qa-dist
+      - name: Run trusted loopback TLS in the actual browser as standard user
+        shell: pwsh
+        run: ./windows/qa/webview-smoke.ps1
