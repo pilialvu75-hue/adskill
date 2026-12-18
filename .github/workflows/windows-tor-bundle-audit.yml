@@ -53,6 +53,11 @@ jobs:
                   names.add(name)
                   if item.isfile():
                       files[p] = archive.extractfile(item).read()
+              for file,data in files.items():
+                  print('SIGNED_MEMBER', file.as_posix(), len(data), hashlib.sha256(data).hexdigest())
+                  if file.name.lower() in ('geoip', 'geoip6'):
+                      for row in data[:4096].decode('utf-8', 'replace').splitlines()[:12]:
+                          if row.startswith('#'): print('GEOIP_NOTICE', row)
               tor, = [name for name in files if name.name.casefold() == 'tor.exe']
               # Extract only the signed runtime at that path. No transports or DLL search from PATH.
               binary = files[tor]
@@ -84,5 +89,6 @@ jobs:
           powershell.exe -NoProfile -Command 'Get-ChildItem runtime | ForEach-Object { "$($_.Name): $((Get-AuthenticodeSignature $_.FullName).Status)" }'
           ./runtime/tor.exe --version > version.txt
           grep -F 'Tor version 0.4.9.18' version.txt
+          cat version.txt
           ./runtime/tor.exe --verify-config -f offline.torrc --DataDirectory "$(cygpath -w "$(pwd)/state")"
           echo "PASS: verified publisher/Windows x64 and offline config. No launch of a Tor circuit or browser."
