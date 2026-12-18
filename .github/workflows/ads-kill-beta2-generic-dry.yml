@@ -69,6 +69,8 @@ jobs:
           test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb -s "$serial" shell wm size 320x640
           adb -s "$serial" shell wm density 160
+          # Disposable guest only: keep the device awake for the foreground idle test.
+          adb -s "$serial" shell svc power stayon true
           adb -s "$serial" shell input keyevent 82
           if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
             echo 'Unexpected external Tor Browser'; exit 1
@@ -201,8 +203,14 @@ jobs:
           has_service
           sleep 34
           require_stopped
-          get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null
-          grep -Fi 'Congratulations' "$d/ui.xml" >/dev/null
+          if ! get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null || ! grep -Fi 'Congratulations' "$d/ui.xml" >/dev/null; then
+            echo 'Idle removed binding, but cached page was not visible'
+            adb -s "$serial" shell pidof "$app:torreader" || true
+            adb -s "$serial" shell dumpsys activity activities | grep -Ei 'topResumedActivity' | tail -2 || true
+            adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=' | head -1 || true
+            grep -oE 'Menu del browser|Tor fermo[.]|Lettore Tor integrato|Ricevuta tramite Tor[.]' "$d/ui.xml" | sort -u || true
+            exit 1
+          fi
           echo 'PASS IDLE: service gone while the rendered page stays visible' | tee -a "$GITHUB_STEP_SUMMARY"
           tap 'Apri tramite Tor'
           for i in {1..15}; do
