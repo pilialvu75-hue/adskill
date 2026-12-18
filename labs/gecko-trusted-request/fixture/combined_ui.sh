@@ -165,6 +165,7 @@ open_history_browser() {
   adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
 }
 if [[ "${ADSKILL_UI_SCENARIO:-regression}" == youtube-cards ]]; then
+  open_history_browser
   tap_label 'Cerca o digita un URL'
   adb -s emulator-5554 shell input text 'https://www.youtube.com/qa-cards'
   tap_label 'Apri indirizzo'
