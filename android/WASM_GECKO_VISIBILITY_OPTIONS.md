@@ -37,10 +37,15 @@ about all Gecko internals.
   priority hints, test-only extension experiments, URL guessing, or DNR as
   a substitute.
 
-PR #123 compares the stock synchronous request fields against the later
-tabs snapshot on actual Android Home and controlled loopback TLS. It never
-cancels requests or changes preferences. Regardless of snapshot outcome,
-it cannot establish an atomic pre-request visibility guarantee.
+[PR #123 / run 50236048408](https://github.com/pilialvu75-hue/adskill/actions/runs/50236048408)
+verified the actual comparison on an Android 15 emulator with Gecko 162.
+The document was truly hidden under Android Home and its request reached
+loopback TLS. WebRequest carried the correct document ID but no lifecycle or
+visibility field. The later browser tabs snapshot returned active=false and
+hidden=false both in foreground and after Home; it did not even discriminate
+those states empirically in this embedder. The test never canceled requests or
+changed preferences. This is a negative result for the tested public API, not
+a promise about all possible upstream implementations.
 
 ## Two possible future user-facing contracts
 
