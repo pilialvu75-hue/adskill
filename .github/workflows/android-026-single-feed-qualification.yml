@@ -1,0 +1,114 @@
+name: ADS Kill .26 single legacy feed layout qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/android-026-single-feed-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Construct, inspect and exercise a single test package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin 2e3d4a2d54180a50fded3409c23167794ff9fcb7
+          git worktree add --detach "$d/input" 2e3d4a2d54180a50fded3409c23167794ff9fcb7
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          curl -fsSL --retry 4 https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/162.0.20261214154921/geckoview-162.0.20261214154921.aar -o "$d/official.aar"
+          python3 - "$d/input" "$d/official.aar" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          with zipfile.ZipFile(sys.argv[2]) as z:
+              members = set(z.namelist())
+          abis = ('armeabi-v7a', 'x86_64')
+          excludes = sorted('lib/' + n.removeprefix('jni/') for n in members
+              if n.startswith(tuple('jni/' + a + '/' for a in abis)) and n.endswith('.so'))
+          assert all('lib/' + abi + '/libxul.so' in excludes for abi in abis)
+          assert not any(n.endswith('/libtor.so') for n in excludes)
+          p = root / 'android/app/build.gradle'
+          s = p.read_text()
+          s = s.replace("abiFilters 'arm64-v8a'", "abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'")
+          s = s.replace("it.versionCode.set(27)", "it.versionCode.set(28)").replace(
+              "it.versionName.set('0.1.25-beta1')", "it.versionName.set('0.1.26-beta1')")
+          s = s.replace("jniLibs { useLegacyPackaging = true }",
+              "jniLibs { useLegacyPackaging = true; excludes += " + repr(excludes) + " }")
+          p.write_text(s)
+          p = root / 'android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java'
+          s = p.read_text()
+          marker = "        var intent = new Intent().setClassName"
+          assert s.count(marker) == 1
+          s = s.replace(marker,
+              '        if (!new java.io.File(context.getApplicationInfo().nativeLibraryDir, "libxul.so").isFile()) return null;\n' + marker)
+          p.write_text(s)
+          PY
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$bt/zipalign" -c -P 16 4 "$input"
+          "$bt/aapt" dump badging "$input" > "$d/badging"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='28' versionName='0.1.26-beta1'" "$d/badging"
+          grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86_64'" "$d/badging"
+          python3 - "$input" <<'PY'
+          import os, sys, zipfile
+          path=sys.argv[1]
+          with zipfile.ZipFile(path) as z:
+              names=z.namelist()
+              for abi in ("arm64-v8a","armeabi-v7a","x86_64"):
+                  libs={n.split("/")[-1] for n in names if n.startswith("lib/"+abi+"/") and n.endswith(".so")}
+                  assert "libtor.so" in libs, (abi, libs)
+                  assert ("libxul.so" in libs) == (abi=="arm64-v8a"), (abi, libs)
+                  if abi != "arm64-v8a": assert libs == {"libtor.so"}, (abi,libs)
+                  print(abi, sorted(libs))
+          size=os.path.getsize(path)
+          print("ONE_FEED_APK_BYTES", size, "HEADROOM", 120*1024*1024-size)
+          assert 1024 <= size <= 120*1024*1024
+          PY
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.com/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
+          for i in {1..12}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta | grep -F 'primaryCpuAbi=x86_64'
+          echo 'PASS: one complete APK fits old cap x86_64 installs, routes to existing Classic instead of missing Gecko; no artifact uploaded.'
