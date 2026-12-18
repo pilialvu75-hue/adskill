@@ -21,6 +21,7 @@ public final class EverydayBrowser extends Activity {
     private static final class Tab {
         final int label;
         String address = "", title = "";
+        String addressError;
         boolean back, forward;
         int zoomLevel = 100;
         String verifiedForCopy;
@@ -210,10 +211,18 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
         if (tab.access.active()) {
+            titleView.setSingleLine(true);
             titleView.setText("AIVEXUS · scheda di accesso");
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
+        if (tab.addressError != null) {
+            titleView.setSingleLine(false);
+            titleView.setMaxLines(3);
+            titleView.setText(tab.addressError);
+            return;
+        }
+        titleView.setSingleLine(true);
         titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
@@ -251,11 +260,18 @@ public final class EverydayBrowser extends Activity {
                     resetCommit();
                     return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
                 }
+                tab.addressError = null;
                 tab.proof = null;
                 tab.verifiedForCopy = null;
                 tab.zoomLevel = 100;
                 if (source == session) resetCommit();
                 return GeckoResult.allow();
+            }
+            @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
+                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                var explanation = EverydayLoadError.explain(error);
+                // No URL, certificate data, origin exception, outbound fallback or copied secrets.
+                return explanation == null ? null : GeckoResult.fromValue(explanation.html());
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
@@ -486,7 +502,10 @@ public final class EverydayBrowser extends Activity {
         }
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
-            address.setError("Usa un indirizzo HTTPS pubblico o digita una ricerca");
+            String hint = EverydayAddress.invalidHint(address.getText().toString());
+            address.setError(hint);
+            if (tab != null) tab.addressError = hint;
+            renderPosition();
             return;
         }
         address.clearFocus();
@@ -499,6 +518,8 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(session);
         if (tab == null) return;
         resetCommit();
+        tab.addressError = null;
+        renderPosition();
         if (tab.access.begin(url)) {
             tab.address = "";
             tab.title = "";
