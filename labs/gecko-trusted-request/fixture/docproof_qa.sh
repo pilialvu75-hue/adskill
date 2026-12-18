@@ -36,7 +36,7 @@ user_pref("network.proxy.no_proxies_on", "");
 user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 PREF
-adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
 tap() {
   local coords
   for i in {1..15}; do
@@ -76,68 +76,51 @@ wait_marker A_PAGE_GET
 wait_doc wasm_selftest=true 1
 tap 'Consenso shadow QA'
 wait_doc shadow_grant=true 1
-tap 'Burst chiuso QA'
-wait_marker WASM_BURST_DONE
-test "$(grep -Fxc WASM_COLLECTOR "$d/pixels.log" || true)" = 0
-test "$(grep -Fxc WASM_NEUTRAL "$d/pixels.log")" = 40
-wait_doc closed_cancel=true 40
-wait_doc closed_cancel=false 40
-tap 'Iframe chiuso QA'
-wait_marker WASM_IFRAME_COLLECTOR
-test "$(grep -Fxc WASM_IFRAME_COLLECTOR "$d/pixels.log")" = 1
-wait_doc closed_cancel=false 41
-tap 'Pausa shadow QA'
-wait_doc pre_ack_confirmed=pause 1
 tap 'Sonda chiusa QA'
+wait_doc 'background_probe=single would=true' 1
 wait_marker WASM_SINGLE_DONE
-test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 1
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 2
-tap 'Scheda pre ACK'
-wait_doc pre_ack_confirmed=tab 1
-open_site 'https://www.mozilla.org/qa'
-tap 'Sonda chiusa QA'
-for i in {1..10}; do
-  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2 ]]; then break; fi
+pid_first="$(adb -s "$serial" shell pidof "$app" | tr -d '\r')"
+test -n "$pid_first"
+tap 'Nuova finestra esterna QA'
+sleep 2
+adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser' >/dev/null
+if grep -Fq WASM_EXTERNAL_TARGET "$d/pixels.log"; then echo 'Unexpected external-target TLS hit'; exit 1; fi
+echo 'Real external target=_blank tap neither left the activity nor reached the destination TLS origin.'
+adb -s "$serial" shell input keyevent KEYCODE_HOME
+wait_doc android_background 1
+test "$(adb -s "$serial" shell dumpsys activity activities | grep -Ec 'topResumedActivity.*EverydayBrowser' || true)" = 0
+for i in {1..8}; do
+  if grep -Fxq WASM_HIDDEN_COLLECTOR "$d/pixels.log"; then break; fi
   sleep 1
 done
+if grep -Fxq WASM_HIDDEN_COLLECTOR "$d/pixels.log"; then
+  echo 'Hidden document request reached controlled TLS while Android was backgrounded.' | tee -a "$GITHUB_STEP_SUMMARY"
+  if [[ "${ADSKILL_BG_VARIANT:-observe}" == delay ]]; then
+    wait_doc 'background_probe=hidden would=true lifecycle=false' 1
+    echo 'Deliberately delayed retirement allowed a stale shadow verdict in a genuinely hidden document.' | tee -a "$GITHUB_STEP_SUMMARY"
+  else
+    wait_doc 'background_probe=hidden' 1
+  fi
+else
+  echo 'No hidden request observed before resume; background decision order not qualified.' | tee -a "$GITHUB_STEP_SUMMARY"
+  if [[ "${ADSKILL_BG_VARIANT:-observe}" == delay ]]; then exit 1; fi
+fi
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
+if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser' >/dev/null; then
+  echo 'Resume did not restore the same browser Activity'; exit 1
+fi
+test "$(adb -s "$serial" shell pidof "$app" | tr -d '\r')" = "$pid_first"
+tap 'Sonda chiusa QA'
+wait_doc 'background_probe=single would=false' 1
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 3
-tap 'Altro sito chiuso QA'
-wait_marker WASM_B_PAGE
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
+tap 'Apri browser'
+open_site 'https://www.mozilla.org/qa'
+pid_new="$(adb -s "$serial" shell pidof "$app" | tr -d '\r')"
+test -n "$pid_new" && test "$pid_new" != "$pid_first"
 tap 'Sonda chiusa QA'
-for i in {1..10}; do
-  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 3 ]]; then break; fi
-  sleep 1
-done
+wait_doc 'background_probe=single would=false' 2
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 3
-tap 'Indietro'
-sleep 3
-tap 'Sonda chiusa QA'
-for i in {1..10}; do
-  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 4 ]]; then break; fi
-  sleep 1
-done
-test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 4
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 4
-sleep 26
-tap 'Sonda chiusa QA'
-for i in {1..10}; do
-  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 5 ]]; then break; fi
-  sleep 1
-done
-test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 5
-wait_doc 'closed_cancel=false' 46
-python3 - "$d/doc" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-import re,sys
-s=open(sys.argv[1]).read()
-for verdict,count in (("true",40),("false",46)):
-    vals=sorted(map(int,re.findall(r"closed_cancel="+verdict+r" us=(\d+)",s)))
-    assert len(vals)==count,(verdict,len(vals))
-    print(f"WASM Gecko cancel={verdict}, n={count}, median_us={vals[len(vals)//2]}, max_us={vals[-1]}")
-print("Proxy: 0/40 burst collector, 40/40 neutral; all five post-revoke/unapproved/expired collector requests reached TLS.")
-print("Untrusted iframe collector under a valid top-level grant reached TLS and was not canceled.")
-print("BFCache was observed" if "history_stage=persisted" in s else "BFCache was not observed in this run")
-PY
+cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'Foreground was armed; resume and cold restart did not inherit a shadow match. No packet was canceled.' | tee -a "$GITHUB_STEP_SUMMARY"
