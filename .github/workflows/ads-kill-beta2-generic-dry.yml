@@ -71,6 +71,7 @@ jobs:
           adb -s "$serial" shell wm density 160
           # Disposable guest only: keep the device awake for the foreground idle test.
           adb -s "$serial" shell svc power stayon true
+          adb -s "$serial" shell settings put system screen_off_timeout 120000
           adb -s "$serial" shell input keyevent 82
           if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
             echo 'Unexpected external Tor Browser'; exit 1
@@ -207,7 +208,8 @@ jobs:
             echo 'Idle removed binding, but cached page was not visible'
             adb -s "$serial" shell pidof "$app:torreader" || true
             adb -s "$serial" shell dumpsys activity activities | grep -Ei 'topResumedActivity' | tail -2 || true
-            adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=' | head -1 || true
+            adb -s "$serial" shell dumpsys power | grep -Ei 'mWakefulness=|Display Power: state=' | head -4 || true
+            adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
             grep -oE 'Menu del browser|Tor fermo[.]|Lettore Tor integrato|Ricevuta tramite Tor[.]' "$d/ui.xml" | sort -u || true
             exit 1
           fi
