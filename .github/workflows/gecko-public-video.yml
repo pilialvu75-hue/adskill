@@ -89,6 +89,9 @@ jobs:
             sleep 1
           done
           cat "$d/watch.log"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/video.xml >/dev/null || true
+          adb -s emulator-5554 pull /sdcard/video.xml "$d/video.xml" >/dev/null || true
+          python3 -c 'import xml.etree.ElementTree as E, sys; s=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in E.parse(sys.argv[1]).iter("node")).lower(); print({k: k in s for k in ["youtube","consent","sign in","before you continue","not available","unavailable","neterror","certificate","apri indirizzo"]})' "$d/video.xml" || true
           adb -s emulator-5554 logcat -d -s Gecko:E GeckoConsole:E AndroidRuntime:E | tail -25
           echo 'INCONCLUSIVE: stable exact watch, visible Play, or decoded progress not all verified. No site workaround.'
           exit 1

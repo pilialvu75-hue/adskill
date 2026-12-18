@@ -18,6 +18,20 @@ s=s.replace(anchor,'''                if (obj.has("qaMedia")) {
                     return GeckoResult.fromValue(true);
                 }
 '''+anchor)
+anchor='            @Override public void onLocationChange(GeckoSession source, String url,'
+assert s.count(anchor)==1
+start=s.index("{",s.index(anchor))+1
+s=s[:start]+'''
+                if (url != null) {
+                    var q = android.net.Uri.parse(url);
+                    String h = q.getHost();
+                    String group = h == null ? "no-host" : h.startsWith("consent.") ? "consent"
+                           : h.equals("accounts.google.com") ? "login" : h.endsWith(".youtube.com") ? "yt" : "other";
+                    android.util.Log.i("ADSKILL_YT", "NATIVE_LOCATION group=" + group + " exact="
+                           + ("DIkqs9_FK28".equals(q.isHierarchical() ? q.getQueryParameter("v") : null)
+                           && "/watch".equals(q.getPath())) + " error=" + url.startsWith("about:neterror"));
+                }
+'''+s[start:]
 java.write_text(s)
 js=base/"assets/public-tracker/prove.js"
 with js.open("a") as f:
@@ -36,7 +50,8 @@ with js.open("a") as f:
     };
     const visible = e => !!e && e.getBoundingClientRect().width>10 && e.getBoundingClientRect().height>10
         && getComputedStyle(e).visibility !== 'hidden';
-    let start=null, ticks=0;
+    let start=null, ticks=0, gesture=false;
+    document.addEventListener("click", e => { if (e.isTrusted && e.target.closest("#movie_player")) { gesture=true; start=null; } }, true);
     const t=setInterval(() => {
         if (++ticks>110) { clearInterval(t); return; }
         const url=new URL(location.href);
@@ -54,7 +69,7 @@ with js.open("a") as f:
         const video=player?.querySelector('video');
         if (!visible(video) || player.classList.contains('ad-showing')) { start=null; return; }
         report('PUBLIC_VIDEO_READY');
-        if (video.paused || !video.videoWidth || !video.videoHeight) { start=null; return; }
+        if (!gesture || video.paused || !video.videoWidth || !video.videoHeight) { start=null; return; }
         start ??= video.currentTime;
         if (video.currentTime >= start+1) report('PUBLIC_VIDEO_PLAYING');
     },350);
