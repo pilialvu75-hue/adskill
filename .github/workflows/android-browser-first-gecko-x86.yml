@@ -145,7 +145,7 @@ jobs:
           adb -s emulator-5554 shell svc wifi enable
           ready=false
           for i in {1..35}; do
-            if adb -s emulator-5554 shell ping -c 1 -W 1 example.org 2>/dev/null | grep -F 'PING example.org ('; then ready=true; break; fi
+            if grep -F 'PING example.org (' <<<"$(adb -s emulator-5554 shell ping -c 1 -W 1 example.org 2>/dev/null || true)"; then ready=true; break; fi
             sleep 1
           done
           "$ready"
