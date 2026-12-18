@@ -7,7 +7,7 @@ const html = `<!doctype html><meta charset="utf-8"><title>Not a live website</ti
 <div id="widget" class="yandex-rtb">Names are not proof</div>
 <aside id="protected" data-pub-placement="visual-sponsor"><ins class="adsbygoogle" data-ad-client="test-only"></ins>
 <video controls></video><form><input type="text"></form></aside></main>
-<section id="sponsor-rail"><aside id="fixture-slot" data-pub-placement="visual-sponsor"><ins class="adsbygoogle" data-ad-client="test-only"></ins></aside>
+<section id="sponsor-rail"><aside id="fixture-slot" data-pub-placement="visual-sponsor"><ins class="adsbygoogle" data-ad-client="test-only">Synthetic display slot</ins></aside>
 <aside id="ambiguous" data-pub-placement="visual-sponsor"><p>Site announcement without corroborating marker</p></aside>
 <aside id="slot-with-player" data-pub-placement="visual-sponsor"><video controls></video><ins class="adsbygoogle" data-ad-client="test-only"></ins></aside></section>`;
 function candidate(optIn) {
@@ -48,10 +48,12 @@ function candidate(optIn) {
     }
     await page.goto('https://publisher.example.test/');
     await page.evaluate(()=>{const f=document.createElement('iframe'); f.src='/child'; document.body.append(f);});
-    const frame=await page.waitForEvent('framenavigated',{predicate:f=>f.url().endsWith('/child'),timeout:5000}).catch(()=>page.frames().find(f=>f.url().endsWith('/child')));
+    await page.frameLocator('iframe').locator('#fixture-slot').waitFor({state:'visible',timeout:5000});
+    const frame=page.frames().find(f=>f.url()==='https://publisher.example.test/child');
     assert.ok(frame);
     await frame.evaluate(candidate,true);
     assert.equal(await frame.locator('#fixture-slot').isVisible(),true);
+    assert.equal(await frame.locator('#qa-cosmetic-rule').count(),0);
     console.log('PASS fictional publisher exact opt-in + late DOM; normal matching editorial, developer content, widgets, player, child frame and wrong origins remain');
   } finally {await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});
