@@ -7,7 +7,10 @@ public final class ProtectedBrowserQaEntry extends android.app.Activity {
         if (getPackageName().endsWith(".bravelab")
                 && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             startActivity(new android.content.Intent().setClassName(getPackageName(),
-                    "dev.aivexus.adskill.ProtectedBrowserActivity"));
+                    getIntent().getBooleanExtra("everyday_qa", false)
+                            && new java.io.File(getFilesDir(), "everyday-controlled-https/run-controlled").isFile()
+                            ? "dev.aivexus.geckoprobe.EverydayBrowser"
+                            : "dev.aivexus.adskill.ProtectedBrowserActivity"));
         finish();
     }
 }
