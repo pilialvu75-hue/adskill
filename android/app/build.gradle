@@ -15,7 +15,7 @@ if (directArm64) {
         into(mergedDirectJava)
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
-    tasks.named('preBuild').configure { dependsOn('stageDirectArm64MainJava') }
+    tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn('stageDirectArm64MainJava') }
 }
 
 android {
