@@ -39,6 +39,8 @@ one(browser,"        var candidate = new GeckoSession();","""        var candida
         android.util.Log.i("ADSKILL_ETP", "SESSION_INITIAL_OFF");
         candidate.setContentBlockingDelegate(new ContentBlocking.Delegate() {
             @Override public void onContentBlocked(GeckoSession session, ContentBlocking.BlockEvent event) {
-                android.util.Log.i("ADSKILL_ETP", "NATIVE_BLOCK");
+                if ("https://doubleclick.net/etp-pixel-after.png".equals(event.uri)
+                        && event.isBlocking() && event.getAntiTrackingCategory() != ContentBlocking.AntiTracking.NONE)
+                    android.util.Log.i("ADSKILL_ETP", "NATIVE_BLOCK");
             }
         });""")
