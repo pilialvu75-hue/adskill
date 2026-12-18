@@ -214,3 +214,12 @@ jobs:
           require_stopped
           echo 'PASS BACKGROUND: service stopped after Home while request was pending or newly successful' | tee -a "$GITHUB_STEP_SUMMARY"
           echo 'PASS CLOSE: prior close returned to ordinary browser without an active service' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Test-only mutation after the exact host app was built and exercised.
+          sed -i '/^android {/a\    testBuildType "release"' android/app/build.gradle
+          gradle -p android --no-daemon :app:assembleReleaseAndroidTest -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true
+          test_apk="$(find android/app/build/outputs/apk/androidTest -type f -name '*.apk' -print -quit)"
+          test -s "$test_apk"
+          "$bt/apksigner" sign --ks "$d/throwaway.jks" --ks-pass pass:android --out "$d/test-runner.apk" "$test_apk"
+          adb -s "$serial" install -t "$d/test-runner.apk"
+          adb -s "$serial" shell am instrument -w -e class dev.aivexus.adskill.TorReaderLinkAndroidSmoke "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$d/android-tests.log"
+          grep -F 'OK (1 test)' "$d/android-tests.log"
