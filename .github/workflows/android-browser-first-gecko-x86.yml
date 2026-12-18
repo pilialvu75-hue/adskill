@@ -96,6 +96,17 @@ jobs:
                 adb -s emulator-5554 shell input tap "$x" "$y"
                 return
               fi
+              if [[ "$1" == Settings ]]; then
+                local start end sx
+                read -r sx start end < <(python3 - "$d/qa.xml" <<'PY'
+          import sys, re, xml.etree.ElementTree as E
+          n = next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("class") == "android.widget.ScrollView")
+          x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
+          print((x+X)//2, y + (Y-y)*3//4, y+(Y-y)//4)
+          PY
+                )
+                adb -s emulator-5554 shell input swipe "$sx" "$start" "$sx" "$end" 450
+              fi
             done
             grep -Eo 'text="[^"]+"|content-desc="[^"]+"' "$d/qa.xml" | head -n 40 || true
             return 1
@@ -118,7 +129,6 @@ jobs:
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Browser menu'
           # Settings sits inside the scrollable privacy group.
-          adb -s emulator-5554 shell input swipe 240 650 240 435 350
           tap_label 'Settings'
           sleep 1
           adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
