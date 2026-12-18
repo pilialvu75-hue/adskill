@@ -88,6 +88,7 @@ jobs:
           android {
               namespace 'dev.aivexus.qa'
               compileSdk 35
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
               defaultConfig {
                   applicationId 'dev.aivexus.qa'
                   minSdk 29
@@ -180,7 +181,7 @@ jobs:
           tap 'Apri tramite Tor'
           wait_page INITIAL 'Congratulations' "$started"
           started=$(date +%s%3N)
-          link 'Tor Forum'
+          link 'Forum'
           wait_page LINK_ONE 'Tor Project Forum' "$started"
           started=$(date +%s%3N)
           tap 'Indietro'
