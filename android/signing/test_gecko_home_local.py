@@ -30,7 +30,7 @@ shell = shell.replace("        if (tab == null || titleView == null) return;",
                       "        if (tab == null || titleView == null) return;\n" + counter)
 assert "tabsButton = action(" in shell and "tabsButton.setText(" in shell
 home_src = repo / "android/app/src/directOverlay/main/java/dev/aivexus/adskill/EverydayHomeView.java"
-droid = fixture / "src/main/java/dev/aivexus/adskill"
+droid = qa / "android/app/src/main/java/dev/aivexus/adskill"
 (droid / "EverydayHomeView.java").write_bytes(home_src.read_bytes())
 (droid / "UiPrefs.java").write_bytes((repo / "android/app/src/main/java/dev/aivexus/adskill/UiPrefs.java").read_bytes())
 shell = shell.replace("    private Button", "    private dev.aivexus.adskill.EverydayHomeView home;\n    private Button", 1)
