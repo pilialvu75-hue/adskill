@@ -77,3 +77,10 @@ try {
     Verify(sites.Remove("https://example.com/") && sites.Read().Count == 0, "remove saved site");
 }
 finally { if (Directory.Exists(Path.GetDirectoryName(testPath))) Directory.Delete(Path.GetDirectoryName(testPath)!, true); }
+
+Verify(HostsElevation.Parse(new[] { "--hosts-enable" }) == HostsCommand.Enable, "exact allowlisted enable");
+Verify(HostsElevation.Parse(new[] { "--hosts-disable" }) == HostsCommand.Disable, "exact allowlisted disable");
+Verify(HostsElevation.Parse(new[] { "--hosts-reward-60" }) == HostsCommand.Reward, "fixed reward timer");
+Verify(HostsElevation.Parse(new[] { "--hosts-enable", "C:/fake/hosts" }) is null, "reject extra path");
+Verify(HostsElevation.Parse(new[] { "https://example.com/" }) is null, "reject URL as command");
+Verify(HostsElevation.ExecuteChild(new[] { "--HOSTS-enable" }) == 2, "reject unknown option before elevation");

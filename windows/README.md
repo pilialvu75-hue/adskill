@@ -7,7 +7,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 ### 0.2.2 — siti salvati in ADS Kill
 
 - **Siti salvati** riprende la funzione di conservare le home HTTPS: salva, copia o rimuove dalla stessa app Windows. Nessuna sincronizzazione, cronologia o apertura automatica. URL con credenziali, query, frammenti o porte non standard vengono rifiutati.
-- Restano il filtro HOSTS esistente e **Controlla aggiornamenti**. Questo non aggiunge Gecko, Tor, Brave o un browser interno; l'EXE resta non firmato. L'installazione è manuale e il canale Windows non cambia.
+- Restano il filtro HOSTS esistente e **Controlla aggiornamenti**. **Navigazione HTTPS** apre WebView2 nella stessa app senza privilegi amministrativi. Solo HOSTS chiede UAC; il processo del timer Ricompensa resta attivo per ripristinare il blocco dopo 60 secondi. I nuovi backup sono sotto la cartella di sistema drivers/etc/AdsKill-backups, quelli vecchi non sono spostati. Navigazione da barra, solo HTTPS e stesso sito, niente popup, estensioni, download, Google Password Manager, Brave o Tor. L’EXE resta non firmato. L'installazione è manuale e il canale Windows non cambia.
 
 
 ### 0.2.1 — verificare se il blocco raggiunge davvero il programma
@@ -26,7 +26,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 - Require SHA-256 `digest` advertised in GitHub's release asset API; verify the downloaded archive before finalizing it under `%LOCALAPPDATA%\AdsKill\updates`. On a failed checksum, delete the partial file.
 - Open the download folder. **The beta does not automatically install or execute downloaded unsigned EXE files**. You must close Ads Kill, extract the ZIP, replace the portable app folder and reopen it.
 - The updater does not collect telemetry or browsing data; it contacts GitHub's public releases API on startup (GitHub may see the network IP as with any web request).
-- HOSTS file marker, backup, UAC requirements and protection toggle behavior unchanged.
+- HOSTS marker and original backups are preserved. New backups use the protected system directory. The dedicated fixed HOSTS commands prompt for UAC; the browser is never elevated.
 
 ## How to test
 

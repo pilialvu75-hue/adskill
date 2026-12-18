@@ -15,8 +15,7 @@ public static class HostsStore
         "drivers", "etc", "hosts");
 
     public static string BackupDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "AdsKill", "backups");
+        Path.GetDirectoryName(HostsPath)!, "AdsKill-backups");
 
     public static bool IsProtected() =>
         HostsSections.IsEnabled(HostsSections.Decode(File.ReadAllBytes(HostsPath)));
@@ -24,11 +23,15 @@ public static class HostsStore
     public static ChangeResult SetProtected(bool enable)
     {
         var path = HostsPath;
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Unexpected HOSTS link.");
         var previous = HostsSections.Decode(File.ReadAllBytes(path));
         var next = enable ? HostsSections.Enable(previous) : HostsSections.Disable(previous);
         if (next == previous) return new ChangeResult(false, "", null);
 
         Directory.CreateDirectory(BackupDirectory);
+        if ((File.GetAttributes(BackupDirectory) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Unexpected backup directory link.");
         var backup = Path.Combine(BackupDirectory,
             $"hosts-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.bak");
         File.Copy(path, backup, overwrite: false);
