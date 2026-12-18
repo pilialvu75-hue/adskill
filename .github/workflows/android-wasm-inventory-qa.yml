@@ -1,0 +1,61 @@
+name: ADS Kill fixture-free .26 WASM inventory
+on:
+  pull_request:
+    paths:
+      - android/app/build.gradle
+      - .github/workflows/android-wasm-inventory-qa.yml
+      - android/wasm_inventory_qa.py
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${ADS_KILL_KEYSTORE_PATH:-}"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdk" "platforms;android-37.2" "build-tools;36.0.0"
+          d="$(mktemp -d)"
+          git -C "$d" init -q
+          dep=874d92634723fb6c3af394087c3515002e6ff691
+          front=ca1b8a3bf8caa76e0212d6bee298d203189d247f
+          rules=9cd138877edb05fbb827b611291a98d4617f2e34
+          for ref in "$dep" "$front" "$rules"; do
+            git -C "$d" fetch -q --no-tags --depth=1 https://github.com/pilialvu75-hue/adskill.git "$ref"
+            test "$(git -C "$d" rev-parse FETCH_HEAD)" = "$ref"
+          done
+          git -C "$d" archive "$dep" labs/brave-adblock-rust | tar -xf - -C "$d"
+          crate="$d/labs/brave-adblock-rust"
+          git -C "$d" show "$front:labs/brave-wasm-everyday/frontend.rs" > "$crate/src/lib.rs"
+          git -C "$d" show "$rules:android/app/src/everydayCandidate/native/everyday.rs" |
+            sed -n '/^const EVERYDAY_RULES:/,/^);/p' > "$crate/src/everyday_rules.rs"
+          test "$(grep -Fc 'third-party' "$crate/src/everyday_rules.rs")" = 5
+          (cd "$crate" && rustup target add wasm32-unknown-unknown && cargo fetch --locked --target wasm32-unknown-unknown &&
+            cargo rustc --offline --locked --release --target wasm32-unknown-unknown --lib --crate-type cdylib)
+          wasm="$crate/target/wasm32-unknown-unknown/release/adskill_brave_host_probe.wasm"
+          dir="android/app/build/wasmInventoryQaAssets/brave-core"
+          mkdir -p "$dir"
+          cp "$wasm" "$dir/engine.wasm"
+          gradle -p android --no-daemon :app:assembleRelease -PadskillDirectArm64=true -PadskillWasmInventoryQa=true
+          apk="$(find android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -s "$apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
+          grep -F 'CN=Android Debug' "$d/certs"
+          "$bt/aapt" dump badging "$apk" > "$d/badging"
+          grep -F "package: name='dev.aivexus.adskill.wasmqa'" "$d/badging"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          python3 android/wasm_inventory_qa.py "$apk" "$wasm" | tee -a "$GITHUB_STEP_SUMMARY"
