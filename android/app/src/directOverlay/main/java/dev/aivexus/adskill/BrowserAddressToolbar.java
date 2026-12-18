@@ -21,7 +21,10 @@ public final class BrowserAddressToolbar {
         address.setPadding(dp(context, 12), 0, dp(context, 12), 0);
         android.graphics.drawable.GradientDrawable addressBackground =
             new android.graphics.drawable.GradientDrawable();
-        addressBackground.setColor(0xfff1f3f5);
+        boolean dark = UiPrefs.dark(context);
+        addressBackground.setColor(dark ? 0xff29374a : 0xfff1f3f5);
+        address.setTextColor(dark ? 0xfff5f7fa : 0xff1a2532);
+        address.setHintTextColor(dark ? 0xffbac7d5 : 0xff46576b);
         addressBackground.setCornerRadius(dp(context, 22));
         address.setBackground(addressBackground);
         address.setContentDescription("Cerca o digita un URL");

@@ -56,6 +56,8 @@ public final class BrowserStart {
         if (Build.VERSION.SDK_INT < 30) return;
         var window = activity.getWindow();
         window.setDecorFitsSystemWindows(false);
+        window.setStatusBarColor(UiPrefs.background(activity));
+        window.setNavigationBarColor(UiPrefs.background(activity));
         var controller = window.getInsetsController();
         if (controller != null) {
             int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS

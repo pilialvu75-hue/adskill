@@ -108,6 +108,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private long overlayReset;
 
     @Override public void onCreate(Bundle state) {
+        BrowserStart.theme(this);
         super.onCreate(state);
         overlayRules = new ReaderOverlayRules(this);
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
@@ -119,18 +120,7 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.setOrientation(LinearLayout.VERTICAL);
         // A bottom toolbar must remain above the keyboard and system navigation.
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            shell.setOnApplyWindowInsetsListener((view, insets) -> {
-                var safeArea = insets.getInsets(android.view.WindowInsets.Type.systemBars()
-                    | android.view.WindowInsets.Type.displayCutout()
-                    | android.view.WindowInsets.Type.ime());
-                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
-                return android.view.WindowInsets.CONSUMED;
-            });
-        } else {
-            shell.setFitsSystemWindows(true);
-        }
+        if (android.os.Build.VERSION.SDK_INT < 30) shell.setFitsSystemWindows(true);
         LinearLayout tools = new LinearLayout(this);
         addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
@@ -163,10 +153,10 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
         navigationDivider = divider;
-        divider.setBackgroundColor(0xffe2e5e9);
+        divider.setBackgroundColor(UiPrefs.dark(this) ? 0xff33465a : 0xffe2e5e9);
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
-        navigation.setBackgroundColor(0xfff8f9fa);
+        navigation.setBackgroundColor(UiPrefs.card(this));
         navigation.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         shell.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
         backControl = navigationButton(navigation, R.drawable.browser_back, "Indietro",
@@ -181,6 +171,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menu.setOnClickListener(this::showBrowserMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
+        BrowserStart.fit(this, shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -896,6 +887,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private ImageButton navigationButton(LinearLayout row, int icon, String title, View.OnClickListener action) {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
+        button.setImageTintList(android.content.res.ColorStateList.valueOf(UiPrefs.textColor(this)));
         styleShortcut(button, title, action);
         row.addView(button, new LinearLayout.LayoutParams(0, dp(48), 1));
         return button;
