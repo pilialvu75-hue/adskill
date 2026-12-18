@@ -145,7 +145,7 @@ public final class EverydayBrowser extends Activity {
         var links = new LinearLayout(this);
         addBalanced(links, saveSite);
         addBalanced(links, favorites);
-        action(links, "Lettore Tor", () -> {
+        action(links, "Lettore Tor integrato (solo testo)", () -> {
             // Intent carries no URL, history, cookies, headers, or session ID.
             startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class));
         });
