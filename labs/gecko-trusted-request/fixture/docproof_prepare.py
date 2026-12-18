@@ -307,8 +307,14 @@ one(activity,'''                                    downloadProofPort = null;
 '''                                    downloadProofPort = null;
                                     pendingDownloadProof.clear();
                                     if (shadowPort == source) preAckFail(source);''')
-one(activity,'''            if (visible && c != null && downloadProofPort != null) {''',
-'''            if (visible && !shadowPortFailed && pendingShadow == 0 && c != null && downloadProofPort != null) {''')
+one(activity,'''            if (visible && c != null && downloadProofPort != null) {
+                var m = new org.json.JSONObject();
+                try {
+                    m.put("shadowOp","grant");''',
+'''            if (visible && !shadowPortFailed && pendingShadow == 0 && c != null && downloadProofPort != null) {
+                var m = new org.json.JSONObject();
+                try {
+                    m.put("shadowOp","grant");''')
 one(activity,'''    @Override protected void onPause() {
         visible = false;''',
 '''    @Override protected void onPause() {
