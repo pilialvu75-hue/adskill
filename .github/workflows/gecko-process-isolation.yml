@@ -377,3 +377,41 @@ jobs:
           adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_DL:I > "$d/everyday-dl.log"
           test "$(grep -Fc ATTACHMENT_SAVED "$d/everyday-dl.log")" = 1
           echo 'Backgrounding during a slow attachment revokes the in-flight lease; neither picker nor another write appears.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Everyday controls: independent fresh activity, still the same installed APK.
+          adb -s emulator-5554 shell am force-stop "$app"
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+          tap_label 'Apri indirizzo'
+          wait_pixel A_PAGE_GET 6
+          tap_label 'Pagina: Pixel A'
+          tap_label 'Altro sito QA'
+          wait_pixel B_PAGE_GET 2
+          tap_label 'Pagina: Pixel B'
+          tap_label Indietro
+          tap_label 'Pagina: Pixel A'
+          tap_label Avanti
+          tap_label 'Pagina: Pixel B'
+          before_reload="$(grep -Fxc B_PAGE_GET "$d/pixels.log")"
+          tap_label Ricarica
+          wait_pixel B_PAGE_GET "$((before_reload + 1))"
+          tap_label 'Pagina: Pixel B'
+          before_tor="$(grep -Fxc B_PAGE_GET "$d/pixels.log")"
+          tap_label 'Lettore Tor'
+          for i in {1..20}; do
+            tor_pid="$(adb -s emulator-5554 shell pidof "$app:torreader" | tr -d '\r' || true)"
+            if [[ -n "$tor_pid" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$tor_pid"
+          test "$tor_pid" != "$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
+          tap_label 'Tor fermo.'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+          python3 -c 'import sys,xml.etree.ElementTree as E; fields=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("class")=="android.widget.EditText"]; assert len(fields)==1 and fields[0].get("text","") in {"","https://… oppure http://…onion"}; assert "www.iana.org/qa" not in open(sys.argv[1]).read()' "$d/tabs.xml"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          tap_label 'Pagina: Pixel B'
+          test "$(grep -Fxc B_PAGE_GET "$d/pixels.log")" = "$before_tor"
+          echo 'Everyday controls: document title, back/forward, actual reload, separate idle Tor reader and return to unchanged page.' | tee -a "$GITHUB_STEP_SUMMARY"

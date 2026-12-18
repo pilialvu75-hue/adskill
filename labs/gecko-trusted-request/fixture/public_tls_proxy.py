@@ -82,7 +82,8 @@ class Proxy(socketserver.StreamRequestHandler):
                 body, content_type = b"<html><body>Bookmark home QA</body></html>", "text/html"
             elif host in {"www.mozilla.org","www.iana.org","support.mozilla.org"} and path == "/qa":
                 print({"www.mozilla.org":"A_PAGE_GET","www.iana.org":"B_PAGE_GET","support.mozilla.org":"RESTRICTED_PAGE_GET"}[host], flush=True)
-                body, content_type = PAGE, "text/html"
+                titles = {"www.mozilla.org":b"Pixel A", "www.iana.org":b"Pixel B", "support.mozilla.org":b"Pixel riservato"}
+                body, content_type = PAGE.replace(b"<title>Pixel QA</title>", b"<title>"+titles[host]+b"</title>"), "text/html"
             else:
                 body, content_type = b"", "text/plain"
             cookie = "Set-Cookie: __Host-qa-attach=1; Secure; Path=/; SameSite=Strict\r\n" if host == "www.mozilla.org" and path == "/qa" else ""
