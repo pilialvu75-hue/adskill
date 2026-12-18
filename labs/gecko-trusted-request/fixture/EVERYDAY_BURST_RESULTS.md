@@ -50,3 +50,34 @@ stage lost each result. Logging itself adds load; no physical Galaxy evidence.
   without importing private profiles. Never turn a fail-open into an
   unconditional block, weaken provenance, or treat this as Brave Shields or
   YouTube in-video verification.
+
+## Gecko stage follow-up: release blocked
+
+Run [50219714579](https://github.com/pilialvu75-hue/adskill/actions/runs/50219714579),
+commit `31ac9e7`, uses uncoalesced app logic, retains both budget values and
+counts browser terminal results as well as proxy arrivals. A delayed aggregate
+contains only durations and ordinal outcome states; no URLs travel in its
+telemetry. The measurements below represent two fresh x86 emulator trials, not
+a Galaxy benchmark.
+
+| Trial | pre-getFrame median | native messaging median | post-getFrame median | timer median (observed) | Timeout winners | Returned cancels | Proxy collectors reached |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 75 ms | 235 ms | 94 ms | 118 ms | 40/40 | 0/40 | 40/40 |
+| 2 | 43 ms | 56 ms | 3 ms | 81 ms | 40/40 | 0/40 | 40/40 |
+
+Post-frame samples only exist for the 29 and 26 timely native Block results,
+respectively. Native wall/CPU still differs materially; the timely Rust worker
+CPU maxima were 0.566 and 0.257 ms. Gecko emitted 40 request-completed and zero
+request-error events per trial. The delayed timer was still the winner every
+time. Timing stages overlap across requests; medians should not be added as a
+per-request measurement.
+
+**Do not activate as reliable protection.** The current request-time chain
+through cross-process document proof, Android native messaging and post-proof
+cannot sustain this burst inside its protection budget. Keep the trusted
+boundary, exact consent revocations, and fail-open safety. Investigate whether
+an engine/network-side policy can receive authoritative exact origin, frame,
+document identity, grant epoch and redirect state without a request-time Android
+round trip. If not attainable with supported APIs, the architecture must change
+or this filter stays explicitly experimental. Declarative session rules alone
+do not establish exact origin/port, document identity or a top-frame grant.
