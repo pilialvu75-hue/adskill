@@ -40,7 +40,7 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
-    private Button saveSite, pageTools;
+    private Button pageTools;
     private boolean keepRecent;
     // The signed daily browser keeps its document/attachment proof without running the lab matcher.
     private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
@@ -129,32 +129,10 @@ public final class EverydayBrowser extends Activity {
         });
         tabsButton = action(navigation, "0", this::showTabs);
         root.addView(navigation);
-        saveSite = new Button(this);
-        saveSite.setText("Salva sito");
-        saveSite.setEnabled(false);
-        saveSite.setOnClickListener(v -> {
-            String origin = currentSavableOrigin();
-            if (origin != null)
-                dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
-        });
-        var favorites = new Button(this);
-        favorites.setText("Link salvati");
-        favorites.setOnClickListener(v -> startActivityForResult(new android.content.Intent(this,
-                dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
-                        dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
-        var links = new LinearLayout(this);
-        addBalanced(links, saveSite);
-        addBalanced(links, favorites);
-        action(links, "Lettore Tor integrato (solo testo)", () -> {
-            // Intent carries no URL, history, cookies, headers, or session ID.
-            startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class));
-        });
-        action(links, "Cronologia", this::showRecent);
-        root.addView(links);
         pageTools = new Button(this);
-        pageTools.setText("Zoom e copia");
-        pageTools.setContentDescription("Zoom e copia della pagina");
-        pageTools.setOnClickListener(v -> showPageTools(v));
+        pageTools.setText("⋮");
+        pageTools.setContentDescription(menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"));
+        pageTools.setOnClickListener(v -> showPageTools());
         stateRow.addView(pageTools);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         downloads = new EverydayAttachment(this, runtime);
@@ -384,17 +362,44 @@ public final class EverydayBrowser extends Activity {
         return CleanPublicCopy.sanitize(current);
     }
 
-    private void showPageTools(android.view.View anchor) {
-        var popup = new android.widget.PopupMenu(this, anchor);
+    private String menuText(String it, String fr, String en, String es) {
+        return switch (getResources().getConfiguration().getLocales().get(0).getLanguage()) {
+            case "it" -> it;
+            case "fr" -> fr;
+            case "es" -> es;
+            default -> en;
+        };
+    }
+
+    private void showPageTools() {
+        var popup = new EverydayMenuSheet(this);
         var selected = session;
         var selectedTab = tabs.get(selected);
+        popup.heading(menuText("Navigazione", "Navigation", "Navigation", "Navegación"));
+        popup.item("+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
+                tabs.size() < MAX_TABS, () -> { if (tabs.size() < MAX_TABS) openTab(); });
+        popup.item("▦", menuText("Schede aperte", "Onglets ouverts", "Open tabs", "Pestañas abiertas"), true, this::showTabs);
+        popup.heading(menuText("Raccolta", "Bibliothèque", "Library", "Biblioteca"));
+        popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
+        popup.item("☆", menuText("Link salvati", "Liens enregistrés", "Saved links", "Enlaces guardados"), true,
+                () -> startActivityForResult(new android.content.Intent(this,
+                        dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
+                                dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
+        popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
+                currentSavableOrigin() != null, () -> {
+                    String origin = currentSavableOrigin();
+                    if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
+                });
+        popup.heading(menuText("Privacy e impostazioni", "Confidentialité et réglages", "Privacy and settings", "Privacidad y ajustes"));
+        popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
+                "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
+                () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         if (selectedTab != null && EverydayMozillaProtection.standard(runtime)) {
-            popup.getMenu().add(selectedTab.mozillaTracking
-                    ? "Disattiva protezione Mozilla per questa scheda"
-                    : "Attiva protezione Mozilla per questa scheda")
-                    .setEnabled(selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab))
-                    .setOnMenuItemClickListener(item -> {
-                        if (selected != session || tabs.get(selected) != selectedTab || !visible) return true;
+            popup.item("◈", selectedTab.mozillaTracking
+                    ? menuText("Disattiva protezione Mozilla", "Désactiver la protection Mozilla", "Turn off Mozilla protection", "Desactivar la protección de Mozilla")
+                    : menuText("Attiva protezione Mozilla", "Activer la protection Mozilla", "Turn on Mozilla protection", "Activar la protección de Mozilla"),
+                    selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab), () -> {
+                        if (selected != session || tabs.get(selected) != selectedTab || !visible) return;
                         if (selectedTab.mozillaTracking) {
                             selected.getSettings().setUseTrackingProtection(false);
                             selectedTab.mozillaTracking = false;
@@ -417,17 +422,18 @@ public final class EverydayBrowser extends Activity {
                                         }
                                     }).show();
                         }
-                        return true;
                     });
         }
-        popup.getMenu().add("Aumenta zoom").setEnabled(browserCommit != null)
-                .setOnMenuItemClickListener(item -> { zoom(1); return true; });
-        popup.getMenu().add("Riduci zoom").setEnabled(browserCommit != null)
-                .setOnMenuItemClickListener(item -> { zoom(-1); return true; });
-        popup.getMenu().add("Ripristina zoom").setEnabled(browserCommit != null)
-                .setOnMenuItemClickListener(item -> { zoom(0); return true; });
-        popup.getMenu().add("Copia link pulito").setEnabled(cleanCopy() != null)
-                .setOnMenuItemClickListener(item -> {
+        popup.item("⚙", engine.getAutofillEnabled()
+                ? menuText("Disattiva compilazione automatica Android", "Désactiver la saisie automatique Android", "Turn off Android autofill", "Desactivar el autocompletado de Android")
+                : menuText("Attiva compilazione automatica Android", "Activer la saisie automatique Android", "Turn on Android autofill", "Activar el autocompletado de Android"),
+                true, () -> engine.setAutofillEnabled(!engine.getAutofillEnabled()));
+        popup.heading(menuText("Pagina", "Page", "Page", "Página"));
+        popup.item("+", menuText("Aumenta zoom", "Zoom avant", "Zoom in", "Acercar"), browserCommit != null, () -> zoom(1));
+        popup.item("−", menuText("Riduci zoom", "Zoom arrière", "Zoom out", "Alejar"), browserCommit != null, () -> zoom(-1));
+        popup.item("↺", menuText("Ripristina zoom", "Réinitialiser le zoom", "Reset zoom", "Restablecer zoom"), browserCommit != null, () -> zoom(0));
+        popup.quick(menuText("Copia link pulito", "Copier le lien nettoyé", "Copy clean link", "Copiar enlace limpio"),
+                cleanCopy() != null, () -> {
                     var url = cleanCopy();
                     if (url != null) {
                         var payload = android.content.ClipData.newPlainText("Link HTTPS", url);
@@ -438,14 +444,7 @@ public final class EverydayBrowser extends Activity {
                         clipboard.setPrimaryClip(payload);
                         android.widget.Toast.makeText(this,"Link pulito copiato",android.widget.Toast.LENGTH_SHORT).show();
                     }
-                    return true;
                 });
-        popup.getMenu().add(engine.getAutofillEnabled() ? "Disattiva compilazione automatica Android"
-                : "Attiva compilazione automatica Android")
-            .setOnMenuItemClickListener(item -> {
-                engine.setAutofillEnabled(!engine.getAutofillEnabled());
-                return true;
-            });
         popup.show();
     }
 
@@ -617,7 +616,6 @@ public final class EverydayBrowser extends Activity {
 
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
-        if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
         if (!experimentalFilterBuild()) {
             var tab = tabs.get(session);
             status.setText(tab != null && tab.mozillaTracking
