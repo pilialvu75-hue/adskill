@@ -1,0 +1,67 @@
+name: ADS Kill .25 non-debug product routing emulator
+on:
+  pull_request:
+    paths: ['.github/workflows/android-025-direct-x86-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  gecko-beta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Disposable x86_64 ABI only, no production key or uploaded APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/direct-probe"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin 62e357fabc62b8b96c8f931f68c483923145c630
+          git worktree add --detach "$d/input" 62e357fabc62b8b96c8f931f68c483923145c630
+          sed -i "s/abiFilters 'arm64-v8a'/abiFilters 'x86_64'/" "$d/input/android/app/build.gradle"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n direct-gecko -k "$image"
+          emulator -avd direct-gecko -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          "$bt/aapt" dump badging "$d/disposable.apk" > "$d/badging"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='27'" "$d/badging"
+          if grep -F application-debuggable "$d/badging"; then exit 1; fi
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.com/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
+          passed=false
+          for i in {1..15}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            adb -s emulator-5554 shell uiautomator dump /sdcard/direct-qa.xml >/dev/null || true
+            adb -s emulator-5554 exec-out cat /sdcard/direct-qa.xml > "$d/ui.xml" || true
+            if grep -Eq 'topResumedActivity.*EverydayBrowser' "$d/activities" && grep -Fq 'Example Domain' "$d/ui.xml"; then passed=true; break; fi
+            sleep 1
+          done
+          "$passed"
+          echo "PASS: exact product overlay with only x86_64 substituted routes non-debug Beta to actual HTTPS Gecko content."
