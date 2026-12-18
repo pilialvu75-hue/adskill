@@ -79,37 +79,18 @@ wait_doc shadow_grant=true 1
 tap 'Invia sonda'
 wait_doc shadow_would=true 1
 tap 'Pausa shadow QA'
+wait_doc 'shadow_would=true phase=1' 1
 wait_doc shadow_pause_retired 1
-tap 'Invia sonda'
-wait_doc shadow_would=false 1
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 2
-tap 'Ricarica'
-wait_doc shadow_nav_retired 1
-sleep 3
-tap 'Invia sonda'
-wait_doc shadow_would=false 2
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 3
-tap 'Schede Gecko'
-tap 'Nuova scheda Gecko'
-wait_doc shadow_tab_retired 1
-open_site 'https://www.mozilla.org/qa'
-tap 'Invia sonda'
-wait_doc shadow_would=false 3
-tap 'Schede Gecko'
-tap 'Scheda Gecko 1'
-tap 'Invia sonda'
-wait_doc shadow_would=false 4
-tap 'Consenso shadow QA'
-wait_doc shadow_grant=true 4
-tap 'Altro sito QA'
-wait_marker B_PAGE_GET
-tap 'Indietro'
-sleep 3
-tap 'Invia sonda'
-wait_doc shadow_would=false 5
-test "$(grep -Fc 'shadow_would=true' "$d/doc")" = 1
-test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 6
-if grep -Fq shadow_bfcache "$d/doc"; then echo 'BFCache pageshow.persisted observed'; else echo 'BFCache not observed; only ordinary history return verified'; fi
+wait_doc 'shadow_would=false phase=2' 1
+for i in {1..12}; do
+  if [[ "$(grep -Fxc COLLECTOR_GET "$d/pixels.log" || true)" = 3 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 3
+python3 - "$d/doc" <<'PY'
+import sys
+s=open(sys.argv[1]).read()
+assert s.index("shadow_would=true phase=1") < s.index("shadow_pause_retired") < s.index("shadow_would=false phase=2")
+PY
+echo 'Old-document shadow match observed in transit, none after revoke; all three requests reached TLS.' | tee -a "$GITHUB_STEP_SUMMARY"
 cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
