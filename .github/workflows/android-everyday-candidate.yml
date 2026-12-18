@@ -165,6 +165,10 @@ jobs:
             sleep 1
           done
           test "$rendered" = true
+          # HTTP is advertised for Android browser role eligibility, but rejected before navigation.
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'http://example.com/' -p "$app" >/dev/null
+          get_label 'https://example.org/' >/dev/null
+          adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' >/dev/null
           default_after="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER)"
           test "$default_before" = "$default_after"
           echo 'Android HTTPS VIEW rendered inside Everyday; Android browser role unchanged.' | tee -a "$GITHUB_STEP_SUMMARY"
@@ -228,3 +232,19 @@ jobs:
           tap_label 'Disattiva e cancella'
           adb -s "$serial" shell run-as "$app" test ! -e no_backup/everyday-history-v1
           echo 'Local history is off by default, persistently stores only the verified public home after opt-in, excludes AIVEXUS Access, and deletes on disable.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s "$serial" shell input keyevent KEYCODE_BACK
+          legacy=false
+          for i in {1..8}; do
+            if coord=$(get_label 'Browser classico (WebView)'); then
+              read -r px py <<<"$coord"
+              adb -s "$serial" shell input tap "$px" "$py"
+              if adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+ProtectedBrowserActivity' >/dev/null; then legacy=true; break; fi
+            fi
+            adb -s "$serial" shell input swipe 160 520 160 300 350
+            sleep 1
+          done
+          test "$legacy" = true
+          adb -s "$serial" shell input keyevent KEYCODE_BACK
+          tap_label 'Apri browser'
+          get_label 'Cerca o digita un URL' >/dev/null
+          echo 'The classic engine is available only by explicit dashboard choice; return reopens the normal Everyday path.' | tee -a "$GITHUB_STEP_SUMMARY"
