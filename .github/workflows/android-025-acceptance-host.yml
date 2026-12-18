@@ -1,0 +1,17 @@
+name: ADS Kill release acceptance host negatives
+on:
+  pull_request:
+    paths: ['labs/android-025-release-acceptance/**', '.github/workflows/android-025-acceptance-host.yml']
+permissions:
+  contents: read
+jobs:
+  negative:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cd labs/android-025-release-acceptance
+          python3 -m unittest -v
+          python3 acceptance.py --help
