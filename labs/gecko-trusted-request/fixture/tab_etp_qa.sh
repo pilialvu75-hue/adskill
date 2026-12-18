@@ -28,6 +28,10 @@ test -s "$apk"
 grep -F "package: name='dev.aivexus.adskill.etpqa'" "$d/badging"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Android Debug' "$d/certs"
+fixture=51910894dae4c69a5cb176baf96ff52f645dace5
+git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
+test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
+git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_proxy.py" > "$d/pinned_tls_proxy.py"
 python3 tab_etp_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &

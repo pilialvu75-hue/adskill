@@ -1,6 +1,7 @@
 """Closed loopback TLS with stock Gecko classifier; never proxies to destination domains."""
 from pathlib import Path
-p=Path("public_tls_proxy.py")
+import os
+p=Path(os.environ["RUNNER_TEMP"])/"gecko-probe"/"pinned_tls_proxy.py"
 src=p.read_text()
 def one(old,new):
     global src
