@@ -98,7 +98,7 @@ wait_marker BURST_DONE_PASS
 test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 12
 test "$(grep -Fxc NEUTRAL_GET "$d/pixels.log")" = 12
 tap 'Attiva filtro pixel per questo sito'
-tap 'Attiva per questo sito'
+tap 'Attiva'
 tap 'Burst con consenso'
 wait_marker BURST_DONE_GRANT
 adb -s "$serial" logcat -d -s ADSKILL_BURST_JAVA:I ADSKILL_BURST_RUST:I > "$d/timing.log"
