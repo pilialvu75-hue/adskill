@@ -87,12 +87,13 @@ open_page() {
   adb -s "$serial" shell input text "$1"
   tap 'Apri indirizzo'
 }
-tap 'Apri browser'
+tap 'Open browser'
 tap 'Cerca o digita un URL'
 adb -s "$serial" shell "input text 'https://www.mozilla.org/clean-first?utm_source=sample'"
-tap 'Menu del browser'
-tap 'Apri senza parametri campagna'
-tap 'Apri il link ripulito?'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Browser menu'
+tap 'Open without campaign parameters'
+tap 'Open the cleaned link?'
 if grep -Eq '^CLEAN_' "$d/pixels.log"; then exit 1; fi
 tap 'OK'
 wait_marker CLEAN_NO_QUERY
@@ -101,10 +102,11 @@ if grep -Fxq CLEAN_QUERY_LEAK "$d/pixels.log"; then exit 1; fi
 tap 'Cerca o digita un URL'
 adb -s "$serial" shell input keycombination 113 29
 adb -s "$serial" shell "input text 'https://www.mozilla.org/clean-first?utm_source=x&sort=normal'"
-tap 'Menu del browser'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Browser menu'
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
-if python3 "$d/tab_coords.py" "$d/ui.xml" 'Apri senza parametri campagna' >/dev/null 2>&1; then exit 1; fi
+if python3 "$d/tab_coords.py" "$d/ui.xml" 'Open without campaign parameters' >/dev/null 2>&1; then exit 1; fi
 test "$(grep -Fxc CLEAN_NO_QUERY "$d/pixels.log")" = 1
 if grep -Fxq CLEAN_QUERY_LEAK "$d/pixels.log"; then exit 1; fi
 echo 'Real UI: no request before confirmation; one cleaned HTTPS request afterward; unrecognized functional parameters were not offered or silently sent.' | tee -a "$GITHUB_STEP_SUMMARY"
