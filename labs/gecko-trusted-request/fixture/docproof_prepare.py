@@ -156,8 +156,9 @@ with (p/"assets/public-tracker/prove.js").open("a") as out:
 window.addEventListener("pageshow",event=>{if(event.isTrusted&&event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
 browser.runtime.onMessage.addListener(message=>{
     if (!["in_transit","after_ack"].includes(message?.qaShadowRace)) return undefined;
-    const img=new Image(); img.hidden=true; document.body.append(img);
-    img.src="https://www.google-analytics.com/collect?fixture=shadow&shadowphase="+message.qaShadowRace;
+    const button = document.getElementById("shadow-"+message.qaShadowRace);
+    if (!button) return Promise.resolve(false);
+    button.click();
     return Promise.resolve(true);
 });
 """)
