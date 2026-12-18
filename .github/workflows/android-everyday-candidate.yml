@@ -124,14 +124,14 @@ jobs:
           done
           test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
           apk="$(find android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
-          default_before="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER 2>/dev/null || true)"
+          default_before="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER)"
           adb -s "$serial" install "$apk"
           app=dev.aivexus.adskill.dailyqa
           adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           get_label() {
             adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null
             adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" >/dev/null
-            python3 labs/gecko-trusted-request/fixture/tab_coords.py "$d/ui.xml" "$1"
+            python3 labs/gecko-trusted-request/fixture/tab_coords.py "$d/ui.xml" "$1" 2>/dev/null
           }
           opened=false
           for i in {1..8}; do
@@ -165,9 +165,44 @@ jobs:
             sleep 1
           done
           test "$rendered" = true
-          default_after="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER 2>/dev/null || true)"
+          # HTTP is advertised for Android browser role eligibility, but rejected before navigation.
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'http://example.com/' -p "$app" >/dev/null
+          get_label 'https://example.org/' >/dev/null
+          adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' >/dev/null
+          default_after="$(adb -s "$serial" shell cmd role get-role-holders android.app.role.BROWSER)"
           test "$default_before" = "$default_after"
           echo 'Android HTTPS VIEW rendered inside Everyday; Android browser role unchanged.' | tee -a "$GITHUB_STEP_SUMMARY"
+          tap_label() {
+            local px py
+            read -r px py <<<"$(get_label "$1")"
+            adb -s "$serial" shell input tap "$px" "$py"
+          }
+          adb -s "$serial" shell run-as "$app" test ! -e no_backup/everyday-history-v1
+          tap_label 'Cronologia'
+          tap_label 'Sul dispositivo'
+          tap_label 'Attiva sul dispositivo'
+          printf 'enabled/v1\n' > "$d/expected-history"
+          # input tap returns before the dialog callback's atomic write is committed.
+          enabled=false
+          for i in {1..8}; do
+            if adb -s "$serial" shell run-as "$app" test -f no_backup/everyday-history-v1; then enabled=true; break; fi
+            sleep 1
+          done
+          if [[ "$enabled" != true ]]; then echo 'History enable dialog did not persist the local opt-in'; exit 1; fi
+          adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
+          cmp "$d/expected-history" "$d/current-history"
+          echo 'Local history was empty before any newly committed visit.'
+          # This public smoke tests positive persistence and managed AIVEXUS exclusion.
+          # Query/fragment exclusion remains in the reviewed source and isolated #99 gates.
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://www.iana.org/' -p "$app" >/dev/null
+          printf 'enabled/v1\nhttps://www.iana.org/\n' > "$d/expected-history"
+          saved=false
+          for i in {1..12}; do
+            adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
+            if cmp -s "$d/expected-history" "$d/current-history"; then saved=true; break; fi
+            sleep 1
+          done
+          if [[ "$saved" != true ]]; then echo 'Expected public HTTPS home did not persist'; exit 1; fi
           # Real public AIVEXUS entry, no credentials, submit, code, cookie transfer or external browser.
           read -r px py <<<"$(get_label 'Cerca o digita un URL')"
           adb -s "$serial" shell input tap "$px" "$py"
@@ -196,3 +231,58 @@ jobs:
           adb -s "$serial" shell dumpsys activity activities > "$d/foreground.txt"
           grep -qE 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' "$d/foreground.txt"
           echo 'Real AIVEXUS public Cloudflare Access form observed inside DailyQA Gecko (Email and Send login code); no details entered or submitted.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
+          cmp "$d/expected-history" "$d/current-history"
+          adb -s "$serial" shell am force-stop "$app"
+          adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity" >/dev/null
+          tap_label 'Apri browser'
+          tap_label 'Cronologia'
+          tap_label 'Sul dispositivo'
+          get_label 'https://www.iana.org/' >/dev/null
+          tap_label 'Disattiva e cancella'
+          deleted=false
+          for i in {1..8}; do
+            if adb -s "$serial" shell run-as "$app" test ! -e no_backup/everyday-history-v1; then deleted=true; break; fi
+            sleep 1
+          done
+          test "$deleted" = true
+          echo 'Local history is off by default, persistently stores only the verified public home after opt-in, excludes AIVEXUS Access, and deletes on disable.' | tee -a "$GITHUB_STEP_SUMMARY"
+          adb -s "$serial" shell input keyevent KEYCODE_BACK
+          legacy=false
+          for i in {1..8}; do
+            if coord=$(get_label 'Browser classico (WebView)'); then
+              read -r px py <<<"$coord"
+              adb -s "$serial" shell input tap "$px" "$py"
+              if adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+ProtectedBrowserActivity' >/dev/null; then legacy=true; break; fi
+            fi
+            adb -s "$serial" shell input swipe 160 520 160 300 350
+            sleep 1
+          done
+          if [[ "$legacy" != true ]]; then echo 'Classic dashboard entry did not open WebView'; exit 1; fi
+          echo 'Explicit dashboard choice opened classic WebView.'
+          # First Back may dismiss the classic page's focused address keyboard.
+          # Never send Back once the dashboard or a different Activity is foreground.
+          for i in {1..4}; do
+            if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+ProtectedBrowserActivity' >/dev/null; then break; fi
+            adb -s "$serial" shell input keyevent KEYCODE_BACK
+            sleep 1
+          done
+          if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+MainActivity' >/dev/null; then
+            echo 'Classic Back did not return to the dashboard'
+            exit 1
+          fi
+          opened=false
+          for i in {1..8}; do
+            if get_label 'Cerca o digita un URL' >/dev/null 2>&1 &&
+                adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' >/dev/null; then opened=true; break; fi
+            if coord=$(get_label 'Apri browser' 2>/dev/null); then
+              read -r px py <<<"$coord"
+              adb -s "$serial" shell input tap "$px" "$py"
+            else
+              # The pinned normal action does not depend on restored dashboard scroll.
+              sleep 1
+            fi
+            sleep 1
+          done
+          if [[ "$opened" != true ]]; then echo 'Did not return from WebView to normal Everyday entry'; exit 1; fi
+          echo 'The classic engine is available only by explicit dashboard choice; return reopens the normal Everyday path.' | tee -a "$GITHUB_STEP_SUMMARY"
