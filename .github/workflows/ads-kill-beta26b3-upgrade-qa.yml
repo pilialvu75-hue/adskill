@@ -8,6 +8,12 @@ jobs:
   qualify:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [classic, gecko]
+    env:
+      QA_BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,16 +38,42 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          # For Gecko QA only, retain Gecko's x86_64 libraries on the emulator.
+          # The unmodified Classic leg still verifies stock packaging for both versions.
+          expected=ProtectedBrowserActivity
+          if [[ "$QA_BROWSER" == gecko ]]; then
+            expected=EverydayBrowser
+            python3 - "$d/input/android/app/build.gradle" android/app/build.gradle <<'PYG'
+          from pathlib import Path
+          import sys
+          original = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+          for file in sys.argv[1:]:
+              p = Path(file)
+              source = p.read_text()
+              assert source.count(original) == 1, file
+              p.write_text(source.replace(original, "['armeabi-v7a', 'x86'].each { abi ->"))
+          PYG
+          fi
           (cd "$d/input" && bash android/signing/build_classic_x86.sh)
           gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
             -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true
           input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-          (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta2)
+          if [[ "$QA_BROWSER" == classic ]]; then
+            (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta2)
+          fi
           bash android/signing/build_classic_x86.sh
           gradle -p android --no-daemon :app:assembleRelease \
             -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true
           candidate="$PWD/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-          bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta3
+          if [[ "$QA_BROWSER" == classic ]]; then
+            bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta3
+          else
+            for apk in "$input" "$candidate"; do
+              unzip -Z1 "$apk" > "$d/native-inventory"
+              grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+              grep -Fx lib/arm64-v8a/libxul.so "$d/native-inventory"
+            done
+          fi
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export ANDROID_USER_HOME="$d/android"
@@ -116,14 +148,14 @@ jobs:
           adb -s emulator-5554 shell input keyevent 82
           adb -s emulator-5554 shell cmd connectivity airplane-mode enable
           adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/dev.aivexus.adskill.MainActivity"
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
           adb -s emulator-5554 shell dumpsys package "$pkg" | grep -F 'primaryCpuAbi=x86_64'
           for try in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/french.xml"
             if grep -Fq 'Tous les favoris' "$d/french.xml"; then break; fi
           done
-          python3 - "$d/french.xml" <<'PYCODE'
+          python3 - "$d/french.xml" "$QA_BROWSER" <<'PYCODE'
           import sys, re, xml.etree.ElementTree as ET
           nodes=list(ET.parse(sys.argv[1]).iter("node"))
           def unique(label):
@@ -131,7 +163,7 @@ jobs:
               assert len(matched)==1,label
               return matched[0]
           address=unique("Rechercher ou saisir une adresse")
-          tabs=unique("Onglets (1/8)")
+          tabs=unique("Onglets (1/8)" if sys.argv[2] == "classic" else "Choisir un onglet")
           rect=lambda n: list(map(int,re.findall(r"[0-9]+",n.get("bounds"))))
           a,c=map(rect,(address,tabs))
           assert c[1]>a[3],(a,c)
@@ -190,4 +222,4 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
-          echo 'PASS: Classic Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark shortcut passed; no production signing or publication.' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PASS: $QA_BROWSER Android 15 upgrade 30→31 retained French settings; compact Favorites, physical Enter and exact safe bookmark shortcut passed; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
