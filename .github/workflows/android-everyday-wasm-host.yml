@@ -35,4 +35,4 @@ jobs:
           wasm="$crate/target/wasm32-unknown-unknown/release/adskill_brave_host_probe.wasm"
           test -s "$wasm"
           wc -c "$wasm"
-          unshare -Urn node labs/brave-wasm-everyday/smoke.mjs "$wasm"
+          sudo unshare --net -- "$(command -v node)" labs/brave-wasm-everyday/smoke.mjs "$wasm"
