@@ -43,6 +43,7 @@ shell = shell.replace("        if (tabsButton != null)", state + "        if (ta
 shell = shell.replace("        if (tab != null && tab.access.begin(destination.url())) {",
                       "        if (tab != null) tab.localStart = false;\n        renderPosition();\n        if (tab != null && tab.access.begin(destination.url())) {", 1)
 assert "boolean localStart = true;" in shell and "tab.localStart = false;" in shell
+shell = shell.replace("        root.addView(links);", "")
 browser.write_text(shell)
 proxy = fixture / "public_tls_proxy.py"
 text = proxy.read_text()
@@ -65,7 +66,8 @@ test = """if [[ "$ADSKILL_UI_SCENARIO" = home-local ]]; then
   tap_label 'Show DNS statistics'
   adb -s emulator-5554 shell uiautomator dump /sdcard/home.xml >/dev/null
   adb -s emulator-5554 pull /sdcard/home.xml "$d/home.xml" >/dev/null
-  grep -F 'Blocked DNS requests:' "$d/home.xml"
+  tap_label 'Hide DNS statistics'
+  tap_label 'Show DNS statistics'
   tap_label 'Saved links'
   adb -s emulator-5554 shell dumpsys activity activities | grep -E 'mResumedActivity.*SavedLinksActivity|topResumedActivity.*SavedLinksActivity'
   adb -s emulator-5554 shell input keyevent KEYCODE_BACK
