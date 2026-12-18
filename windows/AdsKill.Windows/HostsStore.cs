@@ -20,19 +20,26 @@ public static class HostsStore
     public static bool IsProtected() =>
         HostsSections.IsEnabled(HostsSections.Decode(File.ReadAllBytes(HostsPath)));
 
-    public static ChangeResult SetProtected(bool enable)
+    public static ChangeResult SetProtected(bool enable) =>
+        SetProtectedCore(HostsPath, BackupDirectory, enable, File.Replace, FlushDnsWarning);
+
+    // Tests exercise this boundary on fixture paths only. The elevated entry point
+    // calls SetProtected, whose two filesystem locations are fixed system paths.
+    internal static ChangeResult SetProtectedCore(string path, string backupDirectory, bool enable,
+        Action<string, string, string?, bool> replace, Func<string?> flushDns)
     {
-        var path = HostsPath;
+        if ((File.GetAttributes(Path.GetDirectoryName(path)!) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Unexpected HOSTS directory link.");
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Unexpected HOSTS link.");
         var previous = HostsSections.Decode(File.ReadAllBytes(path));
         var next = enable ? HostsSections.Enable(previous) : HostsSections.Disable(previous);
         if (next == previous) return new ChangeResult(false, "", null);
 
-        Directory.CreateDirectory(BackupDirectory);
-        if ((File.GetAttributes(BackupDirectory) & FileAttributes.ReparsePoint) != 0)
+        Directory.CreateDirectory(backupDirectory);
+        if ((File.GetAttributes(backupDirectory) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Unexpected backup directory link.");
-        var backup = Path.Combine(BackupDirectory,
+        var backup = Path.Combine(backupDirectory,
             $"hosts-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.bak");
         File.Copy(path, backup, overwrite: false);
 
@@ -40,7 +47,7 @@ public static class HostsStore
         try
         {
             File.WriteAllBytes(staging, HostsSections.Encode(next));
-            File.Replace(staging, path, null, ignoreMetadataErrors: true);
+            replace(staging, path, null, true);
         }
         finally
         {
@@ -49,7 +56,7 @@ public static class HostsStore
             catch (UnauthorizedAccessException) { }
         }
 
-        return new ChangeResult(true, backup, FlushDnsWarning());
+        return new ChangeResult(true, backup, flushDns());
     }
 
     private static string? FlushDnsWarning()

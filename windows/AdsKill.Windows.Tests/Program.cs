@@ -84,3 +84,35 @@ Verify(HostsElevation.Parse(new[] { "--hosts-reward-60" }) == HostsCommand.Rewar
 Verify(HostsElevation.Parse(new[] { "--hosts-enable", "C:/fake/hosts" }) is null, "reject extra path");
 Verify(HostsElevation.Parse(new[] { "https://example.com/" }) is null, "reject URL as command");
 Verify(HostsElevation.ExecuteChild(new[] { "--HOSTS-enable" }) == 2, "reject unknown option before elevation");
+
+var rollback = Path.Combine(Path.GetTempPath(), "adskill-hosts-" + Guid.NewGuid());
+Directory.CreateDirectory(rollback);
+string testHosts = Path.Combine(rollback, "hosts");
+string testBackups = Path.Combine(rollback, "backups");
+File.WriteAllBytes(testHosts, utf8);
+try {
+    bool failed = false;
+    try {
+        HostsStore.SetProtectedCore(testHosts, testBackups, true,
+            (_, _, _, _) => throw new IOException("fixture replacement rejected"),
+            () => throw new InvalidOperationException("do not flush DNS after failure"));
+    } catch (IOException) { failed = true; }
+    Verify(failed && File.ReadAllBytes(testHosts).SequenceEqual(utf8), "failed atomic replacement preserves original HOSTS");
+    Verify(Directory.GetFiles(testBackups).Length == 1
+        && File.ReadAllBytes(Directory.GetFiles(testBackups)[0]).SequenceEqual(utf8), "exact backup survives failure");
+    Verify(!Directory.EnumerateFiles(rollback, "hosts.adskill-*").Any(), "clean temporary file on failure");
+    Verify(HostsStore.SetProtectedCore(testHosts, testBackups, true, File.Replace, () => null).Changed, "enable fixture");
+    Verify(HostsStore.SetProtectedCore(testHosts, testBackups, false, File.Replace, () => null).Changed, "remove fixture rules");
+    Verify(File.ReadAllBytes(testHosts).SequenceEqual(utf8), "fixture hosts round trip");
+}
+finally { Directory.Delete(rollback, true); }
+
+Verify(BrowserAddress.TryAddress("https://example.com/watch?v=fixture", out var video)
+    && BrowserAddress.Origin(video!) == "https://example.com", "HTTPS video address and exact origin");
+Verify(!BrowserAddress.TryAddress("HTTP://example.com/", out _), "deny non-TLS");
+Verify(!BrowserAddress.TryAddress("https://user@example.com/", out _), "deny user-info");
+Verify(!BrowserAddress.TryAddress("https://example.com:444/", out _), "deny nonstandard port");
+Verify(!BrowserAddress.TryAddress("file:///C:/Windows/", out _), "deny local files");
+Verify(!BrowserAddress.TryAddress("https://example.onion/", out _), "deny Tor addresses in WebView2");
+Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var access)
+    && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");

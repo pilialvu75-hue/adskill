@@ -49,7 +49,7 @@ internal sealed class BrowserForm : Form
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.NavigationCompleted += (_, e) => {
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
-                if (e.IsSuccess && TryAddress(core.Source, out Uri? uri) && Origin(uri!) == _approvedOrigin)
+                if (e.IsSuccess && BrowserAddress.TryAddress(core.Source, out Uri? uri) && BrowserAddress.Origin(uri!) == _approvedOrigin)
                     _address.Text = core.Source;
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
@@ -61,31 +61,19 @@ internal sealed class BrowserForm : Form
         }
     }
 
-    internal static bool TryAddress(string? text, out Uri? url)
-    {
-        url = null;
-        if (text is null || text.Length > 4096 || text.Any(c => char.IsControl(c) || c == (char)92)
-            || !Uri.TryCreate(text.Trim(), UriKind.Absolute, out var u) || u.Fragment.Length != 0
-            || u.UserInfo.Length != 0 || !u.IsDefaultPort || u.Scheme != "https"
-            || SavedSites.Home(u.GetLeftPart(UriPartial.Authority)) is null) return false;
-        url = u;
-        return true;
-    }
-
-    private static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (!TryAddress(e.Uri, out Uri? uri) || Origin(uri!) != _approvedOrigin) {
+        if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
             e.Cancel = true;
             _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
         }
     }
     private void OpenAddress()
     {
-        if (_view.CoreWebView2 is null || !TryAddress(_address.Text, out Uri? uri)) {
+        if (_view.CoreWebView2 is null || !BrowserAddress.TryAddress(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo valido HTTPS."; return;
         }
-        _approvedOrigin = Origin(uri!);
+        _approvedOrigin = BrowserAddress.Origin(uri!);
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }
 }

@@ -12,5 +12,6 @@
     <Compile Include="../AdsKill.Windows/GithubReleaseUpdater.cs" Link="GithubReleaseUpdater.cs"/>
     <Compile Include="../AdsKill.Windows/SavedSites.cs" Link="SavedSites.cs"/>
     <Compile Include="../AdsKill.Windows/HostsElevation.cs" Link="HostsElevation.cs"/>
+    <Compile Include="../AdsKill.Windows/BrowserAddress.cs" Link="BrowserAddress.cs"/>
   </ItemGroup>
 </Project>
