@@ -236,6 +236,8 @@ one(activity,'    private void retireShadow(String reason) {','''    private lon
     private Runnable shadowAction;
     private String shadowReason;
     private WebExtension.Port shadowPort;
+    private GeckoSession shadowSession;
+    private long shadowSelection, shadowNavigation;
     private boolean shadowPortFailed;
     private final android.os.Handler shadowUi = new android.os.Handler(android.os.Looper.getMainLooper());
 
@@ -248,6 +250,9 @@ one(activity,'    private void retireShadow(String reason) {','''    private lon
         shadowReason = reason;
         shadowAction = action;
         shadowPort = channel;
+        shadowSession = session;
+        shadowSelection = selectionEpoch;
+        shadowNavigation = generation;
         status.setText("Revoca in corso QA");
         android.util.Log.i("ADSKILL_DOC", "pre_ack_pending=" + reason);
         try {
@@ -267,6 +272,7 @@ one(activity,'    private void retireShadow(String reason) {','''    private lon
         shadowReason = null;
         shadowAction = null;
         shadowPort = null;
+        shadowSession = null;
         shadowPortFailed = true;
         status.setText("Revoca non confermata QA");
         android.util.Log.i("ADSKILL_DOC","pre_ack_failed");
@@ -275,13 +281,15 @@ one(activity,'    private void retireShadow(String reason) {','''    private lon
 
     private void completeShadow(WebExtension.Port channel, long ticket) {
         if (ticket <= 0 || ticket != pendingShadow || shadowPort != channel) return;
-        if (!visible || isDestroyed()) { preAckFail(channel); return; }
+        if (!visible || isDestroyed() || shadowSession != session || selectionEpoch != shadowSelection
+                || generation != shadowNavigation) { preAckFail(channel); return; }
         var action = shadowAction;
         var reason = shadowReason;
         pendingShadow = 0;
         shadowAction = null;
         shadowReason = null;
         shadowPort = null;
+        shadowSession = null;
         status.setText("Revoca confermata QA");
         android.util.Log.i("ADSKILL_DOC","pre_ack_confirmed=" + reason);
         if (action != null) action.run();
