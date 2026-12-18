@@ -18,3 +18,30 @@ test or absence of traffic with a browser cancellation. If trustworthy
 pre-request state is absent, keep the asset inactive and the existing
 Mozilla ETP separate. Do not add a domain-only fallback, lengthen a deadline
 or infer active state from a document ID.
+
+## Measured Android background counterexample
+
+[PR #122, run 50235014620](https://github.com/pilialvu75-hue/adskill/actions/runs/50235014620),
+commit 43a523b, compared fresh emulator sessions. Android Home moved the actual
+Activity out of foreground. A browser-trusted visibility event from the
+genuinely hidden document triggered a real image request at the controlled
+TLS server before resuming the task. The unmodified observer retired the
+grant in time for its sample. When the same revoke receiver was deliberately
+delayed, the original valid-WASM shadow match remained true while the
+document was hidden. WebRequest had no lifecycle field in either trial.
+All packets were still allowed, since this was only an observer. The deliberate
+delay establishes reachability, not frequency under normal Android scheduling.
+
+Same-task resume stayed in the same PID and did not recover a grant. Forced
+termination produced a distinct PID and no grant on the new document; it
+did not exercise Android reclaiming and restoring tasks under memory pressure.
+A genuine target=_blank exit attempt neither left the browser Activity nor
+reached the controlled destination. That is evidence for ordinary denied
+targets, not external-intent app handoff or browser cross-process restoration.
+
+**Activation remains blocked.** Android-to-extension retirement alone cannot
+provide the missing pre-request lifecycle property, even with ACK on the
+explicit pause and tab controls. A viable engine-side current-visible-
+document guard (or reliable atomic equivalent) must be demonstrated against
+both spontaneous background and browser transitions. The .26 product-shaped
+asset stays dormant; no release changes.
