@@ -1,4 +1,4 @@
-name: ADS Kill .26 single legacy feed layout qualification
+name: ADS Kill .25 beta2 single legacy feed layout qualification
 on:
   pull_request:
     paths: ['.github/workflows/android-026-single-feed-qualification.yml']
@@ -30,7 +30,7 @@ jobs:
           git fetch --no-tags --depth=1 origin 2e3d4a2d54180a50fded3409c23167794ff9fcb7
           git worktree add --detach "$d/input" 2e3d4a2d54180a50fded3409c23167794ff9fcb7
           image='system-images;android-35;google_apis;x86_64'
-          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           curl -fsSL --retry 4 https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/162.0.20261214154921/geckoview-162.0.20261214154921.aar -o "$d/official.aar"
           python3 - "$d/input" "$d/official.aar" <<'PY'
@@ -46,11 +46,12 @@ jobs:
           assert not any(n.endswith('/libtor.so') for n in excludes)
           p = root / 'android/app/build.gradle'
           s = p.read_text()
-          s = s.replace("abiFilters 'arm64-v8a'", "abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'")
+          s = s.replace("abiFilters 'arm64-v8a'", "abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'")
           s = s.replace("it.versionCode.set(27)", "it.versionCode.set(28)").replace(
-              "it.versionName.set('0.1.25-beta1')", "it.versionName.set('0.1.26-beta1')")
+              "it.versionName.set('0.1.25-beta1')", "it.versionName.set('0.1.25-beta2')")
           s = s.replace("jniLibs { useLegacyPackaging = true }",
               "jniLibs { useLegacyPackaging = true; excludes += " + repr(excludes) + " }")
+          s = s.replace("sourceSets.release {", "sourceSets.release {\n            jniLibs.srcDir('src/directClassicX86')")
           p.write_text(s)
           p = root / 'android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java'
           s = p.read_text()
@@ -59,20 +60,32 @@ jobs:
           s = s.replace(marker,
               '        if (!new java.io.File(context.getApplicationInfo().nativeLibraryDir, "libxul.so").isFile()) return null;\n' + marker)
           p.write_text(s)
+          p = root / 'android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java'
+          s = p.read_text()
+          s = s.replace('menuAction(tor, "Lettore Tor integrato", true,',
+              'menuAction(tor, "Lettore Tor integrato", new java.io.File(getApplicationInfo().nativeLibraryDir, "libtor.so").isFile(),')
+          p.write_text(s)
           PY
+          mkdir -p "$d/input/android/app/src/directClassicX86/x86"
+          printf '%s\n' 'int adskill_classic_abi_marker(void) { return 1; }' > "$d/stub.c"
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/i686-linux-android29-clang" \
+            -shared -fPIC -Wl,-z,max-page-size=16384 "$d/stub.c" -o "$d/input/android/app/src/directClassicX86/x86/libadskill_classic_marker.so"
           gradle -p "$d/input/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
           input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           "$bt/zipalign" -c -P 16 4 "$input"
           "$bt/aapt" dump badging "$input" > "$d/badging"
-          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='28' versionName='0.1.26-beta1'" "$d/badging"
-          grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86_64'" "$d/badging"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='28' versionName='0.1.25-beta2'" "$d/badging"
+          grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" "$d/badging"
           python3 - "$input" <<'PY'
           import os, sys, zipfile
           path=sys.argv[1]
           with zipfile.ZipFile(path) as z:
               names=z.namelist()
-              for abi in ("arm64-v8a","armeabi-v7a","x86_64"):
+              for abi in ("arm64-v8a","armeabi-v7a","x86_64","x86"):
                   libs={n.split("/")[-1] for n in names if n.startswith("lib/"+abi+"/") and n.endswith(".so")}
+                  if abi == "x86":
+                      assert libs == {"libadskill_classic_marker.so"}, libs
+                      continue
                   assert "libtor.so" in libs, (abi, libs)
                   assert ("libxul.so" in libs) == (abi=="arm64-v8a"), (abi, libs)
                   if abi != "arm64-v8a": assert libs == {"libtor.so"}, (abi,libs)
