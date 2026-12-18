@@ -10,6 +10,10 @@ permissions:
   contents: read
 jobs:
   emulated-gecko:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [regression, history]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
@@ -119,6 +123,84 @@ jobs:
           }
           set -x
           app=dev.aivexus.adskill.bravelab
+          if [[ "${{ matrix.scenario }}" = history ]]; then
+          adb -s emulator-5554 reverse tcp:18445 tcp:18445
+          adb -s emulator-5554 reverse --list | grep -F "tcp:18445 tcp:18445"
+          python3 public_tls_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
+          pixels_pid=$!
+          ready_proxy=false
+          for i in {1..20}; do
+            kill -0 "$pixels_pid"
+            if (echo > /dev/tcp/127.0.0.1/18445) 2>/dev/null; then ready_proxy=true; break; fi
+            sleep 1
+          done
+          if [[ "$ready_proxy" != true ]]; then echo 'Controlled TLS proxy did not start' >&2; exit 1; fi
+          trap 'kill "$pixels_pid" "$server_pid" "$emulator_pid" 2>/dev/null || true' EXIT
+          qa=files/everyday-controlled-https
+          adb -s emulator-5554 shell run-as "$app" mkdir -p "$qa"
+          adb -s emulator-5554 shell run-as "$app" touch "$qa/run-controlled"
+          adb -s emulator-5554 shell "run-as $app sh -c 'cat > $qa/cert9.db'" < "$d/nss/cert9.db"
+          cat <<'EOF' | adb -s emulator-5554 shell "run-as $app sh -c 'cat > $qa/user.js'"
+          user_pref("network.proxy.type", 1);
+          user_pref("network.proxy.ssl", "127.0.0.1");
+          user_pref("network.proxy.ssl_port", 18445);
+          user_pref("network.proxy.no_proxies_on", "");
+          user_pref("network.trr.mode", 5);
+          EOF
+          open_history_browser() {
+            adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
+          }
+          open_history_browser
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
+          if ! grep -Fq 'https://www.mozilla.org/qa' "$d/history.xml"; then echo 'Exact synthetic address not entered' >&2; exit 1; fi
+          tap_label 'Apri indirizzo'
+          proof_ready=false
+          for i in {1..25}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/history.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/history.xml "$d/history.xml" >/dev/null
+            if python3 -c 'import sys,xml.etree.ElementTree as E; assert any(n.get("text","").casefold()=="attiva filtro pixel per questo sito" and n.get("enabled")=="true" for n in E.parse(sys.argv[1]).iter("node"))' "$d/history.xml" 2>/dev/null; then
+              proof_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if ! grep -Fxq A_PAGE_GET "$d/pixels.log"; then
+            echo 'No exact A_PAGE_GET seen by the controlled proxy after submit' >&2
+            adb -s emulator-5554 logcat -d -s GeckoConsole:E Gecko:E AndroidRuntime:E
+            exit 1
+          fi
+          if [[ "$proof_ready" != true ]]; then echo 'Controlled page loaded but native ordinary-document proof never enabled' >&2; exit 1; fi
+          tap_label Cronologia
+          test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 1
+          test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log" || true)" = 0
+          tap_label 'https://www.mozilla.org/'
+          for i in {1..25}; do
+            if grep -Fxq BOOKMARK_HOME_GET "$d/pixels.log"; then break; fi
+            sleep 1
+          done
+          test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log")" = 1
+          tap_label Cronologia
+          tap_label 'Disattiva e svuota'
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
+          tap_label Cronologia
+          tap_label 'Nessun sito registrato nella scheda'
+          adb -s emulator-5554 shell am force-stop "$app"
+          open_history_browser
+          tap_label Cronologia
+          tap_label 'Attiva cronologia'
+          tap_label Cronologia
+          tap_label 'Nessun sito registrato nella scheda'
+          test "$(grep -Fxc BOOKMARK_HOME_GET "$d/pixels.log")" = 1
+          test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 1
+          echo 'History isolated QA: verified origin, one request only on explicit tap, clear on disable, restart empty.' | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+          fi
           adb -s emulator-5554 shell am force-stop "$app"
           adb -s emulator-5554 logcat -c
           adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
