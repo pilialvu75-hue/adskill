@@ -83,12 +83,28 @@ jobs:
           printf '%s\n' '<map><string name="ui_language">fr</string><string name="ui_theme">dark</string><boolean name="auto_check" value="false" /></map>' > "$d/fixture.xml"
           adb -s emulator-5554 push "$d/fixture.xml" /data/local/tmp/adskill-fixture.xml
           adb -s emulator-5554 shell cp /data/local/tmp/adskill-fixture.xml "$app/shared_prefs/ads_kill.xml"
-          printf '%s\n' '<map><string name="saved_links">https://example.net/read/1&#10;https://example.org/callback?token=synthetic</string></map>' > "$d/test-bookmarks.xml"
-          adb -s emulator-5554 push "$d/test-bookmarks.xml" /data/local/tmp/adskill-bookmarks.xml
-          adb -s emulator-5554 shell cp /data/local/tmp/adskill-bookmarks.xml "$app/shared_prefs/protected_browser.xml"
-          adb -s emulator-5554 shell rm /data/local/tmp/adskill-bookmarks.xml
+          # Use the beta 2 database schema for two named synthetic favorites.
+          python3 - "$d/test-bookmarks.db" <<'PYDB'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""PRAGMA user_version=2;
+                  CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE,
+                      title TEXT NOT NULL DEFAULT '', title_search TEXT NOT NULL DEFAULT '');
+                  CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL);""")
+              db.executemany("INSERT INTO bookmarks(url,title,title_search) VALUES(?,?,?)", [
+                  ("https://example.net/read/1", "Lecture QA", "lecture qa"),
+                  ("https://example.org/callback?token=synthetic", "Compte QA caché", "compte qa caché"),
+              ])
+          PYDB
+          adb -s emulator-5554 shell mkdir -p "$app/databases"
+          adb -s emulator-5554 push "$d/test-bookmarks.db" /data/local/tmp/adskill-bookmarks.db
+          adb -s emulator-5554 shell cp /data/local/tmp/adskill-bookmarks.db "$app/databases/saved_links.db"
+          adb -s emulator-5554 shell rm /data/local/tmp/adskill-bookmarks.db
+          adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/databases"
+          adb -s emulator-5554 shell chmod 660 "$app/databases/saved_links.db"
+          adb -s emulator-5554 shell restorecon -R "$app/databases"
           adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/shared_prefs"
-          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml" "$app/shared_prefs/protected_browser.xml"
+          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml"
           adb -s emulator-5554 shell restorecon -R "$app/shared_prefs"
           adb -s emulator-5554 shell rm /data/local/tmp/adskill-fixture.xml
           sleep 2
@@ -120,9 +136,9 @@ jobs:
           a,c=map(rect,(address,tabs))
           assert c[1]>a[3],(a,c)
           assert not any(n.get("content-desc")=="Ouvrir l’adresse" for n in nodes), "extra Go button"
-          assert any(n.get("text")=="Tous les favoris" for n in nodes)
-          unique("example.net")
-          assert not any(n.get("content-desc")=="example.org" for n in nodes)
+          assert any(n.get("text")=="Tous les favoris" for n in nodes), [n.get("text") for n in nodes if n.get("text")]
+          unique("Lecture QA")
+          assert not any(n.get("content-desc")=="Compte QA caché" for n in nodes)
           PYCODE
           tap_from() {
             local xy x y
@@ -162,9 +178,9 @@ jobs:
           for try in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/shortcut.xml"
-            if grep -Fq 'content-desc="example.net"' "$d/shortcut.xml"; then break; fi
+            if grep -Fq 'content-desc="Lecture QA"' "$d/shortcut.xml"; then break; fi
           done
-          tap_from "$d/shortcut.xml" 'example.net'
+          tap_from "$d/shortcut.xml" 'Lecture QA'
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
