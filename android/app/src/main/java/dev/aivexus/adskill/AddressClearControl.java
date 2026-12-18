@@ -46,7 +46,11 @@ public final class AddressClearControl {
     }
 
     public static AddressClearControl attach(LinearLayout row, EditText address, BooleanSupplier allowed) {
-        return new AddressClearControl(row, address, allowed);
+        var parent = address.getParent();
+        // Direct browser engines share a nested address pill; legacy callers use the row itself.
+        if (parent instanceof LinearLayout field && (field == row || field.getParent() == row))
+            return new AddressClearControl(field, address, allowed);
+        throw new IllegalArgumentException("Address is not attached to its toolbar");
     }
 
     public void refresh() {

@@ -41,6 +41,7 @@ import java.util.Map;
 public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout home, settingsPage;
+    private ScrollView settingsScroll;
     private TextView state, queries, blocked, timer, permissions, savedCount, updateStatus;
     private Button power, pause, blockNext, endAllowance, checkUpdates;
     private CheckBox smart;
@@ -99,6 +100,7 @@ public final class MainActivity extends Activity {
         }
 
         ScrollView scroller = new ScrollView(this);
+        settingsScroll = scroller;
         scroller.setFillViewport(true);
         scroller.setBackgroundColor(UiPrefs.background(this));
         LinearLayout root = column();
@@ -326,6 +328,24 @@ public final class MainActivity extends Activity {
     }
 
     private void buildSettings() {
+        LinearLayout browser = card();
+        heading(browser, t("settings_browser"));
+        Button defaultApp = actionButton(t("settings_default_browser"), false);
+        defaultApp.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                Toast.makeText(this, t("settings_default_browser_help"), Toast.LENGTH_LONG).show();
+            }
+        });
+        browser.addView(defaultApp);
+        browser.addView(label(t("settings_default_browser_help"), 12, false, UiPrefs.secondary(this)));
+        Button saved = actionButton(t("dashboard_saved_links"), false);
+        saved.setOnClickListener(v -> startActivity(new Intent(this, SavedLinksActivity.class)
+                .putExtra(SavedLinksActivity.MANAGE_ONLY, true)));
+        browser.addView(saved);
+        settingsPage.addView(browser);
+
         LinearLayout appearance = card();
         heading(appearance, t("section_prefs"));
         appearance.addView(label(t("theme"), 14, true, UiPrefs.textColor(this)));
@@ -344,8 +364,33 @@ public final class MainActivity extends Activity {
         languageSelect.setOnItemSelectedListener(choiceListener(languages, UiPrefs.LANG));
         settingsPage.addView(appearance);
 
+        LinearLayout browserPrivacy = card();
+        heading(browserPrivacy, t("settings_browser_privacy"));
+        browserPrivacy.addView(label(t("settings_autofill_help"), 13, false, UiPrefs.secondary(this)));
+        if (BrowserRoute.everyday(this) != null) {
+            var autofill = new CheckBox(this);
+            autofill.setText(t("settings_autofill_gecko"));
+            autofill.setTextColor(UiPrefs.textColor(this));
+            autofill.setChecked(BrowserStart.everydayAutofill(this));
+            autofill.setOnCheckedChangeListener((control, enabled) -> BrowserStart.setEverydayAutofill(this, enabled));
+            browserPrivacy.addView(autofill);
+        }
+        var classicAutofill = new CheckBox(this);
+        classicAutofill.setText(t("settings_autofill_classic"));
+        classicAutofill.setTextColor(UiPrefs.textColor(this));
+        classicAutofill.setChecked(ProtectedBrowserActivity.autofillPreference(this));
+        classicAutofill.setOnCheckedChangeListener((control, enabled) ->
+                ProtectedBrowserActivity.setAutofillPreference(this, enabled));
+        browserPrivacy.addView(classicAutofill);
+        if (new java.io.File(getApplicationInfo().nativeLibraryDir, "libtor.so").isFile()) {
+            Button tor = actionButton(t("settings_tor_reader"), false);
+            tor.setOnClickListener(v -> startActivity(new Intent(this, TorReaderActivity.class)));
+            browserPrivacy.addView(tor);
+        }
+        settingsPage.addView(browserPrivacy);
+
         LinearLayout futurePrivacy = card();
-        heading(futurePrivacy, t("privacy"));
+        heading(futurePrivacy, t("settings_advanced"));
         CheckBox plannedBlack = new CheckBox(this);
         plannedBlack.setText(t("black_default"));
         plannedBlack.setTextColor(UiPrefs.textColor(this));
@@ -420,6 +465,14 @@ public final class MainActivity extends Activity {
             Uri.parse("https://github.com/pilialvu75-hue/adskill/releases"))));
         updater.addView(githubReleases);
         settingsPage.addView(updater);
+        Button updatesShortcut = actionButton(t("section_updates"), false);
+        updatesShortcut.setOnClickListener(v -> {
+            var location = new android.graphics.Rect();
+            updater.getDrawingRect(location);
+            ((ViewGroup) settingsScroll.getChildAt(0)).offsetDescendantRectToMyCoords(updater, location);
+            settingsScroll.smoothScrollTo(0, location.top);
+        });
+        browser.addView(updatesShortcut);
     }
 
     private Spinner selector(String[] labels, String[] values, String selected) {
