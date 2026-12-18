@@ -32,6 +32,7 @@ fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_proxy.py" > "$d/pinned_tls_proxy.py"
+git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
 python3 tab_etp_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
@@ -65,7 +66,7 @@ tap() {
   for i in {1..15}; do
     adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
     adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
-    if coords="$(python3 tab_coords.py "$d/ui.xml" "$1" 2>/dev/null)"; then
+    if coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" "$1" 2>/dev/null)"; then
       read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"; return
     fi
     sleep 1
