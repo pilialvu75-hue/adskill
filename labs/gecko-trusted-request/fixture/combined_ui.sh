@@ -179,6 +179,25 @@ if [[ "${ADSKILL_UI_SCENARIO:-regression}" == youtube-cards ]]; then
   echo 'PASS Everyday Android local YouTube CSS: sponsor cards hidden; normal and player intact.' | tee -a "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
+if [[ "$ADSKILL_UI_SCENARIO" = aivexus-access ]]; then
+  open_history_browser
+  tap_label 'Cerca o digita un URL'
+  adb -s emulator-5554 shell input text 'https://aivexus.pages.dev/protected-qa'
+  tap_label 'Apri indirizzo'
+  wait_pixel ACCESS_FRONT_START 1
+  wait_pixel ACCESS_IDENTITY_QUERY_GET 1
+  test "$(grep -Fxc ACCESS_EXPLICIT_POST "$d/pixels.log" || true)" = 0
+  tap_label 'AIVEXUS · scheda di accesso'
+  tap_label 'Entra nella prova'
+  wait_pixel ACCESS_EXPLICIT_POST 1
+  wait_pixel ACCESS_FRONT_EXACT_RETURN 1
+  tap_label 'AIVEXUS fixture accepted'
+  adb -s emulator-5554 shell uiautomator dump /sdcard/access.xml >/dev/null
+  adb -s emulator-5554 pull /sdcard/access.xml "$d/access.xml" >/dev/null
+  ! grep -E 'cloudflareaccess\.com|fixture=synthetic' "$d/access.xml"
+  echo 'AIVEXUS native tab: GET with exact TLS identity query, user POST, exact return; no credential or external browser.' | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 if [[ "$ADSKILL_UI_SCENARIO" = zoom ]]; then
   run_zoom_copy
   exit 0
