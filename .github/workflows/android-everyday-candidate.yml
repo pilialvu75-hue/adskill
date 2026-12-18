@@ -188,18 +188,29 @@ jobs:
             if adb -s "$serial" shell run-as "$app" test -f no_backup/everyday-history-v1; then enabled=true; break; fi
             sleep 1
           done
-          test "$enabled" = true
+          if [[ "$enabled" != true ]]; then echo 'History enable dialog did not persist the local opt-in'; exit 1; fi
           adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
           cmp "$d/expected-history" "$d/current-history"
           adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/?dailyqa=1#exercise' -p "$app" >/dev/null
+          echo 'Local history was empty before any newly committed visit.'
+          # Check rendered content and address together without logging the view dump.
           queried=false
           for i in {1..12}; do
-            if get_label 'https://example.com/?dailyqa=1#exercise' >/dev/null 2>&1; then queried=true; break; fi
+            adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null || continue
+            adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" 2>/dev/null
+            if python3 - "$d/ui.xml" 2>/dev/null <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          labels = [n.get("text", "") for n in ET.parse(sys.argv[1]).iter("node")]
+          assert any("example.com/" in v and "dailyqa=1" in v for v in labels)
+          assert "Example Domain" in labels
+          PY
+            then queried=true; break; fi
             sleep 1
           done
-          test "$queried" = true
+          if [[ "$queried" != true ]]; then echo 'Public query page did not become visible'; exit 1; fi
           adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
           cmp "$d/expected-history" "$d/current-history"
+          echo 'Query-bearing public page rendered but was excluded from local history.'
           adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/' -p "$app" >/dev/null
           printf 'enabled/v1\nhttps://example.com/\n' > "$d/expected-history"
           saved=false
@@ -208,7 +219,7 @@ jobs:
             if cmp -s "$d/expected-history" "$d/current-history"; then saved=true; break; fi
             sleep 1
           done
-          test "$saved" = true
+          if [[ "$saved" != true ]]; then echo 'Expected public HTTPS home did not persist'; exit 1; fi
           # Real public AIVEXUS entry, no credentials, submit, code, cookie transfer or external browser.
           read -r px py <<<"$(get_label 'Cerca o digita un URL')"
           adb -s "$serial" shell input tap "$px" "$py"
