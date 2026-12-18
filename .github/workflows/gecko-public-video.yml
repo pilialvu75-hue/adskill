@@ -1,0 +1,97 @@
+name: ADS Kill Everyday Gecko signed-out public video
+on:
+  pull_request:
+    paths:
+      - .github/workflows/gecko-public-video.yml
+      - labs/gecko-public-video/observer.py
+permissions:
+  contents: read
+jobs:
+  emulated-gecko:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Observe ordinary public playback on clean Android
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/gecko-youtube"
+          mkdir -p "$d/android/avd"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" platform-tools emulator "ndk;28.2.13676358" "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name gecko-public --package "$image" --path "$ANDROID_AVD_HOME/gecko-public.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/gecko-public.ini" && -s "$HOME/.android/avd/gecko-public.ini" ]]; then
+            cp "$HOME/.android/avd/gecko-public.ini" "$ANDROID_AVD_HOME/gecko-public.ini"
+          fi
+          git fetch --no-tags --depth=1 origin b874ec0f0fe8f51429297531d3eacfddcd5b54a1
+          test "$(git rev-parse FETCH_HEAD)" = b874ec0f0fe8f51429297531d3eacfddcd5b54a1
+          git worktree add --detach "$d/base" FETCH_HEAD
+          python3 labs/gecko-public-video/observer.py "$d/base"
+          cd "$d/base/labs/gecko-trusted-request/fixture"
+          bash native/build.sh
+          gradle -p ../../../android --no-daemon :app:assembleDebug -PadskillBraveLab=true
+          candidate="$(find ../../../android/app/build/outputs/apk/debug -name '*-debug.apk' -print -quit)"
+          test -s "$candidate"
+          emulator -avd gecko-public -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s emulator-5554 install "$candidate"
+          tap_label() {
+            adb -s emulator-5554 shell uiautomator dump /sdcard/video.xml >/dev/null
+            adb -s emulator-5554 pull /sdcard/video.xml "$d/video.xml" >/dev/null
+            local px py
+            read -r px py < <(python3 tab_coords.py "$d/video.xml" "$1")
+            adb -s emulator-5554 shell input tap "$px" "$py"
+          }
+          app=dev.aivexus.adskill.bravelab
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
+          tap_label 'Menu del browser'
+          tap_label 'Navigazione e ricerca Gecko · QA'
+          tap_label 'Cerca o digita un URL'
+          adb -s emulator-5554 shell input text 'https://www.youtube.com/watch?v=DIkqs9_FK28'
+          tap_label 'Apri indirizzo'
+          tapped=false
+          for i in {1..25}; do
+            adb -s emulator-5554 logcat -d -s ADSKILL_YT:I > "$d/watch.log"
+            if grep -Fq 'PUBLIC_GATE_' "$d/watch.log"; then cat "$d/watch.log"; exit 1; fi
+            if grep -Fq PUBLIC_VIDEO_PLAYING "$d/watch.log" && [[ "$tapped" == true ]]; then
+              cat "$d/watch.log"
+              echo "PASS exact public watch route and post-gesture decoded video advances; no ad claim." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if grep -Fq PUBLIC_VIDEO_READY "$d/watch.log" && [[ "$tapped" == false ]]; then
+              if tap_label Play 2>/dev/null || tap_label 'Play video' 2>/dev/null; then tapped=true; fi
+            fi
+            sleep 1
+          done
+          cat "$d/watch.log"
+          adb -s emulator-5554 shell uiautomator dump /sdcard/video.xml >/dev/null || true
+          adb -s emulator-5554 pull /sdcard/video.xml "$d/video.xml" >/dev/null || true
+          python3 -c 'import xml.etree.ElementTree as E, sys; s=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in E.parse(sys.argv[1]).iter("node")).lower(); print({k: k in s for k in ["youtube","consent","sign in","before you continue","not available","unavailable","neterror","certificate","apri indirizzo"]})' "$d/video.xml" || true
+          adb -s emulator-5554 logcat -d -s Gecko:E GeckoConsole:E AndroidRuntime:E | tail -25
+          echo 'INCONCLUSIVE: stable exact watch, visible Play, or decoded progress not all verified. No site workaround.'
+          exit 1
