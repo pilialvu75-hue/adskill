@@ -18,6 +18,10 @@ def section(s, first, last):
 original = section(shell, "    private void showTabs()", "    private String cleanCopy()")
 candidate = section(release, "    private void showTabs()", "    private String cleanCopy()")
 shell = shell.replace(original, candidate, 1)
+if "private static final int MAX_TABS" not in shell:
+    limit = next(line for line in release.splitlines() if "private static final int MAX_TABS" in line)
+    shell = shell.replace("    private int serial;", limit + "\n    private int serial;", 1)
+    assert limit in shell
 shell = shell.replace("    private Button back, forward, reload;", "    private Button back, forward, reload, tabsButton;")
 shell = shell.replace('action(navigation, "Schede Gecko", this::showTabs);',
                       'tabsButton = action(navigation, "0", this::showTabs);')
