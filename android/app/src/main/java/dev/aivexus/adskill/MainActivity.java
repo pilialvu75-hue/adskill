@@ -232,6 +232,15 @@ public final class MainActivity extends Activity {
         home.addView(protection);
 
         LinearLayout browser = card();
+        if (getPackageName().endsWith(".dailyqa")
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            Intent internal = new Intent().setClassName(getPackageName(), "dev.aivexus.geckoprobe.EverydayBrowser");
+            if (internal.resolveActivity(getPackageManager()) != null) {
+                Button candidate = actionButton("Browser Everyday interno", false);
+                candidate.setOnClickListener(v -> startActivity(internal));
+                browser.addView(candidate);
+            }
+        }
         Button protectedBrowser = actionButton("Navigazione protetta (beta)", false);
         protectedBrowser.setOnClickListener(v -> startActivity(
             new Intent(this, ProtectedBrowserActivity.class)));

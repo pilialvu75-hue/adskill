@@ -12,7 +12,8 @@ dependencyResolutionManagement {
         google()
         maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
-        if (providers.gradleProperty('adskillBraveLab').orNull == 'true') {
+        if (providers.gradleProperty('adskillBraveLab').orNull == 'true'
+                || providers.gradleProperty('adskillEverydayCandidate').orNull == 'true') {
             exclusiveContent {
                 forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }
                 filter { includeGroup 'org.mozilla.geckoview' }
