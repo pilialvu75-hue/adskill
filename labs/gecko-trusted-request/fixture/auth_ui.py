@@ -106,7 +106,16 @@ fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
 tap(wait(is_save, "Android native Save"))
-stage("fixture_saved")
+# The system sheet can be moving when its accessibility node first appears.
+# Retry only if the same native Save control is still visible and the provider
+# has not received a save request; never synthesize a provider success.
+try:
+    stage("fixture_saved", 5)
+except AssertionError:
+    logs = adb("logcat", "-d", "-s", TAG + ":I")
+    if not any(line.strip().endswith(" save_request") for line in logs.splitlines()):
+        tap(wait(is_save, "Android native Save still displayed", 8))
+    stage("fixture_saved", 15)
 named("Fixture login succeeded")
 print("PASS real Gecko HTTPS synthetic POST and exact-origin redirect", flush=True)
 fixture_tap("logout")
