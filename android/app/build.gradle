@@ -6,6 +6,9 @@ def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 def braveLab = providers.gradleProperty('adskillBraveLab').orNull == 'true'
 def everydayCandidate = providers.gradleProperty('adskillEverydayCandidate').orNull == 'true'
 if (everydayCandidate && braveLab) throw new GradleException('Candidate and fixture modes are mutually exclusive')
+def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
+if (directArm64 && (!otaBeta || everydayCandidate || braveLab))
+    throw new GradleException('Direct ARM64 release requires Beta identity, not internal mode')
 def geckoInternal = braveLab || everydayCandidate
 def candidateRawForComparison = providers.gradleProperty('adskillEverydayCandidateRaw').orNull == 'true'
 if (candidateRawForComparison && !everydayCandidate)
@@ -33,6 +36,7 @@ android {
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         if (geckoInternal) ndk { abiFilters braveLabAbi }
+        if (directArm64) ndk { abiFilters 'arm64-v8a' }
         minSdk 29
         targetSdk 35
         versionCode 27
@@ -77,6 +81,18 @@ android {
         }
     }
 
+    if (directArm64) {
+        packaging {
+            jniLibs { useLegacyPackaging = true }
+            dex { useLegacyPackaging = true }
+        }
+        sourceSets.release {
+            java.srcDir('src/everydayCandidate/java')
+            assets.srcDir('src/directArm64Assets')
+            manifest.srcFile('src/everydayCandidate/AndroidManifest.xml')
+        }
+    }
+
     buildTypes {
         debug {
             if (braveLab) applicationIdSuffix '.bravelab'
@@ -103,10 +119,12 @@ android {
 }
 
 androidComponents {
+    if (directArm64) beforeVariants(selector().withBuildType("debug")) { it.enable = false }
     if (geckoInternal) beforeVariants(selector().withBuildType("release")) { it.enable = false }
 }
 
 dependencies {
+    if (directArm64) releaseImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
     if (geckoInternal) debugImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
     implementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'

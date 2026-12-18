@@ -39,6 +39,8 @@ public final class EverydayBrowser extends Activity {
     private static final int PICK_SAVED = 420;
     private Button saveSite, pageTools;
     private boolean keepRecent;
+    // The signed daily browser keeps its document/attachment proof without running the lab matcher.
+    private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
     private EverydayLocalHistory localHistory;
     private WebExtension extension;
     private boolean visible, ready, on;
@@ -59,7 +61,7 @@ public final class EverydayBrowser extends Activity {
         var root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
-        status.setText("Anteprima interna · Filtro pixel disattivato");
+        status.setText(experimentalFilterBuild() ? "Anteprima interna · Filtro pixel disattivato" : "Browser ADS Kill");
         var stateRow = new LinearLayout(this);
         stateRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(stateRow);
@@ -102,6 +104,7 @@ public final class EverydayBrowser extends Activity {
             }
             renderShield();
         });
+        if (!experimentalFilterBuild()) shield.setVisibility(android.view.View.GONE);
         root.addView(shield);
         var toolbar = new LinearLayout(this);
         toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -509,7 +512,7 @@ public final class EverydayBrowser extends Activity {
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
-        if (shield == null) return;
+        if (shield == null || !experimentalFilterBuild()) return;
         shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
         shield.setEnabled(visible && ready && browserCommit != null);
         status.setText(on ? "Filtro pixel mirato attivo per questo documento" : "Anteprima interna · Filtro pixel disattivato");
@@ -558,10 +561,15 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void connectFilter(GeckoRuntime runtime) {
-        try { System.loadLibrary("brave_everyday"); }
-        catch (LinkageError unavailable) { return; }
-        runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/public-tracker/",
-            "adskill-public-pixels@aivexus.test").accept(installed -> {
+        final boolean experimental = experimentalFilterBuild();
+        if (experimental) {
+            try { System.loadLibrary("brave_everyday"); }
+            catch (LinkageError unavailable) { return; }
+        }
+        String asset = experimental ? "public-tracker" : "release-proof";
+        String id = experimental ? "adskill-public-pixels@aivexus.test" : "adskill-release-proof@aivexus.test";
+        runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/" + asset + "/",
+            id).accept(installed -> {
                 if (isDestroyed()) return;
                 extension = installed;
                 for (GeckoSession tab : tabs.keySet()) bindContent(installed, tab);
@@ -583,6 +591,7 @@ public final class EverydayBrowser extends Activity {
                         });
                     }
                 }, "attachmentproof");
+                if (!experimental) return;
                 installed.setMessageDelegate(new WebExtension.MessageDelegate() {
                     @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                         if (!"pixelfilter".equals(app) || sender.session != null || !visible || !ready || !on
@@ -699,7 +708,7 @@ public final class EverydayBrowser extends Activity {
         invalidateDownloads(false);
         if (extension != null) {
             extension.setMessageDelegate(null,"attachmentproof");
-            extension.setMessageDelegate(null,"pixelfilter");
+            if (experimentalFilterBuild()) extension.setMessageDelegate(null,"pixelfilter");
             for (GeckoSession tab : tabs.keySet()) tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
         }
         worker.shutdownNow();

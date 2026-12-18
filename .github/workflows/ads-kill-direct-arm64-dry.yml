@@ -1,0 +1,32 @@
+name: ADS Kill .25 direct ARM64 unsigned qualification
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/ads-kill-direct-arm64-dry.yml']
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare Android SDK without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0"
+      - name: Inspect exact release identity without keys, no artifact delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+          bash android/signing/check_direct_arm64.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
