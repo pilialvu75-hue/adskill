@@ -7,6 +7,7 @@ s=s[:start]+'''PAGE = b"""<!doctype html><meta name=viewport content="width=devi
 <title>Closed WASM QA</title><a href="https://www.iana.org/qa">Altro sito chiuso QA</a>
 <button onclick="go(40,'burst')">Burst chiuso QA</button>
 <button onclick="go(1,'single')">Sonda chiusa QA</button>
+<button id="qa-on-hidden" hidden onclick="go(1,'hidden')">Invio al background</button>
 <button onclick="frameRun()">Iframe chiuso QA</button>
 <script>
 function frameRun(){
@@ -35,12 +36,16 @@ s=s.replace(needle,'''
                 conn.sendall(("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nCache-Control: no-store\\r\\n"
                               f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n\\r\\n").encode()+body)
                 return
+            if host=="www.mozilla.org" and path=="/wasm-hidden-done":
+                print("WASM_HIDDEN_DONE",flush=True)
             if host in {"www.mozilla.org","www.iana.org"} and path in {"/wasm-burst-done","/wasm-single-done"}:
                 print("WASM_BURST_DONE" if "burst" in path else "WASM_SINGLE_DONE",flush=True)
             if host=="www.google-analytics.com" and path in {"/collect","/neutral.png"}:
                 query=urlsplit(line[1]).query
                 if query.startswith("closedWasm=burst&"):
                     print("WASM_COLLECTOR" if path=="/collect" else "WASM_NEUTRAL",flush=True)
+                elif query.startswith("closedWasm=hidden&"):
+                    print("WASM_HIDDEN_COLLECTOR",flush=True)
                 elif query=="closedWasm=iframe":
                     print("WASM_IFRAME_COLLECTOR",flush=True)
                 elif query.startswith("closedWasm=single&"):

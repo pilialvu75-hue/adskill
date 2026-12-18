@@ -389,12 +389,31 @@ one(js,'    if (!commit || overflow', '''    // Closed QA only: caller pages/pat
         }
         // Diagnostic does not participate in the blocking result.
         const us=Math.round((performance.now()-t0)*1000);
-        sendShadow({qaClosedCancel:cancel,us});
-        return cancel ? {cancel:true} : {};
+        const moment = new URL(e.url).searchParams.get("closedWasm");
+        sendShadow({qaClosedCancel:cancel,us,moment,lifecyclePresent:typeof e.documentLifecycle === "string"});
+        return {};
     }
     if (!commit || overflow''')
 one(activity,'''                        if (row.has("shadowGeneration")) {''','''                        if (row.has("qaClosedCancel")) {
-                            android.util.Log.i("ADSKILL_DOC","closed_cancel=" + row.optBoolean("qaClosedCancel") + " us=" + row.optInt("us"));
+                            var mode = row.optString("moment");
+                            if (mode.equals("hidden") || mode.equals("single"))
+                                android.util.Log.i("ADSKILL_DOC","background_probe=" + mode + " would="
+                                        + row.optBoolean("qaClosedCancel") + " lifecycle=" + row.optBoolean("lifecyclePresent"));
                             return GeckoResult.fromValue(true);
                         }
                         if (row.has("shadowGeneration")) {''')
+
+one(activity,'''    @Override protected void onPause() {
+        visible = false;''','''    @Override protected void onPause() {
+        visible = false;
+        android.util.Log.i("ADSKILL_DOC","android_background");
+        retireShadow("background");''')
+with (p/"assets/public-tracker/prove.js").open("a") as out:
+ out.write("""
+document.addEventListener("visibilitychange",event=>{
+ if(event.isTrusted && document.visibilityState==="hidden") {
+   const button=document.getElementById("qa-on-hidden");
+   if(button) button.click();
+ }
+});
+""")
