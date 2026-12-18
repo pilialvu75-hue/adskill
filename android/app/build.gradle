@@ -88,8 +88,7 @@ android {
         }
         sourceSets.release {
             java.srcDir('src/everydayCandidate/java')
-            assets.srcDir('src/everydayCandidate/assets')
-            jniLibs.srcDir('src/everydayCandidate/jniLibs')
+            assets.srcDir('src/directArm64Assets')
             manifest.srcFile('src/everydayCandidate/AndroidManifest.xml')
         }
     }
