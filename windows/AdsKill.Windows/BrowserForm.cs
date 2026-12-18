@@ -75,9 +75,6 @@ internal sealed class BrowserForm : Form
     {
         if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
             e.Cancel = true;
-#if ADSKILL_UI_SMOKE
-            _smokeDeniedNavigations++;
-#endif
             _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
         }
     }
@@ -91,7 +88,6 @@ internal sealed class BrowserForm : Form
     }
 
 #if ADSKILL_UI_SMOKE
-    private int _smokeDeniedNavigations;
     internal int SmokeResult { get; private set; } = 8;
     internal async Task RunSmokeAsync()
     {
@@ -133,10 +129,9 @@ internal sealed class BrowserForm : Form
             core.Reload();
             await WaitDocument("/two");
             Record("NAV_BACK_FORWARD_RELOAD_OK");
-            int deniedBefore = _smokeDeniedNavigations;
             await core.ExecuteScriptAsync("document.querySelector('#cross').click()");
-            for (int i = 0; i < 20 && _smokeDeniedNavigations == deniedBefore; i++) await Task.Delay(100);
-            if (core.Source != home + "/two" || _smokeDeniedNavigations == deniedBefore)
+            for (int i = 0; i < 20 && !_status.Text.StartsWith("Indirizzo bloccato"); i++) await Task.Delay(100);
+            if (core.Source != home + "/two" || !_status.Text.StartsWith("Indirizzo bloccato"))
                 throw new InvalidOperationException("Cross-origin navigation not proven refused");
             Record("CROSS_ORIGIN_BLOCKED");
             SmokeResult = 0;

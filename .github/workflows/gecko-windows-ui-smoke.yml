@@ -24,5 +24,6 @@ jobs:
         shell: pwsh
         run: dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DefineConstants=ADSKILL_UI_SMOKE --output qa-dist
       - name: Run trusted loopback TLS in the actual browser as standard user
+        timeout-minutes: 5
         shell: pwsh
         run: ./windows/qa/webview-smoke.ps1
