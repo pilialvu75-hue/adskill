@@ -258,8 +258,21 @@ jobs:
             adb -s "$serial" shell input swipe 160 520 160 300 350
             sleep 1
           done
-          test "$legacy" = true
+          if [[ "$legacy" != true ]]; then echo 'Classic dashboard entry did not open WebView'; exit 1; fi
+          echo 'Explicit dashboard choice opened classic WebView.'
           adb -s "$serial" shell input keyevent KEYCODE_BACK
-          tap_label 'Apri browser'
-          get_label 'Cerca o digita un URL' >/dev/null
+          opened=false
+          for i in {1..8}; do
+            if get_label 'Cerca o digita un URL' >/dev/null 2>&1 &&
+                adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' >/dev/null; then opened=true; break; fi
+            if coord=$(get_label 'Apri browser' 2>/dev/null); then
+              read -r px py <<<"$coord"
+              adb -s "$serial" shell input tap "$px" "$py"
+            else
+              # The returning dashboard retains the scroll position used to reach the classic card.
+              adb -s "$serial" shell input swipe 160 275 160 560 350
+            fi
+            sleep 1
+          done
+          if [[ "$opened" != true ]]; then echo 'Did not return from WebView to normal Everyday entry'; exit 1; fi
           echo 'The classic engine is available only by explicit dashboard choice; return reopens the normal Everyday path.' | tee -a "$GITHUB_STEP_SUMMARY"
