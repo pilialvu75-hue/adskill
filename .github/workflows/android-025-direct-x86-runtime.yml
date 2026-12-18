@@ -65,3 +65,17 @@ jobs:
           done
           "$passed"
           echo "PASS: exact product overlay with only x86_64 substituted routes non-debug Beta to actual HTTPS Gecko content."
+          read -r tx ty < <(python3 -c 'import re,sys,xml.etree.ElementTree as E; ns=[n for n in E.parse(sys.argv[1]).iter("node") if (n.get("text") or "").casefold()=="lettore tor"]; assert len(ns)==1; x,y,X,Y=map(int,re.findall(r"\d+",ns[0].get("bounds"))); print((x+X)//2,(y+Y)//2)' "$d/ui.xml")
+          adb -s emulator-5554 shell input tap "$tx" "$ty"
+          tor_pass=false
+          for i in {1..10}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/direct-qa.xml >/dev/null || true
+            adb -s emulator-5554 exec-out cat /sdcard/direct-qa.xml > "$d/tor-ui.xml" || true
+            if grep -Fq 'Tor fermo.' "$d/tor-ui.xml"; then tor_pass=true; break; fi
+            sleep 1
+          done
+          "$tor_pass"
+          main_pid="$(adb -s emulator-5554 shell pidof dev.aivexus.adskill.beta | tr -d '\r')"
+          tor_pid="$(adb -s emulator-5554 shell pidof dev.aivexus.adskill.beta:torreader | tr -d '\r')"
+          [[ -n "$main_pid" && -n "$tor_pid" && "$main_pid" != "$tor_pid" ]]
+          echo 'PASS: Gecko Tor entrance opens idle text reader in isolated process; no Tor fetch.'
