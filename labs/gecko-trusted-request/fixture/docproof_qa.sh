@@ -95,15 +95,11 @@ for i in {1..8}; do
 done
 if grep -Fxq WASM_HIDDEN_COLLECTOR "$d/pixels.log"; then
   echo 'Hidden document request reached controlled TLS while Android was backgrounded.' | tee -a "$GITHUB_STEP_SUMMARY"
-  if [[ "${ADSKILL_BG_VARIANT:-observe}" == delay ]]; then
-    wait_doc 'background_probe=hidden would=true lifecycle=false' 1
-    echo 'Deliberately delayed retirement allowed a stale shadow verdict in a genuinely hidden document.' | tee -a "$GITHUB_STEP_SUMMARY"
-  else
-    wait_doc 'background_probe=hidden' 1
-  fi
+  wait_doc 'visibility_snapshot=hidden lifecycle=false request_visibility=false document_id=true' 1
+  grep 'visibility_snapshot=' "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
 else
   echo 'No hidden request observed before resume; background decision order not qualified.' | tee -a "$GITHUB_STEP_SUMMARY"
-  if [[ "${ADSKILL_BG_VARIANT:-observe}" == delay ]]; then exit 1; fi
+  exit 1
 fi
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$app/dev.aivexus.adskill.MainActivity"
 if ! adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser' >/dev/null; then
