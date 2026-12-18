@@ -102,7 +102,7 @@ jobs:
           import sys, re, xml.etree.ElementTree as E
           n = next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("class") == "android.widget.ScrollView")
           x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
-          print((x+X)//2, y + (Y-y)*3//4, y+(Y-y)//4)
+          print(x+(X-x)//3, y + (Y-y)*7//8, y+(Y-y)//8)
           PY
                 )
                 adb -s emulator-5554 shell input swipe "$sx" "$start" "$sx" "$end" 450
@@ -111,8 +111,7 @@ jobs:
             grep -Eo 'text="[^"]+"|content-desc="[^"]+"' "$d/qa.xml" | head -n 40 || true
             return 1
           }
-          tap_label 'Browser menu'
-          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          set -x
           tap_label 'Search or enter an address'
           adb -s emulator-5554 shell input text 'qa-draft-everyday'
           adb -s emulator-5554 shell uiautomator dump /sdcard/qa.xml >/dev/null
@@ -128,6 +127,7 @@ jobs:
           PY
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Browser menu'
+          echo 'IME address gate passed; opening Settings from overflow.'
           # Settings sits inside the scrollable privacy group.
           tap_label 'Settings'
           sleep 1
