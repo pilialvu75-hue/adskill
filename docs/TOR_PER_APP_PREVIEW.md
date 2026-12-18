@@ -39,3 +39,28 @@ Gate each observed failure independently:
 
 No default VPN change, no real-network test, no artifact release until separately approved.
 The integrated text reader is independent; no Tor Browser anonymity equivalence.
+
+## Simultaneous app profiles — offline policy only
+
+The detached policy experiment adds explicit Direct, Tor Automatic, and Tor with a mandatory
+ISO 3166-1 alpha-2 country. No package or country is preselected. This is not a change to the
+offline allowlist UI or its storage schema; the preview text still describes automatic exits.
+Its test matrix pairs synthetic profiles with synthetic exit observations and refuses wrong,
+unverified, or unavailable exits, shared/ambiguous UIDs and resolver-only attribution.
+“Direct” is an explicit policy decision, never the failure case of a Tor rule.
+
+Future architecture to qualify: one Android VpnService, allowlist excludes explicitly Direct and
+unselected apps; one packet classifier dispatches exact current-profile app flows to isolated
+per-profile SOCKS/egress and DNS state (no shared mappings/cookies or borrowed readiness).
+A readied route is not a verified exit. If pinned-region egress cannot be freshly verified for
+a given route without leaking, it must never send a payload under the country promise.
+This repo has no such implementation yet.
+
+[ConnectivityManager.getConnectionOwnerUid](https://developer.android.com/reference/android/net/ConnectivityManager#getConnectionOwnerUid(int,%20java.net.InetSocketAddress,%20java.net.InetSocketAddress))
+requires the active VPN and can return INVALID_UID. Don't infer package ownership from a
+resolver UID or ambiguous/shared UID. Use positive test probes with concurrent FR-simulated,
+IT-simulated, and automatic egress, distinct DNS/connection observations, and unselected controls.
+Introduce delayed/closed sockets, dual-stack/UDP, system-owned DNS, package reinstall/UID reuse,
+concurrent establishment and a drop in just one egress. Assert no cross-profile DNS or egress,
+no direct selected flow, and that the independently healthy profiles remain eligible.
+This is additional to the single-profile lab matrix; it is not packet-capture evidence.
