@@ -55,7 +55,10 @@ def fixture_tap(control):
 def typed(control, synthetic):
     log = Path(sys.argv[1])
     mark = len(log.read_text())
-    fixture_tap(control)
+    if control == "pw" and "--everyday" in sys.argv:
+        adb("shell", "input", "keyevent", "KEYCODE_TAB")
+    else:
+        fixture_tap(control)
     def await_status(status, n):
         expected = "fixture_status " + status + " " + control + " " + str(n)
         deadline = time.monotonic() + 9
@@ -95,6 +98,9 @@ tap(named("Apri indirizzo"))
 named("ADS Kill Gecko QA login")
 typed("user", "246802468024")
 typed("pw", "135791357913579")
+if "--everyday" in sys.argv:
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
 fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
