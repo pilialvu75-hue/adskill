@@ -116,14 +116,23 @@ for i in {1..10}; do
   sleep 1
 done
 test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 4
-wait_doc 'closed_cancel=false' 44
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 4
+sleep 26
+tap 'Sonda chiusa QA'
+for i in {1..10}; do
+  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 5 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 5
+wait_doc 'closed_cancel=false' 45
 python3 - "$d/doc" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
 import re,sys
 s=open(sys.argv[1]).read()
-for verdict,count in (("true",40),("false",44)):
+for verdict,count in (("true",40),("false",45)):
     vals=sorted(map(int,re.findall(r"closed_cancel="+verdict+r" us=(\d+)",s)))
     assert len(vals)==count,(verdict,len(vals))
     print(f"WASM Gecko cancel={verdict}, n={count}, median_us={vals[len(vals)//2]}, max_us={vals[-1]}")
-print("Proxy: 0/40 burst collector, 40/40 neutral; all four post-revoke/unapproved collector requests reached TLS.")
+print("Proxy: 0/40 burst collector, 40/40 neutral; all five post-revoke/unapproved/expired collector requests reached TLS.")
 print("BFCache was observed" if "history_stage=persisted" in s else "BFCache was not observed in this run")
 PY
