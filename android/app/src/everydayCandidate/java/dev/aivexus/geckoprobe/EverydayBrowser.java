@@ -1,0 +1,720 @@
+package dev.aivexus.geckoprobe;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import org.mozilla.geckoview.*;
+
+// Internal migration only. Uses stock Gecko TLS and its exclusive profile.
+public final class EverydayBrowser extends Activity {
+    private GeckoSession session;
+    private GeckoRuntime runtime;
+    private Button back, forward, reload;
+    private TextView titleView;
+    private long selectionEpoch;
+    private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
+    private static final int MAX_TABS = 4;
+    private int serial;
+    private static final class Tab {
+        final int label;
+        String address = "", title = "";
+        boolean back, forward;
+        int zoomLevel = 100;
+        String verifiedForCopy;
+        PublicTrackerGrant.Commit proof;
+        final AivexusAccessTab access = new AivexusAccessTab();
+        final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
+        Tab(int label) { this.label = label; }
+    }
+    private GeckoView engine;
+    private EditText address;
+    private String current = "";
+    private Button shield;
+    private TextView status;
+    private PublicTrackerGrant policy;
+    private PublicTrackerGrant.Commit browserCommit;
+    private static final int PICK_SAVED = 420;
+    private Button saveSite, pageTools;
+    private boolean keepRecent;
+    // The signed daily browser keeps its document/attachment proof without running the lab matcher.
+    private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
+    private EverydayLocalHistory localHistory;
+    private WebExtension extension;
+    private boolean visible, ready, on;
+    private long generation;
+    private EverydayAttachment downloads;
+    private WebExtension.Port downloadProofPort;
+    private final android.os.Handler downloadUi = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Map<String, Runnable> pendingDownloadProof = new java.util.HashMap<>();
+    private static native int startEverydayMatcher();
+    private static native int matchEveryday(String target, String source);
+    private final java.util.concurrent.ThreadPoolExecutor worker = new java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(4));
+
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        localHistory = new EverydayLocalHistory(this);
+        var root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        status = new TextView(this);
+        status.setText(experimentalFilterBuild() ? "Anteprima interna · Filtro pixel disattivato" : "Browser ADS Kill");
+        var stateRow = new LinearLayout(this);
+        stateRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(stateRow);
+        titleView = new TextView(this);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setText("Pagina: nuova scheda");
+        root.addView(titleView);
+        setContentView(root);
+        runtime = EverydayRuntime.open(getApplicationContext());
+        if (runtime == null) {
+            status.setText("Motore Gecko non disponibile.");
+            return;
+        }
+        engine = new GeckoView(this);
+        engine.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
+        engine.setAutofillEnabled(false);
+        shield = new Button(this);
+        shield.setText("Attiva filtro pixel per questo sito");
+        shield.setEnabled(false);
+        shield.setOnClickListener(v -> {
+            if (on) {
+                policy.revoke();
+                policy.committed(browserCommit);
+                on = false;
+            } else if (ready && visible && browserCommit != null) {
+                var site = new HttpsNavigation().parse(current);
+                if (site == null) return;
+                var expected = browserCommit;
+                long selectedVersion = selectionEpoch;
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("Attivare il filtro per questo sito?")
+                    .setMessage(site.origin() + "\\nSolo alcuni pixel di tracciamento di terze parti. Non è Brave Shields.")
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Attiva", (dialog, which) -> {
+                        if (visible && ready && selectionEpoch == selectedVersion && browserCommit == expected && policy.enable(engine.getSession(), expected))
+                            on = true;
+                        renderShield();
+                    }).show();
+            }
+            renderShield();
+        });
+        if (!experimentalFilterBuild()) shield.setVisibility(android.view.View.GONE);
+        root.addView(shield);
+        var toolbar = new LinearLayout(this);
+        toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
+        root.addView(toolbar);
+        var navigation = new LinearLayout(this);
+        back = action(navigation, "Indietro", () -> {
+            if (session != null && tabs.get(session).back) { resetCommit(); session.goBack(); }
+        });
+        forward = action(navigation, "Avanti", () -> {
+            if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
+        });
+        reload = action(navigation, "Ricarica", () -> {
+            if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
+        });
+        action(navigation, "Schede Gecko", this::showTabs);
+        root.addView(navigation);
+        saveSite = new Button(this);
+        saveSite.setText("Salva sito");
+        saveSite.setEnabled(false);
+        saveSite.setOnClickListener(v -> {
+            String origin = currentSavableOrigin();
+            if (origin != null)
+                dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
+        });
+        var favorites = new Button(this);
+        favorites.setText("Link salvati");
+        favorites.setOnClickListener(v -> startActivityForResult(new android.content.Intent(this,
+                dev.aivexus.adskill.SavedLinksActivity.class).putExtra(
+                        dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED));
+        var links = new LinearLayout(this);
+        addBalanced(links, saveSite);
+        addBalanced(links, favorites);
+        action(links, "Lettore Tor", () -> {
+            // Intent carries no URL, history, cookies, headers, or session ID.
+            startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class));
+        });
+        action(links, "Cronologia", this::showRecent);
+        root.addView(links);
+        pageTools = new Button(this);
+        pageTools.setText("Zoom e copia");
+        pageTools.setContentDescription("Zoom e copia della pagina");
+        pageTools.setOnClickListener(v -> showPageTools(v));
+        stateRow.addView(pageTools);
+        root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
+        downloads = new EverydayAttachment(this, runtime);
+        openTab();
+        connectFilter(runtime);
+        if (state == null) acceptInbound(getIntent(), false);
+        // Do not retain an external address in the stored Activity intent.
+        setIntent(new android.content.Intent());
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        acceptInbound(intent, true);
+    }
+
+    private void acceptInbound(android.content.Intent intent, boolean newTab) {
+        String target = dev.aivexus.adskill.BrowserRoute.internalAddress(this, intent);
+        if (target == null || session == null) return;
+        if (!EverydayAddress.allowed(target)) {
+            android.widget.Toast.makeText(this, "Indirizzo non aperto dal browser Everyday.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (newTab) {
+            if (tabs.size() >= MAX_TABS) {
+                android.widget.Toast.makeText(this, "Chiudi una scheda prima di aprire un nuovo link.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            openTab();
+        }
+        loadAddress(target);
+    }
+
+    private Button action(LinearLayout row, String label, Runnable click) {
+        var button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(view -> click.run());
+        addBalanced(row, button);
+        return button;
+    }
+
+    private static void addBalanced(LinearLayout row, Button button) {
+        button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(3, 0, 3, 0);
+        row.addView(button, new LinearLayout.LayoutParams(0,-2,1));
+    }
+
+    private static String safeTitle(String title) {
+        if (title == null) return "";
+        var result = new StringBuilder();
+        title.codePoints().filter(ch -> !Character.isISOControl(ch)
+                && Character.getType(ch) != Character.FORMAT).limit(96).forEach(result::appendCodePoint);
+        return result.toString().strip();
+    }
+
+    private void renderPosition() {
+        var tab = tabs.get(session);
+        if (tab == null || titleView == null) return;
+        if (tab.access.active()) {
+            titleView.setText("AIVEXUS · scheda di accesso");
+            back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
+            return;
+        }
+        titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
+        back.setEnabled(tab.back);
+        forward.setEnabled(tab.forward);
+        reload.setEnabled(!tab.address.isEmpty());
+    }
+
+    private void openTab() {
+        var candidate = new GeckoSession();
+        var tab = new Tab(++serial);
+        tabs.put(candidate, tab);
+        candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override public void onTitleChange(GeckoSession source, String title) {
+                if (source != candidate || !tabs.containsKey(candidate)) return;
+                if (tab.access.active()) return;
+                tab.title = safeTitle(title);
+                if (source == session) renderPosition();
+            }
+            @Override public void onContextMenu(GeckoSession source, int x, int y, ContextElement element) {
+                var proof = browserCommit;
+                if (source != candidate || candidate != session || !visible || proof == null || downloads == null)
+                    return;
+                long selected = selectionEpoch, navigation = generation;
+                var origin = new HttpsNavigation().parse(proof.document());
+                if (origin == null || !current.equals(proof.document())) return;
+                var lease = new EverydayAttachment.Lease(proof, origin.origin(), selected, navigation);
+                downloads.offer(lease, element.linkUri);
+            }
+        });
+        candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
+                if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
+                    return GeckoResult.deny();
+                if (tab.access.active()) {
+                    if (source != session) return GeckoResult.deny();
+                    resetCommit();
+                    return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
+                }
+                tab.proof = null;
+                tab.verifiedForCopy = null;
+                tab.zoomLevel = 100;
+                if (source == session) resetCommit();
+                return GeckoResult.allow();
+            }
+            @Override public void onLocationChange(GeckoSession source, String url,
+                    java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
+                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return;
+                if (!tab.address.equals(url)) {
+                    tab.proof = null;
+                tab.verifiedForCopy = null;
+                tab.zoomLevel = 100;
+                    tab.title = "";
+                    if (source == session) resetCommit();
+                }
+                tab.address = url;
+                if (source == session) {
+                    current = url;
+                    if (!address.hasFocus()) address.setText(current);
+                    renderPosition();
+                }
+            }
+            @Override public void onCanGoBack(GeckoSession source, boolean canGoBack) {
+                if (source != candidate) return;
+                tab.back = canGoBack;
+                if (source == session) renderPosition();
+            }
+            @Override public void onCanGoForward(GeckoSession source, boolean canGoForward) {
+                if (source != candidate) return;
+                tab.forward = canGoForward;
+                if (source == session) renderPosition();
+            }
+        });
+        if (extension != null) bindContent(extension, candidate);
+        candidate.open(runtime);
+        chooseTab(candidate);
+    }
+
+    private void chooseTab(GeckoSession next) {
+        var tab = tabs.get(next);
+        if (tab == null) return;
+        if (policy != null) policy.revoke();
+        invalidateDownloads(false);
+        selectionEpoch++;
+        on = false;
+        browserCommit = tab.proof;
+        policy = new PublicTrackerGrant(next);
+        policy.committed(browserCommit);
+        if (session != null) engine.releaseSession();
+        session = next;
+        engine.setSession(next);
+        current = tab.address;
+        address.setText(current);
+        renderPosition();
+        renderShield();
+    }
+
+    private void showTabs() {
+        var choices = new java.util.ArrayList<>(tabs.keySet());
+        String[] labels = choices.stream().map(item -> "Scheda Gecko " + tabs.get(item).label)
+                .toArray(String[]::new);
+        new android.app.AlertDialog.Builder(this).setTitle("Schede Gecko")
+            .setItems(labels, (dialog, index) -> chooseTab(choices.get(index)))
+            .setNeutralButton("Nuova scheda Gecko", (dialog, which) -> { if (tabs.size() < MAX_TABS) openTab(); })
+            .setNegativeButton("Chiudi scheda Gecko", (dialog, which) -> {
+                var closed = session;
+                engine.releaseSession();
+                session = null;
+                tabs.remove(closed);
+                if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+                closed.close();
+                if (tabs.isEmpty()) openTab(); else chooseTab(tabs.keySet().iterator().next());
+            }).show();
+    }
+
+    private String cleanCopy() {
+        var tab = tabs.get(session);
+        if (!visible || tab == null || engine == null || engine.getSession() != session
+                || !current.equals(tab.verifiedForCopy)) return null;
+        return CleanPublicCopy.sanitize(current);
+    }
+
+    private void showPageTools(android.view.View anchor) {
+        var popup = new android.widget.PopupMenu(this, anchor);
+        popup.getMenu().add("Aumenta zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(1); return true; });
+        popup.getMenu().add("Riduci zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(-1); return true; });
+        popup.getMenu().add("Ripristina zoom").setEnabled(browserCommit != null)
+                .setOnMenuItemClickListener(item -> { zoom(0); return true; });
+        popup.getMenu().add("Copia link pulito").setEnabled(cleanCopy() != null)
+                .setOnMenuItemClickListener(item -> {
+                    var url = cleanCopy();
+                    if (url != null) {
+                        var payload = android.content.ClipData.newPlainText("Link HTTPS", url);
+                        var extras = new android.os.PersistableBundle();
+                        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                        payload.getDescription().setExtras(extras);
+                        var clipboard = getSystemService(android.content.ClipboardManager.class);
+                        clipboard.setPrimaryClip(payload);
+                        android.widget.Toast.makeText(this,"Link pulito copiato",android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                });
+        popup.getMenu().add(engine.getAutofillEnabled() ? "Disattiva compilazione automatica Android"
+                : "Attiva compilazione automatica Android")
+            .setOnMenuItemClickListener(item -> {
+                engine.setAutofillEnabled(!engine.getAutofillEnabled());
+                return true;
+            });
+        popup.show();
+    }
+
+    private void zoom(int direction) {
+        var tab = tabs.get(session);
+        var proof = browserCommit;
+        if (!visible || tab == null || proof == null || tab.proof != proof || downloadProofPort == null) return;
+        int[] levels = {80,90,100,110,125,150,175};
+        int index = 2;
+        for (int i=0;i<levels.length;i++) if (levels[i] == tab.zoomLevel) index = i;
+        int wanted = direction == 0 ? 100 : levels[Math.max(0, Math.min(levels.length-1,index+direction))];
+        long epoch = selectionEpoch;
+        String nonce = java.util.UUID.randomUUID().toString();
+        try {
+            var request = new org.json.JSONObject();
+            request.put("nonce",nonce); request.put("tab",proof.tab());
+            request.put("id",proof.documentId()); request.put("url",proof.document());
+            request.put("zoom",wanted);
+            pendingDownloadProof.put(nonce,() -> {
+                if (visible && browserCommit == proof && tabs.get(session) == tab && epoch == selectionEpoch) {
+                    tab.zoomLevel = wanted;
+                    android.widget.Toast.makeText(this,"Zoom " + wanted + "%",android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
+            downloadUi.postDelayed(() -> pendingDownloadProof.remove(nonce),1500);
+            downloadProofPort.postMessage(request);
+        } catch (org.json.JSONException | RuntimeException ignored) { pendingDownloadProof.remove(nonce); }
+    }
+
+    private void showRecent() {
+        var dialog = new android.app.AlertDialog.Builder(this).setTitle("Cronologia della scheda");
+        if (!keepRecent) {
+            dialog.setMessage("Disattivata. Se la attivi, ricorda solo i siti visitati da ora in poi. "
+                    + "Si cancella chiudendo la scheda o l’app.").setPositiveButton("Attiva cronologia",
+                            (d, i) -> keepRecent = true);
+        } else {
+            var tab = tabs.get(session);
+            String[] sites = tab == null ? new String[0] : tab.recent.toArray(String[]::new);
+            if (sites.length == 0) dialog.setMessage("Nessun sito registrato nella scheda");
+            else dialog.setItems(sites, (d, i) -> {
+                if (!keepRecent || tabs.get(session) != tab || !tab.recent.contains(sites[i])) return;
+                address.setText(sites[i]);
+                submit();
+            });
+            dialog.setNeutralButton("Disattiva e svuota", (d, i) -> {
+                keepRecent = false;
+                for (Tab each : tabs.values()) each.recent.clear();
+            });
+        }
+        if (keepRecent) dialog.setPositiveButton("Sul dispositivo", (d, i) -> showLocalHistory());
+        else dialog.setNeutralButton("Sul dispositivo", (d, i) -> showLocalHistory());
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void showLocalHistory() {
+        var dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Cronologia sul dispositivo");
+        if (!localHistory.enabled()) {
+            dialog.setMessage("Disattivata. Ricorda fino a 30 home HTTPS su questo dispositivo, "
+                    + "senza sincronizzarle o recuperare la vecchia cronologia.")
+                    .setPositiveButton("Attiva sul dispositivo", (d, i) -> {
+                        if (!localHistory.enable()) historyWarning();
+                    });
+        } else {
+            String[] entries = localHistory.entries();
+            if (entries.length == 0) dialog.setMessage("Nessun sito sul dispositivo");
+            else dialog.setItems(entries, (d, i) -> {
+                if (session == null || !localHistory.contains(entries[i])) return;
+                address.setText(entries[i]);
+                submit();
+            });
+            dialog.setNeutralButton("Disattiva e cancella", (d, i) -> {
+                if (!localHistory.disable()) historyWarning();
+            });
+            dialog.setPositiveButton("Svuota cronologia", (d, i) -> {
+                if (!localHistory.clear()) historyWarning();
+            });
+        }
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void historyWarning() {
+        android.widget.Toast.makeText(this, "Impossibile aggiornare la cronologia locale",
+                android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void recordRecent(Tab tab) {
+        if ((!keepRecent && !localHistory.enabled()) || !visible || tabs.get(session) != tab) return;
+        String origin = currentSavableOrigin();
+        if (origin == null) return;
+        localHistory.record(origin);
+        if (!keepRecent) return;
+        tab.recent.remove(origin);
+        tab.recent.add(origin);
+        if (tab.recent.size() > 30) tab.recent.remove(tab.recent.iterator().next());
+    }
+
+    private static String publicOrigin(String url) {
+        if (url == null || !CommittedPublicDocument.ordinaryAddress(url) || !EverydayAddress.allowed(url)) return null;
+        try {
+            var uri = java.net.URI.create(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) return null;
+            return "https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + (uri.getPort() < 0 || uri.getPort() == 443 ? "" : ":" + uri.getPort()) + "/";
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private String currentSavableOrigin() {
+        var proof = browserCommit;
+        if (!visible || proof == null || !proof.ordinary() || session == null
+                || !tabs.containsKey(session) || tabs.get(session).proof != proof) return null;
+        String shown = tabs.get(session).address;
+        return proof.session() == session && proof.document().equals(shown) ? publicOrigin(shown) : null;
+    }
+
+    private void submit() {
+        var tab = tabs.get(session);
+        if (tab != null && tab.access.active()) {
+            address.setError("Apri una nuova scheda per navigare fuori dall’accesso AIVEXUS");
+            return;
+        }
+        var destination = EverydayAddress.resolve(address.getText().toString());
+        if (destination == null) {
+            address.setError("Usa un indirizzo HTTPS pubblico o digita una ricerca");
+            return;
+        }
+        address.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        loadAddress(destination.url());
+    }
+
+    private void loadAddress(String url) {
+        var tab = tabs.get(session);
+        if (tab == null) return;
+        resetCommit();
+        if (tab.access.begin(url)) {
+            tab.address = "";
+            tab.title = "";
+            current = "";
+            address.setText("");
+            renderPosition();
+        }
+        session.loadUri(url);
+    }
+
+    private void renderShield() {
+        if (pageTools != null) pageTools.setEnabled(visible && session != null);
+        if (saveSite != null) saveSite.setEnabled(currentSavableOrigin() != null);
+        if (shield == null || !experimentalFilterBuild()) return;
+        shield.setText(on ? "Metti in pausa filtro pixel" : "Attiva filtro pixel per questo sito");
+        shield.setEnabled(visible && ready && browserCommit != null);
+        status.setText(on ? "Filtro pixel mirato attivo per questo documento" : "Anteprima interna · Filtro pixel disattivato");
+    }
+
+    private void resetCommit() {
+        invalidateDownloads(false);
+        generation++;
+        browserCommit = null;
+        if (session != null && tabs.containsKey(session)) {
+            tabs.get(session).proof = null;
+            tabs.get(session).verifiedForCopy = null;
+        }
+        on = false;
+        if (policy != null) policy.revoke();
+        renderShield();
+    }
+
+    private void bindContent(WebExtension installed, GeckoSession candidate) {
+        candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
+            @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
+                if (!"pixelproof".equals(app) || !tabs.containsKey(candidate) || tabs.get(candidate).access.active() || sender.session != candidate || candidate != session || !sender.isTopLevel()
+                        || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
+                        || !(message instanceof org.json.JSONObject obj) || engine.getSession() != session
+                        || !current.equals(sender.url) || !current.equals(obj.optString("url")))
+                    return GeckoResult.fromValue(false);
+                var documentId = obj.optString("id");
+                int tab = obj.optInt("tab", -1);
+                if (tab < 0 || !documentId.matches("[0-9a-fA-F-]{36}") || !obj.optBoolean("ordinary"))
+                    return GeckoResult.fromValue(false);
+                if (browserCommit != null && browserCommit.documentId().equals(documentId)
+                        && tab == browserCommit.tab()) return GeckoResult.fromValue(true);
+                // A new browser-owned commit never inherits this document's grant.
+                resetCommit();
+                browserCommit = new PublicTrackerGrant.Commit(session, generation, tab, documentId, current,
+                        CommittedPublicDocument.ordinaryAddress(current) && obj.optBoolean("ordinary"));
+                policy.committed(browserCommit);
+                if (!browserCommit.ordinary()) browserCommit = null;
+                tabs.get(candidate).proof = browserCommit;
+                tabs.get(candidate).verifiedForCopy = current;
+                recordRecent(tabs.get(candidate));
+                renderShield();
+                return GeckoResult.fromValue(true);
+            }
+        }, "pixelproof");
+    }
+
+    private void connectFilter(GeckoRuntime runtime) {
+        final boolean experimental = experimentalFilterBuild();
+        if (experimental) {
+            try { System.loadLibrary("brave_everyday"); }
+            catch (LinkageError unavailable) { return; }
+        }
+        String asset = experimental ? "public-tracker" : "release-proof";
+        String id = experimental ? "adskill-public-pixels@aivexus.test" : "adskill-release-proof@aivexus.test";
+        runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/" + asset + "/",
+            id).accept(installed -> {
+                if (isDestroyed()) return;
+                extension = installed;
+                for (GeckoSession tab : tabs.keySet()) bindContent(installed, tab);
+                installed.setMessageDelegate(new WebExtension.MessageDelegate() {
+                    @Override public void onConnect(WebExtension.Port port) {
+                        downloadProofPort = port;
+                        port.setDelegate(new WebExtension.PortDelegate() {
+                            @Override public void onPortMessage(Object message, WebExtension.Port source) {
+                                if (source != downloadProofPort || !(message instanceof org.json.JSONObject row)) return;
+                                var accepted = pendingDownloadProof.remove(row.optString("nonce"));
+                                if (accepted != null && row.optBoolean("current")) accepted.run();
+                            }
+                            @Override public void onDisconnect(WebExtension.Port source) {
+                                if (downloadProofPort == source) {
+                                    downloadProofPort = null;
+                                    pendingDownloadProof.clear();
+                                }
+                            }
+                        });
+                    }
+                }, "attachmentproof");
+                if (!experimental) return;
+                installed.setMessageDelegate(new WebExtension.MessageDelegate() {
+                    @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
+                        if (!"pixelfilter".equals(app) || sender.session != null || !visible || !ready || !on
+                                || !(message instanceof org.json.JSONObject obj)) return GeckoResult.fromValue(false);
+                        var e = new PublicTrackerGrant.Event(obj.optInt("tab", -1), obj.optString("id"),
+                                obj.optString("doc"), obj.optString("origin"), obj.optString("url"),
+                                obj.optString("method"), obj.optString("kind"), obj.optInt("frame", -2),
+                                obj.optInt("parent", -2), !obj.optBoolean("ordinary"), !obj.optBoolean("firstLeg"));
+                        var evaluator = policy;
+                        long selectedVersion = selectionEpoch;
+                        var input = evaluator.admit(engine.getSession(), e);
+                        if (input == null) return GeckoResult.fromValue(false);
+                        GeckoResult<Object> reply = new GeckoResult<>();
+                        try {
+                            worker.execute(() -> {
+                                int verdict = matchEveryday(input.target(), input.source());
+                                runOnUiThread(() -> reply.complete(verdict == 1 && visible && on
+                                        && selectionEpoch == selectedVersion && policy == evaluator
+                                        && evaluator.current(engine.getSession(), input)));
+                            });
+                        } catch (java.util.concurrent.RejectedExecutionException busy) { return GeckoResult.fromValue(false); }
+                        return reply;
+                    }
+                }, "pixelfilter");
+                worker.execute(() -> {
+                    boolean initialized = startEverydayMatcher() == 1;
+                    for (int attempt = 0; initialized && attempt < 30; attempt++) {
+                        int selftest = matchEveryday("https://www.google-analytics.com/collect", "https://www.mozilla.org/");
+                        if (selftest == 1) {
+                            runOnUiThread(() -> { if (!isDestroyed()) { ready = true; renderShield(); } });
+                            return;
+                        }
+                        if (selftest == 0) return;
+                        android.os.SystemClock.sleep(10);
+                    }
+                });
+            }, ignored -> {});
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        visible = true;
+        renderShield();
+    }
+
+    @Override protected void onPause() {
+        visible = false;
+        invalidateDownloads(true);
+        if (policy != null) {
+            policy.revoke();
+            policy.committed(browserCommit);
+        }
+        on = false;
+        renderShield();
+        super.onPause();
+    }
+
+    boolean leaseCurrent(EverydayAttachment.Lease lease, boolean foreground) {
+        return lease != null && (!foreground || visible) && !isDestroyed() && !isFinishing()
+            && lease.commit() == browserCommit && lease.commit().session() == session && session != null
+            && engine.getSession() == session && lease.selection() == selectionEpoch
+            && lease.generation() == generation && current.equals(lease.commit().document());
+    }
+
+    void verifyForDownload(EverydayAttachment.Lease lease, Runnable accepted) {
+        if (!leaseCurrent(lease, true) || downloadProofPort == null) {
+            android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_UNAVAILABLE");
+            return;
+        }
+        String nonce = java.util.UUID.randomUUID().toString();
+        try {
+            var request = new org.json.JSONObject();
+            request.put("nonce", nonce);
+            request.put("tab", lease.commit().tab());
+            request.put("id", lease.commit().documentId());
+            request.put("url", lease.commit().document());
+            pendingDownloadProof.put(nonce, () -> {
+                if (leaseCurrent(lease, true)) {
+                    android.util.Log.i("ADSKILL_EVERYDAY_DL","ATTACH_PROOF_VERIFIED");
+                    accepted.run();
+                }
+            });
+            downloadUi.postDelayed(() -> pendingDownloadProof.remove(nonce), 1500);
+            downloadProofPort.postMessage(request);
+        } catch (org.json.JSONException | RuntimeException stale) {
+            pendingDownloadProof.remove(nonce);
+        }
+    }
+
+    private void invalidateDownloads(boolean background) {
+        pendingDownloadProof.clear();
+        if (downloads != null) downloads.invalidate(background);
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == PICK_SAVED) {
+            if (request != PICK_SAVED || result != RESULT_OK || data == null || session == null) return;
+            String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
+            String origin = publicOrigin(link);
+            if (origin == null || !(origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))) {
+                android.widget.Toast.makeText(this, "In questa anteprima si riaprono solo le home HTTPS salvate",
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            address.setText(origin);
+            submit();
+            return;
+        }
+        if (downloads != null) downloads.onActivityResult(request, result, data);
+    }
+
+    @Override protected void onDestroy() {
+        invalidateDownloads(false);
+        if (extension != null) {
+            extension.setMessageDelegate(null,"attachmentproof");
+            if (experimentalFilterBuild()) extension.setMessageDelegate(null,"pixelfilter");
+            for (GeckoSession tab : tabs.keySet()) tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
+        }
+        worker.shutdownNow();
+        if (engine != null) engine.releaseSession();
+        for (GeckoSession tab : tabs.keySet()) tab.close();
+        tabs.clear();
+        super.onDestroy();
+    }
+}
