@@ -996,7 +996,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Menu pageMenu = menu.addSubMenu("Pagina e zoom");
         menuAction(pageMenu, "Aumenta zoom", pageOpen, () -> tab.web.zoomIn());
         menuAction(pageMenu, "Riduci zoom", pageOpen, () -> tab.web.zoomOut());
-        menuAction(pageMenu, "Apri in Tor Browser", torTarget(tab) != null, () -> confirmTorHandoff(tab));
+        menuAction(pageMenu, "Apri in Tor Browser (app esterna)", torTarget(tab) != null, () -> confirmTorHandoff(tab));
         menuAction(pageMenu, "Copia link senza tracciamento", cleanCopyTarget(tab) != null,
             () -> copyCleanLink(tab));
 
@@ -1025,10 +1025,10 @@ public final class ProtectedBrowserActivity extends Activity {
                 menuAction(menu, "Gecko HTTPS · QA interno", true, () -> startActivity(internalGecko));
         }
         Menu tor = menu.addSubMenu("Tor");
-        menuAction(tor, "Lettore Tor integrato", new java.io.File(getApplicationInfo().nativeLibraryDir, "libtor.so").isFile(), () ->
+        menuAction(tor, "Lettore Tor integrato (solo testo)", new java.io.File(getApplicationInfo().nativeLibraryDir, "libtor.so").isFile(), () ->
             startActivity(new Intent(this, TorReaderActivity.class)));
-        menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
-        menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
+        menuAction(tor, "Avvia Tor Browser (app esterna)", true, this::startTorWithoutAddress);
+        menuAction(tor, "Nuovo indirizzo in Tor Browser (app esterna)", true, this::promptPrivateTorAddress);
         popup.show();
     }
 
@@ -1096,11 +1096,11 @@ public final class ProtectedBrowserActivity extends Activity {
         long navigation = tab.readerNavigation;
         long selection = selectionEpoch;
         new AlertDialog.Builder(this)
-            .setTitle("Apri in Tor Browser")
+            .setTitle("Apri in Tor Browser (app esterna)")
             .setMessage("Apri questo indirizzo nell’app Tor Browser separata? La visita già fatta in ADS Kill non passa da Tor."
                 + "\n\n" + target + "\n\nI parametri e il frammento dell’indirizzo non saranno inviati.")
             .setNegativeButton("Annulla", null)
-            .setPositiveButton("Apri in Tor Browser", (dialog, button) -> {
+            .setPositiveButton("Apri in Tor Browser (app esterna)", (dialog, button) -> {
                 if (navigation != tab.readerNavigation || selection != selectionEpoch
                         || !target.equals(torTarget(tab))) return;
                 launchTorBrowser(target);
@@ -1121,7 +1121,7 @@ public final class ProtectedBrowserActivity extends Activity {
         url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         url.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(2048) });
         AlertDialog entry = new AlertDialog.Builder(this)
-            .setTitle("Nuovo indirizzo in Tor Browser")
+            .setTitle("Nuovo indirizzo in Tor Browser (app esterna)")
             .setMessage("Inserisci un indirizzo HTTPS. ADS Kill non lo caricherà né lo aggiungerà alla cronologia.")
             .setView(url)
             .setNegativeButton("Annulla", null)
@@ -1138,11 +1138,11 @@ public final class ProtectedBrowserActivity extends Activity {
                 url.setText("");
                 entry.dismiss();
                 new AlertDialog.Builder(this)
-                    .setTitle("Apri in Tor Browser")
+                    .setTitle("Apri in Tor Browser (app esterna)")
                     .setMessage("Questo indirizzo sarà aperto soltanto nell’app Tor Browser separata."
                         + "\n\n" + target + "\n\nI parametri e il frammento non saranno inviati.")
                     .setNegativeButton("Annulla", null)
-                    .setPositiveButton("Apri in Tor Browser", (dialog, choice) -> {
+                    .setPositiveButton("Apri in Tor Browser (app esterna)", (dialog, choice) -> {
                         if (resumed) launchTorBrowser(target);
                     }).show();
             }));
