@@ -239,37 +239,23 @@ public final class TorReaderActivity extends Activity {
     }
 
     private CharSequence safeText(TorReaderClient.Target current, TorReaderClient.Page page) {
-        if (!page.html()) return page.text();
-        android.text.Spanned parsed = Html.fromHtml(page.text(), Html.FROM_HTML_MODE_COMPACT);
-        // Keep only text and our own spans. Never copy URLSpan or any other upstream span.
-        var text = new android.text.SpannableString(parsed.toString());
-        int count = 0;
-        for (var link : parsed.getSpans(0, parsed.length(), android.text.style.URLSpan.class)) {
-            if (++count > 160) break;
-            var target = TorReaderNavigation.link(current, link.getURL());
-            int start = parsed.getSpanStart(link), end = parsed.getSpanEnd(link);
-            if (target == null || start < 0 || end <= start) continue;
-            text.setSpan(new android.text.style.ClickableSpan() {
-                @Override public void onClick(View view) {
-                    var visible = navigation.current();
-                    if (visible == null || visible.content() != text || !submit.isEnabled() || isFinishing()) return;
-                    if (TorReaderNavigation.sameOrigin(current, target)) {
-                        requestPage(target);
-                    } else if (originChoice == null) {
-                        originChoice = new android.app.AlertDialog.Builder(TorReaderActivity.this)
-                            .setTitle("Altro sito tramite Tor")
-                            .setMessage("Aprire " + target.host() + " nel lettore Tor?")
-                            .setNegativeButton("Annulla", null)
-                            .setPositiveButton("Apri tramite Tor", (d, w) -> {
-                                if (navigation.current() == visible && submit.isEnabled()) requestPage(target);
-                            }).create();
-                        originChoice.setOnDismissListener(d -> originChoice = null);
-                        originChoice.show();
-                    }
-                }
-            }, start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        return text;
+        return TorReaderLinks.render(current, page, (text, target) -> {
+            var visible = navigation.current();
+            if (visible == null || visible.content() != text || !foreground || !submit.isEnabled() || isFinishing()) return;
+            if (TorReaderNavigation.sameOrigin(current, target)) {
+                requestPage(target);
+            } else if (originChoice == null) {
+                originChoice = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Altro sito tramite Tor")
+                    .setMessage("Aprire " + target.host() + " nel lettore Tor?")
+                    .setNegativeButton("Annulla", null)
+                    .setPositiveButton("Apri tramite Tor", (d, w) -> {
+                        if (foreground && navigation.current() == visible && submit.isEnabled()) requestPage(target);
+                    }).create();
+                originChoice.setOnDismissListener(d -> originChoice = null);
+                originChoice.show();
+            }
+        });
     }
 
     private void showPage(ReaderPage page) {
