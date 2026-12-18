@@ -99,21 +99,7 @@ public final class MainActivity extends Activity {
         LinearLayout root = column();
         root.setPadding(dp(17), dp(22), dp(17), dp(24));
         scroller.addView(root);
-        Intent everyday = BrowserRoute.everyday(this);
-        if (everyday == null) {
-            setContentView(scroller);
-        } else {
-            // Keep the normal browser action available when the dashboard's scroll is restored.
-            LinearLayout frame = column();
-            frame.setBackgroundColor(UiPrefs.background(this));
-            Button browse = actionButton("Apri browser", true);
-            browse.setOnClickListener(v -> startActivity(everyday));
-            LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-1, dp(46));
-            action.setMargins(dp(17), dp(8), dp(17), dp(2));
-            frame.addView(browse, action);
-            frame.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
-            setContentView(frame);
-        }
+        setContentView(scroller);
 
         LinearLayout hero = card();
         LinearLayout title = new LinearLayout(this);
@@ -246,8 +232,7 @@ public final class MainActivity extends Activity {
         home.addView(protection);
 
         LinearLayout browser = card();
-        Button protectedBrowser = actionButton(BrowserRoute.everyday(this) != null
-            ? "Browser classico (WebView)" : "Navigazione protetta (beta)", false);
+        Button protectedBrowser = actionButton("Navigazione protetta (beta)", false);
         protectedBrowser.setOnClickListener(v -> startActivity(
             new Intent(this, ProtectedBrowserActivity.class)));
         browser.addView(protectedBrowser);

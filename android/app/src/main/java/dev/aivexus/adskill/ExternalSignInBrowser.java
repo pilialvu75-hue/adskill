@@ -16,11 +16,10 @@ final class ExternalSignInBrowser {
         return new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
     }
 
-    static Intent create(PackageManager packages, String url, String ownPackage) {
+    static Intent create(PackageManager packages, String url) {
         ResolveInfo result = packages.resolveActivity(view(BROWSER_PROBE),
             PackageManager.MATCH_DEFAULT_ONLY | PackageManager.GET_RESOLVED_FILTER);
-        if (result == null || result.activityInfo == null || !result.activityInfo.exported
-                || ownPackage.equals(result.activityInfo.packageName)) return null;
+        if (result == null || result.activityInfo == null || !result.activityInfo.exported) return null;
         IntentFilter filter = result.filter;
         if (filter == null || !filter.hasAction(Intent.ACTION_VIEW)
                 || !filter.hasCategory(Intent.CATEGORY_BROWSABLE)

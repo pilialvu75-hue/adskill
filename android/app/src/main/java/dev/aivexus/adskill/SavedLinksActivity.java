@@ -25,8 +25,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class SavedLinksActivity extends Activity {
-    public static final String GECKO_HOME_ONLY = "dev.aivexus.adskill.GECKO_HOME_ONLY";
-    public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
+    static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Long> earlier = new ArrayList<>();
     private final Runnable searchPage = this::refresh;
@@ -59,7 +58,7 @@ public final class SavedLinksActivity extends Activity {
             earlier.clear();
             refresh();
         }));
-        if (!getIntent().getBooleanExtra(GECKO_HOME_ONLY, false)) shell.addView(save);
+        shell.addView(save);
         search = new EditText(this);
         search.setSingleLine(true);
         search.setHint("Cerca per nome o indirizzo");
@@ -269,31 +268,6 @@ public final class SavedLinksActivity extends Activity {
                     refresh();
                 });
             })).show();
-    }
-
-    /** Submit an explicitly selected HTTPS origin without touching session or credential storage. */
-    public static void savePublicOrigin(Activity activity, String origin) {
-        try {
-            java.net.URI parsed = java.net.URI.create(origin);
-            if (!"https".equals(parsed.getScheme()) || parsed.getHost() == null
-                    || parsed.getRawUserInfo() != null || parsed.getRawQuery() != null
-                    || parsed.getRawFragment() != null || !"/".equals(parsed.getRawPath())) return;
-        } catch (IllegalArgumentException invalid) { return; }
-        SavedLinkDatabase.IO.execute(() -> {
-            String message;
-            try {
-                message = switch (SavedLinkDatabase.get(activity).save(origin)) {
-                    case SAVED -> "Sito salvato";
-                    case DUPLICATE -> "Sito già salvato";
-                    default -> "Sito non salvato";
-                };
-            } catch (RuntimeException error) { message = "Salvataggio non riuscito"; }
-            String result = message;
-            activity.runOnUiThread(() -> {
-                if (!activity.isFinishing() && !activity.isDestroyed())
-                    android.widget.Toast.makeText(activity, result, android.widget.Toast.LENGTH_SHORT).show();
-            });
-        });
     }
 
     /** This callback is invoked only by an explicit foreground button tap. */

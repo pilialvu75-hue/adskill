@@ -12,21 +12,12 @@ final class BrowserGuard {
             URI uri = URI.create(raw);
             String host = uri.getHost();
             if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null
-                || uri.getRawUserInfo() != null || host.endsWith(".") || isOnionHost(host)
+                || uri.getRawUserInfo() != null || host.endsWith(".")
                 || uri.getPort() == 0 || uri.getPort() > 65535) return null;
             return uri;
         } catch (IllegalArgumentException | NullPointerException ignored) {
             return null;
         }
-    }
-
-    // Never ask the ordinary browser or system resolver to visit an onion service.
-    // Normalize case and the DNS root dot even for intercepted non-HTTPS requests.
-    static boolean isOnionHost(String rawHost) {
-        if (rawHost == null) return false;
-        String host = rawHost.toLowerCase(Locale.ROOT);
-        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-        return "onion".equals(host) || host.endsWith(".onion");
     }
 
     static String origin(URI uri) {

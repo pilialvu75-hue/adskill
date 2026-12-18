@@ -7,9 +7,25 @@ def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true
 if (directArm64 && !otaBeta)
     throw new GradleException('Direct ARM64 release requires Beta identity')
 
+def mergedDirectJava = layout.buildDirectory.dir('generated/directArm64MainJava')
+if (directArm64) {
+    tasks.register('stageDirectArm64MainJava', Sync) {
+        from('src/directOverlay/main/java')
+        from('src/main/java')
+        into(mergedDirectJava)
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    }
+    tasks.named('preBuild').configure { dependsOn('stageDirectArm64MainJava') }
+}
+
 android {
     namespace 'dev.aivexus.adskill'
     if (directArm64) {
+        buildFeatures { resValues = true }
+        sourceSets.main {
+            java.setSrcDirs([mergedDirectJava])
+            manifest.srcFile('src/directOverlay/main/AndroidManifest.xml')
+        }
         compileSdk { version = release(37) { minorApiLevel = 2 } }
     } else {
         compileSdk 35
@@ -47,6 +63,7 @@ android {
         sourceSets.release {
             java.srcDir('src/everydayCandidate/java')
             assets.srcDir('src/directArm64Assets')
+            assets.srcDir('src/directOverlay/main/assets')
             manifest.srcFile('src/everydayCandidate/AndroidManifest.xml')
         }
     }
@@ -82,7 +99,7 @@ androidComponents {
 
 dependencies {
     if (directArm64) releaseImplementation 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
-    implementation 'info.guardianproject:tor-android:0.4.9.18.1'
+    if (directArm64) releaseImplementation 'info.guardianproject:tor-android:0.4.9.18.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     testImplementation 'junit:junit:4.13.2'

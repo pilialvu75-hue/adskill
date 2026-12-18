@@ -1,0 +1,333 @@
+package dev.aivexus.adskill;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+public final class SavedLinksActivity extends Activity {
+    public static final String GECKO_HOME_ONLY = "dev.aivexus.adskill.GECKO_HOME_ONLY";
+    public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ArrayList<Long> earlier = new ArrayList<>();
+    private final Runnable searchPage = this::refresh;
+    private SavedLinkDatabase store;
+    private ListView list;
+    private EditText search;
+    private TextView status;
+    private Button previous;
+    private Button next;
+    private long before;
+    private long generation;
+    private String feedback = "";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        store = SavedLinkDatabase.get(this);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setFitsSystemWindows(true);
+        int padding = Math.round(12 * getResources().getDisplayMetrics().density);
+        shell.setPadding(padding, padding, padding, padding);
+        TextView title = new TextView(this);
+        title.setText("Link salvati");
+        title.setTextSize(24);
+        title.setAccessibilityHeading(true);
+        shell.addView(title);
+        Button save = button("Salva link copiato", () -> saveCopied(this, message -> {
+            feedback = message;
+            before = 0;
+            earlier.clear();
+            refresh();
+        }));
+        if (!getIntent().getBooleanExtra(GECKO_HOME_ONLY, false)) shell.addView(save);
+        search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Cerca per nome o indirizzo");
+        search.setContentDescription("Cerca nei link salvati");
+        search.setFilters(new InputFilter[] { new InputFilter.LengthFilter(256) });
+        if (state != null) search.setText(state.getString("search", ""));
+        shell.addView(search);
+        status = new TextView(this);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        shell.addView(status);
+        list = new ListView(this);
+        shell.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout nav = new LinearLayout(this);
+        previous = button("Precedenti", () -> {
+            if (earlier.isEmpty()) return;
+            before = earlier.remove(earlier.size() - 1);
+            refresh();
+        });
+        next = button("Successivi", () -> {});
+        nav.addView(previous, new LinearLayout.LayoutParams(0, -2, 1));
+        nav.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+        shell.addView(nav);
+        shell.addView(button("Indietro", this::finish));
+        shell.setFocusableInTouchMode(true);
+        setContentView(shell);
+        shell.requestFocus();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int beforeText, int count) {
+                generation++;
+                before = 0;
+                earlier.clear();
+                feedback = "";
+                setLoading();
+                main.removeCallbacks(searchPage);
+                main.postDelayed(searchPage, 200);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        refresh();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putString("search", search.getText().toString());
+        super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onDestroy() {
+        main.removeCallbacks(searchPage);
+        super.onDestroy();
+    }
+
+    private Button button(String text, Runnable click) {
+        Button result = new Button(this);
+        result.setText(text);
+        result.setOnClickListener(v -> click.run());
+        return result;
+    }
+
+    private void setLoading() {
+        list.setEnabled(false);
+        previous.setEnabled(false);
+        next.setEnabled(false);
+        status.setText("Caricamento…");
+    }
+
+    private void refresh() {
+        main.removeCallbacks(searchPage);
+        long token = ++generation;
+        long cursor = before;
+        String query = search.getText().toString().trim();
+        setLoading();
+        SavedLinkDatabase.IO.execute(() -> {
+            try {
+                SavedLinkDatabase.Page result = store.page(query, cursor);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || token != generation) return;
+                    if (result.links.isEmpty() && !earlier.isEmpty()) {
+                        before = earlier.remove(earlier.size() - 1);
+                        refresh();
+                    } else {
+                        show(result, query);
+                    }
+                });
+            } catch (RuntimeException error) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && token == generation) {
+                        status.setText("Impossibile leggere i link salvati");
+                        next.setText("Riprova");
+                        next.setOnClickListener(v -> refresh());
+                        next.setEnabled(true);
+                    }
+                });
+            }
+        });
+    }
+
+    private void show(SavedLinkDatabase.Page page, String query) {
+        List<SavedLinkDatabase.Entry> links = page.links;
+        String info = links.isEmpty()
+                ? (query.isEmpty() ? "Nessun link salvato" : "Nessun risultato")
+                : "Pagina " + (earlier.size() + 1);
+        status.setText(feedback.isEmpty() ? info : feedback + " · " + info);
+        feedback = "";
+        list.setAdapter(new ArrayAdapter<SavedLinkDatabase.Entry>(this,
+                android.R.layout.simple_list_item_2, android.R.id.text1, links) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                View row = super.getView(position, recycled, parent);
+                SavedLinkDatabase.Entry entry = getItem(position);
+                TextView primary = row.findViewById(android.R.id.text1);
+                TextView secondary = row.findViewById(android.R.id.text2);
+                primary.setText(entry.label());
+                primary.setMaxLines(2);
+                primary.setEllipsize(TextUtils.TruncateAt.END);
+                secondary.setText(entry.title.isEmpty() ? "" : entry.url);
+                secondary.setVisibility(entry.title.isEmpty() ? View.GONE : View.VISIBLE);
+                secondary.setMaxLines(2);
+                secondary.setEllipsize(TextUtils.TruncateAt.END);
+                return row;
+            }
+        });
+        list.setOnItemClickListener((parent, row, index, id) -> actions(links.get(index)));
+        list.setEnabled(true);
+        previous.setEnabled(!earlier.isEmpty());
+        next.setText("Successivi");
+        next.setEnabled(page.hasNext);
+        next.setOnClickListener(v -> {
+            if (!page.hasNext || links.isEmpty()) return;
+            earlier.add(before);
+            before = links.get(links.size() - 1).id;
+            refresh();
+        });
+    }
+
+    private void actions(SavedLinkDatabase.Entry entry) {
+        new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
+            .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
+                (dialog, which) -> {
+                    if (which == 0) open(entry.url);
+                    else if (which == 1) rename(entry);
+                    else if (which == 2) confirmDelete(entry);
+                })
+            .setNegativeButton("Annulla", null).show();
+    }
+
+    private void rename(SavedLinkDatabase.Entry entry) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, 0, padding, 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Nome del link");
+        name.setContentDescription("Nome del link");
+        name.setFilters(new InputFilter[] { new InputFilter.LengthFilter(SavedLinkDatabase.TITLE_LIMIT) });
+        name.setText(entry.title);
+        name.setSelection(name.length());
+        form.addView(name);
+        TextView note = new TextView(this);
+        note.setText("Lascia vuoto per mostrare di nuovo l’indirizzo.");
+        form.addView(note);
+        new AlertDialog.Builder(this).setTitle("Rinomina link salvato").setView(form)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Salva", (dialog, which) -> {
+                String title = name.getText().toString();
+                SavedLinkDatabase.IO.execute(() -> {
+                    String result;
+                    try {
+                        result = store.rename(entry.id, title) ? "Nome aggiornato" : "Link già rimosso";
+                    } catch (RuntimeException error) {
+                        result = "Modifica del nome non riuscita";
+                    }
+                    String message = result;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        feedback = message;
+                        refresh();
+                    });
+                });
+            }).show();
+    }
+
+    private void open(String url) {
+        if (BrowserGuard.https(url) == null) return;
+        if (getCallingActivity() != null) {
+            setResult(RESULT_OK, new Intent().putExtra(LINK, url));
+            finish();
+        } else {
+            startActivity(new Intent(this, ProtectedBrowserActivity.class).putExtra(LINK, url));
+        }
+    }
+
+    private void confirmDelete(SavedLinkDatabase.Entry entry) {
+        new AlertDialog.Builder(this).setTitle("Eliminare questo link?")
+            .setMessage(entry.url).setNegativeButton("Annulla", null)
+            .setPositiveButton("Elimina", (dialog, which) -> SavedLinkDatabase.IO.execute(() -> {
+                String result;
+                try {
+                    result = store.delete(entry.id) ? "Link eliminato" : "Link già rimosso";
+                } catch (RuntimeException error) {
+                    result = "Eliminazione non riuscita";
+                }
+                String message = result;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    feedback = message;
+                    refresh();
+                });
+            })).show();
+    }
+
+    /** Submit an explicitly selected HTTPS origin without touching session or credential storage. */
+    public static void savePublicOrigin(Activity activity, String origin) {
+        try {
+            java.net.URI parsed = java.net.URI.create(origin);
+            if (!"https".equals(parsed.getScheme()) || parsed.getHost() == null
+                    || parsed.getRawUserInfo() != null || parsed.getRawQuery() != null
+                    || parsed.getRawFragment() != null || !"/".equals(parsed.getRawPath())) return;
+        } catch (IllegalArgumentException invalid) { return; }
+        SavedLinkDatabase.IO.execute(() -> {
+            String message;
+            try {
+                message = switch (SavedLinkDatabase.get(activity).save(origin)) {
+                    case SAVED -> "Sito salvato";
+                    case DUPLICATE -> "Sito già salvato";
+                    default -> "Sito non salvato";
+                };
+            } catch (RuntimeException error) { message = "Salvataggio non riuscito"; }
+            String result = message;
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing() && !activity.isDestroyed())
+                    android.widget.Toast.makeText(activity, result, android.widget.Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    /** This callback is invoked only by an explicit foreground button tap. */
+    static void saveCopied(Activity activity, Consumer<String> result) {
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            result.accept("Nessun link copiato negli appunti");
+            return;
+        }
+        if (clip.getItemCount() != 1) {
+            result.accept("Copia un solo link HTTPS");
+            return;
+        }
+        ClipData.Item item = clip.getItemAt(0);
+        CharSequence plainText = item.getText();
+        // Inspect text/the URI string only; never resolve content or open a link while saving.
+        String input = plainText != null ? plainText.toString()
+            : item.getUri() == null ? null : item.getUri().toString();
+        SavedLinkDatabase.IO.execute(() -> {
+            String outcome;
+            try {
+                switch (SavedLinkDatabase.get(activity).save(input)) {
+                    case SAVED: outcome = "Link copiato salvato"; break;
+                    case DUPLICATE: outcome = "Link già salvato"; break;
+                    default: outcome = "Copia un indirizzo HTTPS valido, senza altro testo";
+                }
+            } catch (RuntimeException error) {
+                outcome = "Salvataggio non riuscito";
+            }
+            String message = outcome;
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing() && !activity.isDestroyed()) result.accept(message);
+            });
+        });
+    }
+}
