@@ -257,6 +257,12 @@ public final class EverydayBrowser extends Activity {
                 if (source == session) resetCommit();
                 return GeckoResult.allow();
             }
+            @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
+                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                var explanation = EverydayLoadError.explain(error);
+                // No URL, certificate data, origin exception, outbound fallback or copied secrets.
+                return explanation == null ? null : GeckoResult.fromValue(explanation.html());
+            }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
                 if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return;
@@ -486,7 +492,7 @@ public final class EverydayBrowser extends Activity {
         }
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
-            address.setError("Usa un indirizzo HTTPS pubblico o digita una ricerca");
+            address.setError(EverydayAddress.invalidHint(address.getText().toString()));
             return;
         }
         address.clearFocus();
