@@ -22,6 +22,7 @@ public final class EverydayBrowser extends Activity {
         String address = "", title = "";
         boolean back, forward;
         PublicTrackerGrant.Commit proof;
+        final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
         Tab(int label) { this.label = label; }
     }
     private GeckoView engine;
@@ -33,6 +34,7 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
     private Button saveSite;
+    private boolean keepRecent;
     private WebExtension extension;
     private boolean visible, ready, on;
     private long generation;
@@ -126,6 +128,7 @@ public final class EverydayBrowser extends Activity {
             // Intent carries no URL, history, cookies, headers, or session ID.
             startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class));
         });
+        action(links, "Cronologia", this::showRecent);
         root.addView(links);
         root.addView(engine, new LinearLayout.LayoutParams(-1, 0, 1));
         downloads = new EverydayAttachment(this, runtime);
@@ -263,6 +266,38 @@ public final class EverydayBrowser extends Activity {
             }).show();
     }
 
+    private void showRecent() {
+        var dialog = new android.app.AlertDialog.Builder(this).setTitle("Cronologia della scheda");
+        if (!keepRecent) {
+            dialog.setMessage("Disattivata. Se la attivi, ricorda solo i siti visitati da ora in poi. "
+                    + "Si cancella chiudendo la scheda o l’app.").setPositiveButton("Attiva cronologia",
+                            (d, i) -> keepRecent = true);
+        } else {
+            var tab = tabs.get(session);
+            String[] sites = tab == null ? new String[0] : tab.recent.toArray(String[]::new);
+            if (sites.length == 0) dialog.setMessage("Nessun sito registrato nella scheda");
+            else dialog.setItems(sites, (d, i) -> {
+                if (!keepRecent || tabs.get(session) != tab || !tab.recent.contains(sites[i])) return;
+                address.setText(sites[i]);
+                submit();
+            });
+            dialog.setNeutralButton("Disattiva e svuota", (d, i) -> {
+                keepRecent = false;
+                for (Tab each : tabs.values()) each.recent.clear();
+            });
+        }
+        dialog.setNegativeButton("Chiudi", null).show();
+    }
+
+    private void recordRecent(Tab tab) {
+        if (!keepRecent || !visible || tabs.get(session) != tab) return;
+        String origin = currentSavableOrigin();
+        if (origin == null) return;
+        tab.recent.remove(origin);
+        tab.recent.add(origin);
+        if (tab.recent.size() > 30) tab.recent.remove(tab.recent.iterator().next());
+    }
+
     private static String publicOrigin(String url) {
         if (url == null || !CommittedPublicDocument.ordinaryAddress(url) || !EverydayAddress.allowed(url)) return null;
         try {
@@ -332,6 +367,7 @@ public final class EverydayBrowser extends Activity {
                 policy.committed(browserCommit);
                 if (!browserCommit.ordinary()) browserCommit = null;
                 tabs.get(candidate).proof = browserCommit;
+                recordRecent(tabs.get(candidate));
                 renderShield();
                 return GeckoResult.fromValue(browserCommit != null);
             }
