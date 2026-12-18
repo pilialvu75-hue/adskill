@@ -158,7 +158,8 @@ jobs:
           assert toolbar[4].get("text") == "2"
           assert any(n.get("text") == "ADS Kill" for n in nodes)
           assert any(n.get("text") == "Bookmarks" for n in nodes)
-          assert not any(n.get("text") in ("Search or enter an address", "Blocked DNS requests:", "Show DNS statistics") for n in nodes)
+          assert not any(n.get("text") in ("Blocked DNS requests:", "Show DNS statistics") for n in nodes)
+          assert not any(n.get("class") == "android.widget.Button" and n.get("text") == "Search or enter an address" for n in nodes)
           PY
           tap_label 'Search or enter an address'
           adb -s emulator-5554 shell input text 'erase-me'
