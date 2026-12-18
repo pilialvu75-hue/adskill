@@ -1,7 +1,7 @@
 """Only timings and counts; no values from web requests."""
 from pathlib import Path
 import re
-import sys
+import sys, os
 data=Path(sys.argv[1]).read_text()
 hits=Path(sys.argv[2]).read_text().splitlines()
 fail_open=hits.count("COLLECTOR_GET")-12
@@ -11,6 +11,7 @@ rust=[tuple(map(int,x)) for x in re.findall(r"code=(\d+) wall=(\d+) cpu=(\d+)",d
 full=data.count("queue_full")
 assert "ADSKILL_BURST_JAVA: ready" in data or "ADSKILL_BURST_JAVA : ready" in data
 assert java and rust and 0 <= fail_open <= 40 and neutral == 40, (len(java),len(rust),fail_open,neutral)
+print(f"Variant={os.environ.get('ADSKILL_BURST_VARIANT')} trial={os.environ.get('ADSKILL_BURST_TRIAL')} joined={data.count('joined')} valid_block={sum(j[4]==1 and j[5]=='true' for j in java)}")
 print(f"BURST requests=40 allowlisted collector reached proxy={fail_open}; neutral reached proxy={neutral}; queue-full={full}")
 for verdict in (-1,0,1):
     rows=[j for j in java if j[4]==verdict]

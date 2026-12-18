@@ -1,6 +1,6 @@
 """Instrument the real candidate only in the CI checkout, not in app sources on the branch."""
 from pathlib import Path
-import sys
+import sys, os
 
 def replace(path, old, new):
     source=path.read_text()
@@ -82,3 +82,37 @@ replace(java,"""                        try {
 replace(java,"if (!isDestroyed()) { ready = true; renderShield(); }",
         'if (!isDestroyed()) { ready = true; renderShield(); android.util.Log.i("ADSKILL_BURST_JAVA", "ready"); }')
 print("Ephemeral timing instrumentation; no timeout or provenance changes")
+
+if os.environ.get("ADSKILL_BURST_VARIANT") == "coalesce":
+    replace(java, "    private boolean visible, ready, on;", """    private boolean visible, ready, on;
+    // UI thread. Never cache a completed verdict or share it across a revoked grant.
+    private long filterGrantEpoch;
+    private record Flight(PublicTrackerGrant owner, PublicTrackerGrant.Input input, long epoch, long selection) {}
+    private final java.util.Map<Flight, GeckoResult<Object>> inFlight = new java.util.HashMap<>();
+    private void retireFilterFlights() {
+        filterGrantEpoch++;
+        inFlight.clear();
+    }""")
+    replace(java, "            if (on) {", "            if (on) {\n                retireFilterFlights();")
+    replace(java, "    private void resetCommit() {", "    private void resetCommit() {\n        retireFilterFlights();")
+    replace(java, """    @Override protected void onPause() {
+        visible = false;""", """    @Override protected void onPause() {
+        retireFilterFlights();
+        visible = false;""")
+    replace(java, """                        GeckoResult<Object> reply = new GeckoResult<>();
+                        long enqueue""", """                        var flight = new Flight(evaluator, input, filterGrantEpoch, selectedVersion);
+                        var equivalent = inFlight.get(flight);
+                        if (equivalent != null) {
+                            android.util.Log.i("ADSKILL_BURST_JAVA", "joined");
+                            return equivalent;
+                        }
+                        GeckoResult<Object> reply = new GeckoResult<>();
+                        inFlight.put(flight, reply);
+                        long enqueue""")
+    replace(java, """                                    boolean allowBlock = visible && on && selectionEpoch == selectedVersion""",
+            """                                    inFlight.remove(flight, reply);
+                                    boolean allowBlock = filterGrantEpoch == flight.epoch()
+                                            && visible && on && selectionEpoch == selectedVersion""")
+    replace(java,'                            android.util.Log.i("ADSKILL_BURST_JAVA", "queue_full");',
+            '                            inFlight.remove(flight, reply);\n                            android.util.Log.i("ADSKILL_BURST_JAVA", "queue_full");')
+    print("Experiment: share only matching in-flight decisions under the same verified grant; budgets unchanged")
