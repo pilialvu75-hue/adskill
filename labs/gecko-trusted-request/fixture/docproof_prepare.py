@@ -6,7 +6,7 @@ def one(path,a,b):
  path.write_text(s.replace(a,b))
 js=p/"assets/public-tracker/filter.js"
 one(js,"browser.runtime.onMessage.addListener((type, sender) => {",'''const observedSenders = new Map();
-let shadow = null, qaEvaluate = null, shadowEpoch = 0, raceRelease = null, postAckProbe = null;
+let shadow = null, qaEvaluate = null, shadowEpoch = 0, raceRelease = null, postAckProbe = null, qaPort = null;
 async function sendShadow(values) {
     try { await browser.runtime.sendNativeMessage("docgate",values); } catch (_) {}
 }
@@ -138,7 +138,7 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                     if (qaEvaluate && current && current.id === request.id && current.url === request.url
                         && observedSenders.get(request.tab) === current && await isCurrent(request.tab,current)
                         && observedSenders.get(request.tab) === current && started === shadowEpoch)
-                        shadow = {tab:request.tab,commit:current};
+                        shadow = {tab:request.tab,commit:current,epoch:shadowEpoch,port,at:performance.now()};
                     await sendShadow({shadowGrant:!!shadow});
                 } else if (request.shadowOp === "generation") {
                     const captured = commits.get(request.tab);
@@ -229,7 +229,7 @@ one(activity,"                        if (row.has(\"wasmSelftest\")) {",'''     
                         if (row.has("wasmSelftest")) {''')
 
 one(js,"    port.onDisconnect.addListener(() => setTimeout(connectAttachment,500));",
-       "    port.onDisconnect.addListener(() => { shadow=null; shadowEpoch++; setTimeout(connectAttachment,500); });")
+       "    qaPort=port; port.onDisconnect.addListener(() => { if(qaPort===port) qaPort=null; shadow=null; shadowEpoch++; setTimeout(connectAttachment,500); });")
 one(activity,'        action(shadowRow,"Pausa shadow QA", () -> retireShadow("pause"));','''        action(shadowRow,"Pausa shadow QA", () -> preAck("pause", () -> {}));
         var moves = new LinearLayout(this);
         action(moves,"Scheda pre ACK", () -> preAck("tab", () -> { if (tabs.size() < MAX_TABS) openTab(); }));
@@ -368,6 +368,33 @@ one(activity,'''                        if (row.has("shadowGeneration")) {''',''
                             android.util.Log.i("ADSKILL_DOC","history_stage=" + event + " tag=" + tag
                                 + " seq=" + row.optInt("seq") + " reused=" + row.optBoolean("reused")
                                 + " exact=" + row.optBoolean("exact"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("shadowGeneration")) {''')
+
+one(js,'    if (!commit || overflow', '''    // Closed QA only: caller pages/paths and resource query shape are part of the lab, not production.
+    if (e.url.startsWith("https://www.google-analytics.com/") && e.url.includes("?closedWasm=")) {
+        const t0=performance.now();
+        const grant=shadow;
+        let cancel=false;
+        if (qaEvaluate && qaPort && grant && grant.port===qaPort && grant.epoch===shadowEpoch
+            && performance.now()-grant.at < 25000 && commit===grant.commit && grant.tab===e.tabId
+            && validId(e.documentId) && e.documentId===commit.id && observedSenders.get(e.tabId)===commit
+            && e.documentUrl===commit.url && e.originUrl===commit.url
+            && e.incognito===false && e.frameId===0 && e.parentFrameId===-1
+            && e.type==="image" && e.method==="GET" && !overflow && !redirects.has(e.requestId)
+            && (commit.url==="https://www.mozilla.org/qa" || commit.url==="https://www.iana.org/qa")) {
+            const target=new URL(e.url);
+            try { cancel=qaEvaluate(target.origin+target.pathname,commit.url)===1; } catch (_) {}
+        }
+        // Diagnostic does not participate in the blocking result.
+        const us=Math.round((performance.now()-t0)*1000);
+        sendShadow({qaClosedCancel:cancel,us});
+        return cancel ? {cancel:true} : {};
+    }
+    if (!commit || overflow''')
+one(activity,'''                        if (row.has("shadowGeneration")) {''','''                        if (row.has("qaClosedCancel")) {
+                            android.util.Log.i("ADSKILL_DOC","closed_cancel=" + row.optBoolean("qaClosedCancel") + " us=" + row.optInt("us"));
                             return GeckoResult.fromValue(true);
                         }
                         if (row.has("shadowGeneration")) {''')
