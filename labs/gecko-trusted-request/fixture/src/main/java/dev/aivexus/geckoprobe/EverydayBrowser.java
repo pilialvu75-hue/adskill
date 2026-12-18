@@ -65,6 +65,27 @@ public final class EverydayBrowser extends Activity {
             return;
         }
         engine = new GeckoView(this);
+        engine.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
+        engine.setAutofillEnabled(false);
+        var autofill = new Button(this);
+        autofill.setText("Attiva compilazione automatica Android");
+        autofill.setOnClickListener(v -> {
+            boolean enable = !engine.getAutofillEnabled();
+            engine.setAutofillEnabled(enable);
+            autofill.setText(enable ? "Disattiva compilazione automatica Android"
+                    : "Attiva compilazione automatica Android");
+        });
+        autofill.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        root.addView(autofill);
+        if (getPackageName().endsWith(".bravelab")
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && new java.io.File(getFilesDir(), "everyday-controlled-https/run-controlled").isFile()) {
+            engine.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int[] loc = new int[2];
+                engine.getLocationOnScreen(loc);
+                android.util.Log.i("ADSKILL_GECKO_AUTH", "fixture_surface " + loc[0] + " " + loc[1]);
+            });
+        }
         shield = new Button(this);
         shield.setText("Attiva filtro pixel per questo sito");
         shield.setEnabled(false);
@@ -92,6 +113,7 @@ public final class EverydayBrowser extends Activity {
         });
         root.addView(shield);
         var toolbar = new LinearLayout(this);
+        toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
         root.addView(toolbar);
         var navigation = new LinearLayout(this);
@@ -189,7 +211,7 @@ public final class EverydayBrowser extends Activity {
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
-                if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
+                if (source != candidate || req.target == TARGET_WINDOW_NEW || !(EverydayAddress.allowed(req.uri) || qaAutofillUrl(req.uri)))
                     return GeckoResult.deny();
                 tab.proof = null;
                 if (source == session) resetCommit();
@@ -282,7 +304,24 @@ public final class EverydayBrowser extends Activity {
         return proof.session() == session && proof.document().equals(shown) ? publicOrigin(shown) : null;
     }
 
+    private boolean qaAutofillUrl(String url) {
+        return getPackageName().endsWith(".bravelab")
+                && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && new java.io.File(getFilesDir(), "everyday-controlled-https/run-autofill").isFile()
+                && java.util.Set.of("https://localhost:18443/login", "https://localhost:18443/submit",
+                    "https://localhost:18443/success", "https://localhost:18443/logout").contains(url);
+    }
+
     private void submit() {
+        String requested = address.getText().toString();
+        if ("https://localhost:18443/login".equals(requested) && qaAutofillUrl(requested)) {
+            address.clearFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(address.getWindowToken(), 0);
+            resetCommit();
+            session.loadUri(requested);
+            return;
+        }
         var destination = EverydayAddress.resolve(address.getText().toString());
         if (destination == null) {
             address.setError("Usa un indirizzo HTTPS pubblico o digita una ricerca");
