@@ -69,7 +69,7 @@ one(p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java",'                }, "pi
                     }
                 }, "docgate");''')
 
-import json
+import json, os
 manifest=p/"assets/public-tracker/manifest.json"
 m=json.loads(manifest.read_text())
 m["content_security_policy"]="script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -391,6 +391,7 @@ one(js,'    if (!commit || overflow', '''    // Closed QA only: caller pages/pat
         const us=Math.round((performance.now()-t0)*1000);
         const moment = new URL(e.url).searchParams.get("closedWasm");
         sendShadow({qaClosedCancel:cancel,us,moment,lifecyclePresent:typeof e.documentLifecycle === "string"});
+        if (moment==="hidden" && globalThis.qaBackgroundRelease) globalThis.qaBackgroundRelease();
         return {};
     }
     if (!commit || overflow''')
@@ -417,3 +418,15 @@ document.addEventListener("visibilitychange",event=>{
  }
 });
 """)
+
+if os.environ.get("ADSKILL_BG_VARIANT") == "delay":
+ one(js,'''                    const old = shadow;
+                    if (request.reason === "pause" && old) {''','''                    const old = shadow;
+                    if (request.reason === "background" && old) {
+                        // Adversarial fixture only: retain the old cached grant until the true
+                        // hidden document has tried the real request, with bounded wait.
+                        const hidden = new Promise(resolve => { globalThis.qaBackgroundRelease=resolve; });
+                        try { await Promise.race([hidden,new Promise(resolve=>setTimeout(resolve,2200))]); }
+                        finally { globalThis.qaBackgroundRelease=null; }
+                    }
+                    if (request.reason === "pause" && old) {''')
