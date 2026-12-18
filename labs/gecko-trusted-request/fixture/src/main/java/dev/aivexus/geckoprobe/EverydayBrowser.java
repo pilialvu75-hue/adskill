@@ -24,6 +24,7 @@ public final class EverydayBrowser extends Activity {
         int zoomLevel = 100;
         String verifiedForCopy;
         PublicTrackerGrant.Commit proof;
+        final AivexusAccessTab access = new AivexusAccessTab();
         final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
         Tab(int label) { this.label = label; }
     }
@@ -182,6 +183,13 @@ public final class EverydayBrowser extends Activity {
     private void renderPosition() {
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
+        if (tab.access.active()) {
+            titleView.setText("AIVEXUS · scheda di accesso");
+            back.setEnabled(false);
+            forward.setEnabled(false);
+            reload.setEnabled(false);
+            return;
+        }
         titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
@@ -195,6 +203,7 @@ public final class EverydayBrowser extends Activity {
         candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onTitleChange(GeckoSession source, String title) {
                 if (source != candidate || !tabs.containsKey(candidate)) return;
+                if (tab.access.active()) return;
                 tab.title = safeTitle(title);
                 if (source == session) renderPosition();
             }
@@ -213,6 +222,11 @@ public final class EverydayBrowser extends Activity {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
                 if (source != candidate || req.target == TARGET_WINDOW_NEW || !(EverydayAddress.allowed(req.uri) || qaAutofillUrl(req.uri)))
                     return GeckoResult.deny();
+                if (tab.access.active()) {
+                    if (source != session) return GeckoResult.deny();
+                    resetCommit();
+                    return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
+                }
                 tab.proof = null;
                 tab.verifiedForCopy = null;
                 tab.zoomLevel = 100;
@@ -221,7 +235,7 @@ public final class EverydayBrowser extends Activity {
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
-                if (source != candidate || !EverydayAddress.allowed(url)) return;
+                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
                     tab.proof = null;
                 tab.verifiedForCopy = null;
@@ -427,6 +441,11 @@ public final class EverydayBrowser extends Activity {
 
     private void submit() {
         String requested = address.getText().toString();
+        var tab = tabs.get(session);
+        if (tab != null && tab.access.active()) {
+            address.setError("Apri una nuova scheda per navigare fuori dall’accesso AIVEXUS");
+            return;
+        }
         if ("https://localhost:18443/login".equals(requested) && qaAutofillUrl(requested)) {
             address.clearFocus();
             getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -444,6 +463,13 @@ public final class EverydayBrowser extends Activity {
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(address.getWindowToken(), 0);
         resetCommit();
+        if (tab != null && tab.access.begin(destination.url())) {
+            tab.address = "";
+            tab.title = "";
+            current = "";
+            address.setText("");
+            renderPosition();
+        }
         session.loadUri(destination.url());
     }
 
@@ -472,7 +498,7 @@ public final class EverydayBrowser extends Activity {
     private void bindContent(WebExtension installed, GeckoSession candidate) {
         candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
             @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
-                if (!"pixelproof".equals(app) || sender.session != candidate || candidate != session || !sender.isTopLevel()
+                if (!"pixelproof".equals(app) || !tabs.containsKey(candidate) || tabs.get(candidate).access.active() || sender.session != candidate || candidate != session || !sender.isTopLevel()
                         || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
                         || !(message instanceof org.json.JSONObject obj) || engine.getSession() != session
                         || !current.equals(sender.url) || !current.equals(obj.optString("url")))
