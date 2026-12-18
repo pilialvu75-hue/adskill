@@ -84,7 +84,7 @@ public final class EverydayBrowser extends Activity {
         }
         engine = new GeckoView(this);
         engine.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
-        engine.setAutofillEnabled(false);
+        engine.setAutofillEnabled(dev.aivexus.adskill.BrowserStart.everydayAutofill(this));
         shield = new Button(this);
         shield.setText("Attiva filtro pixel per questo sito");
         shield.setEnabled(false);
@@ -206,6 +206,9 @@ public final class EverydayBrowser extends Activity {
         control.setContentDescription(label);
         control.setTooltipText(label);
         control.setAllCaps(false);
+        var ripple = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
+            control.setBackgroundResource(ripple.resourceId);
         control.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
         control.setOnClickListener(v -> action.run());
         addBalanced(row, control);
@@ -390,7 +393,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private String menuText(String it, String fr, String en, String es) {
-        return switch (getResources().getConfiguration().getLocales().get(0).getLanguage()) {
+        return switch (dev.aivexus.adskill.BrowserStart.language(this)) {
             case "it" -> it;
             case "fr" -> fr;
             case "es" -> es;
@@ -471,10 +474,6 @@ public final class EverydayBrowser extends Activity {
         popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
-        popup.item("⚙", engine.getAutofillEnabled()
-                ? menuText("Disattiva compilazione automatica Android", "Désactiver la saisie automatique Android", "Turn off Android autofill", "Desactivar el autocompletado de Android")
-                : menuText("Attiva compilazione automatica Android", "Activer la saisie automatique Android", "Turn on Android autofill", "Activar el autocompletado de Android"),
-                true, () -> engine.setAutofillEnabled(!engine.getAutofillEnabled()));
         popup.show();
     }
 
@@ -789,6 +788,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (engine != null) engine.setAutofillEnabled(dev.aivexus.adskill.BrowserStart.everydayAutofill(this));
         visible = true;
         if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();

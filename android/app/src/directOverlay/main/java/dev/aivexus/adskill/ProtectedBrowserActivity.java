@@ -1,6 +1,7 @@
 package dev.aivexus.adskill;
 
 import android.app.Activity;
+import android.content.Context;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -159,15 +160,15 @@ public final class ProtectedBrowserActivity extends Activity {
         navigation.setBackgroundColor(UiPrefs.card(this));
         navigation.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         shell.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
-        backControl = navigationButton(navigation, R.drawable.browser_back, "Indietro",
+        backControl = navigationButton(navigation, R.drawable.browser_back, UiPrefs.text(this, "browser_back"),
             ignored -> visitHistory(-1));
-        forwardControl = navigationButton(navigation, R.drawable.browser_forward, "Avanti",
+        forwardControl = navigationButton(navigation, R.drawable.browser_forward, UiPrefs.text(this, "browser_forward"),
             ignored -> visitHistory(1));
-        reloadControl = navigationButton(navigation, R.drawable.browser_reload, "Ricarica",
+        reloadControl = navigationButton(navigation, R.drawable.browser_reload, UiPrefs.text(this, "browser_reload"),
             ignored -> reloadActivePage());
-        newTabControl = navigationButton(navigation, R.drawable.browser_add, "Nuova scheda", ignored -> addTab());
+        newTabControl = navigationButton(navigation, R.drawable.browser_add, UiPrefs.text(this, "browser_new_tab"), ignored -> addTab());
         listTabs = toolbarButton(navigation, "1", "Schede", this::showTabPicker);
-        Button menu = toolbarButton(navigation, "⋮", "Menu del browser", () -> {});
+        Button menu = toolbarButton(navigation, "⋮", UiPrefs.text(this, "browser_menu"), () -> {});
         menu.setOnClickListener(this::showBrowserMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
@@ -507,7 +508,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = tabs.active();
         listTabs.setText(Integer.toString(tabs.size()));
         if (newTabControl != null) enableShortcut(newTabControl, tabs.canAdd());
-        listTabs.setContentDescription("Schede (" + tabs.size() + "/" + BrowserTabs.LIMIT + ")");
+        listTabs.setContentDescription(UiPrefs.format(this, "browser_tabs_count", tabs.size(), BrowserTabs.LIMIT));
         if (tab == null) return;
         ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
             .hideSoftInputFromWindow(address.getWindowToken(), 0);
@@ -642,8 +643,19 @@ public final class ProtectedBrowserActivity extends Activity {
         else refreshTabUi();
     }
 
+    static boolean autofillPreference(Context context) {
+        return context.getSharedPreferences("private_browser_history", MODE_PRIVATE)
+                .getBoolean(AUTOFILL_ENABLED, false);
+    }
+
+    static void setAutofillPreference(Context context, boolean enabled) {
+        context.getSharedPreferences("private_browser_history", MODE_PRIVATE)
+                .edit().putBoolean(AUTOFILL_ENABLED, enabled).apply();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        autofillEnabled = autofillPreference(this);
         resumed = true;
         Tab tab = tabs.active();
         if (tab != null) {

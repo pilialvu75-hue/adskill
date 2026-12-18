@@ -81,12 +81,19 @@ final class EverydayMenuSheet {
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         int width = Math.max(dp(1), Math.min(dp(460), frame.width() - dp(12)));
-        int height = Math.max(dp(1), Math.min(dp(540), frame.height() * 2 / 3));
-        window.setLayout(width, height);
+        int limit = Math.max(dp(1), Math.min(dp(480), frame.height() * 2 / 3));
+        int contentWidth = Math.max(1, width - panel.getPaddingLeft() - panel.getPaddingRight());
+        int exactWidth = View.MeasureSpec.makeMeasureSpec(contentWidth, View.MeasureSpec.EXACTLY);
+        int unconstrained = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        rows.measure(exactWidth, unconstrained);
+        footer.measure(exactWidth, unconstrained);
+        int natural = rows.getMeasuredHeight() + footer.getMeasuredHeight()
+                + panel.getPaddingTop() + panel.getPaddingBottom();
+        window.setLayout(width, Math.max(dp(1), Math.min(limit, natural)));
     }
 
     private Button button(String label, boolean enabled, Runnable route) {
-        var button = new Button(activity);
+        var button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         button.setText(label);
         button.setTextColor(enabled ? color(Color.WHITE, Color.rgb(30, 49, 72))
                 : color(Color.rgb(155, 155, 155), Color.rgb(92, 102, 117)));

@@ -43,7 +43,7 @@ public final class EverydayHomeView extends ScrollView {
         shortcuts.setPadding(0, dp(18), 0, 0);
         content.addView(shortcuts, new LinearLayout.LayoutParams(-1, -2));
         content.addView(button(word("Preferiti", "Favoris", "Bookmarks", "Favoritos"),
-                openSaved), new LinearLayout.LayoutParams(-1, -2));
+                openSaved), centered());
     }
 
     public void refreshShortcuts() {
@@ -64,23 +64,48 @@ public final class EverydayHomeView extends ScrollView {
                 if (request != loadGeneration || result.equals(rendered)) return;
                 rendered = result;
                 shortcuts.removeAllViews();
-                for (String link : result) {
-                    // Show only the verified origin, never the saved path, query or private title.
-                    var uri = java.net.URI.create(link);
-                    String name = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
-                    shortcuts.addView(button(name, () -> open.accept(link)),
-                            new LinearLayout.LayoutParams(-1, -2));
+                for (int i = 0; i < result.size(); i += 2) {
+                    var pair = new LinearLayout(getContext());
+                    pair.setGravity(Gravity.CENTER_HORIZONTAL);
+                    shortcuts.addView(pair, new LinearLayout.LayoutParams(-1, -2));
+                    for (int j = i; j < Math.min(i + 2, result.size()); j++) {
+                        String link = result.get(j);
+                        // Show only the verified origin, never the saved path, query or private title.
+                        var uri = java.net.URI.create(link);
+                        String name = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
+                        var item = button(name, () -> open.accept(link));
+                        item.setSingleLine(true);
+                        item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                        var cell = new LinearLayout.LayoutParams(0, -2, 1);
+                        cell.setMargins(dp(4), dp(3), dp(4), dp(3));
+                        pair.addView(item, cell);
+                    }
                 }
             });
         });
     }
     private Button button(String text, Runnable click) {
-        var b = new Button(getContext());
+        var b = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);
+        b.setTextColor(UiPrefs.textColor(getContext()));
+        var pill = new GradientDrawable();
+        pill.setColor(UiPrefs.card(getContext()));
+        pill.setCornerRadius(dp(18));
+        int accent = UiPrefs.dark(getContext()) ? 0x3355dcb3 : 0x22007860;
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(accent), pill, null));
+        b.setPadding(dp(16), dp(4), dp(16), dp(4));
+        b.setMinimumWidth(dp(48));
         b.setText(text);
         b.setAllCaps(false);
         b.setMinHeight(dp(48));
         b.setOnClickListener(v -> click.run());
         return b;
+    }
+    private LinearLayout.LayoutParams centered() {
+        var params = new LinearLayout.LayoutParams(-2, -2);
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.topMargin = dp(8);
+        return params;
     }
     private TextView label(String text, int sp) {
         var t = new TextView(getContext());
@@ -94,7 +119,7 @@ public final class EverydayHomeView extends ScrollView {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
     private String word(String it, String fr, String en, String es) {
-        return switch (getResources().getConfiguration().getLocales().get(0).getLanguage()) {
+        return switch (UiPrefs.language(getContext())) {
             case "it" -> it;
             case "fr" -> fr;
             case "es" -> es;

@@ -12,6 +12,17 @@ public final class BrowserStart {
     private BrowserStart() {}
 
     public static boolean dark(Context context) { return UiPrefs.dark(context); }
+    public static String language(Context context) { return UiPrefs.language(context); }
+
+    private static final String EVERYDAY_AUTOFILL = "everyday_android_autofill";
+
+    public static boolean everydayAutofill(Context context) {
+        return UiPrefs.preferences(context).getBoolean(EVERYDAY_AUTOFILL, false);
+    }
+
+    public static void setEverydayAutofill(Context context, boolean enabled) {
+        UiPrefs.preferences(context).edit().putBoolean(EVERYDAY_AUTOFILL, enabled).apply();
+    }
 
     static final String FROM_BROWSER = "dev.aivexus.adskill.FROM_BROWSER_SETTINGS";
 
@@ -39,7 +50,7 @@ public final class BrowserStart {
     }
 
     public static String settingsLabel(Context context) {
-        return switch (context.getResources().getConfiguration().getLocales().get(0).getLanguage()) {
+        return switch (language(context)) {
             case "it" -> "Impostazioni";
             case "fr" -> "Paramètres";
             case "es" -> "Ajustes";
