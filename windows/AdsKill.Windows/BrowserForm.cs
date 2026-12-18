@@ -27,6 +27,9 @@ internal sealed class BrowserForm : Form
 
     private async Task InitializeAsync()
     {
+#if ADSKILL_UI_SMOKE
+        string stage = "runtime-version";
+#endif
         try {
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -35,6 +38,7 @@ internal sealed class BrowserForm : Form
             if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal)) {
                 folder = Path.Combine(Path.GetTempPath(), "AdsKill-ui-smoke-" + Guid.NewGuid().ToString("N"));
             }
+            stage = "environment";
             var options = new CoreWebView2EnvironmentOptions();
             if (string.Equals(Environment.GetEnvironmentVariable("ADSKILL_UI_SMOKE"), "1", StringComparison.Ordinal))
                 options.AdditionalBrowserArguments = "--host-resolver-rules=\"MAP browser-qa.example.test 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
@@ -43,7 +47,13 @@ internal sealed class BrowserForm : Form
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
 #endif
             if (IsDisposed) return;
+            #if ADSKILL_UI_SMOKE
+            stage = "controller";
+            #endif
             await _view.EnsureCoreWebView2Async(env);
+            #if ADSKILL_UI_SMOKE
+            stage = "settings/events";
+            #endif
             if (IsDisposed) return;
             var core = _view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
@@ -66,7 +76,11 @@ internal sealed class BrowserForm : Form
             _open.Enabled = true;
         } catch (WebView2RuntimeNotFoundException) {
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
-        } catch (Exception) {
+        } catch (Exception ex) {
+#if ADSKILL_UI_SMOKE
+            var report = Environment.GetEnvironmentVariable("ADSKILL_SMOKE_RESULT");
+            if (report is not null) File.AppendAllText(report, $"INIT_STAGE={stage} type={ex.GetType().Name} hr=0x{ex.HResult:X8}" + Environment.NewLine);
+#endif
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
     }
