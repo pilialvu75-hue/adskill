@@ -153,12 +153,14 @@ jobs:
           }
           has_service() {
             local services
-            services=$(adb -s "$serial" shell dumpsys activity services "$app")
+            services=$(adb -s "$serial" shell dumpsys activity services "$app") || return 2
             grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' <<<"$services" >/dev/null
           }
           require_stopped() {
             for i in {1..10}; do
-              if ! has_service; then return; fi
+              code=0; has_service || code=$?
+              if [[ "$code" = 1 ]]; then return; fi
+              if [[ "$code" != 0 ]]; then echo "Unable to query guest service state"; return 1; fi
               sleep 1
             done
             echo "Reader service remained active"; return 1
@@ -195,8 +197,20 @@ jobs:
           require_stopped
           tap 'https://… oppure http://…onion'
           adb -s "$serial" shell input text 'https://check.torproject.org/'
-          time_request HTTPS_BACKGROUND 'Congratulations'
+          time_request HTTPS_IDLE 'Congratulations'
+          has_service
+          sleep 34
+          require_stopped
+          get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null
+          grep -Fi 'Congratulations' "$d/ui.xml" >/dev/null
+          echo 'PASS IDLE: service gone while the rendered page stays visible' | tee -a "$GITHUB_STEP_SUMMARY"
+          tap 'Apri tramite Tor'
+          for i in {1..15}; do
+            if has_service; then break; fi
+            sleep 1
+          done
           has_service
           adb -s "$serial" shell input keyevent KEYCODE_HOME
           require_stopped
-          echo 'PASS BACKGROUND: reader service gone after Home (no restarted bind)' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo 'PASS BACKGROUND: service stopped after Home while request was pending or newly successful' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo 'PASS CLOSE: prior close returned to ordinary browser without an active service' | tee -a "$GITHUB_STEP_SUMMARY"
