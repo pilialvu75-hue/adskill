@@ -17,12 +17,13 @@ jobs:
     steps:
       - run: |
           test "$EXPECTED" = "$GITHUB_SHA"
-  signed-direct-arm64:
+  build-reviewed-unsigned:
     needs: require-reviewed-main
     if: github.ref == 'refs/heads/main' && needs.require-reviewed-main.result == 'success'
-    environment: android-beta-signing
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.unsigned.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,30 +35,74 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - name: Prepare Android SDK without signing credentials
+      - name: Produce reviewed unsigned release (no signing environment)
+        id: unsigned
         shell: bash
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0"
-      - name: Build only the official Beta install-over file
+          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          bash android/signing/check_direct_arm64.sh "$apk"
+          printf 'sha256=%s\n' "$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adskill-025-direct-arm64-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  signed-direct-arm64:
+    needs: build-reviewed-unsigned
+    if: github.ref == 'refs/heads/main' && needs.build-reviewed-unsigned.result == 'success'
+    environment: android-beta-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install only Android signing tools (without secrets)
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: adskill-025-direct-arm64-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Verify exact hash and package before unlocking key step
+        shell: bash
+        env:
+          HASH: ${{ needs.build-reviewed-unsigned.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$HASH" =~ ^[0-9a-f]{64}$ ]]
+          input="$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
+          printf '%s  %s\n' "$HASH" "$input" | sha256sum --check
+          bash android/signing/check_direct_arm64.sh "$input"
+      - name: Sign immutable verified input with apksigner only
         shell: bash
         env:
           BETA_KEY_B64: ${{ secrets.ADS_KILL_BETA_KEYSTORE_BASE64 }}
           ADS_KILL_STORE_PASSWORD: ${{ secrets.ADS_KILL_BETA_STORE_PASSWORD }}
           ADS_KILL_KEY_ALIAS: ${{ secrets.ADS_KILL_BETA_KEY_ALIAS }}
           ADS_KILL_KEY_PASSWORD: ${{ secrets.ADS_KILL_BETA_KEY_PASSWORD }}
-          CERT: ${{ vars.ADS_KILL_BETA_CERT_SHA256 }}
+          HASH: ${{ needs.build-reviewed-unsigned.outputs.sha256 }}
         run: |
           set -euo pipefail
-          for name in BETA_KEY_B64 ADS_KILL_STORE_PASSWORD ADS_KILL_KEY_ALIAS ADS_KILL_KEY_PASSWORD CERT; do test -n "${!name}"; done
+          for name in BETA_KEY_B64 ADS_KILL_STORE_PASSWORD ADS_KILL_KEY_ALIAS ADS_KILL_KEY_PASSWORD; do test -n "${!name}"; done
+          input="$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
+          printf '%s  %s\n' "$HASH" "$input" | sha256sum --check
           umask 077
-          export ADS_KILL_KEYSTORE_PATH="$RUNNER_TEMP/adskill-direct-beta.p12"
-          trap 'rm -f "$ADS_KILL_KEYSTORE_PATH"' EXIT
-          printf '%s' "$BETA_KEY_B64" | base64 --decode > "$ADS_KILL_KEYSTORE_PATH"
+          key="$RUNNER_TEMP/adskill-direct-beta.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$BETA_KEY_B64" | base64 --decode > "$key"
           unset BETA_KEY_B64
-          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
           mkdir -p "$RUNNER_TEMP/direct"
-          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/direct/AdsKill-Android-Beta-v0.1.25-beta1-arm64-v8a-direct-signed.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$key" \
+            --ks-key-alias "$ADS_KILL_KEY_ALIAS" --ks-pass env:ADS_KILL_STORE_PASSWORD --key-pass env:ADS_KILL_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/direct/AdsKill-Android-Beta-v0.1.25-beta1-arm64-v8a-direct-signed.apk" "$input"
       - name: Verify exact signed .24 continuity, identity, ABI, size and 16 KiB
         shell: bash
         env:
