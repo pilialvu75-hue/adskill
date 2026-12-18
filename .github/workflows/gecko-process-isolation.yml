@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [regression, history, zoom]
+        scenario: [regression, history, zoom, aivexus-access]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
@@ -43,7 +43,7 @@ jobs:
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
-          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          printf 'subjectAltName=DNS:aivexus.pages.dev,DNS:aivexus-pages.cloudflareaccess.com,DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:www.google-analytics.com,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
           openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
           certutil -N -d "sql:$d/nss" --empty-password
           certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"

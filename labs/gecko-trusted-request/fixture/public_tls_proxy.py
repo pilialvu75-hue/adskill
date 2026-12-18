@@ -6,7 +6,10 @@ import time
 import sys
 from urllib.parse import urlsplit
 
-HOSTS = {"www.youtube.com", "www.mozilla.org", "www.iana.org", "support.mozilla.org", "www.google-analytics.com"}
+FRONT = 'aivexus.pages.dev'
+IDENTITY = 'aivexus-pages.cloudflareaccess.com'
+AUTH_PATH = '/cdn-cgi/access/login/aivexus.pages.dev'
+HOSTS = {FRONT, IDENTITY, "www.youtube.com", "www.mozilla.org", "www.iana.org", "support.mozilla.org", "www.google-analytics.com"}
 PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Pixel QA</title><h1>Pixel QA</h1>
 <style>button{display:block;margin:10px;padding:13px;font-size:18px}</style>
@@ -34,6 +37,7 @@ CONTEXT.load_cert_chain(sys.argv[1], sys.argv[2])
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")
 
 class Proxy(socketserver.StreamRequestHandler):
+    auth_completed = False
     def handle(self):
         self.request.settimeout(6)
         header = self.rfile.readline(8192).decode("ascii", errors="replace").split()
@@ -57,6 +61,29 @@ class Proxy(socketserver.StreamRequestHandler):
                     key, _, value = h.partition(b":")
                     headers[key.lower()] = value.strip()
                     if not h or h == b"\r\n": break
+            if len(line) >= 3 and host in {FRONT, IDENTITY}:
+                method, target = line[:2]
+                body, status, location = b"", "404 Not Found", None
+                if host == FRONT and method == "GET" and target == "/protected-qa":
+                    if Proxy.auth_completed:
+                        print("ACCESS_FRONT_EXACT_RETURN", flush=True)
+                        body, status = b"<h1>AIVEXUS fixture accepted</h1>", "200 OK"
+                    else:
+                        print("ACCESS_FRONT_START", flush=True)
+                        status, location = "302 Found", "https://" + IDENTITY + AUTH_PATH + "?fixture=synthetic"
+                elif host == IDENTITY and method == "GET" and target == AUTH_PATH + "?fixture=synthetic":
+                    print("ACCESS_IDENTITY_QUERY_GET", flush=True)
+                    body, status = (f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+                                   f'<h1>AIVEXUS fixture login</h1><form method="post" action="{AUTH_PATH}">'
+                                   f'<button>Entra nella prova</button></form>').encode(), "200 OK"
+                elif host == IDENTITY and method == "POST" and target == AUTH_PATH:
+                    print("ACCESS_EXPLICIT_POST", flush=True)
+                    Proxy.auth_completed = True
+                    status, location = "303 See Other", "https://" + FRONT + "/protected-qa"
+                redirect = f"Location: {location}\r\n" if location else ""
+                conn.sendall((f"HTTP/1.1 {status}\r\n{redirect}Content-Type: text/html\r\n"
+                              f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").encode() + body)
+                return
             if len(line) < 3 or line[0] != "GET": return
             path = urlsplit(line[1]).path
             if host == "www.mozilla.org" and path == "/qa-zoom":
