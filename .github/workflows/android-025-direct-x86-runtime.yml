@@ -35,10 +35,18 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          printf 'no\n' | "$sdk/avdmanager" create avd -n direct-gecko -k "$image"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n direct-gecko -k "$image" -p "$ANDROID_AVD_HOME/direct-gecko.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/direct-gecko.ini" && -s "$HOME/.android/avd/direct-gecko.ini" ]]; then
+            cp "$HOME/.android/avd/direct-gecko.ini" "$ANDROID_AVD_HOME/direct-gecko.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/direct-gecko.ini"
+          emulator -list-avds | grep -Fx direct-gecko
           emulator -avd direct-gecko -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
           gradle -p "$d/input/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
           input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
