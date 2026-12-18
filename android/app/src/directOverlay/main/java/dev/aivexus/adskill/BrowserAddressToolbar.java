@@ -1,0 +1,49 @@
+package dev.aivexus.adskill;
+
+import android.content.Context;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+
+/** Shared address entry and open action; rendering engines remain separate. */
+public final class BrowserAddressToolbar {
+    private BrowserAddressToolbar() {}
+    public static EditText attach(Context context, LinearLayout tools, Runnable submit) {
+        var address = new EditText(context);
+        address.setSaveEnabled(false);
+        address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setSingleLine(true);
+        address.setHint("Cerca o digita un URL");
+        address.setTextSize(16);
+        address.setPadding(dp(context, 12), 0, dp(context, 12), 0);
+        android.graphics.drawable.GradientDrawable addressBackground =
+            new android.graphics.drawable.GradientDrawable();
+        addressBackground.setColor(0xfff1f3f5);
+        addressBackground.setCornerRadius(dp(context, 22));
+        address.setBackground(addressBackground);
+        address.setContentDescription("Cerca o digita un URL");
+        address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        tools.setPadding(dp(context, 8), dp(context, 2), dp(context, 4), dp(context, 2));
+        tools.addView(address, new LinearLayout.LayoutParams(0, dp(context, 44), 1));
+        var go = new Button(context);
+        go.setText("→");
+        go.setTextSize(18);
+        go.setMinWidth(0);
+        go.setMinimumWidth(0);
+        go.setPadding(0, 0, 0, 0);
+        var ripple = new android.util.TypedValue();
+        if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
+            go.setBackgroundResource(ripple.resourceId);
+        go.setContentDescription("Apri indirizzo");
+        go.setTooltipText("Apri indirizzo");
+        go.setOnClickListener(v -> submit.run());
+        tools.addView(go, new LinearLayout.LayoutParams(dp(context, 48), dp(context, 48)));
+        return address;
+    }
+    private static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+}

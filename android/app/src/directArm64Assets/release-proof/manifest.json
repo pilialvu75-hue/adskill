@@ -1,0 +1,33 @@
+{
+  "manifest_version": 2,
+  "name": "ADS Kill browser document proof",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adskill-release-proof@aivexus.test"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "webNavigation",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "proof.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "prove.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
