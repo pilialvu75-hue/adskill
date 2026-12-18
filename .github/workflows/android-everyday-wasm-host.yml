@@ -1,0 +1,38 @@
+name: ADS Kill Brave WASM offline host
+on:
+  pull_request:
+    paths:
+      - labs/brave-wasm-everyday/**
+      - .github/workflows/android-everyday-wasm-host.yml
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          revision=874d92634723fb6c3af394087c3515002e6ff691
+          d="$(mktemp -d)"
+          git -C "$d" init -q
+          git -C "$d" fetch -q --depth=1 https://github.com/pilialvu75-hue/adskill.git "$revision"
+          test "$(git -C "$d" rev-parse FETCH_HEAD)" = "$revision"
+          git -C "$d" archive FETCH_HEAD labs/brave-adblock-rust | tar -xf - -C "$d"
+          crate="$d/labs/brave-adblock-rust"
+          cp labs/brave-wasm-everyday/frontend.rs "$crate/src/lib.rs"
+          sed -n '/^const EVERYDAY_RULES:/,/^);/p' android/app/src/everydayCandidate/native/everyday.rs > "$crate/src/everyday_rules.rs"
+          test "$(grep -Fc 'third-party' "$crate/src/everyday_rules.rs")" = 5
+          rustup target add wasm32-unknown-unknown
+          (cd "$crate" && cargo fetch --locked --target wasm32-unknown-unknown && cargo rustc --offline --locked --release --target wasm32-unknown-unknown --lib --crate-type cdylib)
+          wasm="$crate/target/wasm32-unknown-unknown/release/adskill_brave_host_probe.wasm"
+          test -s "$wasm"
+          wc -c "$wasm"
+          unshare -Urn node labs/brave-wasm-everyday/smoke.mjs "$wasm"
