@@ -211,14 +211,18 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
         if (tab.access.active()) {
+            titleView.setSingleLine(true);
             titleView.setText("AIVEXUS · scheda di accesso");
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
         if (tab.addressError != null) {
+            titleView.setSingleLine(false);
+            titleView.setMaxLines(3);
             titleView.setText(tab.addressError);
             return;
         }
+        titleView.setSingleLine(true);
         titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
