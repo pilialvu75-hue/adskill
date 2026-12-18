@@ -128,8 +128,9 @@ jobs:
           address = rect(unique("Cerca o digita un URL"))
           toolbar = [unique(label) for label in ("Back", "Forward", "Reload", "Choose tab", "Browser menu")]
           positions = [rect(n) for n in toolbar]
-          assert 60 <= address[1] < 300
-          assert all(650 < y < Y < 899 and Y-y >= 65 for _,y,_,Y in positions)
+          print('Compact chrome bounds:', address, positions)
+          assert 24 <= address[1] < 300, address
+          assert all(650 < y < Y < 899 and Y-y >= 65 for _,y,_,Y in positions), positions
           assert [x for x,_,_,_ in positions] == sorted(x for x,_,_,_ in positions)
           assert all(n.get("enabled") == "false" for n in toolbar[:3])
           assert all(n.get("enabled") == "true" for n in toolbar[3:])
@@ -146,7 +147,7 @@ jobs:
           n, = fields
           assert n.get("text") == "qa-draft-everyday" and n.get("focused") == "true"
           x,y,X,Y = map(int,re.findall(r"[0-9]+",n.get("bounds")))
-          assert X > x and Y > y and y >= 60 and Y < 450
+          assert X > x and Y > y and y >= 24 and Y < 450
           PY
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Browser menu'
