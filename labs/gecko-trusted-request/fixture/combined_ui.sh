@@ -121,7 +121,9 @@ tap_label 'Attiva compilazione automatica Android'
 tap_label 'Zoom e copia della pagina'
 tap_label 'Disattiva compilazione automatica Android'
 tap_label 'Zoom e copia della pagina'
-tap_label 'Attiva compilazione automatica Android'
+adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+python3 tab_coords.py "$d/tabs.xml" 'Attiva compilazione automatica Android' 'Disattiva compilazione automatica Android' >/dev/null
 adb -s emulator-5554 shell input keyevent KEYCODE_BACK
 echo 'Same installed APK: native Autofill controls start off, toggle explicitly, and can be turned off again.' | tee -a "$GITHUB_STEP_SUMMARY"
 }
