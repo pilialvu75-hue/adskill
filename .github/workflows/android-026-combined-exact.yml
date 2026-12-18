@@ -1,0 +1,88 @@
+name: ADS Kill combined .26 exact APK runtime
+on:
+  pull_request:
+    paths: ['.github/workflows/android-026-combined-exact.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Construct, inspect and exercise a single test package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          git fetch --no-tags --depth=1 origin d04cdb9ff94bbee49936b2297480aee0dcedf960
+          git worktree add --detach "$d/input" d04cdb9ff94bbee49936b2297480aee0dcedf960
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          (cd "$d/input" && bash android/signing/build_classic_x86.sh)
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input")
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify "$d/disposable.apk"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install "$d/disposable.apk"
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d https://example.com/ -n dev.aivexus.adskill.beta/dev.aivexus.adskill.SystemBrowserEntryActivity
+          for i in {1..12}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' "$d/activities"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta | grep -F 'primaryCpuAbi=x86_64'
+          echo 'PASS: one complete APK fits old cap x86_64 installs, routes to existing Classic instead of missing Gecko; no artifact uploaded.'
+          get_ui() {
+            adb -s emulator-5554 shell uiautomator dump /sdcard/combined.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/combined.xml > "$d/ui.xml"
+          }
+          ready=false
+          for i in {1..15}; do
+            get_ui
+            if grep -Fq 'Example Domain' "$d/ui.xml" && grep -Fq 'content-desc="Clear address"' "$d/ui.xml"; then ready=true; break; fi
+            sleep 1
+          done
+          "$ready"
+          read -r x y < <(python3 -c 'import re,sys,xml.etree.ElementTree as E; n=next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Clear address"); x,y,X,Y=map(int,re.findall(r"[0-9]+",n.get("bounds"))); print((x+X)//2,(y+Y)//2)' "$d/ui.xml")
+          adb -s emulator-5554 shell input tap "$x" "$y"
+          get_ui
+          grep -Fq 'Example Domain' "$d/ui.xml"
+          ! grep -Fq 'content-desc="Clear address"' "$d/ui.xml" || exit 1
+          python3 -c 'import sys,xml.etree.ElementTree as E; n=next(n for n in E.parse(sys.argv[1]).iter("node") if n.get("content-desc")=="Cerca o digita un URL"); assert n.get("focused")=="true" and not n.get("text","").startswith("http")' "$d/ui.xml"
+          echo 'PASS exact combined generic APK: accessible X clears/focuses address without losing the loaded Classic HTTPS page.'
