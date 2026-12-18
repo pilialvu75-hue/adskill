@@ -147,6 +147,26 @@ public final class EverydayBrowser extends Activity {
         downloads = new EverydayAttachment(this, runtime);
         openTab();
         connectFilter(runtime);
+        if (state == null) acceptInbound(getIntent(), false);
+        // Do not retain an external address in the stored Activity intent.
+        setIntent(new android.content.Intent());
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        acceptInbound(intent, true);
+    }
+
+    private void acceptInbound(android.content.Intent intent, boolean newTab) {
+        String target = dev.aivexus.adskill.BrowserRoute.internalAddress(this, intent);
+        if (target == null || session == null) return;
+        if (!EverydayAddress.allowed(target)) {
+            android.widget.Toast.makeText(this, "Indirizzo non aperto dal browser Everyday.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (newTab) openTab();
+        loadAddress(target);
     }
 
     private Button action(LinearLayout row, String label, Runnable click) {
@@ -423,15 +443,21 @@ public final class EverydayBrowser extends Activity {
         address.clearFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        loadAddress(destination.url());
+    }
+
+    private void loadAddress(String url) {
+        var tab = tabs.get(session);
+        if (tab == null) return;
         resetCommit();
-        if (tab != null && tab.access.begin(destination.url())) {
+        if (tab.access.begin(url)) {
             tab.address = "";
             tab.title = "";
             current = "";
             address.setText("");
             renderPosition();
         }
-        session.loadUri(destination.url());
+        session.loadUri(url);
     }
 
     private void renderShield() {
