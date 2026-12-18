@@ -408,6 +408,9 @@ jobs:
           test -n "$tor_pid"
           test "$tor_pid" != "$(adb -s emulator-5554 shell pidof "$app" | tr -d '\r')"
           tap_label 'Tor fermo.'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/tabs.xml >/dev/null
+          adb -s emulator-5554 pull /sdcard/tabs.xml "$d/tabs.xml" >/dev/null
+          python3 -c 'import sys,xml.etree.ElementTree as E; fields=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("class")=="android.widget.EditText"]; assert len(fields)==1 and fields[0].get("text","") in {"","https://… oppure http://…onion"}; assert "www.iana.org/qa" not in open(sys.argv[1]).read()' "$d/tabs.xml"
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           tap_label 'Pagina: Pixel B'
           test "$(grep -Fxc B_PAGE_GET "$d/pixels.log")" = "$before_tor"
