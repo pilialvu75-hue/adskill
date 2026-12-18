@@ -1025,7 +1025,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 menuAction(menu, "Gecko HTTPS · QA interno", true, () -> startActivity(internalGecko));
         }
         Menu tor = menu.addSubMenu("Tor");
-        menuAction(tor, "Lettore Tor integrato", true, () ->
+        menuAction(tor, "Lettore Tor integrato", new java.io.File(getApplicationInfo().nativeLibraryDir, "libtor.so").isFile(), () ->
             startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser senza indirizzo", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser", true, this::promptPrivateTorAddress);
