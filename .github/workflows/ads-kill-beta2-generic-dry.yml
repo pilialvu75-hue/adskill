@@ -155,8 +155,13 @@ jobs:
           adb -s "$serial" shell input text 'https://check.torproject.org/'
           time_request HTTPS 'Congratulations'
           tap 'https://check.torproject.org/'
-          adb -s "$serial" shell input keycombination 113 29
-          adb -s "$serial" shell input text 'http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/'
+          # Shell keycombination is keyboard/IME-dependent. Clear the known fixture text explicitly.
+          adb -s "$serial" shell input keyevent KEYCODE_MOVE_END
+          printf -v erase '%0.s KEYCODE_DEL' {1..32}
+          adb -s "$serial" shell input keyevent $erase
+          onion='http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/'
+          adb -s "$serial" shell input text "$onion"
+          get_label "$onion" >/dev/null || { echo 'Second fixture did not reach address input unchanged'; exit 1; }
           time_request ONION 'Tor Project'
           tap 'Indietro'
           get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null
