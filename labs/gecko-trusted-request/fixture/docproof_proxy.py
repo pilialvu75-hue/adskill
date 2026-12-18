@@ -4,27 +4,37 @@ s=p.read_text()
 start=s.index('PAGE = b"""')
 end=s.index('CONTEXT = ',start)
 s=s[:start]+'''PAGE = b"""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Pagina history A</title>
-<h1>Prova cronologia</h1><a href="/history-next">Pagina successiva QA</a>
-<button onclick="probe()">Invia sonda</button>
+<title>Closed WASM QA</title><a href="https://www.iana.org/qa">Altro sito chiuso QA</a>
+<button onclick="go(40,'burst')">Burst chiuso QA</button>
+<button onclick="go(1,'single')">Sonda chiusa QA</button>
 <script>
-function probe(){
- const i=new Image();
- i.hidden=true;
- document.body.append(i);
- i.src="https://www.google-analytics.com/collect?fixture="+Date.now();
+function go(n,mode){
+ const pending=[];
+ for(let i=0;i<n;i++) for(const path of mode==='burst'?['/collect','/neutral.png']:['/collect']){
+  const img=new Image(); img.hidden=true; document.body.append(img);
+  pending.push(new Promise(resolve=>img.onload=img.onerror=resolve));
+  img.src='https://www.google-analytics.com'+path+'?closedWasm='+mode+'&seq='+Date.now()+'-'+i;
+ }
+ Promise.all(pending).then(()=>fetch('/wasm-'+mode+'-done'));
 }
 </script>
 """
 '''+s[end:]
-marker='            elif host == "www.mozilla.org" and path == "/":'
-assert s.count(marker)==1
-s=s.replace(marker,'''            elif host == "www.mozilla.org" and path in {"/qa","/history-next"}:
-                print("A_PAGE_GET" if path=="/qa" else "HISTORY_B_GET",flush=True)
-                body=PAGE if path=="/qa" else PAGE.replace(b"Pagina history A",b"Pagina history B")
-                conn.sendall(("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n"
-                              "Cache-Control: private, max-age=60\\r\\n"
-                              f"Content-Length: {len(body)}\\r\\nConnection: close\\r\\n\\r\\n").encode()+body)
+needle='            if host == "www.mozilla.org" and path == "/qa-zoom":'
+assert s.count(needle)==1
+s=s.replace(needle,'''
+            if host in {"www.mozilla.org","www.iana.org"} and path in {"/wasm-burst-done","/wasm-single-done"}:
+                print("WASM_BURST_DONE" if "burst" in path else "WASM_SINGLE_DONE",flush=True)
+            if host=="www.google-analytics.com" and path in {"/collect","/neutral.png"}:
+                query=urlsplit(line[1]).query
+                if query.startswith("closedWasm=burst&"):
+                    print("WASM_COLLECTOR" if path=="/collect" else "WASM_NEUTRAL",flush=True)
+                elif query.startswith("closedWasm=single&"):
+                    print("WASM_SINGLE_COLLECTOR",flush=True)
+            if host in {"www.mozilla.org","www.iana.org"} and path == "/qa":
+                print("A_PAGE_GET" if host=="www.mozilla.org" else "WASM_B_PAGE",flush=True)
+                conn.sendall(("HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\nCache-Control: private, max-age=60\\r\\n"
+                              f"Content-Length: {len(PAGE)}\\r\\nConnection: close\\r\\n\\r\\n").encode()+PAGE)
                 return
-'''+marker)
+            if host == "www.mozilla.org" and path == "/qa-zoom":''')
 exec(compile(s,str(p),"exec"),{"__name__":"__main__"})

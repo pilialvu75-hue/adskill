@@ -51,5 +51,5 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Observe real page href and BFCache evidence on cacheable TLS pages
+      - name: Measure actual closed-loopback cancellation and negative controls
         run: bash docproof_qa.sh

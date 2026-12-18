@@ -76,20 +76,54 @@ wait_marker A_PAGE_GET
 wait_doc wasm_selftest=true 1
 tap 'Consenso shadow QA'
 wait_doc shadow_grant=true 1
-tap 'Invia sonda'
-wait_doc shadow_would=true 1
-tap 'Pagina successiva QA'
-wait_marker HISTORY_B_GET
-wait_doc 'history_stage=commit tag=B' 1
-tap 'Invia sonda'
-wait_doc 'shadow_would=false phase=0' 1
-tap 'Indietro'
-sleep 4
-tap 'Invia sonda'
-wait_doc 'shadow_would=false phase=0' 2
+tap 'Burst chiuso QA'
+wait_marker WASM_BURST_DONE
+test "$(grep -Fxc WASM_COLLECTOR "$d/pixels.log" || true)" = 0
+test "$(grep -Fxc WASM_NEUTRAL "$d/pixels.log")" = 40
+wait_doc closed_cancel=true 40
+wait_doc closed_cancel=false 40
+tap 'Pausa shadow QA'
+wait_doc pre_ack_confirmed=pause 1
+tap 'Sonda chiusa QA'
+wait_marker WASM_SINGLE_DONE
+test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 1
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 2
+tap 'Scheda pre ACK'
+wait_doc pre_ack_confirmed=tab 1
+open_site 'https://www.mozilla.org/qa'
+tap 'Sonda chiusa QA'
 for i in {1..10}; do
-  if [[ "$(grep -Fxc COLLECTOR_GET "$d/pixels.log" || true)" = 3 ]]; then break; fi
+  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2 ]]; then break; fi
   sleep 1
 done
-test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 3
-python3 docproof_history_report.py "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
+test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 2
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 3
+tap 'Altro sito chiuso QA'
+wait_marker WASM_B_PAGE
+tap 'Sonda chiusa QA'
+for i in {1..10}; do
+  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 3 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 3
+tap 'Indietro'
+sleep 3
+tap 'Sonda chiusa QA'
+for i in {1..10}; do
+  if [[ "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 4 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc WASM_SINGLE_COLLECTOR "$d/pixels.log")" = 4
+wait_doc 'closed_cancel=false' 44
+python3 - "$d/doc" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+import re,sys
+s=open(sys.argv[1]).read()
+for verdict,count in (("true",40),("false",44)):
+    vals=sorted(map(int,re.findall(r"closed_cancel="+verdict+r" us=(\d+)",s)))
+    assert len(vals)==count,(verdict,len(vals))
+    print(f"WASM Gecko cancel={verdict}, n={count}, median_us={vals[len(vals)//2]}, max_us={vals[-1]}")
+print("Proxy: 0/40 burst collector, 40/40 neutral; all four post-revoke/unapproved collector requests reached TLS.")
+print("BFCache was observed" if "history_stage=persisted" in s else "BFCache was not observed in this run")
+PY
