@@ -27,8 +27,8 @@ jobs:
           bt="$ANDROID_HOME/build-tools/36.0.0"
           d="$RUNNER_TEMP/one-feed"
           mkdir -p "$d"
-          git fetch --no-tags --depth=1 origin 3452d57e605f26ad4476642b197530c55c74d418
-          git worktree add --detach "$d/input" 3452d57e605f26ad4476642b197530c55c74d418
+          git fetch --no-tags --depth=1 origin 240a6dd7b756967eceac74f86fed873b5f77ed62
+          git worktree add --detach "$d/input" 240a6dd7b756967eceac74f86fed873b5f77ed62
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
