@@ -1,4 +1,4 @@
-name: Exact main reader process baseline after HTTPS
+name: Exact main live Tor links, cached Back and pause
 on:
   push:
     branches: [qa/android26-reader-main-idle-control]
@@ -32,7 +32,7 @@ jobs:
           gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true
           bash android/signing/check_single_feed_beta2.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
 
-      - name: Measure exact-main reader/UI liveness without force-stop
+      - name: Follow visible Tor links without force-stop
         shell: bash
         run: |
           set -euo pipefail
@@ -78,6 +78,28 @@ jobs:
           "$bt/apksigner" verify "$d/only-runner.apk"
           adb -s "$serial" install "$d/only-runner.apk"
           app=dev.aivexus.adskill.beta
+          # QA-only standalone instrumentation package; starting it does not restart the browser.
+          mkdir -p android/tortouch/src/main android/tortouch/src/androidTest/java/dev/aivexus/qa
+          echo "include ':tortouch'" >> android/settings.gradle
+          cp tools/qa/ReaderTouch.java android/tortouch/src/androidTest/java/dev/aivexus/qa/ReaderTouch.java
+          echo '<manifest/>' > android/tortouch/src/main/AndroidManifest.xml
+          cat > android/tortouch/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'dev.aivexus.qa'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'dev.aivexus.qa'
+                  minSdk 29
+                  targetSdk 35
+                  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+              }
+          }
+          dependencies { androidTestImplementation 'androidx.test:runner:1.6.2' }
+          EOF
+          gradle -p android --no-daemon :tortouch:assembleDebug :tortouch:assembleDebugAndroidTest -PadskillDirectArm64=true -PadskillOtaBeta=true
+          adb -s "$serial" install android/tortouch/build/outputs/apk/debug/tortouch-debug.apk
+          adb -s "$serial" install -t android/tortouch/build/outputs/apk/androidTest/debug/tortouch-debug-androidTest.apk
           adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
           get_label() {
             adb -s "$serial" shell uiautomator dump /sdcard/torqa.xml >/dev/null
@@ -125,28 +147,51 @@ jobs:
           normal=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
           reader=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
           test -n "$normal" && test -n "$reader" && test "$normal" != "$reader"
-          echo "BEFORE_REQUEST ordinary=$normal reader=$reader"
+          wait_page() {
+            local name="$1" marker="$2" started="$3"
+            for i in {1..32}; do
+              if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 &&
+                  grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
+                  ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then
+                test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+                echo "PASS_PAGE $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return
+              fi
+              if grep -F 'Nessun tentativo fuori da Tor.' "$d/ui.xml" >/dev/null; then break; fi
+              sleep 1
+            done
+            echo "NOT_VERIFIED $name"; return 1
+          }
+          no_tor_service() {
+            local services
+            services=$(adb -s "$serial" shell dumpsys activity services "$app") || return 1
+            ! grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' <<<"$services" >/dev/null
+          }
+          link() {
+            local label="$1"
+            adb -s "$serial" shell am instrument -w -e class dev.aivexus.qa.ReaderTouch -e label "$label" dev.aivexus.qa.test/androidx.test.runner.AndroidJUnitRunner | tee "$d/touch.log"
+            grep -F 'OK (1 test)' "$d/touch.log" >/dev/null
+            # The cross-origin destination is only contacted after explicit consent.
+            tap 'Apri tramite Tor'
+          }
           tap 'https://… oppure http://…onion'
           adb -s "$serial" shell input text 'https://check.torproject.org/'
+          started=$(date +%s%3N)
           tap 'Apri tramite Tor'
-          seen=false
-          prev=''
-          for i in {1..42}; do
-            reader_now=$(adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null | tr -d '\r' || true)
-            snapshot=$(adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*(TorReaderActivity|ProtectedBrowserActivity)' | sed -E 's/.*(TorReaderActivity|ProtectedBrowserActivity).*/\1/' | tail -1 || true)
-            state="$reader_now/$snapshot"
-            if [[ "$state" != "$prev" ]]; then echo "READER_STATE $state"; prev="$state"; fi
-            if ! $seen && get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 && grep -Fi 'Congratulations' "$d/ui.xml" >/dev/null; then
-              echo 'REAL_HTTPS_RESULT_OBSERVED'
-              seen=true
-            fi
-            sleep 1
-          done
-          adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -4 || true
-          adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
-          adb -s "$serial" shell dumpsys activity exit-info "$app" | awk -v pid="$reader" 'index($0,"pid=" pid " ") {print}' | head -8 || true
-          adb -s "$serial" shell dumpsys activity services "$app" | grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' || true
-          if ! $seen; then echo 'HTTPS_RESULT_NOT_OBSERVED; cannot attribute any change to successful read'; exit 1; fi
-          get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null
-          grep -Fi 'Congratulations' "$d/ui.xml" >/dev/null
-          echo 'PASS_BASELINE: page remained visible at end of observation'
+          wait_page INITIAL 'Congratulations' "$started"
+          started=$(date +%s%3N)
+          link 'Tor Forum'
+          wait_page LINK_ONE 'Tor Project Forum' "$started"
+          started=$(date +%s%3N)
+          tap 'Indietro'
+          wait_page BACK 'Congratulations' "$started"
+          no_tor_service
+          for i in {1..7}; do sleep 5; no_tor_service; done
+          started=$(date +%s%3N)
+          wait_page AFTER_PAUSE 'Congratulations' "$started"
+          started=$(date +%s%3N)
+          link 'Volunteer'
+          wait_page LINK_TWO 'Tor Project' "$started"
+          adb -s "$serial" shell input keyevent KEYCODE_HOME
+          no_tor_service
+          echo 'PASS: fresh link, Back, foreground idle with no Tor binding, second link, Home teardown'
