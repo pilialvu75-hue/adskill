@@ -64,9 +64,7 @@ jobs:
         run: bash combined_ui.sh
 
           adb -s emulator-5554 shell am force-stop "$app"
-          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry"
-          tap_label 'Menu del browser'
-          tap_label 'Navigazione e ricerca Gecko · QA'
+          adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
           tap_label 'Cerca o digita un URL'
           adb -s emulator-5554 shell input text 'https://aivexus.pages.dev/protected-qa'
           tap_label 'Apri indirizzo'
