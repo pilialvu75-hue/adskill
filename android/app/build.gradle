@@ -78,7 +78,7 @@ android {
             dex { useLegacyPackaging = true }
         }
         sourceSets.release {
-            if (singleFeedBeta2) jniLibs.srcDir(layout.buildDirectory.dir('singleFeedClassicJni'))
+            if (singleFeedBeta2) jniLibs.srcDir(layout.buildDirectory.dir('singleFeedClassicJni').get().asFile)
             java.srcDir('src/everydayCandidate/java')
             assets.srcDir('src/directArm64Assets')
             assets.srcDir('src/directOverlay/main/assets')
