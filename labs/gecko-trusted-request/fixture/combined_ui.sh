@@ -62,7 +62,7 @@ wait_log() {
 }
 set -x
 app=dev.aivexus.adskill.bravelab
-if [[ "${ADSKILL_UI_SCENARIO:-regression}" = history ]]; then
+if [[ "${ADSKILL_UI_SCENARIO:-regression}" = history || "${ADSKILL_UI_SCENARIO:-regression}" = youtube-cards ]]; then
 adb -s emulator-5554 reverse tcp:18445 tcp:18445
 adb -s emulator-5554 reverse --list | grep -F "tcp:18445 tcp:18445"
 python3 public_tls_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
@@ -84,12 +84,27 @@ user_pref("network.proxy.type", 1);
 user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 18445);
 user_pref("network.proxy.no_proxies_on", "");
+user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 EOF
 open_history_browser() {
   adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
 }
 open_history_browser
+if [[ "${ADSKILL_UI_SCENARIO:-regression}" == youtube-cards ]]; then
+  tap_label 'Cerca o digita un URL'
+  adb -s emulator-5554 shell input text 'https://www.youtube.com/qa-cards'
+  tap_label 'Apri indirizzo'
+  for i in {1..24}; do
+    if grep -Eq 'YOUTUBE_COSMETICS_(PASS|FAIL)' "$d/pixels.log"; then break; fi
+    sleep 1
+  done
+  cat "$d/pixels.log"
+  grep -Fx YOUTUBE_FIXTURE_GET "$d/pixels.log"
+  grep -Fx YOUTUBE_COSMETICS_PASS "$d/pixels.log"
+  echo 'PASS Everyday Android local YouTube CSS: sponsor cards hidden; normal and player intact.' | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 tap_label Cronologia
 tap_label 'Attiva cronologia'
 tap_label 'Cerca o digita un URL'
