@@ -143,18 +143,21 @@ jobs:
           grep -Fq 'Rechercher par nom ou adresse' "$d/favorites.xml"
           ! grep -Fq 'Précédents' "$d/favorites.xml"
           ! grep -Fq 'Suivants' "$d/favorites.xml"
+          echo 'French Favorites page has no inert paging shortcuts.'
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/back.xml"
           tap_from "$d/back.xml" 'Rechercher ou saisir une adresse'
-          adb -s emulator-5554 shell input text 'example.org'
+          adb -s emulator-5554 shell input text 'https://example.org/'
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/focused.xml"
-          grep -Fq 'Effacer l’adresse' "$d/focused.xml"
+          grep -Fq 'Effacer l’adresse' "$d/focused.xml" || { echo 'Missing clear action'; exit 1; }
+          echo 'French clear action shown in the address field.'
           adb -s emulator-5554 shell input keyevent KEYCODE_ENTER
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/navigated.xml"
-          grep -Fq 'https://example.org/' "$d/navigated.xml"
+          grep -Fq 'https://example.org/' "$d/navigated.xml" || { echo 'Enter did not submit the exact HTTPS URL'; exit 1; }
+          echo 'Physical Enter submitted the address.'
           tap_from "$d/navigated.xml" 'Nouvel onglet'
           for try in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
