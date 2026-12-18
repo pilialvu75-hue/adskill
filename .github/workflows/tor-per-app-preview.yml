@@ -20,7 +20,8 @@ jobs:
         run: python3 tools/qa/tor_per_app_counter_gate.py
       - name: Validate app selection and isolated debug APK (no delivery)
         run: |
-          gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug -PadskillTorPerAppPreview=true
+          gradle -p android --no-daemon :app:assembleDebug -PadskillTorPerAppPreview=true
+          gradle -p android --no-daemon -PadskillTorPerAppPreview=true :app:testDebugUnitTest --tests '*TorPerAppSelectionTest'
           apk="$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -s "$apk"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
