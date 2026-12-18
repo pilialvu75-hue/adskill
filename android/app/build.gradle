@@ -7,6 +7,9 @@ def braveLab = providers.gradleProperty('adskillBraveLab').orNull == 'true'
 def everydayCandidate = providers.gradleProperty('adskillEverydayCandidate').orNull == 'true'
 if (everydayCandidate && braveLab) throw new GradleException('Candidate and fixture modes are mutually exclusive')
 def geckoInternal = braveLab || everydayCandidate
+def candidateRawForComparison = providers.gradleProperty('adskillEverydayCandidateRaw').orNull == 'true'
+if (candidateRawForComparison && !everydayCandidate)
+    throw new GradleException('Raw comparison applies only to .dailyqa')
 def braveLabAbi = providers.gradleProperty('adskillBraveLabAbi').orElse('x86_64').get()
 def braveLabDeflate = providers.gradleProperty('adskillBraveLabDeflate').orNull == 'true'
 if (geckoInternal && !(braveLabAbi in ['x86_64', 'arm64-v8a']))
@@ -60,6 +63,12 @@ android {
     }
 
     if (everydayCandidate) {
+        if (!candidateRawForComparison) {
+            packaging {
+                jniLibs { useLegacyPackaging = true }
+                dex { useLegacyPackaging = true }
+            }
+        }
         sourceSets.debug {
             java.srcDir('src/everydayCandidate/java')
             assets.srcDir('src/everydayCandidate/assets')

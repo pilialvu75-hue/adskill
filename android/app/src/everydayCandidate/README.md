@@ -18,3 +18,10 @@ When updating the app surface, port only non-fixture code and keep asset hashes,
 ABI, signed-debug structure and deny-list checks intact. Integrated lab #94 tests
 more feature combinations than this first candidate smoke; passing this smoke does
 not replace physical Galaxy/Google Password Manager or release validation.
+
+The debug-only package compresses native libraries and DEX using Android Gradle
+Plugin packaging. `-PadskillEverydayCandidateRaw=true` builds a second
+comparison APK with the same sources; it is not a second release channel.
+The qualification gate compares content hashes and verifies native alignment
+in both builds. ARM64 inventory/signature results are cross-build evidence;
+ordinary HTTPS runtime smoke uses the compressed x86_64 APK on an emulator.
