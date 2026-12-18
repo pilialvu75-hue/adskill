@@ -32,6 +32,9 @@ public final class TorReaderActivity extends Activity {
     private ExecutorService worker;
     private ServiceConnection connection;
     private TorReaderClient.Session running;
+    private TorService foregroundTor;
+    private boolean foreground;
+    private static final long IDLE_TOR_MS = 30_000L;
     private EditText address;
     private TextView status;
     private TextView result;
@@ -118,7 +121,9 @@ public final class TorReaderActivity extends Activity {
     }
 
     private void requestPage(TorReaderClient.Target target) {
-        stopSession();
+        if (!foreground || isFinishing()) return;
+        cancelPage();
+        back.setEnabled(false);
         address.setText(TorReaderNavigation.address(target));
         submit.setEnabled(false);
         back.setEnabled(false);
@@ -128,23 +133,28 @@ public final class TorReaderActivity extends Activity {
         ui.postDelayed(() -> {
             if (request == generation) fail(request);
         }, VIEW_TIMEOUT);
+        var reuse = foregroundTor;
+        if (reuse != null && connection != null) {
+            startPage(request, reuse, target);
+            return;
+        }
         try {
             // Fixed private configuration, never derived from a submitted destination.
             Files.write(TorService.getTorrc(this).toPath(), ("SOCKSPort auto IsolateDestAddr IsolateDestPort\n"
                 + "HTTPTunnelPort 0\nSafeSocks 1\nSafeLogging 1\n").getBytes(StandardCharsets.US_ASCII));
             connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    if (request != generation) return;
+                    if (!foreground || connection != this || request != generation) return;
                     if (!(binder instanceof TorService.LocalBinder local)) { fail(request); return; }
-                    var service = local.getService();
-                    var session = new TorReaderClient.Session();
-                    running = session;
-                    worker = Executors.newSingleThreadExecutor();
-                    worker.execute(() -> load(request, service, target, session));
+                    foregroundTor = local.getService();
+                    startPage(request, foregroundTor, target);
                 }
-                @Override public void onServiceDisconnected(ComponentName name) { fail(request); }
-                @Override public void onBindingDied(ComponentName name) { fail(request); }
-                @Override public void onNullBinding(ComponentName name) { fail(request); }
+                private void lost() {
+                    if (connection == this) fail(generation);
+                }
+                @Override public void onServiceDisconnected(ComponentName name) { lost(); }
+                @Override public void onBindingDied(ComponentName name) { lost(); }
+                @Override public void onNullBinding(ComponentName name) { lost(); }
             };
             if (!bindService(new Intent(this, TorService.class), connection, BIND_AUTO_CREATE)) {
                 connection = null;
@@ -153,6 +163,14 @@ public final class TorReaderActivity extends Activity {
         } catch (IOException | RuntimeException | LinkageError unavailable) {
             fail(request);
         }
+    }
+
+    private void startPage(int request, TorService tor, TorReaderClient.Target target) {
+        if (!foreground || request != generation || tor == null) { fail(request); return; }
+        var session = new TorReaderClient.Session();
+        running = session;
+        worker = Executors.newSingleThreadExecutor();
+        worker.execute(() -> load(request, tor, target, session));
     }
 
     private void load(int request, TorService tor, TorReaderClient.Target target, TorReaderClient.Session session) {
@@ -165,12 +183,16 @@ public final class TorReaderActivity extends Activity {
                     TorReaderClient.Page page = session.fetch(target, port);
 
                     ui.post(() -> {
-                        if (request != generation) return;
-                        stopSession();
+                        if (!foreground || request != generation || foregroundTor != tor) return;
+                        cancelPage();
                         ReaderPage rendered = new ReaderPage(target, safeText(target, page));
                         navigation.visit(rendered);
                         showPage(rendered);
                         setOutcome(Outcome.SUCCESS);
+                        int idleGeneration = generation;
+                        ui.postDelayed(() -> {
+                            if (idleGeneration == generation && foregroundTor == tor) stopSession();
+                        }, IDLE_TOR_MS);
                     });
                     return;
                 }
@@ -198,17 +220,22 @@ public final class TorReaderActivity extends Activity {
         status.setText(reason + " Nessun tentativo fuori da Tor.");
     }
 
-    private void stopSession() {
+    private void cancelPage() {
         generation++;
         ui.removeCallbacksAndMessages(null);
         if (running != null) { running.cancel(); running = null; }
         if (worker != null) { worker.shutdownNow(); worker = null; }
-        if (connection != null) {
-            try { unbindService(connection); } catch (IllegalArgumentException alreadyUnbound) { /* closed */ }
-            connection = null;
-        }
         submit.setEnabled(true);
         back.setEnabled(navigation.canBack());
+    }
+
+    private void stopSession() {
+        cancelPage();
+        foregroundTor = null;
+        var binding = connection;
+        connection = null;
+        if (binding != null)
+            try { unbindService(binding); } catch (IllegalArgumentException alreadyUnbound) { /* closed */ }
     }
 
     private CharSequence safeText(TorReaderClient.Target current, TorReaderClient.Page page) {
@@ -285,8 +312,20 @@ public final class TorReaderActivity extends Activity {
         clipboard.setPrimaryClip(clip);
     }
 
-    @Override protected void onStop() {
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        // Resuming alone does not bind or restart Tor.
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
         if (originChoice != null) originChoice.dismiss();
+        stopSession();
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
         navigation.clear();
         setOutcome(Outcome.NONE);
         stopSession();
