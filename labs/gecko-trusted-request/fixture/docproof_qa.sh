@@ -81,6 +81,8 @@ wait_doc shadow_would=true 1
 tap 'Pausa shadow QA'
 wait_doc 'shadow_would=true phase=1' 1
 wait_doc shadow_pause_retired 1
+wait_doc pre_ack_confirmed=pause 1
+tap 'Revoca confermata QA'
 wait_doc 'shadow_would=false phase=2' 1
 for i in {1..12}; do
   if [[ "$(grep -Fxc COLLECTOR_GET "$d/pixels.log" || true)" = 3 ]]; then break; fi
@@ -90,7 +92,8 @@ test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 3
 python3 - "$d/doc" <<'PY'
 import sys
 s=open(sys.argv[1]).read()
-assert s.index("shadow_would=true phase=1") < s.index("shadow_pause_retired") < s.index("shadow_would=false phase=2")
+assert s.index("pre_ack_pending=pause") < s.index("shadow_would=true phase=1") < s.index("shadow_pause_retired")
+assert s.index("shadow_pause_retired") < s.index("pre_ack_confirmed=pause") < s.index("shadow_would=false phase=2")
 PY
 echo 'Old-document shadow match observed in transit, none after revoke; all three requests reached TLS.' | tee -a "$GITHUB_STEP_SUMMARY"
 cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -105,3 +108,27 @@ for i in {1..12}; do
 done
 test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 4
 echo 'A real same-URL next generation invalidated old-frame lookup; the post-reload request was passed.' | tee -a "$GITHUB_STEP_SUMMARY"
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 2
+tap 'Scheda pre ACK'
+wait_doc pre_ack_confirmed=tab 1
+# Only the ACK action can create the new empty session and its address placeholder.
+open_site 'https://www.mozilla.org/qa'
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 3
+tap 'Reload pre ACK'
+wait_doc pre_ack_confirmed=reload 1
+sleep 3
+tap 'Invia sonda'
+wait_doc 'shadow_would=false phase=0' 2
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 4
+tap 'ACK perso QA'
+wait_doc pre_ack_failed 1
+tap 'Revoca non confermata QA'
+tap 'Invia sonda'
+wait_doc 'shadow_would=false phase=0' 3
+if grep -Fq 'pre_ack_confirmed=testlost' "$d/doc"; then exit 1; fi
+test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 6
+echo 'Pre-ACK pause/tab/reload and missing-ACK fail-open observed; TLS received all six.' | tee -a "$GITHUB_STEP_SUMMARY"
+cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"

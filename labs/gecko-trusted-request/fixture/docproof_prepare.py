@@ -113,10 +113,17 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                         try {
                             await browser.tabs.sendMessage(old.tab,{qaShadowRace:"in_transit"},{documentId:old.commit.id});
                             await Promise.race([released,new Promise(resolve=>setTimeout(resolve,1600))]);
-                        } finally { raceRelease=null; }
+                        } catch (_) {} finally { raceRelease=null; }
                     }
                     shadow = null; shadowEpoch++;
                     await sendShadow({shadowRetire:request.reason});
+                    if (request.transition) {
+                        if (request.reason === "testlost") {
+                            await sendShadow({shadowAckLost:true});
+                        } else {
+                            port.postMessage({shadowAck:request.transition});
+                        }
+                    }
                     if (request.reason === "pause" && old)
                         await browser.tabs.sendMessage(old.tab,{qaShadowRace:"after_ack"},{documentId:old.commit.id});
                 } else if (request.shadowOp === "grant") {
@@ -215,3 +222,87 @@ one(activity,"                        if (row.has(\"wasmSelftest\")) {",'''     
                             return GeckoResult.fromValue(true);
                         }
                         if (row.has("wasmSelftest")) {''')
+
+one(js,"    port.onDisconnect.addListener(() => setTimeout(connectAttachment,500));",
+       "    port.onDisconnect.addListener(() => { shadow=null; shadowEpoch++; setTimeout(connectAttachment,500); });")
+one(activity,'        action(shadowRow,"Pausa shadow QA", () -> retireShadow("pause"));','''        action(shadowRow,"Pausa shadow QA", () -> preAck("pause", () -> {}));
+        var moves = new LinearLayout(this);
+        action(moves,"Scheda pre ACK", () -> preAck("tab", () -> { if (tabs.size() < MAX_TABS) openTab(); }));
+        action(moves,"Reload pre ACK", () -> preAck("reload", () -> { if (session != null) session.reload(); }));
+        action(moves,"ACK perso QA", () -> preAck("testlost", () -> { throw new IllegalStateException("Lost ack advanced"); }));
+        root.addView(moves);''')
+one(activity,'    private void retireShadow(String reason) {','''    private long shadowSequence;
+    private long pendingShadow;
+    private Runnable shadowAction;
+    private String shadowReason;
+    private WebExtension.Port shadowPort;
+    private boolean shadowPortFailed;
+    private final android.os.Handler shadowUi = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private void preAck(String reason, Runnable action) {
+        if (pendingShadow != 0 || shadowPortFailed || !visible || isDestroyed()) return;
+        WebExtension.Port channel = downloadProofPort;
+        if (channel == null) { status.setText("Revoca non confermata QA"); return; }
+        final long ticket = ++shadowSequence;
+        pendingShadow = ticket;
+        shadowReason = reason;
+        shadowAction = action;
+        shadowPort = channel;
+        status.setText("Revoca in corso QA");
+        android.util.Log.i("ADSKILL_DOC", "pre_ack_pending=" + reason);
+        try {
+            var m = new org.json.JSONObject();
+            m.put("shadowOp","retire"); m.put("reason",reason); m.put("transition",ticket);
+            channel.postMessage(m);
+            shadowUi.postDelayed(() -> {
+                if (pendingShadow == ticket) preAckFail(channel);
+            },3000);
+        } catch (org.json.JSONException | RuntimeException error) {
+            preAckFail(channel);
+        }
+    }
+
+    private void preAckFail(WebExtension.Port channel) {
+        pendingShadow = 0;
+        shadowReason = null;
+        shadowAction = null;
+        shadowPort = null;
+        shadowPortFailed = true;
+        status.setText("Revoca non confermata QA");
+        android.util.Log.i("ADSKILL_DOC","pre_ack_failed");
+        try { channel.disconnect(); } catch (RuntimeException ignored) {}
+    }
+
+    private void completeShadow(WebExtension.Port channel, long ticket) {
+        if (ticket <= 0 || ticket != pendingShadow || shadowPort != channel) return;
+        if (!visible || isDestroyed()) { preAckFail(channel); return; }
+        var action = shadowAction;
+        var reason = shadowReason;
+        pendingShadow = 0;
+        shadowAction = null;
+        shadowReason = null;
+        shadowPort = null;
+        status.setText("Revoca confermata QA");
+        android.util.Log.i("ADSKILL_DOC","pre_ack_confirmed=" + reason);
+        if (action != null) action.run();
+    }
+
+    private void retireShadow(String reason) {''')
+one(activity,'''                                var accepted = pendingDownloadProof.remove(row.optString("nonce"));''',
+'''                                if (row.has("shadowAck")) {
+                                    completeShadow(source, row.optLong("shadowAck",-1));
+                                    return;
+                                }
+                                var accepted = pendingDownloadProof.remove(row.optString("nonce"));''')
+one(activity,'''                                    downloadProofPort = null;
+                                    pendingDownloadProof.clear();''',
+'''                                    downloadProofPort = null;
+                                    pendingDownloadProof.clear();
+                                    if (shadowPort == source) preAckFail(source);''')
+one(activity,'''            if (visible && c != null && downloadProofPort != null) {''',
+'''            if (visible && !shadowPortFailed && pendingShadow == 0 && c != null && downloadProofPort != null) {''')
+one(activity,'''    @Override protected void onPause() {
+        visible = false;''',
+'''    @Override protected void onPause() {
+        visible = false;
+        if (shadowPort != null) preAckFail(shadowPort);''')
