@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APK="$1"
+case "${2:-25-beta2}" in
+  25-beta2) code=28; version=0.1.25-beta2 ;;
+  26-beta1) code=29; version=0.1.26-beta1 ;;
+  *) echo "Unsupported single-feed version" >&2; exit 64 ;;
+esac
 bt="$ANDROID_HOME/build-tools/36.0.0"
 test -s "$APK"
 test "$(stat -c '%s' "$APK")" -le 125829120
 "$bt/aapt" dump badging "$APK" > "$RUNNER_TEMP/single-feed.badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='28' versionName='0.1.25-beta2'" "$RUNNER_TEMP/single-feed.badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$code' versionName='$version'" "$RUNNER_TEMP/single-feed.badging"
 grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" "$RUNNER_TEMP/single-feed.badging"
 ! grep -F 'application-debuggable' "$RUNNER_TEMP/single-feed.badging" || exit 1
 "$bt/zipalign" -c -P 16 4 "$APK"

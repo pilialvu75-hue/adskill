@@ -5,6 +5,9 @@ def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
 def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull == 'true'
+def nextBeta26 = providers.gradleProperty('adskillBeta26').orNull == 'true'
+if (nextBeta26 && !singleFeedBeta2)
+    throw new GradleException('ADS Kill .26 requires the existing single-feed packaging')
 if (singleFeedBeta2 && !directArm64)
     throw new GradleException('Single-feed Beta requires explicit direct release mode')
 if (directArm64 && !otaBeta)
@@ -108,8 +111,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(singleFeedBeta2 ? 28 : 27)
-                it.versionName.set(singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')
+                it.versionCode.set(nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27))
+                it.versionName.set(nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1'))
             }
         }
     }
