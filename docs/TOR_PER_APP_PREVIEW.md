@@ -64,3 +64,28 @@ Introduce delayed/closed sockets, dual-stack/UDP, system-owned DNS, package rein
 concurrent establishment and a drop in just one egress. Assert no cross-profile DNS or egress,
 no direct selected flow, and that the independently healthy profiles remain eligible.
 This is additional to the single-profile lab matrix; it is not packet-capture evidence.
+
+## When a configured Tor profile is unavailable (offline UX contract)
+
+No protected flow silently becomes direct, but no permanent denial is intended. Only a 
+currently attributed, affected app can show a warning:
+**“Tor non disponibile per questa app. Se continui senza VPN, questa app userà la connessione normale.”**
+Actions: **Riprova** · **Continua senza VPN**. Dismissing never authorizes a direct route.
+A retry invalidates the previous choice token and requires a fresh successful attempt or warning.
+Continuing is a manual, in-memory exception tied to the app, its verified UID, existing
+configuration, and current incident/session. No saved country or saved rule changes. Recovery,
+app/UID/profile changes, close or end of session revoke the exception. An unresolved or
+shared UID, or a DNS request attributed only to the Android resolver, cannot unlock anything;
+never show an all-app dismissal or silently alter other profiles. The state names represent
+decisions in a pure lab model, not route changes, an Android overlay, notifications or a
+VPN prompt. No app is opened by this model.
+
+A future router must revalidate attribution and package identity at confirmation/transition,
+not merely at initial warning. An active Android VPN's allowed-app list is not editable in
+place. Safely implementing a temporary app exception while all other app routes stay intact
+requires proof across app-scoped bypass activation and VPN transition; if this is impossible,
+do not offer an exception whose scope the system cannot enforce. The lab still rejects every
+**unapproved** direct flow; a later packet experiment would additionally need one authorized
+synthetic app working directly, no direct flow for other selected apps, explicit consent/UID
+race coverage, no automatic retry bypass, and expiry tests. Nothing in this change writes a
+preference or interacts with a live VPN.
