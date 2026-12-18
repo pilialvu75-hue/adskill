@@ -25,7 +25,8 @@ internal sealed class AivexusAccessPolicy
     {
         if (!Parse(source, out var target) || target.Fragment.Length != 0) return false;
         bool exactReturn = target.AbsoluteUri.Equals(expectedReturn, StringComparison.Ordinal);
-        bool access = AccessEndpoint(target);
+        string rawPath = source.Split('?', 2)[0];
+        bool access = AccessEndpoint(target) && rawPath == target.GetLeftPart(UriPartial.Path);
         switch (stage)
         {
             case Stage.AwaitFront when !redirected && userGesture && exactReturn:
