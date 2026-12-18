@@ -992,7 +992,6 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
         Menu menu = popup.getMenu();
-        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
@@ -1036,6 +1035,7 @@ public final class ProtectedBrowserActivity extends Activity {
             startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser (app esterna)", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser (app esterna)", true, this::promptPrivateTorAddress);
+        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
 
