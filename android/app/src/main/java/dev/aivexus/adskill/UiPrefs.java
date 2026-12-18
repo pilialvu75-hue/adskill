@@ -54,8 +54,12 @@ final class UiPrefs {
         put("start_failed", "Impossibile avviare la VPN. Verifica le autorizzazioni Android.", "Impossible de démarrer le VPN. Vérifiez les autorisations Android.", "Could not start VPN. Check Android permissions.", "No se pudo iniciar VPN. Comprueba los permisos Android.");
         put("emergency_info", "Se il pulsante non interrompe la VPN, usa le Impostazioni VPN Android per disconnetterla. Questa beta non supporta VPN sempre attiva.", "Si le bouton n'arrête pas le VPN, utilisez les paramètres VPN Android pour vous déconnecter. Cette bêta ne prend pas en charge le VPN permanent.", "If the button does not disconnect the VPN, use Android VPN settings. This beta does not support Always-on VPN.", "Si el botón no desconecta la VPN, usa los ajustes VPN de Android. Esta beta no admite VPN siempre activa.");
         put("stop_failed", "Impossibile arrestare la VPN dall'app: usa Impostazioni Android > Connessioni > VPN.", "Impossible d'arrêter le VPN : utilisez Paramètres Android > Connexions > VPN.", "Could not stop VPN in app: open Android Settings > Connections > VPN.", "No se pudo detener la VPN: abre Ajustes Android > Conexiones > VPN.");
+        put("address_clear", "Cancella indirizzo", "Effacer l’adresse", "Clear address", "Borrar dirección");
         put("dns_queries", "Richieste DNS", "Requêtes DNS", "DNS requests", "Solicitudes DNS");
-        put("dns_blocked", "Pubblicità bloccate", "Publicités bloquées", "Ads blocked", "Anuncios bloqueados");
+        put("dns_blocked", "Richieste DNS bloccate", "Requêtes DNS bloquées", "Blocked DNS requests", "Solicitudes DNS bloqueadas");
+        put("dashboard_open_browser", "Apri browser", "Ouvrir le navigateur", "Open browser", "Abrir navegador");
+        put("dashboard_classic_browser", "Browser classico (WebView)", "Navigateur classique (WebView)", "Classic browser (WebView)", "Navegador clásico (WebView)");
+        put("dashboard_saved_links", "Link salvati", "Liens enregistrés", "Saved links", "Enlaces guardados");
         put("pause", "Consenti 60 secondi", "Autoriser 60 secondes", "Allow for 60 seconds", "Permitir 60 segundos");
         put("pause_left", "Consenso attivo: %d s", "Autorisation active : %d s", "Allowed for: %d s", "Permitido durante: %d s");
         put("pause_off", "Blocco automatico attivo", "Blocage automatique actif", "Automatic blocking on", "Bloqueo automático activo");
