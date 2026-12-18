@@ -11,6 +11,10 @@ import android.view.WindowInsets;
 public final class BrowserStart {
     private BrowserStart() {}
 
+    public static boolean dark(Context context) { return UiPrefs.dark(context); }
+
+    static final String FROM_BROWSER = "dev.aivexus.adskill.FROM_BROWSER_SETTINGS";
+
     static boolean isLauncher(Intent intent) {
         return intent != null && Intent.ACTION_MAIN.equals(intent.getAction())
                 && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.getData() == null;
@@ -31,7 +35,7 @@ public final class BrowserStart {
 
     public static void settings(Activity activity) {
         // No launcher category: this opens the existing settings/dashboard, not a new browser.
-        activity.startActivity(new Intent(activity, MainActivity.class));
+        activity.startActivity(new Intent(activity, MainActivity.class).putExtra(FROM_BROWSER, true));
     }
 
     public static String settingsLabel(Context context) {

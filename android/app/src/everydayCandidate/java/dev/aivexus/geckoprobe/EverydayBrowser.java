@@ -12,7 +12,7 @@ import org.mozilla.geckoview.*;
 public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
-    private Button back, forward, reload, tabsButton;
+    private Button back, forward, reload, newTabButton, tabsButton;
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
@@ -122,11 +122,8 @@ public final class EverydayBrowser extends Activity {
         root.addView(toolbar);
         var canvas = new android.widget.FrameLayout(this);
         canvas.addView(engine, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        home = new dev.aivexus.adskill.EverydayHomeView(this, () -> {
-            if (!address.requestFocus()) return;
-            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (keyboard != null) keyboard.showSoftInput(address, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-        }, this::openSavedSites);
+        home = new dev.aivexus.adskill.EverydayHomeView(this, this::openSavedSites,
+                EverydayBrowser::savedHomeOrigin, this::openHomeShortcut);
         canvas.addView(home, new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         var navigation = new LinearLayout(this);
@@ -140,6 +137,8 @@ public final class EverydayBrowser extends Activity {
         reload = chromeButton(navigation, "↻", menuText("Ricarica", "Actualiser", "Reload", "Recargar"), () -> {
             if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
         });
+        newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
+                () -> { if (tabs.size() < MAX_TABS) openTab(); });
         tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
         pageTools = chromeButton(navigation, "⋮", menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
                 this::showPageTools);
@@ -220,10 +219,10 @@ public final class EverydayBrowser extends Activity {
         boolean start = tab.localStart && !tab.access.active();
         home.setVisibility(start ? android.view.View.VISIBLE : android.view.View.GONE);
         engine.setVisibility(start ? android.view.View.GONE : android.view.View.VISIBLE);
-        if (start) home.refreshStats();
+        if (start) home.refreshShortcuts();
         if (tabsButton != null) {
             tabsButton.setText(Integer.toString(tabs.size()));
-
+            newTabButton.setEnabled(tabs.size() < MAX_TABS);
         }
         if (tab.access.active()) {
             titleView.setVisibility(android.view.View.VISIBLE);
@@ -409,76 +408,73 @@ public final class EverydayBrowser extends Activity {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
         var selectedTab = tabs.get(selected);
-        popup.heading(menuText("Navigazione", "Navigation", "Navigation", "Navegación"));
-        popup.item("+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
-                tabs.size() < MAX_TABS, () -> { if (tabs.size() < MAX_TABS) openTab(); });
-        popup.item("▦", menuText("Schede aperte", "Onglets ouverts", "Open tabs", "Pestañas abiertas"), true, this::showTabs);
-        popup.heading(menuText("Raccolta", "Bibliothèque", "Library", "Biblioteca"));
         popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
-        popup.item("☆", menuText("Link salvati", "Liens enregistrés", "Saved links", "Enlaces guardados"), true,
+        popup.item("☆", menuText("Preferiti", "Favoris", "Bookmarks", "Favoritos"), true,
                 this::openSavedSites);
-        popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
-                currentSavableOrigin() != null, () -> {
-                    String origin = currentSavableOrigin();
-                    if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
-                });
-        popup.heading(menuText("Privacy e impostazioni", "Confidentialité et réglages", "Privacy and settings", "Privacidad y ajustes"));
-        popup.item("⚙", dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
+        popup.quick(dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
                 () -> dev.aivexus.adskill.BrowserStart.settings(this));
-        popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
-                "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
-                () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
-        if (selectedTab != null && EverydayMozillaProtection.standard(runtime)) {
-            popup.item("◈", selectedTab.mozillaTracking
-                    ? menuText("Disattiva protezione Mozilla", "Désactiver la protection Mozilla", "Turn off Mozilla protection", "Desactivar la protección de Mozilla")
-                    : menuText("Attiva protezione Mozilla", "Activer la protection Mozilla", "Turn on Mozilla protection", "Activar la protección de Mozilla"),
-                    selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab), () -> {
-                        if (selected != session || tabs.get(selected) != selectedTab || !visible) return;
-                        if (selectedTab.mozillaTracking) {
-                            selected.getSettings().setUseTrackingProtection(false);
-                            selectedTab.mozillaTracking = false;
-                            renderShield();
-                        } else if (canEnableMozilla(selected, selectedTab)) {
-                            var proof = browserCommit;
-                            long selection = selectionEpoch;
-                            new android.app.AlertDialog.Builder(this)
-                                    .setTitle("Protezione antitracciamento Mozilla")
-                                    .setMessage("Modalità standard, solo per questa scheda finché resta aperta. "
-                                            + "Non è Brave Shields e non blocca gli annunci nei video. "
-                                            + "Non si applica alla scheda di accesso AIVEXUS o a Tor.")
-                                    .setNegativeButton("Annulla", null)
-                                    .setPositiveButton("Attiva", (dialog, which) -> {
-                                        if (selection == selectionEpoch && proof == browserCommit
-                                                && canEnableMozilla(selected, selectedTab)) {
-                                            selected.getSettings().setUseTrackingProtection(true);
-                                            selectedTab.mozillaTracking = true;
-                                            renderShield();
-                                        }
-                                    }).show();
+        if (browserCommit != null && selectedTab != null && !selectedTab.access.active()) {
+            popup.heading(menuText("Pagina", "Page", "Page", "Página"));
+            popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
+                    currentSavableOrigin() != null, () -> {
+                        String origin = currentSavableOrigin();
+                        if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
+                    });
+            if (EverydayMozillaProtection.standard(runtime)) {
+                popup.item("◈", selectedTab.mozillaTracking
+                        ? menuText("Disattiva protezione Mozilla", "Désactiver la protection Mozilla", "Turn off Mozilla protection", "Desactivar la protección de Mozilla")
+                        : menuText("Attiva protezione Mozilla", "Activer la protection Mozilla", "Turn on Mozilla protection", "Activar la protección de Mozilla"),
+                        selectedTab.mozillaTracking || canEnableMozilla(selected, selectedTab), () -> {
+                            if (selected != session || tabs.get(selected) != selectedTab || !visible) return;
+                            if (selectedTab.mozillaTracking) {
+                                selected.getSettings().setUseTrackingProtection(false);
+                                selectedTab.mozillaTracking = false;
+                                renderShield();
+                            } else if (canEnableMozilla(selected, selectedTab)) {
+                                var proof = browserCommit;
+                                long selection = selectionEpoch;
+                                new android.app.AlertDialog.Builder(this)
+                                        .setTitle("Protezione antitracciamento Mozilla")
+                                        .setMessage("Modalità standard, solo per questa scheda finché resta aperta. "
+                                                + "Non è Brave Shields e non blocca gli annunci nei video. "
+                                                + "Non si applica alla scheda di accesso AIVEXUS o a Tor.")
+                                        .setNegativeButton("Annulla", null)
+                                        .setPositiveButton("Attiva", (dialog, which) -> {
+                                            if (selection == selectionEpoch && proof == browserCommit
+                                                    && canEnableMozilla(selected, selectedTab)) {
+                                                selected.getSettings().setUseTrackingProtection(true);
+                                                selectedTab.mozillaTracking = true;
+                                                renderShield();
+                                            }
+                                        }).show();
+                            }
+                        });
+            }
+            popup.item("+", menuText("Aumenta zoom", "Zoom avant", "Zoom in", "Acercar"), browserCommit != null, () -> zoom(1));
+            popup.item("−", menuText("Riduci zoom", "Zoom arrière", "Zoom out", "Alejar"), browserCommit != null, () -> zoom(-1));
+            popup.item("↺", menuText("Ripristina zoom", "Réinitialiser le zoom", "Reset zoom", "Restablecer zoom"), browserCommit != null, () -> zoom(0));
+            popup.item("⧉", menuText("Copia link pulito", "Copier le lien nettoyé", "Copy clean link", "Copiar enlace limpio"),
+                    cleanCopy() != null, () -> {
+                        var url = cleanCopy();
+                        if (url != null) {
+                            var payload = android.content.ClipData.newPlainText("Link HTTPS", url);
+                            var extras = new android.os.PersistableBundle();
+                            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                            payload.getDescription().setExtras(extras);
+                            var clipboard = getSystemService(android.content.ClipboardManager.class);
+                            clipboard.setPrimaryClip(payload);
+                            android.widget.Toast.makeText(this,"Link pulito copiato",android.widget.Toast.LENGTH_SHORT).show();
                         }
                     });
         }
+        popup.heading(menuText("Privacy", "Confidentialité", "Privacy", "Privacidad"));
+        popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
+                "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
+                () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         popup.item("⚙", engine.getAutofillEnabled()
                 ? menuText("Disattiva compilazione automatica Android", "Désactiver la saisie automatique Android", "Turn off Android autofill", "Desactivar el autocompletado de Android")
                 : menuText("Attiva compilazione automatica Android", "Activer la saisie automatique Android", "Turn on Android autofill", "Activar el autocompletado de Android"),
                 true, () -> engine.setAutofillEnabled(!engine.getAutofillEnabled()));
-        popup.heading(menuText("Pagina", "Page", "Page", "Página"));
-        popup.item("+", menuText("Aumenta zoom", "Zoom avant", "Zoom in", "Acercar"), browserCommit != null, () -> zoom(1));
-        popup.item("−", menuText("Riduci zoom", "Zoom arrière", "Zoom out", "Alejar"), browserCommit != null, () -> zoom(-1));
-        popup.item("↺", menuText("Ripristina zoom", "Réinitialiser le zoom", "Reset zoom", "Restablecer zoom"), browserCommit != null, () -> zoom(0));
-        popup.quick(menuText("Copia link pulito", "Copier le lien nettoyé", "Copy clean link", "Copiar enlace limpio"),
-                cleanCopy() != null, () -> {
-                    var url = cleanCopy();
-                    if (url != null) {
-                        var payload = android.content.ClipData.newPlainText("Link HTTPS", url);
-                        var extras = new android.os.PersistableBundle();
-                        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
-                        payload.getDescription().setExtras(extras);
-                        var clipboard = getSystemService(android.content.ClipboardManager.class);
-                        clipboard.setPrimaryClip(payload);
-                        android.widget.Toast.makeText(this,"Link pulito copiato",android.widget.Toast.LENGTH_SHORT).show();
-                    }
-                });
         popup.show();
     }
 
@@ -585,6 +581,20 @@ public final class EverydayBrowser extends Activity {
             return "https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT)
                     + (uri.getPort() < 0 || uri.getPort() == 443 ? "" : ":" + uri.getPort()) + "/";
         } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private static String savedHomeOrigin(String link) {
+        String origin = publicOrigin(link);
+        return origin != null && (origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))
+                ? origin : null;
+    }
+
+    private void openHomeShortcut(String link) {
+        var tab = tabs.get(session);
+        String origin = savedHomeOrigin(link);
+        if (!visible || tab == null || !tab.localStart || tab.access.active() || origin == null) return;
+        address.setText(origin);
+        submit();
     }
 
     private String currentSavableOrigin() {
@@ -780,7 +790,7 @@ public final class EverydayBrowser extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
-        if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshStats();
+        if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();
     }
 
@@ -838,8 +848,8 @@ public final class EverydayBrowser extends Activity {
         if (request == PICK_SAVED) {
             if (request != PICK_SAVED || result != RESULT_OK || data == null || session == null) return;
             String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
-            String origin = publicOrigin(link);
-            if (origin == null || !(origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))) {
+            String origin = savedHomeOrigin(link);
+            if (origin == null) {
                 android.widget.Toast.makeText(this, "In questa anteprima si riaprono solo le home HTTPS salvate",
                         android.widget.Toast.LENGTH_LONG).show();
                 return;

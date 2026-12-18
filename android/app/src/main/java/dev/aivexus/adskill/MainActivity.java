@@ -129,10 +129,10 @@ public final class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(0, dp(10), 0, dp(9));
-        Button homeTab = actionButton(t("home"), false);
+        Button homeTab = actionButton(t("section_protection"), false);
         Button settingsTab = actionButton(t("settings"), false);
-        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, dp(46), 1));
-        tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, dp(46), 1));
+        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(tabs);
 
         home = column();
@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
 
         buildHome();
         buildSettings();
-        setTab(false);
+        setTab(getIntent().getBooleanExtra(BrowserStart.FROM_BROWSER, false));
         renderSavedChoices();
         refresh();
         // Automatic *check* at launch, never a silent APK download/install.

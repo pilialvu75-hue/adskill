@@ -103,6 +103,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private boolean autofillEnabled;
     private String readerScript;
     private ReaderOverlayRules overlayRules;
+    private ImageButton newTabControl;
     private long overlayReset;
 
     @Override public void onCreate(Bundle state) {
@@ -171,6 +172,7 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> visitHistory(1));
         reloadControl = navigationButton(navigation, R.drawable.browser_reload, "Ricarica",
             ignored -> reloadActivePage());
+        newTabControl = navigationButton(navigation, R.drawable.browser_add, "Nuova scheda", ignored -> addTab());
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
@@ -493,6 +495,7 @@ public final class ProtectedBrowserActivity extends Activity {
         selectionEpoch++;
         Tab tab = tabs.active();
         listTabs.setText(Integer.toString(tabs.size()));
+        if (newTabControl != null) enableShortcut(newTabControl, tabs.canAdd());
         listTabs.setContentDescription("Schede (" + tabs.size() + "/" + BrowserTabs.LIMIT + ")");
         if (tab == null) return;
         ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
