@@ -66,6 +66,10 @@ with js.open("a") as out:
            && evaluate(target,"https://analytics.google-analytics.com/home")===0
            && evaluate(target+"?forbidden=1",source)===-1;
     } catch (_) {}
-    browser.runtime.sendNativeMessage("docgate",{wasmSelftest:ok}).catch(()=>{});
+    for (let i=0;i<8;i++) {
+        try { if (await browser.runtime.sendNativeMessage("docgate",{wasmSelftest:ok}) === true) break; }
+        catch (_) {}
+        await new Promise(resolve=>setTimeout(resolve,250));
+    }
 })();
 """)
