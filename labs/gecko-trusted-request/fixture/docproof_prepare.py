@@ -6,11 +6,12 @@ def one(path,a,b):
  path.write_text(s.replace(a,b))
 js=p/"assets/public-tracker/filter.js"
 one(js,"browser.runtime.onMessage.addListener((type, sender) => {",'''const observedSenders = new Map();
-let shadow = null, qaEvaluate = null;
+let shadow = null, qaEvaluate = null, shadowEpoch = 0;
 async function sendShadow(values) {
     try { await browser.runtime.sendNativeMessage("docgate",values); } catch (_) {}
 }
 browser.webNavigation.onBeforeNavigate.addListener(e => {
+    if (e.frameId === 0) shadowEpoch++;
     if (e.frameId === 0 && shadow?.tab === e.tabId) {
         shadow=null;
         sendShadow({shadowNav:true});
@@ -22,10 +23,6 @@ browser.runtime.onMessage.addListener((message,sender) => {
 });
 let firstDocument;
 async function observe(e, commit) {
-    const same = !!commit && validId(e.documentId) && e.documentId === commit.id
-        && e.frameId === 0 && e.parentFrameId === -1 && e.incognito === false
-        && e.documentUrl === commit.url && e.originUrl === commit.url
-        && observedSenders.get(e.tabId) === commit && await isCurrent(e.tabId,commit);
     const armed = shadow;
     const docOK = !!commit && e.documentId === commit.id && e.frameId === 0 && e.parentFrameId === -1
             && e.incognito === false && e.documentUrl === commit.url && e.originUrl === commit.url;
@@ -37,6 +34,10 @@ async function observe(e, commit) {
         try { would=qaEvaluate(target.origin+target.pathname,commit.url)===1; } catch (_) {}
     }
     await sendShadow({shadowProbe:true,would});
+    const same = !!commit && validId(e.documentId) && e.documentId === commit.id
+        && e.frameId === 0 && e.parentFrameId === -1 && e.incognito === false
+        && e.documentUrl === commit.url && e.originUrl === commit.url
+        && observedSenders.get(e.tabId) === commit && await isCurrent(e.tabId,commit);
     const first = firstDocument === undefined;
     const different = !first && firstDocument !== e.documentId;
     if (first) firstDocument = e.documentId || null;
@@ -104,14 +105,15 @@ with js.open("a") as out:
 one(js,"        (async () => {\n            const tab = request?.tab;",'''        (async () => {
             if (request?.shadowOp) {
                 if (request.shadowOp === "retire") {
-                    shadow = null;
+                    shadow = null; shadowEpoch++;
                     await sendShadow({shadowRetire:request.reason});
                 } else if (request.shadowOp === "grant") {
                     shadow = null;
+                    const started = ++shadowEpoch;
                     const current = commits.get(request.tab);
                     if (qaEvaluate && current && current.id === request.id && current.url === request.url
                         && observedSenders.get(request.tab) === current && await isCurrent(request.tab,current)
-                        && observedSenders.get(request.tab) === current)
+                        && observedSenders.get(request.tab) === current && started === shadowEpoch)
                         shadow = {tab:request.tab,commit:current};
                     await sendShadow({shadowGrant:!!shadow});
                 }
