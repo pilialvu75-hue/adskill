@@ -116,6 +116,14 @@ tap_label 'Copia link pulito'
 adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_COPY:I | grep -F EXACT_SAFE_CLIPBOARD
 test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 3))"
 echo 'Everyday zoom: exact-document 110%, second tab unaffected, reset measured. Clipboard: exact query/fragment-free HTTPS, sensitive preview flag, no navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
+tap_label 'Zoom e copia della pagina'
+tap_label 'Attiva compilazione automatica Android'
+tap_label 'Zoom e copia della pagina'
+tap_label 'Disattiva compilazione automatica Android'
+tap_label 'Zoom e copia della pagina'
+tap_label 'Attiva compilazione automatica Android'
+adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+echo 'Same installed APK: native Autofill controls start off, toggle explicitly, and can be turned off again.' | tee -a "$GITHUB_STEP_SUMMARY"
 }
 if [[ "${ADSKILL_UI_SCENARIO:-regression}" != regression ]]; then
 adb -s emulator-5554 reverse tcp:18445 tcp:18445

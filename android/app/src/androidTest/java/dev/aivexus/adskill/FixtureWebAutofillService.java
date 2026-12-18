@@ -102,7 +102,8 @@ public final class FixtureWebAutofillService extends AutofillService {
             AssistStructure structure = contexts.get(i).getStructure();
             if (structure.getActivityComponent() == null
                     || !APP.equals(structure.getActivityComponent().getPackageName())
-                    || !"dev.aivexus.geckoprobe.AuthProbe".equals(structure.getActivityComponent().getClassName())) continue;
+                    || !Set.of("dev.aivexus.geckoprobe.AuthProbe", "dev.aivexus.geckoprobe.EverydayBrowser")
+                        .contains(structure.getActivityComponent().getClassName())) continue;
             Fields fields = new Fields();
             for (int w = 0; w < structure.getWindowNodeCount(); w++)
                 walk(structure.getWindowNodeAt(w).getRootViewNode(), false, fields);

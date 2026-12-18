@@ -11,6 +11,10 @@ permissions:
   contents: read
 jobs:
   emulated-gecko:
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [probe, everyday]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
@@ -82,7 +86,16 @@ jobs:
           adb -s emulator-5554 install "$candidate"
           adb -s emulator-5554 install "$provider"
           adb -s emulator-5554 shell settings put secure autofill_service dev.aivexus.adskill.bravelab.test/dev.aivexus.adskill.FixtureWebAutofillService
-          python3 auth_ui.py "$d/server.log"
+          if [[ "${{ matrix.surface }}" = everyday ]]; then
+            app=dev.aivexus.adskill.bravelab
+            qa=files/everyday-controlled-https
+            adb -s emulator-5554 shell run-as "$app" mkdir -p "$qa"
+            adb -s emulator-5554 shell run-as "$app" touch "$qa/run-controlled" "$qa/run-autofill"
+            adb -s emulator-5554 shell "run-as $app sh -c 'cat > $qa/cert9.db'" < "$d/nss/cert9.db"
+            python3 auth_ui.py "$d/server.log" --everyday
+          else
+            python3 auth_ui.py "$d/server.log"
+          fi
           test "$(grep -c '^synthetic_https_post_accepted$' "$d/server.log")" = 2
           test "$(grep -c '^success_https_get$' "$d/server.log")" = 2
           grep -Fxq login_received_without_cookie "$d/server.log"

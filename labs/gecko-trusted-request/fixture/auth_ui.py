@@ -20,9 +20,12 @@ def wait(predicate, name, seconds=45):
         except (ET.ParseError, subprocess.SubprocessError):
             pass
         time.sleep(.3)
-    raise RuntimeError("missing expected UI control: " + name)
+    labels = [(n.get("text"), n.get("content-desc")) for n in tree().iter("node")
+              if n.get("class") not in ("android.widget.EditText", "android.view.View")]
+    raise RuntimeError("missing expected UI control: " + name + " controls=" + str(labels))
 def label(n, text):
-    return n.get("text") == text or n.get("content-desc") == text
+    return any(" ".join(value.split()).casefold() == text.casefold() for value in
+        (n.get("text", ""), n.get("content-desc", "")))
 def tap(n):
     x, y, xx, yy = map(int, re.findall(r"\d+", n.get("bounds")))
     adb("shell", "input", "tap", str((x+xx)//2), str((y+yy)//2))
@@ -52,7 +55,10 @@ def fixture_tap(control):
 def typed(control, synthetic):
     log = Path(sys.argv[1])
     mark = len(log.read_text())
-    fixture_tap(control)
+    if control == "pw" and "--everyday" in sys.argv:
+        adb("shell", "input", "keyevent", "KEYCODE_TAB")
+    else:
+        fixture_tap(control)
     def await_status(status, n):
         expected = "fixture_status " + status + " " + control + " " + str(n)
         deadline = time.monotonic() + 9
@@ -81,13 +87,21 @@ def stage(text, seconds=15):
     raise AssertionError("provider stage missing: " + text)
 assert adb("shell","getprop","ro.kernel.qemu").strip() == "1"
 checked_provider()
-adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.AuthProbe")
+if "--everyday" in sys.argv:
+    adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry", "--ez", "everyday_qa", "true")
+    tap(named("Zoom e copia della pagina"))
+    tap(named("Attiva compilazione automatica Android"))
+else:
+    adb("shell","am","start","-W","-n",APP + "/dev.aivexus.geckoprobe.AuthProbe")
 tap(named("Cerca o digita un URL"))
 enter("https://localhost:18443/login")
 tap(named("Apri indirizzo"))
 named("ADS Kill Gecko QA login")
 typed("user", "246802468024")
 typed("pw", "135791357913579")
+if "--everyday" in sys.argv:
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
 fixture_tap("submit")
 def is_save(n):
     return n.get("resource-id") == "android:id/autofill_save_yes" and n.get("enabled") == "true"
@@ -99,8 +113,21 @@ fixture_tap("logout")
 named("ADS Kill Gecko QA login")
 checked_provider()
 fixture_tap("user")
+refill_start = len(Path(sys.argv[1]).read_text())
 tap(named("ADS Kill fixture account"))
 stage("fill_offered")
-fixture_tap("submit")
+if "--everyday" in sys.argv:
+    for _ in range(30):
+        new = Path(sys.argv[1]).read_text()[refill_start:].splitlines()
+        if "fixture_status length user 12" in new and "fixture_status length pw 15" in new:
+            break
+        time.sleep(.3)
+    else:
+        raise AssertionError("native dataset did not refill both synthetic inputs")
+    # The virtual field remains focused after choosing the system dataset.
+    # Trigger native form submission like a physical keyboard, avoiding any IME overlay.
+    adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+else:
+    fixture_tap("submit")
 named("Fixture login succeeded")
 print("PASS Android native password save and subsequent synthetic Gecko refill without typing", flush=True)
