@@ -21,8 +21,8 @@ jobs:
           set -euo pipefail
           mkdir audit
           cd audit
-          export GNUPGHOME="$(pwd)/keys"
-          mkdir -m 700 keys
+          mkdir keys
+          export GNUPGHOME="$(cygpath -w "$(pwd)/keys")"
           origin=https://dist.torproject.org/torbrowser/16.0.4
           bundle=tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
           curl --proto =https --tlsv1.2 -fsS --max-time 120 --max-filesize 60000000 "$origin/$bundle" -o "$bundle"
@@ -81,6 +81,7 @@ jobs:
           ControlPort 0
           HTTPTunnelPort 0
           EOF
+          powershell.exe -NoProfile -Command 'Get-ChildItem runtime | ForEach-Object { "$($_.Name): $((Get-AuthenticodeSignature $_.FullName).Status)" }'
           ./runtime/tor.exe --version > version.txt
           grep -F 'Tor version 0.4.9.18' version.txt
           ./runtime/tor.exe --verify-config -f offline.torrc --DataDirectory "$(cygpath -w "$(pwd)/state")"
