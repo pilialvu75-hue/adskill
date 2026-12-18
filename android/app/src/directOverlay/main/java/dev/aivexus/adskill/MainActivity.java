@@ -47,6 +47,9 @@ public final class MainActivity extends Activity {
     private CheckBox smart;
     private LinearLayout savedChoicesContainer;
     private boolean preferencesVisible = false;
+    private static final String STATE_SETTINGS_VISIBLE = "settings_visible";
+    private TextView sectionTitle;
+    private Button otherSection;
     private boolean receiverActive = false;
     private int vpnCommandEpoch = 0;
     private final StarterDiagnostics.HiddenEntry diagnosticsEntry = new StarterDiagnostics.HiddenEntry();
@@ -142,26 +145,23 @@ public final class MainActivity extends Activity {
         hero.addView(title);
         root.addView(hero);
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setPadding(0, dp(10), 0, dp(9));
-        Button homeTab = actionButton(t("section_protection"), false);
-        Button settingsTab = actionButton(t("settings"), false);
-        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, -2, 1));
-        tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(tabs);
+        sectionTitle = label("", 20, true, UiPrefs.textColor(this));
+        sectionTitle.setAccessibilityHeading(true);
+        root.addView(sectionTitle);
+        otherSection = actionButton("", false);
+        otherSection.setOnClickListener(v -> setTab(!preferencesVisible, true));
+        root.addView(otherSection);
 
         home = column();
         settingsPage = column();
         root.addView(home);
         root.addView(settingsPage);
 
-        homeTab.setOnClickListener(v -> setTab(false));
-        settingsTab.setOnClickListener(v -> setTab(true));
-
         buildHome();
         buildSettings();
-        setTab(getIntent().getBooleanExtra(BrowserStart.FROM_BROWSER, false));
+        boolean fromBrowser = getIntent().getBooleanExtra(BrowserStart.FROM_BROWSER, false);
+        setTab(stateBundle == null ? fromBrowser
+                : stateBundle.getBoolean(STATE_SETTINGS_VISIBLE, fromBrowser), false);
         renderSavedChoices();
         refresh();
         // Automatic *check* at launch, never a silent APK download/install.
@@ -541,8 +541,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void setTab(boolean settings) {
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean(STATE_SETTINGS_VISIBLE, preferencesVisible);
+        super.onSaveInstanceState(state);
+    }
+
+    private void setTab(boolean settings, boolean returnToTop) {
         preferencesVisible = settings;
+        sectionTitle.setText(t(settings ? "settings" : "section_protection"));
+        otherSection.setText(t(settings ? "section_protection" : "settings"));
+        if (returnToTop) settingsScroll.scrollTo(0, 0);
         if (settings) renderSavedChoices();
         home.setVisibility(settings ? View.GONE : View.VISIBLE);
         settingsPage.setVisibility(settings ? View.VISIBLE : View.GONE);
