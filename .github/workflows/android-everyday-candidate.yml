@@ -279,8 +279,8 @@ jobs:
               read -r px py <<<"$coord"
               adb -s "$serial" shell input tap "$px" "$py"
             else
-              # The returning dashboard retains the scroll position used to reach the classic card.
-              adb -s "$serial" shell input swipe 160 275 160 560 350
+              # The pinned normal action does not depend on restored dashboard scroll.
+              sleep 1
             fi
             sleep 1
           done

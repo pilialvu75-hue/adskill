@@ -99,7 +99,21 @@ public final class MainActivity extends Activity {
         LinearLayout root = column();
         root.setPadding(dp(17), dp(22), dp(17), dp(24));
         scroller.addView(root);
-        setContentView(scroller);
+        Intent everyday = BrowserRoute.everyday(this);
+        if (everyday == null) {
+            setContentView(scroller);
+        } else {
+            // Keep the normal browser action available when the dashboard's scroll is restored.
+            LinearLayout frame = column();
+            frame.setBackgroundColor(UiPrefs.background(this));
+            Button browse = actionButton("Apri browser", true);
+            browse.setOnClickListener(v -> startActivity(everyday));
+            LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-1, dp(46));
+            action.setMargins(dp(17), dp(8), dp(17), dp(2));
+            frame.addView(browse, action);
+            frame.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
+            setContentView(frame);
+        }
 
         LinearLayout hero = card();
         LinearLayout title = new LinearLayout(this);
@@ -129,13 +143,6 @@ public final class MainActivity extends Activity {
         tabs.addView(homeTab, new LinearLayout.LayoutParams(0, dp(46), 1));
         tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, dp(46), 1));
         root.addView(tabs);
-
-        Intent everyday = BrowserRoute.everyday(this);
-        if (everyday != null) {
-            Button browse = actionButton("Apri browser", true);
-            browse.setOnClickListener(v -> startActivity(everyday));
-            root.addView(browse);
-        }
 
         home = column();
         settingsPage = column();
