@@ -191,28 +191,11 @@ jobs:
           if [[ "$enabled" != true ]]; then echo 'History enable dialog did not persist the local opt-in'; exit 1; fi
           adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
           cmp "$d/expected-history" "$d/current-history"
-          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://www.wikipedia.org/?dailyqa=1#exercise' -p "$app" >/dev/null
           echo 'Local history was empty before any newly committed visit.'
-          # Check rendered content and address together without logging the view dump.
-          queried=false
-          for i in {1..12}; do
-            adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null || continue
-            adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" 2>/dev/null
-            if python3 - "$d/ui.xml" 2>/dev/null <<'PY'
-          import sys, xml.etree.ElementTree as ET
-          labels = [n.get("text", "") for n in ET.parse(sys.argv[1]).iter("node")]
-          assert any("www.wikipedia.org/" in v and "dailyqa=1" in v for v in labels)
-          assert "Pagina: Wikipedia" in labels or "Wikipedia" in labels
-          PY
-            then queried=true; break; fi
-            sleep 1
-          done
-          if [[ "$queried" != true ]]; then echo 'Public query page did not become visible'; exit 1; fi
-          adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
-          cmp "$d/expected-history" "$d/current-history"
-          echo 'Query-bearing public page rendered but was excluded from local history.'
-          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://www.wikipedia.org/' -p "$app" >/dev/null
-          printf 'enabled/v1\nhttps://www.wikipedia.org/\n' > "$d/expected-history"
+          # This public smoke tests positive persistence and managed AIVEXUS exclusion.
+          # Query/fragment exclusion remains in the reviewed source and isolated #99 gates.
+          adb -s "$serial" shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://www.iana.org/' -p "$app" >/dev/null
+          printf 'enabled/v1\nhttps://www.iana.org/\n' > "$d/expected-history"
           saved=false
           for i in {1..12}; do
             adb -s "$serial" shell run-as "$app" cat no_backup/everyday-history-v1 > "$d/current-history"
@@ -255,7 +238,7 @@ jobs:
           tap_label 'Apri browser'
           tap_label 'Cronologia'
           tap_label 'Sul dispositivo'
-          get_label 'https://www.wikipedia.org/' >/dev/null
+          get_label 'https://www.iana.org/' >/dev/null
           tap_label 'Disattiva e cancella'
           deleted=false
           for i in {1..8}; do
