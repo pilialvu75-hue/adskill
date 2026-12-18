@@ -109,6 +109,7 @@ internal sealed class BrowserForm : Form
         const string home = "https://browser-qa.example.test";
         try {
             Record("NON_ELEVATED=" + !HostsElevation.IsElevated());
+            Record("SESSION=" + System.Diagnostics.Process.GetCurrentProcess().SessionId + " INTERACTIVE=" + Environment.UserInteractive);
             for (int i = 0; i < 80 && !_open.Enabled; i++) await Task.Delay(250);
             if (!_open.Enabled) throw new InvalidOperationException(_status.Text);
             var core = _view.CoreWebView2;
