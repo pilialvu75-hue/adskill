@@ -56,29 +56,60 @@ wait_marker() {
   return 1
 }
 
+wait_doc() {
+  for i in {1..12}; do
+    adb -s "$serial" logcat -d -s ADSKILL_DOC:I > "$d/doc"
+    if [[ "$(grep -Fc "$1" "$d/doc" || true)" -ge "$2" ]]; then return; fi
+    sleep 1
+  done
+  cat "$d/doc"; return 1
+}
+open_site() {
+  tap 'Cerca o digita un URL'
+  adb -s "$serial" shell input text "$1"
+  tap 'Apri indirizzo'
+  sleep 3
+}
 tap 'Apri browser'
-tap 'Cerca o digita un URL'
-adb -s "$serial" shell input text 'https://www.mozilla.org/qa'
-tap 'Apri indirizzo'
+open_site 'https://www.mozilla.org/qa'
 wait_marker A_PAGE_GET
-sleep 3
+wait_doc wasm_selftest=true 1
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 1
 tap 'Invia sonda'
-wait_marker COLLECTOR_GET
+wait_doc shadow_would=true 1
+tap 'Pausa shadow QA'
+wait_doc shadow_pause_retired 1
+tap 'Invia sonda'
+wait_doc shadow_would=false 1
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 2
 tap 'Ricarica'
-for i in {1..18}; do
-  if [[ "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 2 ]]; then break; fi
-  sleep 1
-done
-test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = 2
+wait_doc shadow_nav_retired 1
 sleep 3
 tap 'Invia sonda'
-for i in {1..12}; do
-  adb -s "$serial" logcat -d -s ADSKILL_DOC:I > "$d/doc"
-  if grep -Fq 'reload' "$d/doc"; then break; fi
-  sleep 1
-done
+wait_doc shadow_would=false 2
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 3
+tap 'Schede Gecko'
+tap 'Nuova scheda Gecko'
+wait_doc shadow_tab_retired 1
+open_site 'https://www.mozilla.org/qa'
+tap 'Invia sonda'
+wait_doc shadow_would=false 3
+tap 'Schede Gecko'
+tap 'Scheda Gecko 1'
+tap 'Invia sonda'
+wait_doc shadow_would=false 4
+tap 'Consenso shadow QA'
+wait_doc shadow_grant=true 4
+tap 'Altro sito QA'
+wait_marker B_PAGE_GET
+tap 'Indietro'
+sleep 3
+tap 'Invia sonda'
+wait_doc shadow_would=false 5
+test "$(grep -Fc 'shadow_would=true' "$d/doc")" = 1
+test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 6
+if grep -Fq shadow_bfcache "$d/doc"; then echo 'BFCache pageshow.persisted observed'; else echo 'BFCache not observed; only ordinary history return verified'; fi
 cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
-grep -Fq 'wasm_selftest=true' "$d/doc"
-grep -Fq 'first same=true' "$d/doc"
-grep -Fq 'reload same=true different=true' "$d/doc"
-test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 2

@@ -6,8 +6,34 @@ def one(path,a,b):
  path.write_text(s.replace(a,b))
 js=p/"assets/public-tracker/filter.js"
 one(js,"browser.runtime.onMessage.addListener((type, sender) => {",'''const observedSenders = new Map();
+let shadow = null, qaEvaluate = null, shadowEpoch = 0;
+async function sendShadow(values) {
+    try { await browser.runtime.sendNativeMessage("docgate",values); } catch (_) {}
+}
+browser.webNavigation.onBeforeNavigate.addListener(e => {
+    if (e.frameId === 0) shadowEpoch++;
+    if (e.frameId === 0 && shadow?.tab === e.tabId) {
+        shadow=null;
+        sendShadow({shadowNav:true});
+    }
+});
+browser.runtime.onMessage.addListener((message,sender) => {
+    if (message?.qaBfcache === true && sender.frameId === 0 && !sender.tab?.incognito && validId(sender.documentId))
+        sendShadow({shadowBfcache:true});
+});
 let firstDocument;
 async function observe(e, commit) {
+    const armed = shadow;
+    const docOK = !!commit && e.documentId === commit.id && e.frameId === 0 && e.parentFrameId === -1
+            && e.incognito === false && e.documentUrl === commit.url && e.originUrl === commit.url;
+    // Local synchronous shadow evaluation; all debug reporting follows the observation.
+    let would = false;
+    if (qaEvaluate && docOK && armed && armed.tab === e.tabId && armed.commit === commit
+        && !overflow && !redirects.has(e.requestId) && e.method === "GET" && e.type === "image") {
+        const target=new URL(e.url);
+        try { would=qaEvaluate(target.origin+target.pathname,commit.url)===1; } catch (_) {}
+    }
+    await sendShadow({shadowProbe:true,would});
     const same = !!commit && validId(e.documentId) && e.documentId === commit.id
         && e.frameId === 0 && e.parentFrameId === -1 && e.incognito === false
         && e.documentUrl === commit.url && e.originUrl === commit.url
@@ -62,10 +88,12 @@ with js.open("a") as out:
             return decide(t.length,s.length);
         }
         const target="https://www.google-analytics.com/collect", source="https://www.mozilla.org/qa";
+        qaEvaluate=evaluate;
         ok=start()===1 && evaluate(target,source)===1 && evaluate(target+"/extra",source)===0
            && evaluate(target,"https://analytics.google-analytics.com/home")===0
            && evaluate(target+"?forbidden=1",source)===-1;
     } catch (_) {}
+    if (!ok) qaEvaluate=null;
     for (let i=0;i<8;i++) {
         try { if (await browser.runtime.sendNativeMessage("docgate",{wasmSelftest:ok}) === true) break; }
         catch (_) {}
@@ -73,3 +101,65 @@ with js.open("a") as out:
     }
 })();
 """)
+
+one(js,"        (async () => {\n            const tab = request?.tab;",'''        (async () => {
+            if (request?.shadowOp) {
+                if (request.shadowOp === "retire") {
+                    shadow = null; shadowEpoch++;
+                    await sendShadow({shadowRetire:request.reason});
+                } else if (request.shadowOp === "grant") {
+                    shadow = null;
+                    const started = ++shadowEpoch;
+                    const current = commits.get(request.tab);
+                    if (qaEvaluate && current && current.id === request.id && current.url === request.url
+                        && observedSenders.get(request.tab) === current && await isCurrent(request.tab,current)
+                        && observedSenders.get(request.tab) === current && started === shadowEpoch)
+                        shadow = {tab:request.tab,commit:current};
+                    await sendShadow({shadowGrant:!!shadow});
+                }
+                return;
+            }
+            const tab = request?.tab;''')
+with (p/"assets/public-tracker/prove.js").open("a") as out:
+ out.write("""
+window.addEventListener("pageshow",event=>{if(event.isTrusted&&event.persisted) browser.runtime.sendMessage({qaBfcache:true}).catch(()=>{});});
+""")
+activity=p/"java/dev/aivexus/geckoprobe/EverydayBrowser.java"
+one(activity, '        root.addView(shield);','''        root.addView(shield);
+        var shadowRow = new LinearLayout(this);
+        action(shadowRow,"Consenso shadow QA", () -> {
+            var c = browserCommit;
+            android.util.Log.i("ADSKILL_DOC", "shadow_click visible=" + visible + " proof=" + (c != null)
+                    + " port=" + (downloadProofPort != null));
+            if (visible && c != null && downloadProofPort != null) {
+                var m = new org.json.JSONObject();
+                try {
+                    m.put("shadowOp","grant"); m.put("tab",c.tab());
+                    m.put("id",c.documentId()); m.put("url",c.document());
+                    downloadProofPort.postMessage(m);
+                } catch (org.json.JSONException ignored) {}
+            }
+        });
+        action(shadowRow,"Pausa shadow QA", () -> retireShadow("pause"));
+        root.addView(shadowRow);''')
+one(activity,"    private void chooseTab(GeckoSession next) {",'''    private void retireShadow(String reason) {
+        if (downloadProofPort == null) return;
+        var m = new org.json.JSONObject();
+        try {
+            m.put("shadowOp","retire"); m.put("reason",reason); downloadProofPort.postMessage(m);
+        } catch (org.json.JSONException ignored) {}
+    }
+    private void chooseTab(GeckoSession next) {
+        retireShadow("tab");''')
+one(activity,"                        if (row.has(\"wasmSelftest\")) {",'''                        if (row.optBoolean("shadowProbe")) {
+                            android.util.Log.i("ADSKILL_DOC", "shadow_would=" + row.optBoolean("would"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("shadowGrant") || row.optBoolean("shadowNav") || row.optBoolean("shadowBfcache") || row.has("shadowRetire")) {
+                            android.util.Log.i("ADSKILL_DOC", row.has("shadowGrant") ? "shadow_grant=" + row.optBoolean("shadowGrant")
+                                : row.optBoolean("shadowNav") ? "shadow_nav_retired"
+                                : row.optBoolean("shadowBfcache") ? "shadow_bfcache"
+                                : ("tab".equals(row.optString("shadowRetire")) ? "shadow_tab_retired" : "shadow_pause_retired"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("wasmSelftest")) {''')
