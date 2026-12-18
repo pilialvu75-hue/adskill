@@ -68,13 +68,10 @@ public final class EverydayBrowser extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setText(experimentalFilterBuild() ? "Anteprima interna · Filtro pixel disattivato" : "Browser ADS Kill");
-        var stateRow = new LinearLayout(this);
-        stateRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-        root.addView(stateRow);
+        status.setVisibility(experimentalFilterBuild() ? android.view.View.VISIBLE : android.view.View.GONE);
+        root.addView(status);
         titleView = new TextView(this);
-        titleView.setSingleLine(true);
-        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleView.setText("Pagina: nuova scheda");
+        titleView.setVisibility(android.view.View.GONE);
         root.addView(titleView);
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         setContentView(root);
@@ -82,6 +79,7 @@ public final class EverydayBrowser extends Activity {
         runtime = EverydayRuntime.open(getApplicationContext());
         if (runtime == null) {
             status.setText("Motore Gecko non disponibile.");
+            status.setVisibility(android.view.View.VISIBLE);
             return;
         }
         engine = new GeckoView(this);
@@ -122,23 +120,6 @@ public final class EverydayBrowser extends Activity {
             return tab != null && !tab.access.active();
         });
         root.addView(toolbar);
-        var navigation = new LinearLayout(this);
-        back = action(navigation, "Indietro", () -> {
-            if (session != null && tabs.get(session).back) { resetCommit(); session.goBack(); }
-        });
-        forward = action(navigation, "Avanti", () -> {
-            if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
-        });
-        reload = action(navigation, "Ricarica", () -> {
-            if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
-        });
-        tabsButton = action(navigation, "0", this::showTabs);
-        root.addView(navigation);
-        pageTools = new Button(this);
-        pageTools.setText("⋮");
-        pageTools.setContentDescription(menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"));
-        pageTools.setOnClickListener(v -> showPageTools());
-        stateRow.addView(pageTools);
         var canvas = new android.widget.FrameLayout(this);
         canvas.addView(engine, new android.widget.FrameLayout.LayoutParams(-1, -1));
         home = new dev.aivexus.adskill.EverydayHomeView(this, () -> {
@@ -148,6 +129,21 @@ public final class EverydayBrowser extends Activity {
         }, this::openSavedSites);
         canvas.addView(home, new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
+        var navigation = new LinearLayout(this);
+        navigation.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        back = chromeButton(navigation, "‹", menuText("Indietro", "Précédent", "Back", "Atrás"), () -> {
+            if (session != null && tabs.get(session).back) { resetCommit(); session.goBack(); }
+        });
+        forward = chromeButton(navigation, "›", menuText("Avanti", "Suivant", "Forward", "Adelante"), () -> {
+            if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
+        });
+        reload = chromeButton(navigation, "↻", menuText("Ricarica", "Actualiser", "Reload", "Recargar"), () -> {
+            if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
+        });
+        tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
+        pageTools = chromeButton(navigation, "⋮", menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
+                this::showPageTools);
+        root.addView(navigation);
         downloads = new EverydayAttachment(this, runtime);
         openTab();
         connectFilter(runtime);
@@ -204,6 +200,19 @@ public final class EverydayBrowser extends Activity {
         return result.toString().strip();
     }
 
+    private Button chromeButton(LinearLayout row, String glyph, String label, Runnable action) {
+        var control = new Button(this);
+        control.setText(glyph);
+        control.setTextSize(20);
+        control.setContentDescription(label);
+        control.setTooltipText(label);
+        control.setAllCaps(false);
+        control.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+        control.setOnClickListener(v -> action.run());
+        addBalanced(row, control);
+        return control;
+    }
+
     private void renderPosition() {
         if (addressClear != null) addressClear.refresh();
         var tab = tabs.get(session);
@@ -214,22 +223,24 @@ public final class EverydayBrowser extends Activity {
         if (start) home.refreshStats();
         if (tabsButton != null) {
             tabsButton.setText(Integer.toString(tabs.size()));
-            tabsButton.setContentDescription("Scegli scheda");
+
         }
         if (tab.access.active()) {
+            titleView.setVisibility(android.view.View.VISIBLE);
             titleView.setSingleLine(true);
             titleView.setText("AIVEXUS · scheda di accesso");
             back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
         if (tab.addressError != null) {
+            titleView.setVisibility(android.view.View.VISIBLE);
             titleView.setSingleLine(false);
             titleView.setMaxLines(3);
             titleView.setText(tab.addressError);
+            back.setEnabled(false); forward.setEnabled(false); reload.setEnabled(false);
             return;
         }
-        titleView.setSingleLine(true);
-        titleView.setText("Pagina: " + (tab.title.isEmpty() ? (tab.address.isEmpty() ? "nuova scheda" : tab.address) : tab.title));
+        titleView.setVisibility(android.view.View.GONE);
         back.setEnabled(tab.back);
         forward.setEnabled(tab.forward);
         reload.setEnabled(!tab.address.isEmpty());
@@ -642,8 +653,9 @@ public final class EverydayBrowser extends Activity {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (!experimentalFilterBuild()) {
             var tab = tabs.get(session);
-            status.setText(tab != null && tab.mozillaTracking
-                    ? "Protezione Mozilla · questa scheda" : "Browser ADS Kill");
+            boolean tracking = tab != null && tab.mozillaTracking;
+            status.setText(tracking ? "Protezione Mozilla · questa scheda" : "");
+            status.setVisibility(tracking ? android.view.View.VISIBLE : android.view.View.GONE);
             return;
         }
         if (shield == null) return;
