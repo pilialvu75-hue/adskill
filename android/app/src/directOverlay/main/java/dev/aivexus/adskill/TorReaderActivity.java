@@ -37,6 +37,15 @@ public final class TorReaderActivity extends Activity {
     private TextView result;
     private Button submit;
     private int generation;
+    private static final String TITLE = "Lettore Tor integrato (solo testo)";
+    private static final String IDLE = "Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.";
+    private final TorReaderNavigation<ReaderPage> navigation = new TorReaderNavigation<>();
+    private record ReaderPage(TorReaderClient.Target target, CharSequence content) {}
+    private Button back, copyStatus;
+    private ScrollView scroll;
+    private android.app.AlertDialog originChoice;
+    private enum Outcome { NONE, SUCCESS, FAILURE }
+    private Outcome outcome = Outcome.NONE;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -48,11 +57,11 @@ public final class TorReaderActivity extends Activity {
         shell.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         shell.setSaveFromParentEnabled(false);
         var heading = new TextView(this);
-        heading.setText("Lettore Tor integrato • solo testo");
+        heading.setText(TITLE);
         heading.setTextSize(20);
         shell.addView(heading);
         var explanation = new TextView(this);
-        explanation.setText("Nessuna app esterna. Non è Tor Browser: niente account, video, script o cronologia."
+        explanation.setText("Nessuna app esterna. Non è Tor Browser: niente account, video, script o cronologia salvata."
             + " Apri pagine HTTPS o servizi .onion v3. Non usare link privati.");
         shell.addView(explanation);
         address = new EditText(this);
@@ -68,19 +77,32 @@ public final class TorReaderActivity extends Activity {
         submit = new Button(this);
         submit.setText("Apri tramite Tor");
         submit.setOnClickListener(v -> requestPage());
-        shell.addView(submit);
+        var actions = new LinearLayout(this);
+        back = new Button(this);
+        back.setText("Indietro");
+        back.setEnabled(false);
+        back.setOnClickListener(v -> showPrevious());
+        actions.addView(back);
+        actions.addView(submit);
+        shell.addView(actions);
         Button close = new Button(this);
         close.setText("Chiudi sessione Tor");
         close.setOnClickListener(v -> finish());
         shell.addView(close);
         status = new TextView(this);
-        status.setText("Tor fermo.");
+        status.setText(IDLE);
         shell.addView(status);
-        ScrollView scroll = new ScrollView(this);
+        copyStatus = new Button(this);
+        copyStatus.setText("Copia stato Tor");
+        copyStatus.setEnabled(false);
+        copyStatus.setOnClickListener(v -> copyOutcome());
+        shell.addView(copyStatus);
+        scroll = new ScrollView(this);
         result = new TextView(this);
         result.setSaveEnabled(false);
         result.setAutoLinkMask(0);
-        result.setLinksClickable(false);
+        result.setLinksClickable(true);
+        result.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         scroll.addView(result);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(shell);
@@ -92,9 +114,15 @@ public final class TorReaderActivity extends Activity {
             address.setError("Serve un indirizzo HTTPS o .onion v3, senza credenziali o parametri.");
             return;
         }
+        requestPage(target);
+    }
+
+    private void requestPage(TorReaderClient.Target target) {
         stopSession();
-        result.setText("");
+        address.setText(TorReaderNavigation.address(target));
         submit.setEnabled(false);
+        back.setEnabled(false);
+        setOutcome(Outcome.NONE);
         final int request = generation;
         status.setText("Connessione alla rete Tor…");
         ui.postDelayed(() -> {
@@ -135,13 +163,14 @@ public final class TorReaderActivity extends Activity {
                     int port = TorReaderClient.loopbackPort(tor.getInfo("net/listeners/socks"));
                     if (port < 0) break;
                     TorReaderClient.Page page = session.fetch(target, port);
-                    String text = page.html() ? Html.fromHtml(page.text(), Html.FROM_HTML_MODE_COMPACT).toString()
-                        : page.text();
+
                     ui.post(() -> {
                         if (request != generation) return;
                         stopSession();
-                        result.setText(text);
-                        status.setText("Ricevuta tramite Tor. Solo testo.");
+                        ReaderPage rendered = new ReaderPage(target, safeText(target, page));
+                        navigation.visit(rendered);
+                        showPage(rendered);
+                        setOutcome(Outcome.SUCCESS);
                     });
                     return;
                 }
@@ -165,6 +194,7 @@ public final class TorReaderActivity extends Activity {
     private void fail(int request, String reason) {
         if (request != generation) return;
         stopSession();
+        setOutcome(Outcome.FAILURE);
         status.setText(reason + " Nessun tentativo fuori da Tor.");
     }
 
@@ -178,9 +208,87 @@ public final class TorReaderActivity extends Activity {
             connection = null;
         }
         submit.setEnabled(true);
+        back.setEnabled(navigation.canBack());
+    }
+
+    private CharSequence safeText(TorReaderClient.Target current, TorReaderClient.Page page) {
+        if (!page.html()) return page.text();
+        android.text.Spanned parsed = Html.fromHtml(page.text(), Html.FROM_HTML_MODE_COMPACT);
+        // Keep only text and our own spans. Never copy URLSpan or any other upstream span.
+        var text = new android.text.SpannableString(parsed.toString());
+        int count = 0;
+        for (var link : parsed.getSpans(0, parsed.length(), android.text.style.URLSpan.class)) {
+            if (++count > 160) break;
+            var target = TorReaderNavigation.link(current, link.getURL());
+            int start = parsed.getSpanStart(link), end = parsed.getSpanEnd(link);
+            if (target == null || start < 0 || end <= start) continue;
+            text.setSpan(new android.text.style.ClickableSpan() {
+                @Override public void onClick(View view) {
+                    var visible = navigation.current();
+                    if (visible == null || visible.content() != text || !submit.isEnabled() || isFinishing()) return;
+                    if (TorReaderNavigation.sameOrigin(current, target)) {
+                        requestPage(target);
+                    } else if (originChoice == null) {
+                        originChoice = new android.app.AlertDialog.Builder(TorReaderActivity.this)
+                            .setTitle("Altro sito tramite Tor")
+                            .setMessage("Aprire " + target.host() + " nel lettore Tor?")
+                            .setNegativeButton("Annulla", null)
+                            .setPositiveButton("Apri tramite Tor", (d, w) -> {
+                                if (navigation.current() == visible && submit.isEnabled()) requestPage(target);
+                            }).create();
+                        originChoice.setOnDismissListener(d -> originChoice = null);
+                        originChoice.show();
+                    }
+                }
+            }, start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return text;
+    }
+
+    private void showPage(ReaderPage page) {
+        result.setText(page.content());
+        address.setText(TorReaderNavigation.address(page.target()));
+        status.setText("Ricevuta tramite Tor. Solo testo.");
+        back.setEnabled(navigation.canBack());
+        scroll.scrollTo(0, 0);
+    }
+
+    private void showPrevious() {
+        var previous = navigation.back();
+        if (previous != null) {
+            stopSession();
+            showPage(previous);
+            setOutcome(Outcome.SUCCESS);
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (navigation.canBack()) showPrevious();
+        else super.onBackPressed();
+    }
+
+    private void setOutcome(Outcome value) {
+        outcome = value;
+        copyStatus.setEnabled(value != Outcome.NONE);
+    }
+
+    private void copyOutcome() {
+        if (outcome == Outcome.NONE) return;
+        var clipboard = getSystemService(android.content.ClipboardManager.class);
+        if (clipboard == null) return;
+        var clip = android.content.ClipData.newPlainText("Stato Tor", outcome == Outcome.SUCCESS
+            ? "Connessione Tor riuscita · solo testo"
+            : "Esito Tor non riuscito · nessun tentativo fuori da Tor");
+        var extras = new android.os.PersistableBundle();
+        extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
     }
 
     @Override protected void onStop() {
+        if (originChoice != null) originChoice.dismiss();
+        navigation.clear();
+        setOutcome(Outcome.NONE);
         stopSession();
         result.setText("");
         address.setText("");
