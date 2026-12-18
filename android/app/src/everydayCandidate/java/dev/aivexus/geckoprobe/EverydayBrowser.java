@@ -76,6 +76,7 @@ public final class EverydayBrowser extends Activity {
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setText("Pagina: nuova scheda");
         root.addView(titleView);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         setContentView(root);
         dev.aivexus.adskill.BrowserStart.fit(this, root);
         runtime = EverydayRuntime.open(getApplicationContext());
