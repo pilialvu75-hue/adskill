@@ -86,10 +86,11 @@ run_zoom_copy() {
 adb -s emulator-5554 shell am force-stop "$app"
 adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
 before_a="$(grep -Fxc A_PAGE_GET "$d/pixels.log" || true)"
+before_zoom="$(grep -Fxc A_ZOOM_GET "$d/pixels.log" || true)"
 tap_label 'Cerca o digita un URL'
-adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+adb -s emulator-5554 shell input text 'https://www.mozilla.org/zoom-qa'
 tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 1))"
+wait_pixel A_ZOOM_GET "$((before_zoom + 1))"
 tap_label 'Pagina: Pixel A'
 tap_label 'Zoom e copia della pagina'
 tap_label 'Aumenta zoom'
@@ -98,9 +99,9 @@ wait_pixel ZOOM_110 1
 tap_label 'Schede Gecko'
 tap_label 'Nuova scheda Gecko'
 tap_label 'Cerca o digita un URL'
-adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+adb -s emulator-5554 shell input text 'https://www.mozilla.org/zoom-qa'
 tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 2))"
+wait_pixel A_ZOOM_GET "$((before_zoom + 2))"
 tap_label 'Misura zoom QA'
 wait_pixel ZOOM_100 1
 tap_label 'Schede Gecko'
@@ -111,18 +112,18 @@ tap_label 'Zoom e copia della pagina'
 tap_label 'Ripristina zoom'
 tap_label 'Misura zoom QA'
 wait_pixel ZOOM_100 2
-test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 2))"
+test "$(grep -Fxc A_ZOOM_GET "$d/pixels.log")" = "$((before_zoom + 2))"
 tap_label 'Schede Gecko'
 tap_label 'Nuova scheda Gecko'
 tap_label 'Cerca o digita un URL'
 adb -s emulator-5554 shell "input text 'https://www.mozilla.org/qa?utm_source=fixture#fixture-part'"
 tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 3))"
+wait_pixel A_PAGE_GET "$((before_a + 1))"
 tap_label 'Pagina: Pixel A'
 tap_label 'Zoom e copia della pagina'
 tap_label 'Copia link pulito'
 adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_COPY:I | grep -F EXACT_SAFE_CLIPBOARD
-test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 3))"
+test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 1))"
 echo 'Everyday zoom: exact-document 110%, second tab unaffected, reset measured. Clipboard: exact query/fragment-free HTTPS, sensitive preview flag, no navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
 tap_label 'Zoom e copia della pagina'
 tap_label 'Attiva compilazione automatica Android'

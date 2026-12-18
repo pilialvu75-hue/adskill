@@ -19,7 +19,7 @@ function probe() {
     i.src = 'https://www.google-analytics.com' + path + '?fixture=' + stamp;
   }
 }</script>
-<button onclick="fetch('/qa-zoom?v='+Math.round(Number(getComputedStyle(document.documentElement).zoom)*100))">Misura zoom QA</button>
+<!-- ZOOM_ACTION -->
 <button onclick="probe()">Invia sonda</button>
 <button onclick="location.reload()">Ricarica pagina QA</button>
 <a href="https://www.iana.org/qa" style="display:block;padding:14px">Altro sito QA</a>
@@ -85,10 +85,10 @@ class Proxy(socketserver.StreamRequestHandler):
             elif host == "www.mozilla.org" and path == "/":
                 print("BOOKMARK_HOME_GET", flush=True)
                 body, content_type = b"<html><body>Bookmark home QA</body></html>", "text/html"
-            elif host in {"www.mozilla.org","www.iana.org","support.mozilla.org"} and path == "/qa":
-                print({"www.mozilla.org":"A_PAGE_GET","www.iana.org":"B_PAGE_GET","support.mozilla.org":"RESTRICTED_PAGE_GET"}[host], flush=True)
+            elif host in {"www.mozilla.org","www.iana.org","support.mozilla.org"} and path in {"/qa","/zoom-qa"}:
+                print("A_ZOOM_GET" if path == "/zoom-qa" else {"www.mozilla.org":"A_PAGE_GET","www.iana.org":"B_PAGE_GET","support.mozilla.org":"RESTRICTED_PAGE_GET"}[host], flush=True)
                 titles = {"www.mozilla.org":b"Pixel A", "www.iana.org":b"Pixel B", "support.mozilla.org":b"Pixel riservato"}
-                body, content_type = PAGE.replace(b"<title>Pixel QA</title>", b"<title>"+titles[host]+b"</title>"), "text/html"
+                body, content_type = (PAGE.replace(b"<!-- ZOOM_ACTION -->",b"<button onclick=\"fetch('/qa-zoom?v='+Math.round(Number(getComputedStyle(document.documentElement).zoom)*100))\">Misura zoom QA</button>") if path == "/zoom-qa" else PAGE).replace(b"<title>Pixel QA</title>", b"<title>"+titles[host]+b"</title>"), "text/html"
             else:
                 body, content_type = b"", "text/plain"
             cookie = "Set-Cookie: __Host-qa-attach=1; Secure; Path=/; SameSite=Strict\r\n" if host == "www.mozilla.org" and path == "/qa" else ""
