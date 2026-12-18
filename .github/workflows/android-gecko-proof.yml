@@ -51,5 +51,5 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Check defensive pre-ACK UI transitions without cancellation
+      - name: Observe real page href and BFCache evidence on cacheable TLS pages
         run: bash docproof_qa.sh

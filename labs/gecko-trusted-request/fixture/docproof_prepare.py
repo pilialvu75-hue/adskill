@@ -330,3 +330,44 @@ one(activity,'''    @Override protected void onPause() {
 '''    @Override protected void onPause() {
         visible = false;
         if (shadowPort != null) preAckFail(shadowPort);''')
+
+one(js,'let observedSenders', 'let observedSenders') if False else None
+with js.open("a") as out:
+ out.write("""
+let qaSequence=0, originalDoc;
+const section = url => url === "https://www.mozilla.org/qa" ? "A"
+                   : url === "https://www.mozilla.org/history-next" ? "B" : "";
+browser.webNavigation.onBeforeNavigate.addListener(e=>{
+    const tag=section(e.url);
+    if (tag && e.frameId===0) sendShadow({qaNav:"start",tag,seq:++qaSequence});
+});
+browser.webNavigation.onCommitted.addListener(e=>{
+    const tag=section(e.url);
+    if (!tag || e.frameId!==0 || !validId(e.documentId)) return;
+    const reused=tag==="A" && originalDoc===e.documentId;
+    if (tag==="A" && !originalDoc) originalDoc=e.documentId;
+    sendShadow({qaNav:"commit",tag,seq:++qaSequence,reused});
+});
+browser.runtime.onMessage.addListener((m,sender)=>{
+    if (m?.qaBfcache!==true || sender.frameId!==0 || section(sender.url)!=="A"
+            || sender.tab?.incognito!==false || !validId(sender.documentId)) return;
+    const proof=commits.get(sender.tab.id);
+    const cached=sender.documentId===originalDoc;
+    const seq=++qaSequence;
+    (async()=>{
+        const exact=!!proof && proof.id===sender.documentId && proof.url===sender.url
+                     && await isCurrent(sender.tab.id,proof);
+        await sendShadow({qaNav:"persisted",tag:"A",seq,reused:cached,exact});
+    })().catch(()=>{});
+});
+""")
+one(activity,'''                        if (row.has("shadowGeneration")) {''','''                        if (row.has("qaNav")) {
+                            var event=row.optString("qaNav"); var tag=row.optString("tag");
+                            if (!(event.equals("start") || event.equals("commit") || event.equals("persisted"))
+                                    || !(tag.equals("A") || tag.equals("B"))) return GeckoResult.fromValue(false);
+                            android.util.Log.i("ADSKILL_DOC","history_stage=" + event + " tag=" + tag
+                                + " seq=" + row.optInt("seq") + " reused=" + row.optBoolean("reused")
+                                + " exact=" + row.optBoolean("exact"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("shadowGeneration")) {''')
