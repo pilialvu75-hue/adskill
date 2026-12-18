@@ -64,7 +64,62 @@ wait_log() {
 }
 set -x
 app=dev.aivexus.adskill.bravelab
-if [[ "${ADSKILL_UI_SCENARIO:-regression}" = history ]]; then
+wait_pixel() {
+  local case="$1" count="$2"
+  for i in {1..30}; do
+    if [[ "$(grep -Fxc "$case" "$d/pixels.log" || true)" -ge "$count" ]]; then return; fi
+    sleep 1
+  done
+  cat "$d/pixels.log"; return 1
+}
+
+run_zoom_copy() {
+# Zoom/copy use the same internal APK after the earlier scenarios.
+adb -s emulator-5554 shell am force-stop "$app"
+adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
+before_a="$(grep -Fxc A_PAGE_GET "$d/pixels.log" || true)"
+tap_label 'Cerca o digita un URL'
+adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+tap_label 'Apri indirizzo'
+wait_pixel A_PAGE_GET "$((before_a + 1))"
+tap_label 'Pagina: Pixel A'
+tap_label 'Zoom e copia della pagina'
+tap_label 'Aumenta zoom'
+adb -s emulator-5554 shell input swipe 140 530 140 375 300
+tap_label 'Misura zoom QA'
+wait_pixel ZOOM_110 1
+tap_label 'Schede Gecko'
+tap_label 'Nuova scheda Gecko'
+tap_label 'Cerca o digita un URL'
+adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
+tap_label 'Apri indirizzo'
+wait_pixel A_PAGE_GET "$((before_a + 2))"
+adb -s emulator-5554 shell input swipe 140 530 140 375 300
+tap_label 'Misura zoom QA'
+wait_pixel ZOOM_100 1
+tap_label 'Schede Gecko'
+tap_label 'Scheda Gecko 1'
+tap_label 'Misura zoom QA'
+wait_pixel ZOOM_110 2
+tap_label 'Zoom e copia della pagina'
+tap_label 'Ripristina zoom'
+tap_label 'Misura zoom QA'
+wait_pixel ZOOM_100 2
+test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 2))"
+tap_label 'Schede Gecko'
+tap_label 'Nuova scheda Gecko'
+tap_label 'Cerca o digita un URL'
+adb -s emulator-5554 shell "input text 'https://www.mozilla.org/qa?utm_source=fixture#fixture-part'"
+tap_label 'Apri indirizzo'
+wait_pixel A_PAGE_GET "$((before_a + 3))"
+tap_label 'Pagina: Pixel A'
+tap_label 'Zoom e copia della pagina'
+tap_label 'Copia link pulito'
+adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_COPY:I | grep -F EXACT_SAFE_CLIPBOARD
+test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 3))"
+echo 'Everyday zoom: exact-document 110%, second tab unaffected, reset measured. Clipboard: exact query/fragment-free HTTPS, sensitive preview flag, no navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
+}
+if [[ "${ADSKILL_UI_SCENARIO:-regression}" != regression ]]; then
 adb -s emulator-5554 reverse tcp:18445 tcp:18445
 adb -s emulator-5554 reverse --list | grep -F "tcp:18445 tcp:18445"
 python3 public_tls_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
@@ -91,6 +146,10 @@ EOF
 open_history_browser() {
   adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
 }
+if [[ "$ADSKILL_UI_SCENARIO" = zoom ]]; then
+  run_zoom_copy
+  exit 0
+fi
 open_history_browser
 tap_label Cronologia
 tap_label 'Attiva cronologia'
@@ -243,14 +302,6 @@ test "$everyday_opened" = true
 tap_label 'Cerca o digita un URL'
 adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
 tap_label 'Apri indirizzo'
-wait_pixel() {
-  local case="$1" count="$2"
-  for i in {1..30}; do
-    if [[ "$(grep -Fxc "$case" "$d/pixels.log" || true)" -ge "$count" ]]; then return; fi
-    sleep 1
-  done
-  cat "$d/pixels.log"; return 1
-}
 confirm_pixels() {
   for i in {1..6}; do
     if tap_label Attiva 2>/dev/null; then return; fi
@@ -456,47 +507,5 @@ tap_label 'https://www.mozilla.org/'
 wait_pixel BOOKMARK_HOME_GET "$((before_home + 1))"
 echo 'Same-artifact RAM history smoke: verified origin remembered, opens only on explicit tap.' | tee -a "$GITHUB_STEP_SUMMARY"
 
-# Zoom/copy use the same internal APK after the earlier scenarios.
-adb -s emulator-5554 shell am force-stop "$app"
-adb -s emulator-5554 shell am start -W -n "$app/dev.aivexus.geckoprobe.ProtectedBrowserQaEntry" --ez everyday_qa true
-before_a="$(grep -Fxc A_PAGE_GET "$d/pixels.log")"
-tap_label 'Cerca o digita un URL'
-adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
-tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 1))"
-tap_label 'Pagina: Pixel A'
-tap_label 'Zoom e copia della pagina'
-tap_label 'Aumenta zoom'
-adb -s emulator-5554 shell input swipe 140 530 140 375 300
-tap_label 'Misura zoom QA'
-wait_pixel ZOOM_110 1
-tap_label 'Schede Gecko'
-tap_label 'Nuova scheda Gecko'
-tap_label 'Cerca o digita un URL'
-adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa'
-tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 2))"
-adb -s emulator-5554 shell input swipe 140 530 140 375 300
-tap_label 'Misura zoom QA'
-wait_pixel ZOOM_100 1
-tap_label 'Schede Gecko'
-tap_label 'Scheda Gecko 1'
-tap_label 'Misura zoom QA'
-wait_pixel ZOOM_110 2
-tap_label 'Zoom e copia della pagina'
-tap_label 'Ripristina zoom'
-tap_label 'Misura zoom QA'
-wait_pixel ZOOM_100 2
-test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 2))"
-tap_label 'Schede Gecko'
-tap_label 'Nuova scheda Gecko'
-tap_label 'Cerca o digita un URL'
-adb -s emulator-5554 shell input text 'https://www.mozilla.org/qa?utm_source=fixture#fixture-part'
-tap_label 'Apri indirizzo'
-wait_pixel A_PAGE_GET "$((before_a + 3))"
-tap_label 'Pagina: Pixel A'
-tap_label 'Zoom e copia della pagina'
-tap_label 'Copia link pulito'
-adb -s emulator-5554 logcat -d -s ADSKILL_EVERYDAY_COPY:I | grep -F EXACT_SAFE_CLIPBOARD
-test "$(grep -Fxc A_PAGE_GET "$d/pixels.log")" = "$((before_a + 3))"
-echo 'Everyday zoom: exact-document 110%, second tab unaffected, reset measured. Clipboard: exact query/fragment-free HTTPS, sensitive preview flag, no navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+run_zoom_copy
