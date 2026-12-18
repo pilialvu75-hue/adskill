@@ -128,6 +128,25 @@ one(js,"        (async () => {\n            const tab = request?.tab;",'''      
                         && observedSenders.get(request.tab) === current && started === shadowEpoch)
                         shadow = {tab:request.tab,commit:current};
                     await sendShadow({shadowGrant:!!shadow});
+                } else if (request.shadowOp === "generation") {
+                    const captured = commits.get(request.tab);
+                    if (!captured || captured.id !== request.id || shadow) return;
+                    let nextCommit;
+                    const committed = new Promise(resolve => { nextCommit=resolve; });
+                    const listener = event => {
+                        if (event.tabId === request.tab && event.frameId === 0
+                            && event.url === captured.url && validId(event.documentId)
+                            && event.documentId !== captured.id) nextCommit(event.documentId);
+                    };
+                    browser.webNavigation.onCommitted.addListener(listener);
+                    let advanced;
+                    const before = shadowEpoch;
+                    try {
+                        await browser.tabs.reload(request.tab, {bypassCache:true});
+                        advanced = await Promise.race([committed,new Promise(resolve=>setTimeout(()=>resolve(null),10000))]);
+                    } finally { browser.webNavigation.onCommitted.removeListener(listener); }
+                    const rejected = !!advanced && shadowEpoch > before && !shadow && !await isCurrent(request.tab,captured);
+                    await sendShadow({shadowGeneration:rejected});
                 }
                 return;
             }
@@ -159,6 +178,16 @@ one(activity, '        root.addView(shield);','''        root.addView(shield);
             }
         });
         action(shadowRow,"Pausa shadow QA", () -> retireShadow("pause"));
+        action(shadowRow,"Generazione QA", () -> {
+            var c = browserCommit;
+            if (visible && c != null && downloadProofPort != null) {
+                var m = new org.json.JSONObject();
+                try {
+                    m.put("shadowOp","generation"); m.put("tab",c.tab()); m.put("id",c.documentId());
+                    downloadProofPort.postMessage(m);
+                } catch (org.json.JSONException ignored) {}
+            }
+        });
         root.addView(shadowRow);''')
 one(activity,"    private void chooseTab(GeckoSession next) {",'''    private void retireShadow(String reason) {
         if (downloadProofPort == null) return;
@@ -171,6 +200,10 @@ one(activity,"    private void chooseTab(GeckoSession next) {",'''    private vo
         retireShadow("tab");''')
 one(activity,"                        if (row.has(\"wasmSelftest\")) {",'''                        if (row.optBoolean("shadowProbe")) {
                             android.util.Log.i("ADSKILL_DOC", "shadow_would=" + row.optBoolean("would") + " phase=" + row.optInt("phase"));
+                            return GeckoResult.fromValue(true);
+                        }
+                        if (row.has("shadowGeneration")) {
+                            android.util.Log.i("ADSKILL_DOC", "shadow_stale_lookup_rejected=" + row.optBoolean("shadowGeneration"));
                             return GeckoResult.fromValue(true);
                         }
                         if (row.has("shadowGrant") || row.optBoolean("shadowNav") || row.optBoolean("shadowBfcache") || row.has("shadowRetire")) {

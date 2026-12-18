@@ -94,3 +94,14 @@ assert s.index("shadow_would=true phase=1") < s.index("shadow_pause_retired") < 
 PY
 echo 'Old-document shadow match observed in transit, none after revoke; all three requests reached TLS.' | tee -a "$GITHUB_STEP_SUMMARY"
 cat "$d/doc" | tee -a "$GITHUB_STEP_SUMMARY"
+tap 'Generazione QA'
+wait_doc 'shadow_stale_lookup_rejected=true' 1
+sleep 3
+tap 'Invia sonda'
+wait_doc 'shadow_would=false phase=0' 1
+for i in {1..12}; do
+  if [[ "$(grep -Fxc COLLECTOR_GET "$d/pixels.log" || true)" = 4 ]]; then break; fi
+  sleep 1
+done
+test "$(grep -Fxc COLLECTOR_GET "$d/pixels.log")" = 4
+echo 'A real same-URL next generation invalidated old-frame lookup; the post-reload request was passed.' | tee -a "$GITHUB_STEP_SUMMARY"
