@@ -3,11 +3,17 @@ plugins {
 }
 def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
+def wasmInventoryQa = providers.gradleProperty('adskillWasmInventoryQa').orNull == 'true'
+if (wasmInventoryQa && (otaBeta || System.getenv('ADS_KILL_KEYSTORE_PATH')))
+    throw new GradleException('WASM inventory QA cannot use OTA identity or stable signing')
+
 def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
 def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull == 'true'
 if (singleFeedBeta2 && !directArm64)
     throw new GradleException('Single-feed Beta requires explicit direct release mode')
-if (directArm64 && !otaBeta)
+if (wasmInventoryQa && (!directArm64 || singleFeedBeta2))
+    throw new GradleException('WASM inventory QA requires internal ARM64 assembly only')
+if (directArm64 && !otaBeta && !wasmInventoryQa)
     throw new GradleException('Direct ARM64 release requires Beta identity')
 
 def mergedDirectJava = layout.buildDirectory.dir('generated/directArm64MainJava')
@@ -35,7 +41,7 @@ android {
     }
 
     defaultConfig {
-        applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')
+        applicationId(wasmInventoryQa ? 'dev.aivexus.adskill.wasmqa' : (otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill'))
         resValue('string', 'adskill_launcher_name', 'ADS Kill')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         if (directArm64) ndk {
@@ -82,6 +88,7 @@ android {
             java.srcDir('src/everydayCandidate/java')
             assets.srcDir('src/directArm64Assets')
             assets.srcDir('src/directOverlay/main/assets')
+            if (wasmInventoryQa) assets.srcDir(layout.buildDirectory.dir('wasmInventoryQaAssets').get().asFile)
             manifest.srcFile('src/everydayCandidate/AndroidManifest.xml')
         }
     }
@@ -91,6 +98,7 @@ android {
             if (System.getenv('ADS_KILL_KEYSTORE_PATH')) {
                 signingConfig signingConfigs.adsKillRelease
             }
+            if (wasmInventoryQa) signingConfig signingConfigs.debug
             minifyEnabled false
         }
     }
@@ -109,7 +117,7 @@ androidComponents {
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
                 it.versionCode.set(singleFeedBeta2 ? 28 : 27)
-                it.versionName.set(singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')
+                it.versionName.set(wasmInventoryQa ? '0.1.26-wasm-inventory-qa' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1'))
             }
         }
     }
