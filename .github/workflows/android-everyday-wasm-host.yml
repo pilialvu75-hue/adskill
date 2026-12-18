@@ -30,8 +30,7 @@ jobs:
           cp labs/brave-wasm-everyday/frontend.rs "$crate/src/lib.rs"
           sed -n '/^const EVERYDAY_RULES:/,/^);/p' android/app/src/everydayCandidate/native/everyday.rs > "$crate/src/everyday_rules.rs"
           test "$(grep -Fc 'third-party' "$crate/src/everyday_rules.rs")" = 5
-          rustup target add wasm32-unknown-unknown
-          (cd "$crate" && cargo fetch --locked --target wasm32-unknown-unknown && cargo rustc --offline --locked --release --target wasm32-unknown-unknown --lib --crate-type cdylib)
+          (cd "$crate" && rustup target add wasm32-unknown-unknown && cargo fetch --locked --target wasm32-unknown-unknown && cargo rustc --offline --locked --release --target wasm32-unknown-unknown --lib --crate-type cdylib)
           wasm="$crate/target/wasm32-unknown-unknown/release/adskill_brave_host_probe.wasm"
           test -s "$wasm"
           wc -c "$wasm"
