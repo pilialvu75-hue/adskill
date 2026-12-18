@@ -156,3 +156,31 @@ jobs:
           done
           test "$rendered" = true
           echo 'Fixture-free Everyday Android candidate rendered ordinary HTTPS via the real app launcher and toolbar.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Real public AIVEXUS entry, no credentials, submit, code, cookie transfer or external browser.
+          read -r px py <<<"$(get_label 'Cerca o digita un URL')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          adb -s "$serial" shell input keyevent KEYCODE_MOVE_END
+          adb -s "$serial" shell input keycombination 113 29
+          adb -s "$serial" shell input text 'https://aivexus.pages.dev/'
+          read -r px py <<<"$(get_label 'Apri indirizzo')"
+          adb -s "$serial" shell input tap "$px" "$py"
+          has_form=false
+          for i in {1..20}; do
+            adb -s "$serial" shell uiautomator dump /sdcard/everyday.xml >/dev/null
+            adb -s "$serial" pull /sdcard/everyday.xml "$d/ui.xml" >/dev/null
+            if python3 - "$d/ui.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          labels=[str(n.get("text",""))+" "+str(n.get("content-desc","")) for n in nodes]
+          labels=[v.casefold().strip() for v in labels]
+          email=any(v in {"email","email address"} or v.startswith("email ") for v in labels)
+          submit=any("send" in v and "login code" in v for v in labels)
+          assert email and submit and "aivexus · scheda di accesso" in labels
+          PY
+            then has_form=true; break; fi
+            sleep 1
+          done
+          test "$has_form" = true
+          adb -s "$serial" shell dumpsys activity activities > "$d/foreground.txt"
+          grep -qE 'topResumedActivity.*dev.aivexus.adskill.dailyqa/.+EverydayBrowser' "$d/foreground.txt"
+          echo 'Real AIVEXUS public Cloudflare Access form observed inside DailyQA Gecko (Email and Send login code); no details entered or submitted.' | tee -a "$GITHUB_STEP_SUMMARY"
