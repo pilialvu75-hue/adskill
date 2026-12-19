@@ -1,4 +1,5 @@
 """Only closed, synthetic HTTPS; this CONNECT fixture opens no outbound sockets."""
+import os
 import socketserver
 import ssl
 import sys
@@ -22,7 +23,8 @@ class Proxy(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(8)
         line = self.rfile.readline(8192).split()
-        if len(line) != 3 or line[:2] != [b'CONNECT', b'www.mozilla.org:443']:
+        if len(line) != 3 or line[0] != b'CONNECT' or (line[1] != b'www.mozilla.org:443'
+                and not (line[1] == b'manhuaplus.com:443' and os.environ.get('QA_FAVORITE_RESUME') == '1')):
             return
         for _ in range(100):
             row = self.rfile.readline(8192)
@@ -51,6 +53,22 @@ class Proxy(socketserver.StreamRequestHandler):
             body = b''
             if mark:
                 print(mark, flush=True)
+            if line[1] == b'manhuaplus.com:443':
+                testbase = '/manga/synthetic-reading-series/chapter-'
+                unchecked = '/manga/unchecked-reading-series/chapter-'
+                pages = {
+                    testbase + '1/': ('BOOK_TRACKED_FIRST', 'Initial selected chapter', 'Next fixture chapter', testbase + '2/'),
+                    testbase + '2/': ('BOOK_TRACKED_SECOND', 'Next selected chapter', 'Unrelated fixture page', '/unrelated-fixture/'),
+                    '/unrelated-fixture/': ('BOOK_UNRELATED', 'Unrelated test page', '', ''),
+                    unchecked + '1/': ('BOOK_UNCHECKED_FIRST', 'Initial unchecked chapter', 'Unchecked next chapter', unchecked + '2/'),
+                    unchecked + '2/': ('BOOK_UNCHECKED_SECOND', 'Next unchecked chapter', '', ''),
+                }
+                picked = pages.get(path)
+                if picked is not None:
+                    marker, title, action, href = picked
+                    print(marker, flush=True)
+                    link = f'<a href="{href}">{action}</a>' if action else ''
+                    body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
             if path in ('/pull-qa', '/pull-blocked'):
                 blocked = path == '/pull-blocked'
                 body = PAGE.replace(b'TEST_CSS', b'overscroll-behavior-y:none' if blocked else b'')
