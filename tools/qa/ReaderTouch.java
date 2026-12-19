@@ -14,6 +14,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ReaderTouch {
+    @Test public void submitFocusedAddressWithImeGo() {
+        var ui = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        var root = readerWindow(ui);
+        assertNotNull("Reader accessibility window unavailable", root);
+        var field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        assertNotNull("Address field is not focused", field);
+        assertEquals("dev.aivexus.adskill.beta", field.getPackageName().toString());
+        assertTrue("Focus must be an editable address", field.isEditable());
+        assertTrue("IME action unavailable",
+                field.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER));
+        assertTrue("IME action rejected",
+                field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()));
+        System.out.println("QA_TOR_IME_GO_DISPATCH");
+    }
+
     @Test public void tapVisibleRenderedLink() {
         var inst = InstrumentationRegistry.getInstrumentation();
         var ui = inst.getUiAutomation();
