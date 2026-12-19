@@ -51,9 +51,10 @@ internal sealed class BrowserForm : Form
         ActivateTab();
     }
 
-    private static void MountTab(TabPage page, string? savedPage = null)
+    private void MountTab(TabPage page, string? savedPage = null)
     {
         var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
+        browser.OpenConfirmedPage += OpenConfirmedPage;
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
                 page.Text = value;
@@ -72,6 +73,15 @@ internal sealed class BrowserForm : Form
         page.Text = page.ToolTipText = page.AccessibleName = "Nuova scheda";
         MountTab(page);
         ActivateTab();
+    }
+
+    private void OpenConfirmedPage(string page)
+    {
+        if (_tabs.TabCount >= MaxTabs) {
+            MessageBox.Show(this, "Chiudi una scheda per aprire il link.");
+            return;
+        }
+        AddTab(page);
     }
 
     private void OpenSettings()
@@ -143,7 +153,11 @@ internal sealed class BrowserTab : UserControl
     private string? _approvedOrigin;
     private string? _selectedPage;
     private bool _started;
+    private bool _confirmingLink;
+    private long _navigationStamp;
+    private string? _completedSource;
     internal event Action<string>? TitleChanged;
+    internal event Action<string>? OpenConfirmedPage;
 
     internal BrowserTab(string? selectedPage)
     {
@@ -208,8 +222,24 @@ internal sealed class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
-            core.NavigationStarting += GuardNavigate;
+            core.NavigationStarting += (_, e) => {
+                _navigationStamp++;
+                GuardNavigate(core, e);
+                if (!e.Cancel) _completedSource = null;
+            };
+            core.SourceChanged += (_, _) => { _navigationStamp++; };
+            core.ContextMenuRequested += (_, e) => OfferCrossSite(core, e);
             core.FrameNavigationStarting += GuardNavigate;
+            // NavigationStarting also controls display, but may be too late
+            // to prevent transport of a follow-up document request.
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, e) => {
+                if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
+                    BrowserAddress.Origin(document!) == _approvedOrigin) return;
+                e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
+                    "Content-Type: text/plain\r\nCache-Control: no-store\r\n");
+            };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
@@ -219,6 +249,7 @@ internal sealed class BrowserTab : UserControl
             core.NavigationCompleted += (_, e) => {
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
+                    _completedSource = core.Source;
                     _address.Text = core.Source;
                     UpdatePageTitle(core);
                 }
@@ -300,6 +331,41 @@ internal sealed class BrowserTab : UserControl
             _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
         }
     }
+    private bool IsOriginalDocument(CoreWebView2 core, string source, long stamp, bool requireFocus = true) =>
+        !IsDisposed && !Disposing && Visible && (!requireFocus || FindForm() is { ContainsFocus: true }) &&
+        _navigationStamp == stamp &&
+        string.Equals(source, core.Source, StringComparison.Ordinal) &&
+        string.Equals(source, _completedSource, StringComparison.Ordinal) &&
+        HasApprovedDocument(core);
+
+    private void OfferCrossSite(CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs e)
+    {
+        // The browser's native context-menu event identifies the actual main-frame
+        // anchor selected by the user. Do not approve from page JS or redirects.
+        var menu = e.ContextMenuTarget;
+        var source = core.Source;
+        var stamp = _navigationStamp;
+        if (_confirmingLink || !IsOriginalDocument(core, source, stamp) || !menu.HasLinkUri ||
+            !string.Equals(source, menu.PageUri, StringComparison.Ordinal)) return;
+        var page = BrowserAddress.CrossSiteLink(menu.PageUri, menu.FrameUri,
+            menu.IsRequestedForMainFrame, menu.LinkUri, _approvedOrigin);
+        if (page is null) return;
+        e.Handled = true;
+        _confirmingLink = true;
+        BeginInvoke((Action)(() => {
+            try {
+                if (!IsOriginalDocument(core, source, stamp) || FindForm() is not { } owner) return;
+                var choice = MessageBox.Show(owner,
+                    "Aprire questo indirizzo HTTPS in una nuova scheda?\n\n" + page,
+                    "Apri link verso un altro sito", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (choice == DialogResult.Yes && IsOriginalDocument(core, source, stamp, requireFocus: false) &&
+                    BrowserAddress.CrossSiteLink(source, source, true, page, _approvedOrigin) == page)
+                    OpenConfirmedPage?.Invoke(page);
+            } finally { _confirmingLink = false; }
+        }));
+    }
+
     private void OpenAddress()
     {
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {

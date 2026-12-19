@@ -151,3 +151,27 @@ foreach (var entry in new[] { "https://", "http://example.com", "//example.com",
     "http: sito", "query /path", "   " })
     Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
 Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");
+
+
+const string origin = "https://duckduckgo.com";
+const string searchPage = "https://duckduckgo.com/?q=test%20synthetic";
+const string directLink = "https://example.net/read/1";
+Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, true, directLink, origin) == directLink,
+    "only eligible direct cross-origin main-frame link can be offered");
+foreach (var blocked in new[] { "https://example.net/out", "https://example.net/redirect/path",
+    "https://example.net/read?token=sample", "https://example.net/read#part",
+    "https://example.net/account/read", "https://name:password@example.net/",
+    "https://@example.net", "https://auth.example.net/", "https://example.net:81/",
+    "https://127.0.0.1/", "https://example.test/", "https://example.net/%72edirect",
+    "file:///C:/Windows/", "http://example.net/", "https://duckduckgo.com/read" })
+    Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, true, blocked, origin) is null,
+        "unsafe, ambiguous and same-origin links not offered");
+Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, false, directLink, origin) is null
+    && BrowserAddress.CrossSiteLink(searchPage, "https://duckduckgo.com/frame", true, directLink, origin) is null
+    && BrowserAddress.CrossSiteLink(searchPage, searchPage, true, directLink, "https://example.org") is null,
+    "iframe or unauthorized source cannot offer a cross-origin link");
+foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://access.example.org/",
+    "https://example.org/read?token=sample", "https://duckduckgo.com/?q=test&token=sample" })
+    Verify(BrowserAddress.CrossSiteLink(unavailable, unavailable, true, directLink,
+        new Uri(unavailable).GetLeftPart(UriPartial.Authority)) is null,
+        "authentication-like or query-bearing source cannot offer a cross-origin link");
