@@ -1,0 +1,42 @@
+name: Tor per app local preview
+on:
+  push:
+    branches: [draft/android-tor-per-app-preview]
+  pull_request:
+    paths:
+      - '.github/workflows/tor-per-app-preview.yml'
+      - 'android/app/src/torPerAppPreview/**'
+      - 'tools/qa/tor_per_app_preview_ui.sh'
+permissions:
+  contents: read
+jobs:
+  offline-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Validate the lab gate on offline synthetic counters
+        run: python3 tools/qa/tor_per_app_counter_gate.py
+      - name: Validate app selection and isolated debug APK (no delivery)
+        run: |
+          gradle -p android --no-daemon :app:assembleDebug -PadskillTorPerAppPreview=true
+          gradle -p android --no-daemon -PadskillTorPerAppPreview=true :app:testDebugUnitTest --tests '*TorPerAppSelectionTest' --tests '*TorPerAppProfilesTest' --tests '*TorPerAppWarningSessionTest'
+          apk="$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep -F "dev.aivexus.adskill.torperapplab"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/tor-per-app-manifest.txt"
+          ! grep -E 'android.permission.INTERNET|android.permission.QUERY_ALL_PACKAGES|android.permission.BIND_VPN_SERVICE|AdsVpnService' "$RUNNER_TEMP/tor-per-app-manifest.txt"
+          grep -F 'TorPerAppPreviewActivity' "$RUNNER_TEMP/tor-per-app-manifest.txt"
+      - name: Save and reopen synthetic app profiles on offline Android 15
+        run: |
+          apk="$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -s "$apk"
+          bash tools/qa/tor_per_app_preview_ui.sh "$apk"
