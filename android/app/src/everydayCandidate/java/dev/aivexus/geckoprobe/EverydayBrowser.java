@@ -976,6 +976,14 @@ public final class EverydayBrowser extends Activity {
                 loadAddress(link);
                 return;
             }
+            if (resumeId < 0 && dev.aivexus.adskill.FavoriteResume.supported(link)
+                    && EverydayAddress.allowed(link)) {
+                var tab = tabs.get(session);
+                if (tab == null || tab.access.active()) return;
+                tab.reading = null;
+                loadAddress(link); // Ordinary opening never opts in or advances progress.
+                return;
+            }
             String origin = savedHomePage(link);
             if (origin == null) {
                 android.widget.Toast.makeText(this, "Questo preferito non si può aprire qui: serve un indirizzo HTTPS pubblico senza dati di accesso.",
