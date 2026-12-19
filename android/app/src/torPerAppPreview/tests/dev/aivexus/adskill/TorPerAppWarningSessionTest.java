@@ -66,4 +66,51 @@ public final class TorPerAppWarningSessionTest {
                 session.choose(FR_APP, 10001, old.warningToken(), Choice.CONTINUE_WITHOUT_VPN));
         }
     }
+
+    @Test public void countryPreferenceIsNotAPromiseAndDoesNotMutateOnReview() {
+        var selected = java.util.Map.of(FR_APP, FR, IT_APP, IT);
+        var absent = session.evaluateRoute(FR_APP, 10001, Attribution.EXACT_UID, true, SELF, selected, null);
+        assertEquals(Availability.ROUTE_UNAVAILABLE, absent.assessment().availability());
+        assertEquals(BLOCKED, absent.assessment().decision());
+        assertEquals(java.util.Set.of(Remedy.RETRY, Remedy.REVIEW_PREFERENCE), absent.assessment().remedies());
+        assertEquals(Next.AVVISO, absent.session().next());
+        assertEquals(Next.RIVEDI_PREFERENZA, session.choose(FR_APP, 10001,
+            absent.session().warningToken(), Choice.REVIEW_PREFERENCE));
+        assertEquals(Next.BLOCK_UNKNOWN, session.choose(FR_APP, 10001,
+            absent.session().warningToken(), Choice.CONTINUE_WITHOUT_VPN));
+
+        var mismatch = session.evaluateRoute(FR_APP, 10001, Attribution.EXACT_UID, true, SELF,
+            selected, new Readiness(FR_APP, true, "IT"));
+        assertEquals(Availability.COUNTRY_MISMATCH, mismatch.assessment().availability());
+        assertEquals(BLOCKED, mismatch.assessment().decision());
+        assertEquals(Next.RIPROVA, session.choose(FR_APP, 10001,
+            mismatch.session().warningToken(), Choice.RETRY));
+        assertEquals(FR, selected.get(FR_APP));
+        assertEquals(IT, selected.get(IT_APP));
+
+        var unknown = session.evaluateRoute(FR_APP, 10001, Attribution.EXACT_UID, true, SELF,
+            selected, new Readiness(FR_APP, true, null));
+        assertEquals(Availability.COUNTRY_UNCONFIRMED, unknown.assessment().availability());
+        var another = session.evaluateRoute(FR_APP, 10001, Attribution.EXACT_UID, true, SELF,
+            selected, new Readiness(IT_APP, true, "FR"));
+        assertEquals(Availability.ROUTE_UNAVAILABLE, another.assessment().availability());
+        var confirmed = session.evaluateRoute(FR_APP, 10001, Attribution.EXACT_UID, true, SELF,
+            selected, new Readiness(FR_APP, true, "FR"));
+        assertEquals(Availability.ROUTE_CONFIRMED, confirmed.assessment().availability());
+        assertEquals(new Decision(Action.TOR_COUNTRY, "FR"), confirmed.assessment().decision());
+        assertEquals(Next.UNCHANGED, confirmed.session().next());
+        assertTrue(confirmed.assessment().remedies().isEmpty());
+        assertEquals(Next.BLOCK_UNKNOWN, session.choose(FR_APP, 10001,
+            unknown.session().warningToken(), Choice.CONTINUE_WITHOUT_VPN));
+    }
+
+    @Test public void invalidAttributionHasNoWarningActionsEvenWithCountryObservation() {
+        var rejected = session.evaluateRoute(FR_APP, -1, Attribution.EXACT_UID, true, SELF,
+            java.util.Map.of(FR_APP, FR), new Readiness(FR_APP, true, "FR"));
+        assertEquals(Availability.UNKNOWN_APP, rejected.assessment().availability());
+        assertEquals(BLOCKED, rejected.assessment().decision());
+        assertTrue(rejected.assessment().remedies().isEmpty());
+        assertEquals(Next.BLOCK_UNKNOWN, rejected.session().next());
+        assertNull(rejected.session().warningToken());
+    }
 }
