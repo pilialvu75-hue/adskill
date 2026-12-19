@@ -1,14 +1,7 @@
 package dev.aivexus.adskill;
 
 import android.app.Activity;
-import android.content.ComponentName;
-import android.content.Intent;
-import android.content.ServiceConnection;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.IBinder;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.text.Html;
 import android.view.View;
 import android.view.WindowManager;
@@ -17,26 +10,44 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import org.torproject.jni.TorService;
 
 /** Deliberately separate text-only reader, not a proxied WebView or Tor Browser. */
 public final class TorReaderActivity extends Activity {
-    private static final long CIRCUIT_TIMEOUT = 45_000;
-    private static final long VIEW_TIMEOUT = 102_000;
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private ExecutorService worker;
-    private ServiceConnection connection;
-    private TorReaderClient.Session running;
+    private TorReaderTransport transport;
+    private boolean foreground;
+    private boolean ready;
+    private final TorReaderTransport.Observer owner = new TorReaderTransport.Observer() {
+        @Override public void available(boolean canOpen, boolean blocked) {
+            ready = canOpen;
+            submit.setEnabled(canOpen && foreground);
+            back.setEnabled(navigation.canBack() && foreground);
+            if (blocked) {
+                setOutcome(Outcome.FAILURE);
+                status.setText("Lettore Tor non disponibile. Nessun tentativo fuori da Tor.");
+            } else if (canOpen && outcome == Outcome.NONE) {
+                status.setText(IDLE);
+            } else if (!canOpen && outcome == Outcome.NONE) {
+                status.setText("Attendi la chiusura del collegamento Tor.");
+            }
+        }
+
+        @Override public void received(TorReaderClient.Target target, TorReaderClient.Page page) {
+            if (!foreground || isFinishing()) return;
+            if (target == null || page == null) {
+                setOutcome(Outcome.FAILURE);
+                status.setText("Connessione Tor non pronta. Nessun tentativo fuori da Tor.");
+                return;
+            }
+            ReaderPage rendered = new ReaderPage(target, safeText(target, page));
+            navigation.visit(rendered);
+            showPage(rendered);
+            setOutcome(Outcome.SUCCESS);
+        }
+    };
     private EditText address;
     private TextView status;
     private TextView result;
     private Button submit;
-    private int generation;
     private static final String TITLE = "Lettore Tor integrato (solo testo)";
     private static final String IDLE = "Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.";
     private final TorReaderNavigation<ReaderPage> navigation = new TorReaderNavigation<>();
@@ -106,6 +117,7 @@ public final class TorReaderActivity extends Activity {
         scroll.addView(result);
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(shell);
+        transport = TorReaderTransport.get(this);
     }
 
     private void requestPage() {
@@ -118,97 +130,12 @@ public final class TorReaderActivity extends Activity {
     }
 
     private void requestPage(TorReaderClient.Target target) {
-        stopSession();
+        if (!foreground || !ready || isFinishing()) return;
         address.setText(TorReaderNavigation.address(target));
-        submit.setEnabled(false);
-        back.setEnabled(false);
         setOutcome(Outcome.NONE);
-        final int request = generation;
-        status.setText("Connessione alla rete Tor…");
-        ui.postDelayed(() -> {
-            if (request == generation) fail(request);
-        }, VIEW_TIMEOUT);
-        try {
-            // Fixed private configuration, never derived from a submitted destination.
-            Files.write(TorService.getTorrc(this).toPath(), ("SOCKSPort auto IsolateDestAddr IsolateDestPort\n"
-                + "HTTPTunnelPort 0\nSafeSocks 1\nSafeLogging 1\n").getBytes(StandardCharsets.US_ASCII));
-            connection = new ServiceConnection() {
-                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    if (request != generation) return;
-                    if (!(binder instanceof TorService.LocalBinder local)) { fail(request); return; }
-                    var service = local.getService();
-                    var session = new TorReaderClient.Session();
-                    running = session;
-                    worker = Executors.newSingleThreadExecutor();
-                    worker.execute(() -> load(request, service, target, session));
-                }
-                @Override public void onServiceDisconnected(ComponentName name) { fail(request); }
-                @Override public void onBindingDied(ComponentName name) { fail(request); }
-                @Override public void onNullBinding(ComponentName name) { fail(request); }
-            };
-            if (!bindService(new Intent(this, TorService.class), connection, BIND_AUTO_CREATE)) {
-                connection = null;
-                fail(request);
-            }
-        } catch (IOException | RuntimeException | LinkageError unavailable) {
-            fail(request);
+        if (transport.open(owner, target)) {
+            status.setText("Connessione alla rete Tor…");
         }
-    }
-
-    private void load(int request, TorService tor, TorReaderClient.Target target, TorReaderClient.Session session) {
-        long end = SystemClock.elapsedRealtime() + CIRCUIT_TIMEOUT;
-        try {
-            while (SystemClock.elapsedRealtime() < end && !Thread.currentThread().isInterrupted()) {
-                if (tor.getTorControlConnection() != null && "1".equals(tor.getInfo("status/circuit-established"))) {
-                    int port = TorReaderClient.loopbackPort(tor.getInfo("net/listeners/socks"));
-                    if (port < 0) break;
-                    TorReaderClient.Page page = session.fetch(target, port);
-
-                    ui.post(() -> {
-                        if (request != generation) return;
-                        stopSession();
-                        ReaderPage rendered = new ReaderPage(target, safeText(target, page));
-                        navigation.visit(rendered);
-                        showPage(rendered);
-                        setOutcome(Outcome.SUCCESS);
-                    });
-                    return;
-                }
-                Thread.sleep(500);
-            }
-        } catch (TorReaderClient.ReaderFailure unavailable) {
-            ui.post(() -> fail(request, unavailable.safeMessage));
-            return;
-        } catch (IOException | RuntimeException unavailable) {
-            // Never report address, upstream response, or request details to logs.
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-        }
-        ui.post(() -> fail(request));
-    }
-
-    private void fail(int request) {
-        fail(request, "Connessione Tor non pronta.");
-    }
-
-    private void fail(int request, String reason) {
-        if (request != generation) return;
-        stopSession();
-        setOutcome(Outcome.FAILURE);
-        status.setText(reason + " Nessun tentativo fuori da Tor.");
-    }
-
-    private void stopSession() {
-        generation++;
-        ui.removeCallbacksAndMessages(null);
-        if (running != null) { running.cancel(); running = null; }
-        if (worker != null) { worker.shutdownNow(); worker = null; }
-        if (connection != null) {
-            try { unbindService(connection); } catch (IllegalArgumentException alreadyUnbound) { /* closed */ }
-            connection = null;
-        }
-        submit.setEnabled(true);
-        back.setEnabled(navigation.canBack());
     }
 
     private CharSequence safeText(TorReaderClient.Target current, TorReaderClient.Page page) {
@@ -225,7 +152,7 @@ public final class TorReaderActivity extends Activity {
             text.setSpan(new android.text.style.ClickableSpan() {
                 @Override public void onClick(View view) {
                     var visible = navigation.current();
-                    if (visible == null || visible.content() != text || !submit.isEnabled() || isFinishing()) return;
+                    if (!foreground || visible == null || visible.content() != text || !ready || isFinishing()) return;
                     if (TorReaderNavigation.sameOrigin(current, target)) {
                         requestPage(target);
                     } else if (originChoice == null) {
@@ -234,7 +161,7 @@ public final class TorReaderActivity extends Activity {
                             .setMessage("Aprire " + target.host() + " nel lettore Tor?")
                             .setNegativeButton("Annulla", null)
                             .setPositiveButton("Apri tramite Tor", (d, w) -> {
-                                if (navigation.current() == visible && submit.isEnabled()) requestPage(target);
+                                if (foreground && navigation.current() == visible && ready) requestPage(target);
                             }).create();
                         originChoice.setOnDismissListener(d -> originChoice = null);
                         originChoice.show();
@@ -256,7 +183,7 @@ public final class TorReaderActivity extends Activity {
     private void showPrevious() {
         var previous = navigation.back();
         if (previous != null) {
-            stopSession();
+            transport.cancel(owner);
             showPage(previous);
             setOutcome(Outcome.SUCCESS);
         }
@@ -285,14 +212,23 @@ public final class TorReaderActivity extends Activity {
         clipboard.setPrimaryClip(clip);
     }
 
-    @Override protected void onStop() {
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        transport.attach(owner);
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
+        transport.detach(owner);
         if (originChoice != null) originChoice.dismiss();
         navigation.clear();
         setOutcome(Outcome.NONE);
-        stopSession();
         result.setText("");
         address.setText("");
         status.setText("Tor fermo.");
-        super.onStop();
+        submit.setEnabled(false);
+        back.setEnabled(false);
+        super.onPause();
     }
 }
