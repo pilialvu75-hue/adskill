@@ -39,7 +39,7 @@ try {
     New-Item $out -ItemType File | Out-Null
     & icacls $out /grant:r ("*"+$sid+":(M)") | Out-Null
     if ($LASTEXITCODE) { throw 'Set QA result ACL failed' }
-    Copy-Item ./qa-dist/AdsKill.Windows.exe $qaDir
+    Copy-Item ./qa-dist/* $qaDir -Recurse
     $credential = [PSCredential]::new("${env:COMPUTERNAME}\$username",$password)
     Write-Host "Launching dedicated local standard account with LoadUserProfile, caller session $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
     try {
@@ -47,6 +47,7 @@ try {
     } catch { throw ('Credential launch failed: ' + $_.Exception.GetBaseException().Message) }
     if (!$child.WaitForExit(110000)) { throw 'Dedicated local account UI did not finish in 110 seconds' }
     $exit = $child.ExitCode
+    Write-Host ('QA_CHILD_EXIT=' + $exit)
     $lines = Get-Content $out
     $lines | Write-Host
     Get-Content "$d/server.log"
