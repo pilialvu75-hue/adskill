@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class SavedLinksActivity extends Activity {
+    static final String MANAGE_ONLY = "dev.aivexus.adskill.MANAGE_LINKS_ONLY";
     public static final String GECKO_HOME_ONLY = "dev.aivexus.adskill.GECKO_HOME_ONLY";
     public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -195,6 +196,13 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void actions(SavedLinkDatabase.Entry entry) {
+        if (getIntent().getBooleanExtra(MANAGE_ONLY, false)) {
+            new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
+                .setItems(new String[] {"Rinomina…", "Elimina…"},
+                        (d, which) -> { if (which == 0) rename(entry); else confirmDelete(entry); })
+                .setNegativeButton("Annulla", null).show();
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
             .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
                 (dialog, which) -> {
@@ -243,6 +251,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void open(String url) {
+        if (getIntent().getBooleanExtra(MANAGE_ONLY, false)) return;
         if (BrowserGuard.https(url) == null) return;
         if (getCallingActivity() != null) {
             setResult(RESULT_OK, new Intent().putExtra(LINK, url));

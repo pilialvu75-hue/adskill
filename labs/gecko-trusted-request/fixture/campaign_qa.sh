@@ -5,7 +5,7 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
-python3 - "$root/android/app/build.gradle" "$root/android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java" <<'PY'
+python3 - "$root/android/app/build.gradle" "$root/android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java" "$root/android/settings.gradle" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])
@@ -20,6 +20,14 @@ text=route.read_text()
 assert text.count('"dev.aivexus.adskill.beta"')==1 and text.count('ApplicationInfo.FLAG_DEBUGGABLE) != 0')==1
 route.write_text(text.replace('"dev.aivexus.adskill.beta"','"dev.aivexus.adskill.campaignqa"')
                      .replace('ApplicationInfo.FLAG_DEBUGGABLE) != 0','ApplicationInfo.FLAG_DEBUGGABLE) == 0'))
+settings=Path(sys.argv[3])
+text=settings.read_text()
+old="            maven { url 'https://maven.mozilla.org/maven2/'; content { includeGroup 'org.mozilla.geckoview' } }"
+assert text.count(old)==1
+settings.write_text(text.replace(old,"""            exclusiveContent {
+                forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }
+                filter { includeGroup 'org.mozilla.geckoview' }
+            }"""))
 PY
 gradle -p "$root/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
 apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
@@ -60,7 +68,11 @@ user_pref("network.proxy.no_proxies_on", "");
 user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 PREF
-adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+adb -s "$serial" shell run-as "$app" mkdir -p shared_prefs
+printf '%s\n' '<map><string name="ui_language">en</string><boolean name="auto_check" value="false" /></map>' \
+  | adb -s "$serial" shell "run-as $app sh -c 'cat > shared_prefs/ads_kill.xml'"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
 tap() {
   local coords
   for i in {1..15}; do
@@ -81,16 +93,17 @@ wait_marker() {
 }
 
 
-open_page() {
-  tap 'Cerca o digita un URL'
-  adb -s "$serial" shell input keycombination 113 29
-  adb -s "$serial" shell input text "$1"
-  tap 'Apri indirizzo'
-}
-tap 'Open browser'
-tap 'Cerca o digita un URL'
+tap 'Search or enter an address'
 adb -s "$serial" shell "input text 'https://www.mozilla.org/clean-first?utm_source=sample'"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Browser menu'
+tap 'Open without campaign parameters'
+tap 'Open the cleaned link?'
+if grep -Eq '^CLEAN_' "$d/pixels.log"; then exit 1; fi
+tap 'Cancel'
+sleep 2
+if grep -Eq '^CLEAN_' "$d/pixels.log"; then exit 1; fi
+# Reopen without retyping: Cancel must preserve the initial input.
 tap 'Browser menu'
 tap 'Open without campaign parameters'
 tap 'Open the cleaned link?'
@@ -99,7 +112,7 @@ tap 'OK'
 wait_marker CLEAN_NO_QUERY
 test "$(grep -Fxc CLEAN_NO_QUERY "$d/pixels.log")" = 1
 if grep -Fxq CLEAN_QUERY_LEAK "$d/pixels.log"; then exit 1; fi
-tap 'Cerca o digita un URL'
+tap 'Search or enter an address'
 adb -s "$serial" shell input keycombination 113 29
 adb -s "$serial" shell "input text 'https://www.mozilla.org/clean-first?utm_source=x&sort=normal'"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
@@ -109,4 +122,4 @@ adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
 if python3 "$d/tab_coords.py" "$d/ui.xml" 'Open without campaign parameters' >/dev/null 2>&1; then exit 1; fi
 test "$(grep -Fxc CLEAN_NO_QUERY "$d/pixels.log")" = 1
 if grep -Fxq CLEAN_QUERY_LEAK "$d/pixels.log"; then exit 1; fi
-echo 'Real UI: no request before confirmation; one cleaned HTTPS request afterward; unrecognized functional parameters were not offered or silently sent.' | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'Real UI: no request on opening or cancelling confirmation; one cleaned HTTPS request after explicit confirmation; unrecognized functional parameters were not offered or silently sent.' | tee -a "$GITHUB_STEP_SUMMARY"

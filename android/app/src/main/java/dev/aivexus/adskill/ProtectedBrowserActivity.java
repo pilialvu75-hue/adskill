@@ -156,6 +156,7 @@ public final class ProtectedBrowserActivity extends Activity {
         navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
         navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
         setContentView(shell);
+        BrowserStart.fit(this, shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -714,6 +715,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
+        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
 

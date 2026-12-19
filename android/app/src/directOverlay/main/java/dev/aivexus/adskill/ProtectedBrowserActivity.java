@@ -1,6 +1,7 @@
 package dev.aivexus.adskill;
 
 import android.app.Activity;
+import android.content.Context;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -64,6 +65,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private final BrowserTabs<Tab> tabs = new BrowserTabs<>();
     private FrameLayout pages;
+    private EverydayHomeView localHome;
     private LinearLayout browserShell;
     private LinearLayout addressTools;
     private View navigationDivider;
@@ -103,9 +105,11 @@ public final class ProtectedBrowserActivity extends Activity {
     private boolean autofillEnabled;
     private String readerScript;
     private ReaderOverlayRules overlayRules;
+    private ImageButton newTabControl;
     private long overlayReset;
 
     @Override public void onCreate(Bundle state) {
+        BrowserStart.theme(this);
         super.onCreate(state);
         overlayRules = new ReaderOverlayRules(this);
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
@@ -117,18 +121,7 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.setOrientation(LinearLayout.VERTICAL);
         // A bottom toolbar must remain above the keyboard and system navigation.
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            shell.setOnApplyWindowInsetsListener((view, insets) -> {
-                var safeArea = insets.getInsets(android.view.WindowInsets.Type.systemBars()
-                    | android.view.WindowInsets.Type.displayCutout()
-                    | android.view.WindowInsets.Type.ime());
-                view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
-                return android.view.WindowInsets.CONSUMED;
-            });
-        } else {
-            shell.setFitsSystemWindows(true);
-        }
+        if (android.os.Build.VERSION.SDK_INT < 30) shell.setFitsSystemWindows(true);
         LinearLayout tools = new LinearLayout(this);
         addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
@@ -138,9 +131,6 @@ public final class ProtectedBrowserActivity extends Activity {
             Tab tab = tabs.active();
             return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null;
         });
-        listTabs = toolbarButton(tools, "1", "Schede", this::showTabPicker);
-        Button menu = toolbarButton(tools, "⋮", "Menu del browser", () -> {});
-        menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
         loading = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setVisibility(android.view.View.GONE);
@@ -156,25 +146,33 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         createFindBar(shell);
         pages = new FrameLayout(this);
+        localHome = new EverydayHomeView(this, this::openBookmarks, RestoredBrowserTabs::fromStored, link -> {
+            Tab tab = tabs.active();
+            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(RestoredBrowserTabs.fromStored(link)));
+        });
+        pages.addView(localHome, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
         navigationDivider = divider;
-        divider.setBackgroundColor(0xffe2e5e9);
+        divider.setBackgroundColor(UiPrefs.dark(this) ? 0xff33465a : 0xffe2e5e9);
         shell.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
-        navigation.setBackgroundColor(0xfff8f9fa);
+        navigation.setBackgroundColor(UiPrefs.card(this));
         navigation.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         shell.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
-        backControl = navigationButton(navigation, R.drawable.browser_back, "Indietro",
+        backControl = navigationButton(navigation, R.drawable.browser_back, UiPrefs.text(this, "browser_back"),
             ignored -> visitHistory(-1));
-        forwardControl = navigationButton(navigation, R.drawable.browser_forward, "Avanti",
+        forwardControl = navigationButton(navigation, R.drawable.browser_forward, UiPrefs.text(this, "browser_forward"),
             ignored -> visitHistory(1));
-        reloadControl = navigationButton(navigation, R.drawable.browser_reload, "Ricarica",
+        reloadControl = navigationButton(navigation, R.drawable.browser_reload, UiPrefs.text(this, "browser_reload"),
             ignored -> reloadActivePage());
-        navigationButton(navigation, R.drawable.browser_bookmark, "Link salvati", ignored -> openBookmarks());
-        navigationButton(navigation, R.drawable.browser_shield, "Protezione pagina", this::showProtectionMenu);
+        newTabControl = navigationButton(navigation, R.drawable.browser_add, UiPrefs.text(this, "browser_new_tab"), ignored -> addTab());
+        listTabs = toolbarButton(navigation, "1", "Schede", this::showTabPicker);
+        Button menu = toolbarButton(navigation, "⋮", UiPrefs.text(this, "browser_menu"), () -> {});
+        menu.setOnClickListener(this::showBrowserMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
+        BrowserStart.fit(this, shell);
         try (var asset = getAssets().open("reader-overlay.js")) {
             var bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -463,8 +461,24 @@ public final class ProtectedBrowserActivity extends Activity {
         persistNormalTabs();
     }
 
+    private static boolean isHome(Tab tab) {
+        return tab != null && !tab.privateEntry && tab.dormantSite == null && tab.guard.origin() == null;
+    }
+
+    private void renderHome(Tab tab) {
+        if (localHome == null) return;
+        boolean home = isHome(tab);
+        localHome.setVisibility(home ? View.VISIBLE : View.GONE);
+        tab.web.setVisibility(home ? View.GONE : View.VISIBLE);
+        if (home) {
+            localHome.bringToFront();
+            localHome.refreshShortcuts();
+        }
+    }
+
     private void renderNavigation(Tab tab) {
         if (!isActive(tab)) return;
+        renderHome(tab);
         tab.web.updateAutofillImportance();
         enableShortcut(backControl, historyTarget(tab, -1) != null);
         enableShortcut(forwardControl, historyTarget(tab, 1) != null);
@@ -493,7 +507,8 @@ public final class ProtectedBrowserActivity extends Activity {
         selectionEpoch++;
         Tab tab = tabs.active();
         listTabs.setText(Integer.toString(tabs.size()));
-        listTabs.setContentDescription("Schede (" + tabs.size() + "/" + BrowserTabs.LIMIT + ")");
+        if (newTabControl != null) enableShortcut(newTabControl, tabs.canAdd());
+        listTabs.setContentDescription(UiPrefs.format(this, "browser_tabs_count", tabs.size(), BrowserTabs.LIMIT));
         if (tab == null) return;
         ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
             .hideSoftInputFromWindow(address.getWindowToken(), 0);
@@ -628,8 +643,19 @@ public final class ProtectedBrowserActivity extends Activity {
         else refreshTabUi();
     }
 
+    static boolean autofillPreference(Context context) {
+        return context.getSharedPreferences("private_browser_history", MODE_PRIVATE)
+                .getBoolean(AUTOFILL_ENABLED, false);
+    }
+
+    static void setAutofillPreference(Context context, boolean enabled) {
+        context.getSharedPreferences("private_browser_history", MODE_PRIVATE)
+                .edit().putBoolean(AUTOFILL_ENABLED, enabled).apply();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        autofillEnabled = autofillPreference(this);
         resumed = true;
         Tab tab = tabs.active();
         if (tab != null) {
@@ -873,6 +899,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private ImageButton navigationButton(LinearLayout row, int icon, String title, View.OnClickListener action) {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
+        button.setImageTintList(android.content.res.ColorStateList.valueOf(UiPrefs.textColor(this)));
         styleShortcut(button, title, action);
         row.addView(button, new LinearLayout.LayoutParams(0, dp(48), 1));
         return button;
@@ -1017,8 +1044,8 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Salva pagina", pageOpen && !tab.privateEntry, this::saveCurrentPage);
         menuAction(library, "Salva link copiato", tab != null, () ->
             SavedLinksActivity.saveCopied(this, feedback -> setStatus(tab, feedback)));
-        menuAction(library, "Link salvati", tab != null, this::openBookmarks);
-        menuAction(library, "Cronologia", tab != null, this::showHistory);
+        menuAction(menu, "Preferiti", tab != null, this::openBookmarks);
+        menuAction(menu, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         // Debug-only bridge: no extras, navigation data, or authentication carried into Gecko.
         if (getPackageName().endsWith(".bravelab")
@@ -1035,6 +1062,7 @@ public final class ProtectedBrowserActivity extends Activity {
             startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser (app esterna)", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser (app esterna)", true, this::promptPrivateTorAddress);
+        menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
 

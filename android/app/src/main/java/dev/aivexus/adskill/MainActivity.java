@@ -86,6 +86,11 @@ public final class MainActivity extends Activity {
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(stateBundle);
         NativeStarterPack.start(this);
+        if (BrowserStart.isLauncher(getIntent())) {
+            BrowserStart.open(this, null);
+            finish();
+            return;
+        }
         getWindow().setStatusBarColor(UiPrefs.background(this));
         getWindow().setNavigationBarColor(UiPrefs.background(this));
         if (!UiPrefs.dark(this)) {
@@ -124,10 +129,10 @@ public final class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(0, dp(10), 0, dp(9));
-        Button homeTab = actionButton(t("home"), false);
+        Button homeTab = actionButton(t("section_protection"), false);
         Button settingsTab = actionButton(t("settings"), false);
-        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, dp(46), 1));
-        tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, dp(46), 1));
+        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(tabs);
 
         home = column();
@@ -140,7 +145,7 @@ public final class MainActivity extends Activity {
 
         buildHome();
         buildSettings();
-        setTab(false);
+        setTab(getIntent().getBooleanExtra(BrowserStart.FROM_BROWSER, false));
         renderSavedChoices();
         refresh();
         // Automatic *check* at launch, never a silent APK download/install.
@@ -626,6 +631,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
         IntentFilter filter = new IntentFilter(AdsVpnService.STATUS);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(statusChanged, filter, Context.RECEIVER_NOT_EXPORTED);
