@@ -55,6 +55,7 @@ jobs:
           retention-days: 30
       - name: Verify the portable ZIP and exercise the Saved Sites dialog
         shell: powershell
+        timeout-minutes: 3
         run: |
           $ErrorActionPreference = 'Stop'
           $unpack = Join-Path $env:RUNNER_TEMP ("adskill-portable-" + [guid]::NewGuid().ToString("N"))
@@ -78,40 +79,83 @@ jobs:
             throw "Unexpected executable elevation manifest"
           }
           Write-Host "PASS: portable ZIP inventory, EXE version, SHA-256, asInvoker and no uiAccess."
-          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $desc = [System.Windows.Automation.TreeScope]::Descendants
-          $children = [System.Windows.Automation.TreeScope]::Children
-          $ae = [System.Windows.Automation.AutomationElement]
+          # HWND observations are scoped to this process and use short timeouts.
+          $native = @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class SavedSitesSmoke {
+              private delegate bool EnumFn(IntPtr h, IntPtr context);
+              [DllImport("user32.dll")] private static extern bool EnumWindows(EnumFn callback, IntPtr context);
+              [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumFn callback, IntPtr context);
+              [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+              [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+              [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+              [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int cap);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextOut(IntPtr h,uint msg,UIntPtr w,StringBuilder s,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextIn(IntPtr h,uint msg,UIntPtr w,string s,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")] private static extern IntPtr Number(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", EntryPoint="PostMessageW")] private static extern bool Post(IntPtr h,uint msg,IntPtr w,IntPtr l);
+              private static string Caption(IntPtr h) {
+                  var b = new StringBuilder(512);
+                  UIntPtr result;
+                  if (TextOut(h,0x000D,(UIntPtr)512,b,2,500,out result) == IntPtr.Zero) return "";
+                  return b.ToString();
+              }
+              public static IntPtr Window(uint process, string titleStart) {
+                  IntPtr found=IntPtr.Zero;
+                  EnumWindows(delegate(IntPtr h, IntPtr _) {
+                      uint owner;
+                      GetWindowThreadProcessId(h,out owner);
+                      if (owner!=process || !IsWindowVisible(h) || !Caption(h).StartsWith(titleStart,StringComparison.Ordinal)) return true;
+                      found=h; return false;
+                  },IntPtr.Zero);
+                  return found;
+              }
+              public static IntPtr Child(IntPtr window, string type, string name) {
+                  IntPtr found=IntPtr.Zero;
+                  EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+                      var cls=new StringBuilder(200);
+                      GetClassName(h,cls,cls.Capacity);
+                      if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
+                         (!String.IsNullOrEmpty(name) && Caption(h)!=name)) return true;
+                      found=h; return false;
+                  },IntPtr.Zero);
+                  return found;
+              }
+              public static bool Click(IntPtr button) {
+                  // BN_CLICKED to the WinForms parent; unlike synchronous Invoke it does not wait on a modal dialog.
+                  return Post(GetParent(button),0x0111,(IntPtr)(GetDlgCtrlID(button)&0xffff),button);
+              }
+              public static bool SetText(IntPtr edit,string text) {
+                  UIntPtr result;
+                  return TextIn(edit,0x000C,UIntPtr.Zero,text,2,500,out result)!=IntPtr.Zero && result!=UIntPtr.Zero;
+              }
+              public static bool SelectOnlyItem(IntPtr list) {
+                  UIntPtr n;
+                  if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out n)==IntPtr.Zero || n.ToUInt64()!=1) return false;
+                  return Number(list,0x0186,UIntPtr.Zero,IntPtr.Zero,2,500,out n)!=IntPtr.Zero && n.ToUInt64()==0;
+              }
+          }
+          '@
+          Add-Type -TypeDefinition $native
           function Wait-Until([scriptblock]$probe, [string]$stage) {
             for ($n=0; $n -lt 40; $n++) {
               $found = & $probe
-              if ($found) { return $found }
+              if (($found -is [IntPtr] -and $found -ne [IntPtr]::Zero) -or ($found -is [bool] -and $found)) { return $found }
               Start-Sleep -Milliseconds 250
             }
             throw "Saved Sites QA did not reach: $stage"
           }
-          function Find-Name($parent, [string]$name) {
-            $cond = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $name)
-            return $parent.FindFirst($desc, $cond)
-          }
-          function Find-Type($parent, $kind) {
-            $cond = [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, $kind)
-            return $parent.FindFirst($desc, $cond)
-          }
-          function Invoke-Ui($parent, [string]$name) {
-            $control = Wait-Until { Find-Name $parent $name } $name
-            $pattern = $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pattern.Invoke()
+          function Invoke-Ui([IntPtr]$parent, [string]$name) {
+            $button = Wait-Until { [SavedSitesSmoke]::Child($parent,'BUTTON',$name) } $name
+            if (-not [SavedSitesSmoke]::Click($button)) { throw "Could not dispatch button: $name" }
           }
           function Open-Saved($process) {
-            $condition = [System.Windows.Automation.PropertyCondition]::new($ae::ProcessIdProperty, [int]$process.Id)
-            $main = Wait-Until { $root.FindFirst($children, $condition) } 'portable main window'
+            $main = Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Ads Kill') } 'portable main window'
             Invoke-Ui $main 'Siti salvati'
-            $name = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, 'Siti salvati')
-            $kind = [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
-            $dialog = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@($condition, $name, $kind))
-            return Wait-Until { $root.FindFirst($desc, $dialog) } 'Saved Sites dialog'
+            return Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Siti salvati') } 'Saved Sites dialog'
           }
           if ($env:GITHUB_ACTIONS -cne 'true') { throw "Only run this smoke test in disposable hosted Actions" }
           $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AdsKill'
@@ -124,17 +168,16 @@ jobs:
           try {
             $process = Start-Process -FilePath $exe -PassThru
             $window = Open-Saved $process
-            $inputBox = Wait-Until { Find-Type $window ([System.Windows.Automation.ControlType]::Edit) } 'HTTPS input'
-            $value = $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-            $value.SetValue('https://example.net/read/1')
+            $inputBox = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'HTTPS input'
+            if (-not [SavedSitesSmoke]::SetText($inputBox,'https://example.net/read/1')) { throw 'Address control rejected fixture text' }
             Invoke-Ui $window 'Salva sito'
             $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Content -LiteralPath $saved -Raw).Trim() -ceq 'https://example.net/') } 'saved home'
             Stop-Process -Id $process.Id
             $process.WaitForExit()
             $process = Start-Process -FilePath $exe -PassThru
             $window = Open-Saved $process
-            $item = Wait-Until { Find-Name $window 'https://example.net/' } 'persisted saved home'
-            $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            $list = Wait-Until { [SavedSitesSmoke]::Child($window,'LISTBOX','') } 'restored site list'
+            if ((Get-Content -LiteralPath $saved -Raw).Trim() -cne 'https://example.net/' -or -not [SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Persisted home was not loaded into the dialog' }
             Invoke-Ui $window 'Rimuovi sito'
             $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Item -LiteralPath $saved).Length -eq 0) } 'removed saved home'
             Write-Host 'PASS: unpacked EXE main window → Siti salvati → save HTTPS home → relaunch → remove.'
