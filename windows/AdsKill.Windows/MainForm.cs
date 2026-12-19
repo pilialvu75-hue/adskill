@@ -25,7 +25,7 @@ public sealed class MainForm : Form
 
     public MainForm(bool fromBrowser = false)
     {
-        Text = "Ads Kill — Windows 0.2.3 beta";
+        Text = "Ads Kill — Windows 0.2.3 beta 2";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Width = 635;
         Height = 835;
@@ -60,7 +60,7 @@ public sealed class MainForm : Form
         }
 
         AddLabel("Ads Kill", 25, true, 49);
-        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.3", 11, false, 34);
+        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.3-2", 11, false, 34);
         _status = AddLabel("Verifica protezione...", 17, true, 39);
         _rules = AddLabel("Regole: " + HostsSections.Domains.Length + " domini", 11, false, 32);
 
