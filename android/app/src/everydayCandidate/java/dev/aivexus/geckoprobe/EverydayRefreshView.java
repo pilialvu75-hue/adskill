@@ -41,6 +41,11 @@ final class EverydayRefreshView extends GeckoView {
         pending = null;
     }
 
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        if (!hasWindowFocus) cancelRefreshGesture();
+        super.onWindowFocusChanged(hasWindowFocus);
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -60,6 +65,8 @@ final class EverydayRefreshView extends GeckoView {
                         && (result.scrollableDirections() & PanZoomController.SCROLLABLE_FLAG_TOP) == 0
                         && (result.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
                 }
+            }, failure -> {
+                if (pending == start) cancelRefreshGesture();
             });
             return true;
         }

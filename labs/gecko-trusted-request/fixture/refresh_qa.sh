@@ -5,29 +5,38 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
-python3 - "$root/android/app/build.gradle" "$root/android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserRoute.java" <<'PY'
+# Retain the Gecko binary for this x86_64 emulator only. Every other
+# launcher, ID, signing mode, build flag and application source is left normal.
+python3 - "$root/android/app/build.gradle" <<'PY'
 from pathlib import Path
 import sys
-p=Path(sys.argv[1])
-s=p.read_text()
-s=s.replace("applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')",
-            "applicationId('dev.aivexus.adskill.refreshqa')")
-s=s.replace("else abiFilters 'arm64-v8a'","else abiFilters 'x86_64'")
-s=s.replace("            minifyEnabled false","            signingConfig signingConfigs.debug\n            debuggable true\n            minifyEnabled false")
-p.write_text(s)
-route=Path(sys.argv[2])
-text=route.read_text()
-assert text.count('"dev.aivexus.adskill.beta"')==1 and text.count('ApplicationInfo.FLAG_DEBUGGABLE) != 0')==1
-route.write_text(text.replace('"dev.aivexus.adskill.beta"','"dev.aivexus.adskill.refreshqa"')
-                     .replace('ApplicationInfo.FLAG_DEBUGGABLE) != 0','ApplicationInfo.FLAG_DEBUGGABLE) == 0'))
+p = Path(sys.argv[1])
+s = p.read_text()
+key = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+assert s.count(key) == 1
+p.write_text(s.replace(key, "['armeabi-v7a', 'x86'].each { abi ->"))
 PY
-gradle -p "$root/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
-apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
-test -s "$apk"
-"$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.refreshqa'" "$d/badging"
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$d/certs"
-grep -F 'CN=Android Debug' "$d/certs"
+(cd "$root" && bash android/signing/build_classic_x86.sh)
+gradle -p "$root/android" --no-daemon :app:assembleRelease \
+  -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true
+unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+test -s "$unsigned"
+unzip -Z1 "$unsigned" > "$d/native-inventory"
+grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+grep -Fx lib/arm64-v8a/libxul.so "$d/native-inventory"
+grep -Fx lib/arm64-v8a/libtor.so "$d/native-inventory"
+bt="$ANDROID_HOME/build-tools/36.0.0"
+keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android \
+  -alias qa -keyalg RSA -dname 'CN=Disposable Pull QA' -validity 2
+apk="$d/candidate.apk"
+"$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android \
+  --key-pass pass:android --out "$apk" "$unsigned"
+"$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
+grep -F 'CN=Disposable Pull QA' "$d/certs"
+"$bt/aapt" dump badging "$apk" > "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='31' versionName='0.1.26-beta3'" "$d/badging"
+! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
@@ -36,7 +45,7 @@ python3 refresh_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
 ep=$!
-trap 'kill "$pp" "$ep" 2>/dev/null || true' EXIT
+trap 'kill "$pp" "$ep" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
 test -n "$ep"
 serial=emulator-5554
 for i in {1..90}; do
@@ -49,13 +58,21 @@ adb -s "$serial" shell wm size 720x1280
 adb -s "$serial" shell wm density 240
 adb -s "$serial" shell input keyevent 82
 adb -s "$serial" shell cmd connectivity airplane-mode enable
+# The stock build is non-debuggable. Prepare only the disposable guest's
+# app-private fixture via its existing root bridge; never modify production trust.
+adb -s "$serial" root
+adb -s "$serial" wait-for-device
+test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
 adb -s "$serial" reverse tcp:18445 tcp:18445
 adb -s "$serial" install "$apk"
-app=dev.aivexus.adskill.refreshqa
-profile=files/everyday
-adb -s "$serial" shell run-as "$app" mkdir -p "$profile"
-adb -s "$serial" shell "run-as $app sh -c 'cat > $profile/cert9.db'" < "$d/nss/cert9.db"
-cat <<'PREF' | adb -s "$serial" shell "run-as $app sh -c 'cat > $profile/user.js'"
+app=dev.aivexus.adskill.beta
+dir="/data/user/0/$app"
+app_uid="$(adb -s "$serial" shell stat -c %u "$dir" | tr -d '\r')"
+[[ "$app_uid" =~ ^[0-9]+$ ]]
+test "$app_uid" -gt 10000
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell mkdir -p "$dir/files/everyday" "$dir/shared_prefs"
+cat > "$d/user.js" <<'PREF'
 user_pref("network.proxy.type", 1);
 user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 18445);
@@ -63,9 +80,13 @@ user_pref("network.proxy.no_proxies_on", "");
 user_pref("network.proxy.failover_direct", false);
 user_pref("network.trr.mode", 5);
 PREF
-adb -s "$serial" shell run-as "$app" mkdir -p shared_prefs
-printf '%s\n' '<map><string name="ui_language">en</string><boolean name="auto_check" value="false" /></map>' \
-  | adb -s "$serial" shell "run-as $app sh -c 'cat > shared_prefs/ads_kill.xml'"
+printf '%s\n' '<map><string name="ui_language">en</string><boolean name="auto_check" value="false" /></map>' > "$d/ads_kill.xml"
+adb -s "$serial" push "$d/nss/cert9.db" "$dir/files/everyday/cert9.db"
+adb -s "$serial" push "$d/user.js" "$dir/files/everyday/user.js"
+adb -s "$serial" push "$d/ads_kill.xml" "$dir/shared_prefs/ads_kill.xml"
+adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/files" "$dir/shared_prefs"
+adb -s "$serial" shell chmod 600 "$dir/files/everyday/cert9.db" "$dir/files/everyday/user.js" "$dir/shared_prefs/ads_kill.xml"
+adb -s "$serial" shell restorecon -R "$dir/files" "$dir/shared_prefs"
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
 tap() {
@@ -110,6 +131,7 @@ go pull-qa
 wait_count REFRESH_PAGE 1
 wait_marker REFRESH_READY
 sleep 2
+swipe 355 360 355 410              # below refresh threshold
 swipe 100 380 520 520              # diagonal
 swipe 100 520 530 522              # horizontal
 sleep 2
@@ -136,4 +158,12 @@ swipe 355 375 355 800
 sleep 2
 test "$(count BLOCKED_PAGE)" = 1   # site CSS reserves that vertical gesture
 
-echo 'PASS: Gecko launcher page; top pull exactly once, off-top/diagonal/horizontal/website-blocked gestures did not refresh; toolbar retained.'
+tap 'Browser menu'
+tap 'Settings'
+adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+swipe 355 375 355 800
+sleep 1
+test "$(count BLOCKED_PAGE)" = 1
+test "$(count REFRESH_PAGE)" = 3
+
+echo 'PASS: non-debug build 31, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'

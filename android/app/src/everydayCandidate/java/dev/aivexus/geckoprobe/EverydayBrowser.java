@@ -234,7 +234,7 @@ public final class EverydayBrowser extends Activity {
                 || engine.getSession() != selected) return null;
         long selection = selectionEpoch, navigation = generation;
         return () -> {
-            if (visible && session == selected && browserCommit == proof && selection == selectionEpoch
+            if (visible && engine.hasWindowFocus() && session == selected && browserCommit == proof && selection == selectionEpoch
                     && navigation == generation && !tab.access.active()) reloadSelectedPage();
         };
     }
