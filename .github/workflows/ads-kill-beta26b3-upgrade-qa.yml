@@ -347,9 +347,18 @@ jobs:
           (cd "$ime/dex" && zip -q "$ime/resources.apk" classes.dex)
           "$bt/zipalign" -f 4 "$ime/resources.apk" "$ime/aligned.apk"
           "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$ime/signed.apk" "$ime/aligned.apk"
-          adb -s emulator-5554 install "$ime/signed.apk"
-          adb -s emulator-5554 shell ime enable dev.aivexus.adsqaime/.QaIme
-          adb -s emulator-5554 shell ime set dev.aivexus.adsqaime/.QaIme
+          # Wait for the emulator's input-method service registry, not merely APK install.
+          adb -s emulator-5554 install --no-incremental "$ime/signed.apk"
+          ime_id=""
+          for attempt in {1..20}; do
+            adb -s emulator-5554 shell ime list -a -s | tr -d '\r' > "$d/ime-registered"
+            ime_id="$(grep -m1 -E '^dev\.aivexus\.adsqaime/(\.QaIme|dev\.aivexus\.adsqaime\.QaIme)$' "$d/ime-registered" || true)"
+            if [[ -n "$ime_id" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$ime_id" || { cat "$d/ime-registered"; exit 1; }
+          adb -s emulator-5554 shell ime enable "$ime_id"
+          adb -s emulator-5554 shell ime set "$ime_id"
           adb -s emulator-5554 shell settings put secure show_ime_with_hard_keyboard 1
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-start.xml"
