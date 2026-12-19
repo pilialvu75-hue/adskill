@@ -1,0 +1,102 @@
+name: ADS Kill Windows official Tor bundle offline lab
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-tor-bundle-audit.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 13
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch and authenticate the official Windows Expert Bundle
+        run: |
+          set -euo pipefail
+          mkdir audit
+          cd audit
+          export GNUPGHOME="$(pwd)/keys"
+          mkdir keys
+          origin=https://dist.torproject.org/torbrowser/16.0.4
+          bundle=tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
+          curl --proto =https --tlsv1.2 -fsS --max-time 120 --max-filesize 60000000 "$origin/$bundle" -o "$bundle"
+          curl --proto =https --tlsv1.2 -fsS --max-time 45 --max-filesize 30000 "$origin/$bundle.asc" -o "$bundle.asc"
+          curl --proto =https --tlsv1.2 -fsS --max-time 45 --max-filesize 100000 https://openpgpkey.torproject.org/.well-known/openpgpkey/torproject.org/hu/kounek7zrdx745qydx6p59t9mqjpuhdf -o publisher.gpg
+          fpr=EF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+          gpg --batch --import publisher.gpg
+          test "$(gpg --batch --with-colons --list-keys "$fpr" | awk -F: '$1=="fpr"{print $10;exit}')" = "$fpr"
+          gpg --batch --status-fd 1 --verify "$bundle.asc" "$bundle" > verify.status
+          awk -v f="$fpr" '$2=="VALIDSIG" && $NF==f {ok=1} END{exit !ok}' verify.status
+          echo "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9 *$bundle" | sha256sum -c
+          sha256sum "$bundle"
+          python - "$bundle" <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib, struct, sys, tarfile
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              members = archive.getmembers()
+              assert 0 < len(members) <= 128
+              assert sum(m.size for m in members) <= 100_000_000
+              names=set()
+              files={}
+              for item in members:
+                  p=PurePosixPath(item.name)
+                  assert not p.is_absolute() and p.parts and '..' not in p.parts
+                  assert ':' not in item.name and chr(92) not in item.name
+                  assert item.isfile() or item.isdir()
+                  name=p.as_posix().casefold()
+                  assert name not in names
+                  names.add(name)
+                  if item.isfile():
+                      files[p] = archive.extractfile(item).read()
+              for file,data in files.items():
+                  print('SIGNED_MEMBER', file.as_posix(), len(data), hashlib.sha256(data).hexdigest())
+                  if file.name.lower() in ('geoip', 'geoip6'):
+                      for row in data[:4096].decode('utf-8', 'replace').splitlines()[:12]:
+                          if row.startswith('#'): print('GEOIP_NOTICE', row)
+              tor, = [name for name in files if name.name.casefold() == 'tor.exe']
+              # Extract only the signed runtime at that path. No transports or DLL search from PATH.
+              binary = files[tor]
+              assert binary[:2] == b'MZ'
+              pe, = struct.unpack_from('<I', binary, 0x3c)
+              assert binary[pe:pe+6] == b'PE\x00\x00\x64\x86'
+              print('WINDOWS_X64_TOR', tor.as_posix(), hashlib.sha256(binary).hexdigest())
+              print('BUNDLE_LICENSE_INVENTORY', [p.as_posix() for p in files if any(z in p.name.lower() for z in ('license','notice','copyright','copying'))])
+              runtime=Path('runtime'); runtime.mkdir()
+              for path, data in files.items():
+                  if path.parent == tor.parent and (path == tor or path.suffix.casefold()=='.dll'):
+                      assert path.name == path.name.rstrip(' .')
+                      (runtime/path.name).write_bytes(data)
+                      print('RUNTIME', path.name, hashlib.sha256(data).hexdigest())
+          PY
+      - name: Windows x64 process and no-network configuration sanity
+        run: |
+          set -euo pipefail
+          cd audit
+          mkdir state
+          cat > offline.torrc <<'EOF'
+          DisableNetwork 1
+          SafeSocks 1
+          SafeLogging 1
+          SocksPort 0
+          ControlPort 0
+          HTTPTunnelPort 0
+          EOF
+          powershell.exe -NoProfile -Command 'Get-ChildItem runtime | ForEach-Object { "$($_.Name): $((Get-AuthenticodeSignature $_.FullName).Status)" }'
+          ./runtime/tor.exe --version > version.txt
+          grep -F 'Tor version 0.4.9.18' version.txt
+          cat version.txt
+          ./runtime/tor.exe --verify-config -f offline.torrc --DataDirectory "$(cygpath -w "$(pwd)/state")"
+          echo "PASS: verified publisher/Windows x64 and offline config. No launch of a Tor circuit or browser."
+      - name: Observe and explicitly stop the network-disabled Tor worker as a disposable standard user
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./labs/windows-tor/tor-offline-worker.ps1
