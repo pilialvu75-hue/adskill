@@ -27,6 +27,8 @@ import java.util.function.Consumer;
 public final class SavedLinksActivity extends Activity {
     static final String MANAGE_ONLY = "dev.aivexus.adskill.MANAGE_LINKS_ONLY";
     public static final String GECKO_HOME_ONLY = "dev.aivexus.adskill.GECKO_HOME_ONLY";
+    public static final String RESUME_FAVORITE = "dev.aivexus.adskill.RESUME_FAVORITE";
+    public static final String RESUME_ORIGINAL = "dev.aivexus.adskill.RESUME_ORIGINAL";
     public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Long> earlier = new ArrayList<>();
@@ -227,21 +229,35 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void actions(SavedLinkDatabase.Entry entry) {
-        if (getIntent().getBooleanExtra(MANAGE_ONLY, false)) {
-            new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
-                .setItems(new String[] {t("favorites_rename"), t("favorites_delete"), t("favorites_address")},
-                        (d, which) -> { if (which == 0) rename(entry); else if (which == 1) confirmDelete(entry); else showAddress(entry); })
-                .setNegativeButton("Annulla", null).show();
-            return;
+        boolean manage = getIntent().getBooleanExtra(MANAGE_ONLY, false);
+        boolean everyday = getCallingActivity() != null
+                && "dev.aivexus.geckoprobe.EverydayBrowser".equals(getCallingActivity().getClassName());
+        var labels = new java.util.ArrayList<String>();
+        var callbacks = new java.util.ArrayList<Runnable>();
+        if (!manage) { labels.add(t("favorites_open")); callbacks.add(() -> open(entry.url)); }
+        labels.add(t("favorites_rename")); callbacks.add(() -> rename(entry));
+        labels.add(t("favorites_delete")); callbacks.add(() -> confirmDelete(entry));
+        labels.add(t("favorites_address")); callbacks.add(() -> showAddress(entry));
+        if ((manage || everyday) && FavoriteResume.supported(entry.url)) {
+            var resume = new FavoriteResume(this);
+            if (!resume.enabled(entry.id, entry.url)) {
+                labels.add("Attiva ripresa per questo preferito");
+                callbacks.add(() -> { resume.enableOrReset(entry.id, entry.url); actions(entry); });
+            } else {
+                if (everyday && !manage) {
+                    labels.add("Riprendi da dove ero");
+                    callbacks.add(() -> {
+                        setResult(RESULT_OK, new Intent().putExtra(LINK, resume.destination(entry.id, entry.url))
+                                .putExtra(RESUME_FAVORITE, entry.id).putExtra(RESUME_ORIGINAL, entry.url));
+                        finish();
+                    });
+                }
+                labels.add("Azzera avanzamento"); callbacks.add(() -> resume.enableOrReset(entry.id, entry.url));
+                labels.add("Disattiva ripresa"); callbacks.add(() -> resume.disable(entry.id));
+            }
         }
         new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
-            .setItems(new String[] {t("favorites_open"), t("favorites_rename"), t("favorites_delete"), t("favorites_address")},
-                (dialog, which) -> {
-                    if (which == 0) open(entry.url);
-                    else if (which == 1) rename(entry);
-                    else if (which == 2) confirmDelete(entry);
-                    else showAddress(entry);
-                })
+            .setItems(labels.toArray(String[]::new), (d, which) -> callbacks.get(which).run())
             .setNegativeButton("Annulla", null).show();
     }
 
@@ -305,6 +321,7 @@ public final class SavedLinksActivity extends Activity {
                 String result;
                 try {
                     result = store.delete(entry.id) ? "Link eliminato" : "Link già rimosso";
+                    new FavoriteResume(this).disable(entry.id);
                 } catch (RuntimeException error) {
                     result = "Eliminazione non riuscita";
                 }
