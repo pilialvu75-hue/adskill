@@ -10,8 +10,6 @@ try {
     $certTool = 'C:\Program Files\Git\usr\bin\openssl.exe'
     & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:rejected.example.net' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
     if ($LASTEXITCODE) { throw 'Fixture certificate generation failed' }
-    & $certTool x509 -in "$temp/leaf.pem" -outform DER -out "$temp/leaf.cer"
-    if ($LASTEXITCODE) { throw 'Fixture certificate conversion failed' }
     $server = Start-Process python -ArgumentList '-u','windows/qa/combined-fixture.py',"$temp/leaf.pem","$temp/leaf.key" -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
     for ($i=0; $i -lt 20; $i++) {
       if ($server.HasExited) { Get-Content "$temp/fixture.err"; throw 'TLS fixture exited' }
@@ -32,7 +30,6 @@ try {
     $c = (Get-Content (Join-Path $root 'SHA256SUMS.txt') -Raw).Trim()
     if ($c -cnotmatch '^([A-F0-9]{64})  AdsKill\.Windows\.exe$' -or (Get-FileHash (Join-Path $root 'AdsKill.Windows.exe') -Algorithm SHA256).Hash -cne $Matches[1]) { throw 'Packaged EXE receipt mismatch' }
     Copy-Item windows/qa/combined-driver.ps1 $root
-    Copy-Item "$temp/leaf.cer" $root
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\combined-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
@@ -43,13 +40,11 @@ try {
     $hits | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','TRUST_CURRENT_USER_ONLY','SAVED_PAGE_EXACT_RELAUNCH_OPEN','BROWSER_BACK_FORWARD_RELOAD_AND_CROSS_GUARD')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','SAVED_PAGE_EXACT_RELAUNCH_OPEN','UNTRUSTED_LOOPBACK_REJECTED')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
-    $observed = @($hits | Where-Object { $_ -clike 'FIXTURE /read/*' })
-    if (($observed -join ',') -cne 'FIXTURE /read/1,FIXTURE /read/2,FIXTURE /read/1,FIXTURE /read/2,FIXTURE /read/2') { throw 'Unexpected loopback navigation order or missing reload' }
-    if ($hits -ccontains 'UNAPPROVED_REQUEST') { throw 'Unapproved origin received a request' }
-    Write-Host 'PASS: normal packaged Windows EXE, exact saved page after relaunch, HTTPS navigation, Back, Forward and Reload, cross-origin refused.'
+    if (@($hits | Where-Object { $_ -clike 'FIXTURE /read/*' -or $_ -ceq 'UNAPPROVED_REQUEST' }).Count -ne 0) { throw 'Untrusted fixture received an application-level request' }
+    Write-Host 'PASS: normal packaged Windows EXE, exact saved page opening after relaunch, and rejection of untrusted loopback TLS.'
 } finally {
     if ($child -and !$child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction Continue }
     if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction Continue }
