@@ -27,7 +27,7 @@ jobs:
           Write-Host ('WINDOWS_FAMILY=' + $windows.Caption + ' BUILD=' + $windows.BuildNumber)
       - name: Build actual WinForms UI EXE with isolated smoke observer
         shell: pwsh
-        run: dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DefineConstants=ADSKILL_UI_SMOKE --output qa-dist
+        run: dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DefineConstants=ADSKILL_UI_SMOKE --output qa-dist
       - name: Run trusted loopback TLS in the actual browser as standard user
         timeout-minutes: 5
         shell: pwsh
