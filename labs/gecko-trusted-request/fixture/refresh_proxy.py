@@ -9,7 +9,7 @@ TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 TLS.load_cert_chain(sys.argv[1], sys.argv[2])
 PAGE = b"""<!doctype html><meta name=viewport content="width=device-width, initial-scale=1">
 <title>Swipe QA</title><style>body{min-height:2900px}html{TEST_CSS}</style>
-<h1>Swipe QA</h1><p>Disposable scroll fixture</p>
+<h1>Swipe QA</h1><p>Disposable scroll fixture</p><p>NeedleQA</p><p>NeedleQA</p>
 <script>
 addEventListener('load', () => fetch('/TEST_READY', {cache: 'no-store'}));
 let reported = false;
