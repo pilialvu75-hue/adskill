@@ -11,6 +11,7 @@ internal sealed class BrowserForm : Form
     };
     private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
+    private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
 
@@ -25,10 +26,12 @@ internal sealed class BrowserForm : Form
         actions.Controls.Add(_new);
         actions.Controls.Add(_close);
         actions.Controls.Add(_count);
+        actions.Controls.Add(_settings);
         Controls.Add(_tabs);
         Controls.Add(actions);
         _new.Click += (_, _) => AddTab();
         _close.Click += (_, _) => CloseTab();
+        _settings.Click += (_, _) => OpenSettings();
         _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
         AddTab(selectedPage);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
@@ -50,6 +53,18 @@ internal sealed class BrowserForm : Form
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
         ActivateTab();
+    }
+
+    private void OpenSettings()
+    {
+        using var settings = new MainForm(fromBrowser: true);
+        settings.ShowDialog(this);
+        if (settings.PendingSavedPage is not { } page) return;
+        if (_tabs.TabCount >= MaxTabs) {
+            MessageBox.Show(this, "Chiudi una scheda per aprire il preferito.");
+            return;
+        }
+        AddTab(page);
     }
 
     private void CloseTab()
