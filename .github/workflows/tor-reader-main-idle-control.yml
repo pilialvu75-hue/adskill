@@ -24,13 +24,17 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
-      - name: Inspect exact release identity without keys, no artifact delivery
+      - name: Verify the exact published beta 2 APK without signing keys
         shell: bash
         run: |
           set -euo pipefail
-          bash android/signing/build_classic_x86.sh
-          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true
-          bash android/signing/check_single_feed_beta2.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
+          apk="$RUNNER_TEMP/published-beta2.apk"
+          curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+            -o "$apk" 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-android-beta-v0.1.26-beta2/AdsKill-Android-Beta-v0.1.26-beta2-signed.apk'
+          echo '7a61c6a0b0812551db5fd77567b67ca193a2f00c838711de8f620868357dbac8  '"$apk" | sha256sum --check
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" | grep -E "name='dev.aivexus.adskill.beta' versionCode='30'"
 
       - name: Follow visible Tor links without force-stop
         shell: bash
@@ -70,13 +74,7 @@ jobs:
           if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
             echo 'Unexpected external Tor Browser'; exit 1
           fi
-          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          sha256sum "$apk"
-          bt="$ANDROID_HOME/build-tools/36.0.0"
-          keytool -genkeypair -keystore "$d/throwaway.jks" -storepass android -keypass android -alias localqa -dname 'CN=Disposable Tor UI QA' -keyalg RSA -keysize 2048 -validity 2
-          "$bt/apksigner" sign --ks "$d/throwaway.jks" --ks-pass pass:android --out "$d/only-runner.apk" "$apk"
-          "$bt/apksigner" verify "$d/only-runner.apk"
-          adb -s "$serial" install "$d/only-runner.apk"
+          adb -s "$serial" install "$RUNNER_TEMP/published-beta2.apk"
           app=dev.aivexus.adskill.beta
           # QA-only standalone instrumentation package; starting it does not restart the browser.
           mkdir -p android/tortouch/src/main android/tortouch/src/androidTest/java/dev/aivexus/qa
@@ -122,7 +120,16 @@ jobs:
             fi
           }
           trap diagnostics ERR
-          adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.MainActivity"
+          # Enter as the real Android launcher does: this release opens the browser directly.
+          adb -s "$serial" shell am start -W -a android.intent.action.MAIN \
+            -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+          for i in {1..10}; do
+            activity=$(adb -s "$serial" shell dumpsys activity activities)
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"
+          echo 'PASS_LAUNCHER published beta 2 opened Classic browser' | tee -a "$GITHUB_STEP_SUMMARY"
           get_label() {
             adb -s "$serial" shell uiautomator dump /sdcard/torqa.xml >/dev/null
             adb -s "$serial" pull /sdcard/torqa.xml "$d/ui.xml" >/dev/null
@@ -150,31 +157,24 @@ jobs:
             done
             echo "Missing visible control: $1"; return 1
           }
-          stage=dashboard_find_browser
-          opened=false
-          for i in {1..9}; do
-            if xy=$(get_label 'Navigazione protetta (beta)' 2>/dev/null); then
-              read -r px py <<<"$xy"
-              if [[ "$py" -lt 595 ]]; then
-                adb -s "$serial" shell input tap "$px" "$py"; opened=true; break
-              fi
-            fi
-            adb -s "$serial" shell input swipe 160 520 160 290 350
-            sleep 1
-          done
-          [[ "$opened" = true ]] || { echo "QA_DASHBOARD_ENTRY_NOT_FOUND"; false; }
           stage=browser_menu
           tap 'Menu del browser'
           tap 'Tor'
           tap 'Lettore Tor integrato (solo testo)'
           stage=reader_open
+          for i in {1..8}; do
+            if get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
           get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null
+          echo 'PASS_READER_ENTRY from browser menu without third-party Tor app' | tee -a "$GITHUB_STEP_SUMMARY"
           normal=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
           reader=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
           test -n "$normal" && test -n "$reader" && test "$normal" != "$reader"
           wait_page() {
             local name="$1" marker="$2" started="$3"
-            for i in {1..32}; do
+            local deadline=$((SECONDS + 115))
+            while (( SECONDS < deadline )); do
               if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 &&
                   grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
                   ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then
@@ -185,7 +185,7 @@ jobs:
               if grep -F 'Nessun tentativo fuori da Tor.' "$d/ui.xml" >/dev/null; then break; fi
               sleep 1
             done
-            echo "NOT_VERIFIED $name"; return 1
+            echo "NOT_VERIFIED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"; return 1
           }
           no_tor_service() {
             local services
@@ -197,6 +197,7 @@ jobs:
             adb -s "$serial" shell am instrument -w -e class dev.aivexus.qa.ReaderTouch -e label "$label" dev.aivexus.qa.test/androidx.test.runner.AndroidJUnitRunner | tee "$d/touch.log"
             grep -F 'OK (1 test)' "$d/touch.log" >/dev/null
             # The cross-origin destination is only contacted after explicit consent.
+            get_label 'Altro sito tramite Tor' >/dev/null
             tap 'Apri tramite Tor'
           }
           tap 'https://… oppure http://…onion'
