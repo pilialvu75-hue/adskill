@@ -1,0 +1,68 @@
+name: ADS Kill Windows 0.2.1 live release feed QA
+on:
+  push:
+    branches: ['qa/windows-021-update-feed']
+    paths: ['.github/workflows/adskill-windows-021-release-feed-smoke.yml']
+  pull_request:
+    paths: ['.github/workflows/adskill-windows-021-release-feed-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4ceeaba72222094140f98f22836743cb5b5d48ab
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run the unmodified updater from the released 0.2.1 source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'windows/AdsKill.Windows/GithubReleaseUpdater.cs'
+          $blob = git hash-object $source
+          if ($blob -cne 'cdec2e8762ed5a5907a039bf4ed8527aab69c153') { throw 'Unexpected updater source' }
+          $dir = Join-Path $env:RUNNER_TEMP 'old-updater-smoke'
+          dotnet new console -f net10.0 -o $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot create smoke project' }
+          Copy-Item $source $dir
+          @'
+          using AdsKill.Windows;
+          using System.Net.Http.Headers;
+          using System.Text.Json;
+          using System.Text.RegularExpressions;
+          const string tag = "adskill-windows-v0.2.2-beta1";
+          const string zip = "AdsKill-Windows-v0.2.2-beta1-win-x64.zip";
+          const string sha = "588c1b6be33a199d05c709aa48a09a0fb04957d6aa8f549d3225b57f3c56bd7e";
+          const string url = "https://github.com/pilialvu75-hue/adskill/releases/download/" + tag + "/" + zip;
+          using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+          if (!GithubReleaseUpdater.IsNewer(tag)) throw new InvalidOperationException("Old version ordering fails");
+          if (GithubReleaseUpdater.IsNewer(tag, tag)) throw new InvalidOperationException("Installing target must not offer same version");
+          using var http = new HttpClient();
+          http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AdsKillWindows", "0.2"));
+          http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+          using var response = await http.GetAsync("https://api.github.com/repos/pilialvu75-hue/adskill/releases?per_page=30", deadline.Token);
+          response.EnsureSuccessStatusCode();
+          using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
+          var expected = json.RootElement.EnumerateArray().Single(r => r.GetProperty("tag_name").GetString() == tag);
+          var asset = expected.GetProperty("assets").EnumerateArray().Single(a => a.GetProperty("name").GetString() == zip);
+          if (expected.GetProperty("draft").GetBoolean() ||
+              asset.GetProperty("browser_download_url").GetString() != url ||
+              asset.GetProperty("digest").GetString() != "sha256:" + sha)
+              throw new InvalidOperationException("Published release metadata mismatch");
+          var actual = await GithubReleaseUpdater.CheckAsync(deadline.Token);
+          if (actual is null) throw new InvalidOperationException("Exact old client did not find an update");
+          if (actual.Tag == tag && actual.Url == url && actual.Sha256 == sha)
+              Console.WriteLine("PASS_OLD_WINDOWS_CLIENT_VERIFIED_022_BETA1");
+          else if (GithubReleaseUpdater.IsNewer(actual.Tag, tag) && Regex.IsMatch(actual.Sha256, "^[a-f0-9]{64}$"))
+              Console.WriteLine("PASS_OLD_WINDOWS_CLIENT_VERIFIED_NEWER_RELEASE");
+          else
+              throw new InvalidOperationException("Unexpected release returned by exact old client");
+          '@ | Set-Content -LiteralPath (Join-Path $dir 'Program.cs') -Encoding utf8
+          dotnet run --project $dir -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Updater smoke failed' }
