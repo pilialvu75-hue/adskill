@@ -42,8 +42,7 @@ internal sealed class BrowserForm : Form
     {
         try {
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AdsKill", "browser-profile");
+            var folder = WindowsAppData.PathFor("browser-profile");
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             if (IsDisposed) return;
             await _view.EnsureCoreWebView2Async(env);
