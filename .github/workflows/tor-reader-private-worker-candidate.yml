@@ -1,0 +1,334 @@
+name: Candidate private Tor worker - repeated navigation and teardown
+on:
+  push:
+    branches: [draft/tor-reader-private-worker]
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [repeat, link]
+    env:
+      QA_PHASE: ${{ matrix.phase }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare Android SDK without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Build exact candidate into a disposable test-signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Repository selection only for Gecko's own group in this test build.
+          python3 - android/settings.gradle <<'PYREPO'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          before="maven { url 'https://maven.mozilla.org/maven2/'; content { includeGroup 'org.mozilla.geckoview' } }"
+          after="exclusiveContent { forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }; filter { includeGroup 'org.mozilla.geckoview' } }"
+          s=p.read_text()
+          assert s.count(before)==1
+          p.write_text(s.replace(before,after))
+          PYREPO
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          bash android/signing/check_single_feed_beta2.sh "$apk" 26-beta2
+          d="$RUNNER_TEMP"
+          keytool -genkeypair -keystore "$d/tor-disposable.p12" -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable Tor QA' -validity 2
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" sign --ks "$d/tor-disposable.p12" --ks-pass pass:disposable --out "$d/tor-draft.apk" "$apk"
+          rm -f "$d/tor-disposable.p12"
+          "$bt/apksigner" verify "$d/tor-draft.apk"
+
+      - name: Follow visible Tor links without force-stop
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/tor-ui"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" platform-tools emulator "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name torqa --package "$image" --path "$ANDROID_AVD_HOME/torqa.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/torqa.ini" && -s "$HOME/.android/avd/torqa.ini" ]]; then
+            cp "$HOME/.android/avd/torqa.ini" "$ANDROID_AVD_HOME/torqa.ini"
+          fi
+          emulator -avd torqa -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          serial=emulator-5554
+          for i in {1..90}; do
+            kill -0 "$ep"
+            if [[ "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s "$serial" shell wm size 320x640
+          adb -s "$serial" shell wm density 160
+          # Disposable guest only: keep the device awake for the foreground idle test.
+          adb -s "$serial" shell svc power stayon true
+          adb -s "$serial" shell settings put system screen_off_timeout 600000
+          adb -s "$serial" shell input keyevent 82
+          if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
+            echo 'Unexpected external Tor Browser'; exit 1
+          fi
+          adb -s "$serial" install "$RUNNER_TEMP/tor-draft.apk"
+          app=dev.aivexus.adskill.beta
+          # QA-only standalone instrumentation package; starting it does not restart the browser.
+          mkdir -p android/tortouch/src/main android/tortouch/src/androidTest/java/dev/aivexus/qa
+          echo "include ':tortouch'" >> android/settings.gradle
+          cp tools/qa/ReaderTouch.java android/tortouch/src/androidTest/java/dev/aivexus/qa/ReaderTouch.java
+          echo '<manifest/>' > android/tortouch/src/main/AndroidManifest.xml
+          cat > android/tortouch/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'dev.aivexus.qa'
+              compileSdk 35
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+              defaultConfig {
+                  applicationId 'dev.aivexus.qa'
+                  minSdk 29
+                  targetSdk 35
+                  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+              }
+          }
+          dependencies { androidTestImplementation 'androidx.test:runner:1.6.2' }
+          EOF
+          gradle -p android --no-daemon :tortouch:assembleDebug :tortouch:assembleDebugAndroidTest -PadskillDirectArm64=true -PadskillOtaBeta=true
+          adb -s "$serial" install android/tortouch/build/outputs/apk/debug/tortouch-debug.apk
+          adb -s "$serial" install -t android/tortouch/build/outputs/apk/androidTest/debug/tortouch-debug-androidTest.apk
+          # The shim build/install can consume much of the screen-awake budget.
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" shell input keyevent KEYCODE_MENU
+          stage=launch
+          diagnostics() {
+            local rc=$?
+            if [[ "$rc" = 0 ]]; then return; fi
+            echo "QA_FAILED stage=$stage status=$rc"
+            adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -4 || true
+            adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
+            adb -s "$serial" shell dumpsys activity activities | sed -nE 's/.*topResumedActivity.*(MainActivity|ProtectedBrowserActivity|TorReaderActivity).*/QA_FOREGROUND \1/p' | head -2 || true
+            adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null || true
+            # Print only OS exit metadata and code identifiers. Never log page text,
+            # request data, IP addresses, or exception messages.
+            sleep 3 # ActivityManager records exit information asynchronously.
+            adb -s "$serial" shell dumpsys activity exit-info "$app" |
+              python3 -c 'import re,sys; p=sys.argv[1]; print(*("QA_EXIT "+m.group(0) for l in sys.stdin if p in l for m in re.finditer(r"(?i)\b(?:reason|subreason|exitSubReason|status)\s*=\s*(?:\[?[-0-9]+\]?)",l)),sep="\n")' "$app:torreader" || true
+            adb -s "$serial" logcat -d -b crash -v brief |
+              python3 -c 'import re,sys; s=sys.stdin.read(); sections=re.split(r"(?=F/DEBUG.*Cmdline:)",s); [print("QA_SIGNAL",*(re.findall(r"signal [0-9]+ \(SIG[A-Z0-9]+\)",b)[:1])) for b in sections if "Cmdline: dev.aivexus.adskill.beta:torreader" in b]' || true
+            adb -s "$serial" logcat -d -b crash -v brief AndroidRuntime:E libc:F DEBUG:F '*:S' |
+              python3 -c 'import re,sys; s=sys.stdin.read(); blocks=re.split(r"(?=E/AndroidRuntime.*FATAL EXCEPTION)",s); [print("QA_FATAL",*(re.findall(r"(?:[a-z][A-Za-z0-9_$]*\.)+[A-Z][\w$]*(?:Exception|Error)",b)[:4])) for b in blocks if "Process: dev.aivexus.adskill.beta:torreader," in b]' || true
+            local root
+            root="$d/ui.xml"
+            if [[ -s "$root" ]]; then
+              for label in 'Navigazione protetta (beta)' 'Menu del browser' 'Lettore Tor integrato (solo testo)' 'Ricevuta tramite Tor. Solo testo.' 'Nessun tentativo fuori da Tor.'; do
+                if grep -Fq "$label" "$root"; then echo "QA_KNOWN_LABEL $label"; fi
+              done
+            fi
+          }
+          trap diagnostics ERR
+          # Enter as the real Android launcher does: this release opens the browser directly.
+          adb -s "$serial" shell am start -W -a android.intent.action.MAIN \
+            -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+          for i in {1..10}; do
+            activity=$(adb -s "$serial" shell dumpsys activity activities)
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"
+          echo 'PASS_LAUNCHER candidate opened Classic browser' | tee -a "$GITHUB_STEP_SUMMARY"
+          get_label() {
+            adb -s "$serial" shell uiautomator dump /sdcard/torqa.xml >/dev/null
+            adb -s "$serial" pull /sdcard/torqa.xml "$d/ui.xml" >/dev/null
+            python3 - "$d/ui.xml" "$1" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          for node in ET.parse(sys.argv[1]).iter('node'):
+              if sys.argv[2].casefold() not in (node.get('text','').casefold(),node.get('content-desc','').casefold()):
+                  continue
+              if node.get('enabled') == 'false':
+                  continue
+              l,t,r,b = map(int,re.findall(r'\d+',node.get('bounds','')))
+              if r>l and b>t:
+                  print((l+r)//2,(t+b)//2)
+                  raise SystemExit(0)
+          raise SystemExit(1)
+          PY
+          }
+          tap() {
+            local xy px py
+            for i in {1..8}; do
+              if xy=$(get_label "$1" 2>/dev/null); then
+                read -r px py <<<"$xy"
+                adb -s "$serial" shell input tap "$px" "$py"
+                return
+              fi
+              sleep 1
+            done
+            echo "Missing visible control: $1"; return 1
+          }
+          stage=browser_menu
+          tap 'Menu del browser'
+          tap 'Tor'
+          tap 'Lettore Tor integrato (solo testo)'
+          stage=reader_open
+          for i in {1..8}; do
+            if get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null
+          echo 'PASS_READER_ENTRY from browser menu without third-party Tor app' | tee -a "$GITHUB_STEP_SUMMARY"
+          normal=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
+          reader=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
+          test -n "$normal" && test -n "$reader" && test "$normal" != "$reader"
+          wait_page() {
+            local name="$1" marker="$2" started="$3"
+            local deadline=$((SECONDS + 115))
+            while (( SECONDS < deadline )); do
+              if [[ "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" != "$reader" ]]; then
+                echo "READER_PROCESS_CHANGED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return 1
+              fi
+              if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 &&
+                  grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
+                  ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then
+                test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+                echo "PASS_PAGE $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return
+              fi
+              if grep -F 'Nessun tentativo fuori da Tor.' "$d/ui.xml" >/dev/null; then break; fi
+              sleep 1
+            done
+            echo "NOT_VERIFIED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"; return 1
+          }
+          no_tor_service() {
+            local services
+            services=$(adb -s "$serial" shell dumpsys activity services "$app") || return 1
+            ! grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' <<<"$services" >/dev/null
+          }
+          link() {
+            local label="$1"
+            adb -s "$serial" shell am instrument -w -e class dev.aivexus.qa.ReaderTouch -e label "$label" dev.aivexus.qa.test/androidx.test.runner.AndroidJUnitRunner | tee "$d/touch.log"
+            grep -F 'OK (1 test)' "$d/touch.log" >/dev/null
+            # The cross-origin destination is only contacted after explicit consent.
+            get_label 'Altro sito tramite Tor' >/dev/null
+            echo "PASS_LINK_DIALOG $label" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          worker_pid() { adb -s "$serial" shell pidof "$app:torworker" | tr -d '\r'; }
+          child_started() {
+            local pid=''
+            for i in {1..25}; do
+              pid=$(worker_pid)
+              if [[ -n "$pid" ]]; then echo "$pid"; return; fi
+              sleep .2
+            done
+            return 1
+          }
+          worker_stopped() {
+            for i in {1..20}; do
+              if [[ -z "$(worker_pid)" ]] && no_tor_service; then
+                test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+                return
+              fi
+              sleep .4
+            done
+            return 1
+          }
+          starts() {
+            adb -s "$serial" logcat -d -b events -s am_proc_start:I '*:S' |
+              awk -v process="$app:torworker" 'index($0, process) {n++} END{print n+0}'
+          }
+          first_submit() {
+            tap 'https://… oppure http://…onion'
+            adb -s "$serial" shell input text 'https://check.torproject.org/'
+            adb -s "$serial" shell input keyevent KEYCODE_BACK
+            tap 'Apri tramite Tor'
+          }
+          assert_quiet() {
+            local count="$1"
+            for j in {1..5}; do
+              test -z "$(worker_pid)" && no_tor_service
+              test "$(starts)" = "$count"
+              sleep .4
+            done
+          }
+          stage=initial_https
+          started=$(date +%s%3N)
+          first_submit
+          first=$(child_started)
+          test "$first" != "$reader" && test "$first" != "$normal"
+          wait_page INITIAL 'Congratulations' "$started"
+          worker_stopped
+          seen=$(starts)
+          test "$seen" -ge 1
+          if [[ "$QA_PHASE" == link ]]; then
+            stage=link_dialog
+            link 'Forum'
+            assert_quiet "$seen"
+            tap 'Annulla'
+            assert_quiet "$seen"
+            link 'Forum'
+            assert_quiet "$seen"
+            stage=second_via_confirmed_link
+            started=$(date +%s%3N)
+            tap 'Apri tramite Tor'
+            second=$(child_started)
+            test "$first" != "$second" && test "$second" != "$reader"
+            wait_page LINK_ONE 'Tor Project Forum' "$started"
+            worker_stopped
+            stage=back_cache
+            seen=$(starts)
+            started=$(date +%s%3N)
+            tap 'Indietro'
+            wait_page CACHED_BACK 'Congratulations' "$started"
+            assert_quiet "$seen"
+            echo 'PASS: cross-origin cancel stayed offline; confirmed official link; cached Back did not start worker.'
+          else
+            stage=second_same_address
+            started=$(date +%s%3N)
+            tap 'Apri tramite Tor'
+            second=$(child_started)
+            test "$first" != "$second" && test "$second" != "$reader"
+            wait_page SECOND_EXPLICIT 'Congratulations' "$started"
+            worker_stopped
+            stage=active_home
+            tap 'Apri tramite Tor'
+            child_started >/dev/null
+            adb -s "$serial" shell input keyevent KEYCODE_HOME
+            worker_stopped
+            seen=$(starts)
+            assert_quiet "$seen"
+            echo 'PASS: second explicit HTTPS read with stable reader PID, different worker; active Home stopped worker.'
+          fi
+          if [[ "$QA_PHASE" == link ]]; then
+            stage=active_close
+            tap 'Apri tramite Tor'
+            child_started >/dev/null
+            tap 'Chiudi sessione Tor'
+            worker_stopped
+            seen=$(starts)
+            assert_quiet "$seen"
+            echo 'PASS: active Close stopped worker without reopening it.'
+          fi
