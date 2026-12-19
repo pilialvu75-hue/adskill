@@ -9,7 +9,10 @@ internal static class Program
     {
 #if ADSKILL_UI_SMOKE
         if (args.Length == 1 && args[0] == "--qa-browser") {
-            if (HostsElevation.IsElevated()) return 6;
+            BrowserForm.SmokeLog("MANAGED_ENTRY=True");
+            var elevated = HostsElevation.IsElevated();
+            BrowserForm.SmokeLog("MANAGED_ELEVATED=" + elevated);
+            if (elevated) return 6;
             ApplicationConfiguration.Initialize();
             using var browser = new BrowserForm();
             browser.Shown += async (_, _) => await browser.RunSmokeAsync();
