@@ -44,14 +44,22 @@ jobs:
             static final String TAG = "WorkerFixture";
             static final int RUN = 1, STOP = 2, RESULT = 3, ACK = 4;
             static final int IDLE = 0, CONNECT = 1, ACTIVE = 2, STOPPING = 3, ACKED = 4, FAILED = 5;
+            private static Controller controller;
+            private TextView status;
+            static void note(String event) { Log.i(TAG, event); }
+            private static final class Controller {
+            private final Context app;
             private final Handler ui = new Handler(Looper.getMainLooper());
             private TextView status;
+            private String label = "Ready; tap to open";
+            Controller(Context app) { this.app = app; }
+            void attach(TextView view) { status = view; view.setText(label); }
+            void detach(TextView view) { if (status == view) status = null; }
             private IBinder binder;
             private int phase = IDLE;
             private boolean visible, bound, requestedStop;
-            private Intent worker() { return new Intent(this, Worker.class); }
-            static void note(String event) { Log.i(TAG, event); }
-            private void show(String label) { status.setText(label); }
+            private Intent worker() { return new Intent(app, Worker.class); }
+            private void show(String value) { label = value; if (status != null) status.setText(label); }
             private final Messenger client = new Messenger(new Handler(Looper.getMainLooper(), m -> {
               if (m.what == RESULT && phase == ACTIVE) {
                 note("UI_RESULT");
@@ -83,14 +91,14 @@ jobs:
               new Messenger(binder).send(request);
             }
             private void error() {
-              stopService(worker());
+              app.stopService(worker());
               phase = FAILED;
               show("Receiver unavailable");
               note("UI_FAIL");
               unbind();
             }
             private void unbind() {
-              if (bound) { bound = false; unbindService(connection); }
+              if (bound) { bound = false; app.unbindService(connection); }
             }
             private void workerDied(IBinder previous) {
               if (binder != previous) return;
@@ -113,8 +121,8 @@ jobs:
               phase = CONNECT;
               show("Opening");
               note("UI_EXPLICIT_START");
-              startService(worker());
-              bound = bindService(worker(), connection, 0); // no restart-on-bind
+              app.startService(worker());
+              bound = app.bindService(worker(), connection, 0); // no restart-on-bind
               if (!bound) error();
             }
             private void stop() {
@@ -124,21 +132,24 @@ jobs:
               show("Finishing worker");
               try { send(STOP); } catch (RemoteException dead) { error(); }
             }
+            }
             @Override protected void onCreate(Bundle bundle) {
               super.onCreate(bundle);
+              if (controller == null) controller = new Controller(getApplicationContext());
               LinearLayout panel = new LinearLayout(this);
               panel.setOrientation(LinearLayout.VERTICAL);
               panel.setPadding(24, 120, 24, 0);
               Button start = new Button(this); start.setAllCaps(false); start.setText("Open synthetic page");
               Button close = new Button(this); close.setAllCaps(false); close.setText("Close reader");
-              status = new TextView(this); status.setText("Ready; tap to open");
-              start.setOnClickListener(v -> start());
-              close.setOnClickListener(v -> { note("UI_CLOSE"); stop(); finish(); });
+              status = new TextView(this); controller.attach(status);
+              start.setOnClickListener(v -> controller.start());
+              close.setOnClickListener(v -> { note("UI_CLOSE"); controller.stop(); finish(); });
               panel.addView(start); panel.addView(close); panel.addView(status);
               setContentView(panel);
             }
-            @Override protected void onResume() { super.onResume(); visible = true; }
-            @Override protected void onPause() { visible = false; note("UI_PAUSE"); stop(); super.onPause(); }
+            @Override protected void onResume() { super.onResume(); controller.visible = true; controller.attach(status); }
+            @Override protected void onPause() { controller.visible = false; controller.detach(status); note("UI_PAUSE"); controller.stop(); super.onPause(); }
+            @Override protected void onDestroy() { controller.detach(status); super.onDestroy(); }
           }
           JAVA
           cat > Worker.java <<'JAVA'
@@ -267,8 +278,10 @@ jobs:
           assert second and second!=first and second!=main_pid
           tap(close_button)
           await_counts("UI_CLOSE",1)
-          stopped_stayed_off(main_pid,2,2)
           start_app()
+          tap(open_button)
+          await_counts("UI_WAIT",2)
+          stopped_stayed_off(main_pid,2,2)
           tap(open_button)
           await_counts("WORKER_RUN",3)
           adb("shell","input","keyevent","KEYCODE_HOME")
