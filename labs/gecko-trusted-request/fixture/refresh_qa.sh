@@ -100,6 +100,14 @@ tap() {
     sleep 1
   done
   echo "Missing UI state: $1"
+  python3 - "$d/ui.xml" <<'PY_UI' || true
+import sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter("node"):
+    if n.get("text") or n.get("content-desc"):
+        print(n.get("package"), n.get("text"), n.get("content-desc"), n.get("bounds"))
+PY_UI
+  adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
+  adb -s "$serial" logcat -d -s AndroidRuntime:E | tail -n 25 || true
   return 1
 }
 wait_marker() {
@@ -203,3 +211,44 @@ grep -Fq 'Chiudi scheda 2' "$d/after-private.xml"
 ! grep -Fq 'Chiudi scheda 3' "$d/after-private.xml"
 test "$(count BLOCKED_PAGE)" = 3
 echo 'PASS: reopened exact earlier ordinary page only on explicit tap; query URL not recoverable.'
+
+# The earlier test finishes inside the tab overview.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+go 'pull-blocked'
+wait_count BLOCKED_PAGE 4
+wait_count BLOCKED_READY 4
+sleep 1
+tap 'Browser menu'
+tap 'Find in page'
+tap 'Find text on page'
+adb -s "$serial" shell input text 'NeedleQA'
+tap 'Next match'
+tap '1 / 2'
+tap 'Next match'
+tap '2 / 2'
+tap 'Previous match'
+tap '1 / 2'
+tap 'Close find in page'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-closed.xml"
+if grep -Fq 'Find text on page' "$d/find-closed.xml"; then exit 1; fi
+test "$(count BLOCKED_PAGE)" = 4
+tap 'Browser menu'
+tap 'Find in page'
+tap 'Find text on page'
+adb -s "$serial" shell input text 'NoMatchingFixtureText'
+tap 'Next match'
+tap 'No matches'
+# The query neither crosses tabs nor appears as a command on a blank tab.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'New tab'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-new-tab.xml"
+if grep -Eq 'Find text on page|NoMatchingFixtureText' "$d/find-new-tab.xml"; then exit 1; fi
+tap 'Browser menu'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-home-menu.xml"
+if grep -Fq 'Find in page' "$d/find-home-menu.xml"; then exit 1; fi
+test "$(count BLOCKED_PAGE)" = 4
+echo 'PASS: native Gecko find in page, match navigation, no match, dismiss/tab isolation, and no new requests.'
