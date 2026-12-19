@@ -123,7 +123,7 @@ public final class EverydayBrowser extends Activity {
         var canvas = new android.widget.FrameLayout(this);
         canvas.addView(engine, new android.widget.FrameLayout.LayoutParams(-1, -1));
         home = new dev.aivexus.adskill.EverydayHomeView(this, this::openSavedSites,
-                EverydayBrowser::savedHomeOrigin, this::openHomeShortcut);
+                EverydayBrowser::savedHomePage, this::openHomeShortcut);
         canvas.addView(home, new android.widget.FrameLayout.LayoutParams(-1, -1));
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         var navigation = new LinearLayout(this);
@@ -582,15 +582,14 @@ public final class EverydayBrowser extends Activity {
         } catch (IllegalArgumentException invalid) { return null; }
     }
 
-    private static String savedHomeOrigin(String link) {
-        String origin = publicOrigin(link);
-        return origin != null && (origin.equals(link) || origin.substring(0, origin.length() - 1).equals(link))
-                ? origin : null;
+    private static String savedHomePage(String link) {
+        String page = dev.aivexus.adskill.SavedHomeShortcut.page(link);
+        return page != null && EverydayAddress.allowed(page) ? page : null;
     }
 
     private void openHomeShortcut(String link) {
         var tab = tabs.get(session);
-        String origin = savedHomeOrigin(link);
+        String origin = savedHomePage(link);
         if (!visible || tab == null || !tab.localStart || tab.access.active() || origin == null) return;
         address.setText(origin);
         submit();
@@ -848,9 +847,9 @@ public final class EverydayBrowser extends Activity {
         if (request == PICK_SAVED) {
             if (request != PICK_SAVED || result != RESULT_OK || data == null || session == null) return;
             String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
-            String origin = savedHomeOrigin(link);
+            String origin = savedHomePage(link);
             if (origin == null) {
-                android.widget.Toast.makeText(this, "In questa anteprima si riaprono solo le home HTTPS salvate",
+                android.widget.Toast.makeText(this, "Questo preferito non si può aprire qui: serve un indirizzo HTTPS pubblico senza dati di accesso.",
                         android.widget.Toast.LENGTH_LONG).show();
                 return;
             }

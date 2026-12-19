@@ -20,7 +20,11 @@ dependencyResolutionManagement {
         maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
         if (providers.gradleProperty('adskillDirectArm64').orNull == 'true') {
-            maven { url 'https://maven.mozilla.org/maven2/'; content { includeGroup 'org.mozilla.geckoview' } }
+            // GeckoView is published by Mozilla, not Maven Central.
+            exclusiveContent {
+                forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }
+                filter { includeGroup 'org.mozilla.geckoview' }
+            }
         }
     }
 }

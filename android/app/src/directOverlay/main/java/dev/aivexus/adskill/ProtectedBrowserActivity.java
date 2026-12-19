@@ -146,9 +146,9 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         createFindBar(shell);
         pages = new FrameLayout(this);
-        localHome = new EverydayHomeView(this, this::openBookmarks, RestoredBrowserTabs::fromStored, link -> {
+        localHome = new EverydayHomeView(this, this::openBookmarks, SavedHomeShortcut::page, link -> {
             Tab tab = tabs.active();
-            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(RestoredBrowserTabs.fromStored(link)));
+            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(SavedHomeShortcut.page(link)));
         });
         pages.addView(localHome, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -179,15 +179,6 @@ public final class ProtectedBrowserActivity extends Activity {
             for (int n; (n = asset.read(buffer)) != -1; ) bytes.write(buffer, 0, n);
             readerScript = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException ignored) { readerScript = null; }
-        address.setOnEditorActionListener((v, action, event) -> {
-            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_GO
-                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
-                        && event.getAction() == android.view.KeyEvent.ACTION_UP)) {
-                submitAddress();
-                return true;
-            }
-            return false;
-        });
         approve.setOnClickListener(v -> {
             Tab tab = tabs.active();
             if (tab == null) return;
