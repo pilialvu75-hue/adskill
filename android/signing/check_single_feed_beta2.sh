@@ -6,6 +6,7 @@ case "${2:-25-beta2}" in
   26-beta1) code=29; version=0.1.26-beta1 ;;
   26-beta2) code=30; version=0.1.26-beta2 ;;
   26-beta3) code=31; version=0.1.26-beta3 ;;
+  26-beta4) code=32; version=0.1.26-beta4 ;;
   *) echo "Unsupported single-feed version" >&2; exit 64 ;;
 esac
 bt="$ANDROID_HOME/build-tools/36.0.0"
