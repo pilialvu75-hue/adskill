@@ -32,6 +32,8 @@ try {
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
     Mark 'PROFILE_READY_NO_TRUST_CHANGES'
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
 $native = @'
 using System;
 using System.Runtime.InteropServices;
@@ -71,6 +73,7 @@ public static class SavedSitesSmoke {
     public static IntPtr Child(IntPtr window, string type, string name) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
             var cls=new StringBuilder(200);
             GetClassName(h,cls,cls.Capacity);
             if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
@@ -142,6 +145,61 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text($address) -ceq $target -and $success -ne [IntPtr]::Zero
     } 'WebView2 native NavigationCompleted success on example.com'
     Mark 'PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED'
+    function Expect-Count([string]$caption) {
+        $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC',$caption) } $caption
+    }
+    function Tab-Item([string]$label) {
+        $rootNode = [Windows.Automation.AutomationElement]::FromHandle($browser)
+        $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
+        $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+        $conditions = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($name,$type))
+        for ($i=0; $i -lt 28; $i++) {
+            $tab = $rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$conditions)
+            if ($tab) { return $tab }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Accessible tab was not exposed: $label"
+    }
+    function Select-Tab([string]$label) {
+        $tab=Tab-Item $label
+        $selection=$tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+        $selection.Select()
+    }
+    function Expect-Blank {
+        $null = Wait-Until {
+            $input = [SavedSitesSmoke]::Child($browser,'EDIT','')
+            $open = [SavedSitesSmoke]::Child($browser,'BUTTON','Apri')
+            $emptyBack = [SavedSitesSmoke]::Child($browser,'BUTTON','‹')
+            $emptyForward = [SavedSitesSmoke]::Child($browser,'BUTTON','›')
+            $good = [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS')
+            $input -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($input) -ceq '' -and
+                [SavedSitesSmoke]::Enabled($open) -and $good -eq [IntPtr]::Zero -and
+                ![SavedSitesSmoke]::Enabled($emptyBack) -and ![SavedSitesSmoke]::Enabled($emptyForward)
+        } 'blank active tab with empty history'
+    }
+    function Expect-First {
+        $null = Wait-Until {
+            $input = [SavedSitesSmoke]::Child($browser,'EDIT','')
+            $success = [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS')
+            [SavedSitesSmoke]::Text($input) -ceq $target -and $success -ne [IntPtr]::Zero
+        } 'previous tab retains exact loaded address'
+    }
+    Expect-Count 'Schede: 1/8'
+    $null = Tab-Item 'Example Domain'
+    Invoke-Ui $browser 'Nuova scheda'
+    Expect-Count 'Schede: 2/8'
+    Expect-Blank
+    Select-Tab 'Example Domain'
+    Expect-First
+    Select-Tab 'Nuova scheda'
+    Expect-Blank
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Count 'Schede: 1/8'
+    Expect-First
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Count 'Schede: 1/8'
+    Expect-Blank
+    Mark 'PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
