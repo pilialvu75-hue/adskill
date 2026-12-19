@@ -135,3 +135,19 @@ Verify(!BrowserAddress.TryAddress("file:///C:/Windows/", out _), "deny local fil
 Verify(!BrowserAddress.TryAddress("https://example.onion/", out _), "deny Tor addresses in WebView2");
 Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var access)
     && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");
+
+
+Verify(BrowserAddress.TrySubmit("parole sintetiche", out var search)
+    && search!.AbsoluteUri == "https://duckduckgo.com/?q=parole%20sintetiche", "explicit text search");
+Verify(BrowserAddress.TrySubmit("météo paris", out var unicodeSearch)
+    && unicodeSearch!.AbsoluteUri == "https://duckduckgo.com/?q=m%C3%A9t%C3%A9o%20paris", "search encoding");
+Verify(BrowserAddress.TrySubmit("example.com/lettura", out var host)
+    && host!.AbsoluteUri == "https://example.com/lettura", "schemeless public HTTPS host");
+Verify(BrowserAddress.TrySubmit("example.com:443", out var portHost)
+    && portHost!.AbsoluteUri == "https://example.com/", "schemeless default TLS port");
+foreach (var entry in new[] { "https://", "http://example.com", "//example.com", "example.com:444",
+    "file:///C:/Windows/", "utente:segreto@example.com", "https://@example.com",
+    "name@example.com", "example.com/?token=sample#", "https://esempio .com", "127.0.0.1",
+    "http: sito", "query /path", "   " })
+    Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
+Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");

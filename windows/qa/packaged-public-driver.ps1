@@ -134,6 +134,21 @@ Add-Type -TypeDefinition $native
         $input = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'address box'
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
     }
+    function Submit-Address {
+        # Tab disposal/recreation can post an asynchronous focus change after
+        # the new native edit is visible. Send Enter only to confirmed focus.
+        $null = Wait-Until {
+            $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+            if ($address -eq [IntPtr]::Zero) { return $false }
+            try {
+                $editNode = [Windows.Automation.AutomationElement]::FromHandle($address)
+                $editNode.SetFocus()
+                $focused = [Windows.Automation.AutomationElement]::FocusedElement
+                return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $address)
+            } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+        } 'confirmed focus on the active browser address'
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    }
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
     $target = 'https://example.com/'
     $p = Start-Process -FilePath $exe -PassThru
@@ -153,6 +168,7 @@ Add-Type -TypeDefinition $native
     if ([SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero) { throw 'Browser displayed navigation success before the only requested address' }
     $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
     if ($address -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Text($address) -cne '') { throw 'Browser did not start blank' }
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') } 'local Home title'
     Mark 'BROWSER_FIRST_BLANK_SINGLE_SETTINGS'
     Set-Url $browser $target
     Invoke-Ui $browser '×'
@@ -164,15 +180,8 @@ Add-Type -TypeDefinition $native
             [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -eq [IntPtr]::Zero
     } 'address X cleared the input without navigating'
     Mark 'ADDRESS_X_CLEARS_WITHOUT_NAVIGATION'
-    Set-Url $browser $target
-    $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
-    $editNode = [Windows.Automation.AutomationElement]::FromHandle($address)
-    $editNode.SetFocus()
-    $focused = [Windows.Automation.AutomationElement]::FocusedElement
-    if (!$focused -or [IntPtr]$focused.Current.NativeWindowHandle -ne $address) {
-        throw 'Cannot send Enter without focus on the test browser address'
-    }
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Set-Url $browser 'example.com'
+    Submit-Address
     $null = Wait-Until {
         $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
         $success = [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS')
@@ -250,6 +259,23 @@ Add-Type -TypeDefinition $native
     Expect-Count 'Schede: 1/8'
     Expect-Blank
     Mark 'PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE'
+    Set-Url $browser 'qa:synthetic@example.com'
+    Submit-Address
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Inserisci un indirizzo HTTPS valido o un testo da cercare.')
+    } 'credential-like text is rejected'
+    Set-Url $browser 'adskill navigation qa'
+    Submit-Address
+    $null = Wait-Until {
+        $input = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Text($input) -ceq 'https://duckduckgo.com/?q=adskill%20navigation%20qa'
+    } 'explicit keyboard Enter dispatches the exact synthetic DuckDuckGo query'
+    Mark 'SEARCH_ENTER_EXPLICIT_DUCKDUCKGO_URL'
+    Invoke-Ui $browser 'Home'
+    Expect-Blank
+    Expect-Count 'Schede: 1/8'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') } 'local Home restored after search'
+    Mark 'LOCAL_HOME_WITH_NO_AUTORESTORE'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
