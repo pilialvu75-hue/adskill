@@ -1,0 +1,279 @@
+name: ADS Kill isolated fake Tor-worker lifecycle
+on:
+  pull_request:
+    paths: ['.github/workflows/ads-kill-tor-fake-worker-qa.yml']
+permissions:
+  contents: read
+jobs:
+  disposable-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Build and verify a no-permission disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/tor-worker-fixture"
+          mkdir -p "$d/classes" "$d/dex"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" platform-tools emulator "$image"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          cd "$d"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.aivexus.qa.workerprobe">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+            <application android:allowBackup="false" android:label="Worker fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".Reader" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name=".Worker" android:exported="false" android:process=":worker"/>
+            </application>
+          </manifest>
+          XML
+          cat > Reader.java <<'JAVA'
+          package dev.aivexus.qa.workerprobe;
+          import android.app.Activity;
+          import android.content.*;
+          import android.os.*;
+          import android.util.Log;
+          import android.widget.*;
+          public final class Reader extends Activity {
+            static final String TAG = "WorkerFixture";
+            static final int RUN = 1, STOP = 2, RESULT = 3, ACK = 4;
+            static final int IDLE = 0, CONNECT = 1, ACTIVE = 2, STOPPING = 3, ACKED = 4, FAILED = 5;
+            private final Handler ui = new Handler(Looper.getMainLooper());
+            private TextView status;
+            private IBinder binder;
+            private int phase = IDLE;
+            private boolean visible, bound, requestedStop;
+            private Intent worker() { return new Intent(this, Worker.class); }
+            static void note(String event) { Log.i(TAG, event); }
+            private void show(String label) { status.setText(label); }
+            private final Messenger client = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+              if (m.what == RESULT && phase == ACTIVE) {
+                note("UI_RESULT");
+                stop();
+              } else if (m.what == ACK && phase == STOPPING) {
+                phase = ACKED;
+                note("UI_ACK");
+                show("Cleanup acknowledged; waiting for process exit");
+              }
+              return true;
+            }));
+            private final ServiceConnection connection = new ServiceConnection() {
+              public void onServiceConnected(ComponentName n, IBinder b) {
+                if (phase != CONNECT) return;
+                binder = b;
+                try {
+                  b.linkToDeath(() -> ui.post(() -> workerDied(b)), 0);
+                  phase = ACTIVE;
+                  if (requestedStop || !visible) stop();
+                  else send(RUN);
+                } catch (RemoteException dead) { error(); }
+              }
+              public void onServiceDisconnected(ComponentName n) {} // only death recipient is a barrier
+              public void onBindingDied(ComponentName n) {} // never rebind automatically
+            };
+            private void send(int what) throws RemoteException {
+              Message request = Message.obtain(null, what);
+              request.replyTo = client;
+              new Messenger(binder).send(request);
+            }
+            private void error() {
+              stopService(worker());
+              phase = FAILED;
+              show("Receiver unavailable");
+              note("UI_FAIL");
+              unbind();
+            }
+            private void unbind() {
+              if (bound) { bound = false; unbindService(connection); }
+            }
+            private void workerDied(IBinder previous) {
+              if (binder != previous) return;
+              binder = null;
+              unbind();
+              if (phase == ACKED) {
+                note("UI_DEATH_AFTER_ACK");
+                phase = IDLE;
+                show("Ready; tap to open");
+              } else error();
+            }
+            private void start() {
+              if (!visible || phase == FAILED) return;
+              if (phase != IDLE) {
+                show("Wait for cleanup; tap again when ready");
+                note("UI_WAIT");
+                return;
+              }
+              requestedStop = false;
+              phase = CONNECT;
+              show("Opening");
+              note("UI_EXPLICIT_START");
+              startService(worker());
+              bound = bindService(worker(), connection, 0); // no restart-on-bind
+              if (!bound) error();
+            }
+            private void stop() {
+              if (phase == CONNECT) { requestedStop = true; return; }
+              if (phase != ACTIVE) return;
+              phase = STOPPING;
+              show("Finishing worker");
+              try { send(STOP); } catch (RemoteException dead) { error(); }
+            }
+            @Override protected void onCreate(Bundle bundle) {
+              super.onCreate(bundle);
+              LinearLayout panel = new LinearLayout(this);
+              panel.setOrientation(LinearLayout.VERTICAL);
+              panel.setPadding(24, 120, 24, 0);
+              Button start = new Button(this); start.setAllCaps(false); start.setText("Open synthetic page");
+              Button close = new Button(this); close.setAllCaps(false); close.setText("Close reader");
+              status = new TextView(this); status.setText("Ready; tap to open");
+              start.setOnClickListener(v -> start());
+              close.setOnClickListener(v -> { note("UI_CLOSE"); stop(); finish(); });
+              panel.addView(start); panel.addView(close); panel.addView(status);
+              setContentView(panel);
+            }
+            @Override protected void onResume() { super.onResume(); visible = true; }
+            @Override protected void onPause() { visible = false; note("UI_PAUSE"); stop(); super.onPause(); }
+          }
+          JAVA
+          cat > Worker.java <<'JAVA'
+          package dev.aivexus.qa.workerprobe;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.os.*;
+          public final class Worker extends Service {
+            private final Handler main = new Handler(Looper.getMainLooper());
+            private boolean stopping, running;
+            private void reply(Messenger client, int type) {
+              try { client.send(Message.obtain(null, type)); } catch (RemoteException gone) {}
+            }
+            private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), message -> {
+              Messenger client = message.replyTo;
+              if (client == null) return true;
+              if (message.what == Reader.RUN && !running && !stopping) {
+                running = true;
+                Reader.note("WORKER_RUN " + android.os.Process.myPid());
+                main.postDelayed(() -> { if (!stopping) reply(client, Reader.RESULT); }, 2000);
+              } else if (message.what == Reader.STOP && !stopping) {
+                stopping = true;
+                Reader.note("WORKER_STOP");
+                main.postDelayed(() -> {
+                  Reader.note("WORKER_ACK");
+                  reply(client, Reader.ACK);
+                  main.postDelayed(() -> {
+                    stopSelf();
+                    Reader.note("WORKER_EXIT");
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                  }, 1600);
+                }, 3600);
+              }
+              return true;
+            }));
+            @Override public int onStartCommand(Intent intent, int flags, int id) { return START_NOT_STICKY; }
+            @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
+          }
+          JAVA
+          javac -source 8 -target 8 -bootclasspath "$platform" -d classes Reader.java Worker.java
+          mapfile -t classfiles < <(find classes -type f -name '*.class')
+          "$bt/d8" --min-api 29 --lib "$platform" --output dex "${classfiles[@]}"
+          "$bt/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o raw.apk
+          zip -jq raw.apk dex/classes.dex
+          "$bt/aapt2" dump permissions raw.apk > permissions.txt
+          ! grep -qi 'uses-permission' permissions.txt
+          "$bt/zipalign" -f 4 raw.apk aligned.apk
+          keytool -genkeypair -keystore ephemeral.p12 -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks ephemeral.p12 --ks-pass pass:disposable --out fixture.apk aligned.apk
+          rm -f ephemeral.p12
+          "$bt/apksigner" verify fixture.apk
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n worker -k "$image" -p "$ANDROID_AVD_HOME/worker.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/worker.ini" && -s "$HOME/.android/avd/worker.ini" ]]; then
+            cp "$HOME/.android/avd/worker.ini" "$ANDROID_AVD_HOME/worker.ini"
+          fi
+          emulator -avd worker -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >emu.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install fixture.apk
+          adb -s emulator-5554 logcat -c
+          python3 - <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as ET
+          pkg = "dev.aivexus.qa.workerprobe"
+          def adb(*args, check=True):
+              return sp.run(["adb","-s","emulator-5554",*args], check=check, text=True, stdout=sp.PIPE).stdout.strip()
+          def start_app():
+              adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",pkg+"/.Reader")
+          def logs():
+              return adb("logcat","-d","-s","WorkerFixture:I","*:S")
+          def count(event):
+              return sum(line.endswith(event) or event + " " in line for line in logs().splitlines())
+          def await_counts(event, expected, seconds=20):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  if count(event)==expected: return
+                  time.sleep(0.10)
+              raise AssertionError((event,expected,logs()))
+          def pid(name):
+              return adb("shell","pidof",name,check=False)
+          def nodes():
+              adb("shell","uiautomator","dump","/sdcard/fixture-ui.xml")
+              return list(ET.fromstring(adb("exec-out","cat","/sdcard/fixture-ui.xml")).iter("node"))
+          def xy(label):
+              node=next(x for x in nodes() if x.get("text")==label and x.get("clickable")=="true")
+              a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds")))
+              return tuple(map(str,((a+c)//2,(b+d)//2)))
+          def tap(point):
+              adb("shell","input","tap",*point)
+          def stopped_stayed_off(main_pid, starts, deaths):
+              await_counts("UI_DEATH_AFTER_ACK",deaths)
+              for _ in range(10):
+                  assert pid(pkg)==main_pid and not pid(pkg+":worker"), logs()
+                  assert count("WORKER_RUN")==starts and count("UI_EXPLICIT_START")==starts, logs()
+                  time.sleep(.25)
+          start_app()
+          open_button, close_button = xy("Open synthetic page"), xy("Close reader")
+          main_pid = pid(pkg)
+          assert main_pid and not pid(pkg+":worker")
+          tap(open_button)
+          await_counts("WORKER_RUN",1)
+          first=pid(pkg+":worker")
+          assert first and first!=main_pid
+          await_counts("UI_RESULT",1)
+          await_counts("UI_ACK",1)
+          assert pid(pkg+":worker")==first, logs()
+          tap(open_button)
+          await_counts("UI_WAIT",1)
+          assert "Wait for cleanup; tap again when ready" in [n.get("text") for n in nodes()] or count("UI_DEATH_AFTER_ACK")==1
+          stopped_stayed_off(main_pid,1,1)
+          tap(open_button)
+          await_counts("WORKER_RUN",2)
+          second=pid(pkg+":worker")
+          assert second and second!=first and second!=main_pid
+          tap(close_button)
+          await_counts("UI_CLOSE",1)
+          stopped_stayed_off(main_pid,2,2)
+          start_app()
+          tap(open_button)
+          await_counts("WORKER_RUN",3)
+          adb("shell","input","keyevent","KEYCODE_HOME")
+          stopped_stayed_off(main_pid,3,3)
+          assert count("WORKER_ACK")==3 and count("UI_FAIL")==0, logs()
+          print("PASS: distinct reader and worker processes; acknowledgement alone did not reopen.")
+          print("PASS: explicit second open only after binder death; no worker restart after close or Home.")
+          PY
