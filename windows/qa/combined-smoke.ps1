@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Only run in disposable hosted Actions' }
 $chunk = [guid]::NewGuid().ToString('N').Substring(0,8)
 $user = 'AKWinQA' + $chunk
@@ -40,7 +40,7 @@ try {
     $hits | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','SAVED_PAGE_EXACT_RELAUNCH_OPEN','UNTRUSTED_LOOPBACK_REJECTED')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','HOME_TILE_EXPLICIT_EXACT_SAVED_URL','SAVED_PAGE_EXACT_RELAUNCH_OPEN','UNTRUSTED_LOOPBACK_REJECTED')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
     if (@($hits | Where-Object { $_ -clike 'FIXTURE /read/*' -or $_ -ceq 'UNAPPROVED_REQUEST' }).Count -ne 0) { throw 'Untrusted fixture received an application-level request' }

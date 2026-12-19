@@ -28,7 +28,7 @@ try {
     $lines | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','BROWSER_FIRST_BLANK_SINGLE_SETTINGS','SETTINGS_PROTECTION_UPDATES_VISIBLE_RETURN_RETAINS_TAB','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED','PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','BROWSER_FIRST_BLANK_SINGLE_SETTINGS','ADDRESS_X_CLEARS_WITHOUT_NAVIGATION','ADDRESS_ENTER_FROM_KEYBOARD_COMPLETED','SETTINGS_PROTECTION_UPDATES_VISIBLE_RETURN_RETAINS_TAB','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED','PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
     Write-Host 'PASS: normal packaged non-elevated Windows EXE started at a blank browser; Settings returned to the same tab, and native NavigationCompleted confirmed HTTPS to example.com.'

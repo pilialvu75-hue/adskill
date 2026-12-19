@@ -59,7 +59,7 @@ internal sealed class BrowserForm : Form
     {
         using var settings = new MainForm(fromBrowser: true);
         settings.ShowDialog(this);
-        if (settings.PendingSavedPage is not { } page) return;
+        if (settings.PendingSavedPage is not { } page) { ActivateTab(); return; }
         if (_tabs.TabCount >= MaxTabs) {
             MessageBox.Show(this, "Chiudi una scheda per aprire il preferito.");
             return;
@@ -106,6 +106,17 @@ internal sealed class BrowserTab : UserControl
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "https://esempio.it/" };
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
+    private readonly Button _clear = new() {
+        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
+    };
+    private readonly FlowLayoutPanel _home = new() {
+        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        AutoScroll = true, Padding = new(12)
+    };
+    private readonly FlowLayoutPanel _shortcuts = new() {
+        FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = true
+    };
+    private bool _isBlank = true;
     private readonly Button _back = new() { Text = "‹", AccessibleName = "Indietro", Enabled = false, AutoSize = true };
     private readonly Button _forward = new() { Text = "›", AccessibleName = "Avanti", Enabled = false, AutoSize = true };
     private readonly Button _reload = new() { Text = "↻", AccessibleName = "Ricarica", Enabled = false, AutoSize = true };
@@ -118,16 +129,26 @@ internal sealed class BrowserTab : UserControl
     internal BrowserTab(string? selectedPage)
     {
         _selectedPage = SavedSites.Page(selectedPage);
-        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 5, RowCount = 1 };
-        for (int i = 0; i < 5; i++)
+        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 6, RowCount = 1 };
+        for (int i = 0; i < 6; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
         bar.Controls.Add(_reload, 2, 0);
         bar.Controls.Add(_address, 3, 0);
-        bar.Controls.Add(_open, 4, 0);
-        Controls.Add(_view); Controls.Add(_status); Controls.Add(bar);
+        bar.Controls.Add(_clear, 4, 0);
+        bar.Controls.Add(_open, 5, 0);
+        var content = new Panel { Dock = DockStyle.Fill };
+        _home.Controls.Add(new Label { Text = "Preferiti", AutoSize = true, Margin = new(3, 3, 3, 6) });
+        _home.Controls.Add(_shortcuts);
+        _home.Resize += (_, _) => _shortcuts.MaximumSize = new(Math.Max(180, _home.ClientSize.Width - 32), 0);
+        content.Controls.Add(_view);
+        content.Controls.Add(_home);
+        _home.BringToFront();
+        Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
         _open.Click += (_, _) => OpenAddress();
+        _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
+        _address.TextChanged += (_, _) => _clear.Enabled = _address.TextLength != 0;
         _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
@@ -137,6 +158,7 @@ internal sealed class BrowserTab : UserControl
     internal void Activate()
     {
         if (IsDisposed || Disposing) return;
+        RefreshHome();
         if (!_started) {
             _started = true;
             _ = InitializeAsync();
@@ -178,12 +200,43 @@ internal sealed class BrowserTab : UserControl
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = true;
+            RefreshHome();
             OpenExplicitBookmarkWhenVisible();
         } catch (WebView2RuntimeNotFoundException) {
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
         } catch (Exception) {
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
+    }
+
+    private void RefreshHome()
+    {
+        if (!_isBlank) return;
+        foreach (var old in _shortcuts.Controls.Cast<Control>().ToArray()) old.Dispose();
+        IEnumerable<string> pages = [];
+        try {
+            pages = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt")).Read()
+                .Select(page => SavedSites.Page(page)).OfType<string>().Take(6).ToArray();
+        } catch (IOException) {
+            // The browser remains usable if its local favorites cannot be read.
+        } catch (UnauthorizedAccessException) { }
+        foreach (string page in pages) {
+            var uri = new Uri(page);
+            var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
+            if (label.Length > 48) label = label[..47] + "…";
+            var tile = new Button {
+                Text = label, AccessibleName = "Apri preferito: " + label,
+                AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled
+            };
+            tile.Click += (_, _) => {
+                if (!_isBlank || !_open.Enabled || !Visible) return;
+                _address.Text = page;
+                OpenAddress();
+            };
+            _shortcuts.Controls.Add(tile);
+        }
+        if (_shortcuts.Controls.Count == 0)
+            _shortcuts.Controls.Add(new Label { Text = "Nessun preferito salvato.", AutoSize = true });
     }
 
     private void OpenExplicitBookmarkWhenVisible()
@@ -227,6 +280,8 @@ internal sealed class BrowserTab : UserControl
             _status.Text = "Inserisci un indirizzo valido HTTPS."; return;
         }
         _approvedOrigin = BrowserAddress.Origin(uri!);
+        _isBlank = false;
+        _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }

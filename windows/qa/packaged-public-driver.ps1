@@ -34,6 +34,7 @@ try {
     Mark 'PROFILE_READY_NO_TRUST_CHANGES'
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
+    Add-Type -AssemblyName System.Windows.Forms
 $native = @'
 using System;
 using System.Runtime.InteropServices;
@@ -154,7 +155,24 @@ Add-Type -TypeDefinition $native
     if ($address -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Text($address) -cne '') { throw 'Browser did not start blank' }
     Mark 'BROWSER_FIRST_BLANK_SINGLE_SETTINGS'
     Set-Url $browser $target
-    Invoke-Ui $browser 'Apri'
+    Invoke-Ui $browser '×'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        $clear = [SavedSitesSmoke]::Child($browser,'BUTTON','×')
+        $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            $clear -ne [IntPtr]::Zero -and ![SavedSitesSmoke]::Enabled($clear) -and
+            [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -eq [IntPtr]::Zero
+    } 'address X cleared the input without navigating'
+    Mark 'ADDRESS_X_CLEARS_WITHOUT_NAVIGATION'
+    Set-Url $browser $target
+    $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+    $editNode = [Windows.Automation.AutomationElement]::FromHandle($address)
+    $editNode.SetFocus()
+    $focused = [Windows.Automation.AutomationElement]::FocusedElement
+    if (!$focused -or [IntPtr]$focused.Current.NativeWindowHandle -ne $address) {
+        throw 'Cannot send Enter without focus on the test browser address'
+    }
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $null = Wait-Until {
         $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
         $success = [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS')
@@ -164,6 +182,7 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text($address) -ceq $target -and $success -ne [IntPtr]::Zero
     } 'WebView2 native NavigationCompleted success on example.com'
     Mark 'PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED'
+    Mark 'ADDRESS_ENTER_FROM_KEYBOARD_COMPLETED'
     function Expect-Count([string]$caption) {
         $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC',$caption) } $caption
     }

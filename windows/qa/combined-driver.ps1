@@ -150,6 +150,20 @@ Add-Type -TypeDefinition $native
     Stop-Process -Id $p.Id
     if (!$p.WaitForExit(6000)) { throw 'Candidate did not stop' }
     $p = Start-Process -FilePath $exe -PassThru
+    $browser = Window 'ADS Kill — Navigazione HTTPS'
+    $null = Wait-Until {
+        $tile = [SavedSitesSmoke]::Child($browser,'BUTTON','example.net/read/1')
+        [SavedSitesSmoke]::Enabled($tile)
+    } 'saved page tile appears on blank home'
+    $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+    if ([SavedSitesSmoke]::Text($address) -cne '') { throw 'Saved page was navigated before tapping its home tile' }
+    Invoke-Ui $browser 'example.net/read/1'
+    $null = Wait-Until {
+        $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Text($address) -ceq $first -and
+            [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero
+    } 'exact saved home tile submitted and rejected untrusted TLS'
+    Mark 'HOME_TILE_EXPLICIT_EXACT_SAVED_URL'
     $dialog = Open-Saved
     $list = Wait-Until { [SavedSitesSmoke]::Child($dialog,'LISTBOX','') } 'restored list'
     if (![SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Bookmark did not persist' }
