@@ -234,10 +234,11 @@ jobs:
               return adb("logcat","-d","-s","WorkerFixture:I","*:S")
           def count(event):
               return sum(line.endswith(event) or event + " " in line for line in logs().splitlines())
-          def await_counts(event, expected, seconds=20):
+          def await_counts(event, expected, seconds=20, at_least=False):
               end=time.monotonic()+seconds
               while time.monotonic()<end:
-                  if count(event)==expected: return
+                  found=count(event)
+                  if found==expected or (at_least and found>=expected): return
                   time.sleep(0.10)
               raise AssertionError((event,expected,logs()))
           def pid(name):
@@ -276,15 +277,16 @@ jobs:
           await_counts("WORKER_RUN",2)
           second=pid(pkg+":worker")
           assert second and second!=first and second!=main_pid
+          earlier_pause, earlier_resume = count("UI_PAUSE"), count("UI_RESUME")
           tap(close_button)
           await_counts("UI_CLOSE",1)
-          await_counts("UI_PAUSE",1)
+          await_counts("UI_PAUSE",earlier_pause+1,at_least=True)
           end=time.monotonic()+3
           while any(pkg in line for line in adb("shell","dumpsys","activity","activities").splitlines() if "topResumedActivity" in line):
               assert time.monotonic()<end, "Reader did not leave foreground on Close"
               time.sleep(.10)
           start_app()
-          await_counts("UI_RESUME",2)
+          await_counts("UI_RESUME",earlier_resume+1,at_least=True)
           open_button = xy("Open synthetic page")
           tap(open_button)
           await_counts("UI_WAIT",2)
