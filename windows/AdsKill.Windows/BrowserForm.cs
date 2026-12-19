@@ -131,11 +131,20 @@ internal sealed class BrowserForm : Form
     }
 
 #if ADSKILL_UI_SMOKE
-    private static bool IsDisposableSmoke => Environment.UserName.StartsWith("AdsKillQA", StringComparison.Ordinal) &&
-        File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Environment.UserName, "result.txt"));
-    private static void SmokeLog(string line)
+    private static string? SmokeResultPath()
     {
-        if (IsDisposableSmoke) File.AppendAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), Environment.UserName, "result.txt"), line + Environment.NewLine);
+        var directory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var common = Path.TrimEndingDirectorySeparator(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments));
+        if (common.Length == 0 || !string.Equals(Path.GetDirectoryName(directory), common, StringComparison.OrdinalIgnoreCase) ||
+            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(directory), @"^AdsKillQA[a-fA-F0-9]{8}$"))
+            return null;
+        var file = Path.Combine(directory, "result.txt");
+        return File.Exists(file) ? file : null;
+    }
+    private static bool IsDisposableSmoke => SmokeResultPath() is not null;
+    internal static void SmokeLog(string line)
+    {
+        if (SmokeResultPath() is { } path) File.AppendAllText(path, line + Environment.NewLine);
     }
     internal int SmokeResult { get; private set; } = 8;
     internal async Task RunSmokeAsync()
