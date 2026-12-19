@@ -36,11 +36,12 @@ try {
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\combined-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
-    if (!$child.WaitForExit(170000)) { throw 'Standard account driver did not finish in time' }
+    $finished = $child.WaitForExit(170000)
     $lines = Get-Content "$root\result.txt"
     $hits = Get-Content "$temp\fixture.log"
     $lines | Write-Host
     $hits | Write-Host
+    if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
     foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','TRUST_CURRENT_USER_ONLY','SAVED_PAGE_EXACT_RELAUNCH_OPEN','BROWSER_BACK_FORWARD_RELOAD_AND_CROSS_GUARD')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
