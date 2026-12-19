@@ -190,7 +190,7 @@ jobs:
             echo "Missing visible control: $1"; return 1
           }
           stage=browser_menu
-          tap 'Menu del browser'
+          tap '⋮'
           tap 'Tor'
           tap 'Lettore Tor integrato (solo testo)'
           stage=reader_open
