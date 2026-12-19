@@ -135,13 +135,18 @@ Add-Type -TypeDefinition $native
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
     }
     function Submit-Address {
-        $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
-        $editNode = [Windows.Automation.AutomationElement]::FromHandle($address)
-        $editNode.SetFocus()
-        $focused = [Windows.Automation.AutomationElement]::FocusedElement
-        if (!$focused -or [IntPtr]$focused.Current.NativeWindowHandle -ne $address) {
-            throw 'Cannot send Enter without focus on the test browser address'
-        }
+        # Tab disposal/recreation can post an asynchronous focus change after
+        # the new native edit is visible. Send Enter only to confirmed focus.
+        $null = Wait-Until {
+            $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+            if ($address -eq [IntPtr]::Zero) { return $false }
+            try {
+                $editNode = [Windows.Automation.AutomationElement]::FromHandle($address)
+                $editNode.SetFocus()
+                $focused = [Windows.Automation.AutomationElement]::FocusedElement
+                return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $address)
+            } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+        } 'confirmed focus on the active browser address'
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
