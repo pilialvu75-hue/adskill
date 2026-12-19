@@ -342,7 +342,6 @@ jobs:
           fixture=textwrap.dedent(fixture).replace("package dev.aivexus.qa.workerprobe;", "package dev.aivexus.adskill;")
           fixture=fixture.replace('"Open synthetic page"', '"Check Tor via isolated worker"')
           fixture=fixture.replace('RUN = 1, STOP = 2, RESULT = 3, ACK = 4;', 'RUN = 1, STOP = 2, RESULT = 3, ACK = 4, NO_RESULT = 5;')
-          fixture=fixture.replace('note("UI_RESULT");\n        stop();', 'note("UI_RESULT");\n        stop();')
           needle='note("UI_RESULT");'
           assert fixture.count(needle) == 1
           fixture=fixture.replace('} else if (m.what == ACK && phase == STOPPING)', '} else if (m.what == NO_RESULT && phase == ACTIVE) { note("UI_NO_RESULT"); stop(); }\n    else if (m.what == ACK && phase == STOPPING)')
@@ -497,6 +496,7 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" platform-tools emulator "$image"
+          printf '%s\n' 'android.useAndroidX=true' > "$d/gradle.properties"
           gradle -p "$d" --no-daemon :app:assembleDebug
           apk="$d/app/build/outputs/apk/debug/app-debug.apk"
           unzip -Z1 "$apk" > "$d/inventory"
