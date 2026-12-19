@@ -38,7 +38,15 @@ classic_tabs() {
   python3 "$d/tab_coords.py" "$d/classic-toolbar.xml" "$expected"
 }
 classic_tabs 1
-tap 'Aggiungi una scheda'
+if ! tap 'Aggiungi una scheda'; then
+  python3 - "$d/ui.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter('node'):
+    if n.get('text') or n.get('content-desc'):
+        print(n.get('text'), n.get('content-desc'), n.get('bounds'))
+PY
+  exit 1
+fi
 classic_tabs 2
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-grid.xml"
