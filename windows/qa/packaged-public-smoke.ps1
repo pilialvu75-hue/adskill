@@ -28,7 +28,7 @@ try {
     $lines | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','ORDINARY_DASHBOARD_BROWSER_READY','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','ORDINARY_DASHBOARD_BROWSER_READY','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED','PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
     Write-Host 'PASS: normal packaged non-elevated Windows EXE dashboard launched its browser and native NavigationCompleted confirmed HTTPS to example.com.'
