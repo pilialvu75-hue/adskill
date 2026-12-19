@@ -42,8 +42,8 @@ try {
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\cross-site-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
     $finished = $child.WaitForExit(170000)
     $lines = Get-Content "$root\result.txt"
-    $hits = Get-Content "$temp\fixture.log"
     $lines | Write-Host
+    $hits = Get-Content "$root\fixture.log"
     $hits | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
