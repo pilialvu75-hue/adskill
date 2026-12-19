@@ -20,6 +20,7 @@ internal sealed class BrowserForm : Form
         if (HostsElevation.IsElevated())
             throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
         Text = "ADS Kill — Navigazione HTTPS";
+        Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Width = 1050; Height = 750;
         MinimumSize = new(560, 340);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
