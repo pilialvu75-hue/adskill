@@ -203,3 +203,32 @@ grep -Fq 'Chiudi scheda 2' "$d/after-private.xml"
 ! grep -Fq 'Chiudi scheda 3' "$d/after-private.xml"
 test "$(count BLOCKED_PAGE)" = 3
 echo 'PASS: reopened exact earlier ordinary page only on explicit tap; query URL not recoverable.'
+
+# Exercise the real Gecko menu on the same installed non-debug build.
+go 'pull-blocked?private=synthetic'
+wait_count BLOCKED_PAGE 4
+wait_count BLOCKED_READY 4
+tap 'Browser menu'
+tap 'Classic browser · hide a box'
+tap 'Cancel'
+wait_activity EverydayBrowser
+test "$(count BLOCKED_PAGE)" = 4
+tap 'Browser menu'
+tap 'Classic browser · hide a box'
+tap 'Open Classic'
+wait_activity ProtectedBrowserActivity
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-home.xml"
+grep -Fq 'Search or enter an address' "$d/classic-home.xml"
+! grep -Fq 'private=synthetic' "$d/classic-home.xml"
+test "$(count BLOCKED_PAGE)" = 4
+tap 'Browser menu'
+tap 'Protezione pagina'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-protection.xml"
+grep -Fq 'Nascondi un riquadro' "$d/classic-protection.xml"
+# Use a clean launch to prove the explicit handoff did not change the default.
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+wait_activity EverydayBrowser
+echo 'PASS: Classic handoff is explicit, carries no Gecko URL, retains the existing picker and changes no launcher default.'

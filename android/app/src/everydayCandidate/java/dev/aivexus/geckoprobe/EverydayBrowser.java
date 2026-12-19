@@ -469,6 +469,12 @@ public final class EverydayBrowser extends Activity {
                 this::openSavedSites);
         popup.quick(dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
                 () -> dev.aivexus.adskill.BrowserStart.settings(this));
+        if (selectedTab != null && !selectedTab.access.active()) {
+            popup.item("□", menuText("Browser classico · nascondi un riquadro",
+                    "Navigateur classique · masquer un cadre", "Classic browser · hide a box",
+                    "Navegador clásico · ocultar un recuadro"), true,
+                    () -> confirmClassicPicker(selected, selectedTab));
+        }
         if (browserCommit != null && selectedTab != null && !selectedTab.access.active()) {
             popup.heading(menuText("Pagina", "Page", "Page", "Página"));
             popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
@@ -529,6 +535,25 @@ public final class EverydayBrowser extends Activity {
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         popup.show();
+    }
+
+    private void confirmClassicPicker(GeckoSession selected, Tab selectedTab) {
+        if (!visible || selected != session || tabs.get(selected) != selectedTab
+                || selectedTab.access.active()) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(menuText("Apri il browser classico?", "Ouvrir le navigateur classique ?",
+                        "Open the Classic browser?", "¿Abrir el navegador clásico?"))
+                .setMessage(menuText(
+                        "La pagina non viene trasferita. Aprila nel browser classico, poi scegli Protezione pagina > Nascondi un riquadro.",
+                        "La page n’est pas transférée. Ouvrez-la dans le navigateur classique, puis choisissez Protezione pagina > Nascondi un riquadro.",
+                        "The page is not transferred. Open it in Classic, then choose Protezione pagina > Nascondi un riquadro (Page protection > Hide a box).",
+                        "La página no se transfiere. Ábrela en el navegador clásico y elige Protezione pagina > Nascondi un riquadro."))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(menuText("Apri il browser classico", "Ouvrir le navigateur classique",
+                        "Open Classic", "Abrir el navegador clásico"), (dialog, which) -> {
+                    if (visible && selected == session && tabs.get(selected) == selectedTab
+                            && !selectedTab.access.active()) dev.aivexus.adskill.BrowserStart.openClassic(this);
+                }).show();
     }
 
     private void zoom(int direction) {
