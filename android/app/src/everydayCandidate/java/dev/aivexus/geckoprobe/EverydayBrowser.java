@@ -19,7 +19,17 @@ public final class EverydayBrowser extends Activity {
     private static final int MAX_TABS = 4;
     private int serial;
     private final RecentlyClosedTab recentlyClosed = new RecentlyClosedTab();
+    private static final class ReadingResume {
+        final long id;
+        final String original, first;
+        String committed, pending;
+        ReadingResume(long id, String original, String first) {
+            this.id = id; this.original = original; this.first = first;
+        }
+    }
+
     private static final class Tab {
+        ReadingResume reading;
         final int label;
         String address = "", title = "";
         String addressError;
@@ -318,6 +328,7 @@ public final class EverydayBrowser extends Activity {
                     resetCommit();
                     return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
                 }
+                observeReadingRequest(tab, source, req);
                 tab.addressError = null;
                 tab.proof = null;
                 tab.verifiedForCopy = null;
@@ -327,6 +338,7 @@ public final class EverydayBrowser extends Activity {
             }
             @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
                 if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                tab.reading = null;
                 var explanation = EverydayLoadError.explain(error);
                 // No URL, certificate data, origin exception, outbound fallback or copied secrets.
                 return explanation == null ? null : GeckoResult.fromValue(explanation.html());
@@ -367,6 +379,7 @@ public final class EverydayBrowser extends Activity {
     private void chooseTab(GeckoSession next) {
         var tab = tabs.get(next);
         if (tab == null) return;
+        if (session != null && session != next && tabs.get(session) != null) tabs.get(session).reading = null;
         if (policy != null) policy.revoke();
         invalidateDownloads(false);
         selectionEpoch++;
@@ -772,6 +785,7 @@ public final class EverydayBrowser extends Activity {
                 if (!browserCommit.ordinary()) browserCommit = null;
                 tabs.get(candidate).proof = browserCommit;
                 tabs.get(candidate).verifiedForCopy = current;
+                commitReading(tabs.get(candidate), current);
                 recordRecent(tabs.get(candidate));
                 renderShield();
                 return GeckoResult.fromValue(true);
@@ -860,6 +874,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onPause() {
         recentlyClosed.clear();
+        for (Tab tab : tabs.values()) tab.reading = null;
         visible = false;
         if (engine != null) engine.cancelRefreshGesture();
         invalidateDownloads(true);
@@ -909,11 +924,58 @@ public final class EverydayBrowser extends Activity {
         if (downloads != null) downloads.invalidate(background);
     }
 
+    private void observeReadingRequest(Tab tab, GeckoSession source, GeckoSession.NavigationDelegate.LoadRequest req) {
+        var flow = tab.reading;
+        if (flow == null) return;
+        // The initial exact direct request was explicitly chosen in Favorites.
+        if (source == session && flow.committed == null && !req.isRedirect
+                && req.isDirectNavigation && flow.pending == null && flow.first.equals(req.uri)) {
+            flow.pending = req.uri;
+            return;
+        }
+        // Only a deliberate link on the last verified reading page can move the bookmark.
+        if (visible && source == session && flow.pending == null && flow.committed != null
+                && browserCommit != null && flow.committed.equals(browserCommit.document())
+                && flow.committed.equals(req.triggerUri) && req.hasUserGesture
+                && !req.isRedirect && !req.isDirectNavigation
+                && dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri)) {
+            flow.pending = req.uri;
+        } else tab.reading = null;
+    }
+
+    private void commitReading(Tab tab, String actual) {
+        var flow = tab.reading;
+        if (flow == null) return;
+        // Direct load callbacks can be elided by some Gecko versions; require exact proof.
+        if (visible && flow.committed == null && flow.first.equals(actual)
+                && (flow.pending == null || actual.equals(flow.pending))) {
+            flow.committed = actual;
+            flow.pending = null;
+        } else if (visible && actual.equals(flow.pending) && flow.committed != null) {
+            var store = new dev.aivexus.adskill.FavoriteResume(this);
+            store.advance(flow.id, flow.original, flow.committed, actual);
+            if (!actual.equals(store.destination(flow.id, flow.original))) { tab.reading = null; return; }
+            flow.committed = actual;
+            flow.pending = null;
+        } else tab.reading = null;
+    }
+
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PICK_SAVED) {
             if (request != PICK_SAVED || result != RESULT_OK || data == null || session == null) return;
             String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
+            long resumeId = data.getLongExtra(dev.aivexus.adskill.SavedLinksActivity.RESUME_FAVORITE, -1);
+            String original = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.RESUME_ORIGINAL);
+            var resume = new dev.aivexus.adskill.FavoriteResume(this);
+            if (resume.enabled(resumeId, original) && resume.destination(resumeId, original).equals(link)
+                    && EverydayAddress.allowed(link)) {
+                var tab = tabs.get(session);
+                if (tab == null || tab.access.active()) return;
+                tab.reading = new ReadingResume(resumeId, original, link);
+                loadAddress(link);
+                return;
+            }
             String origin = savedHomePage(link);
             if (origin == null) {
                 android.widget.Toast.makeText(this, "Questo preferito non si può aprire qui: serve un indirizzo HTTPS pubblico senza dati di accesso.",
