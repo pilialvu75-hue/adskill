@@ -1,0 +1,25 @@
+name: ADS Kill explicit clean navigation guard
+on:
+  pull_request:
+    paths:
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/**
+      - android/qa/CleanCampaignCheck.java
+      - .github/workflows/android-clean-campaign-qa.yml
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: |
+          set -euo pipefail
+          p=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
+          javac -d /tmp/clean "$p"/{CleanCampaignOpen,CleanPublicCopy,CommittedPublicDocument,EverydayAddress,HttpsNavigation}.java android/qa/CleanCampaignCheck.java
+          java -cp /tmp/clean dev.aivexus.geckoprobe.CleanCampaignCheck

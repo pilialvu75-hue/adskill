@@ -411,6 +411,29 @@ public final class EverydayBrowser extends Activity {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
         var selectedTab = tabs.get(selected);
+        String campaignText = address.getText().toString();
+        String campaignTarget = selectedTab == null || selectedTab.access.active()
+                ? null : CleanCampaignOpen.target(campaignText);
+        if (campaignTarget != null && tabs.size() < MAX_TABS) {
+            popup.item("↗", menuText("Apri senza parametri campagna", "Ouvrir sans paramètres de campagne",
+                    "Open without campaign parameters", "Abrir sin parámetros de campaña"), true, () -> {
+                if (!visible || session != selected || selectedTab.access.active()
+                        || !campaignText.equals(address.getText().toString())) return;
+                long selection=selectionEpoch, document=generation;
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle(menuText("Apri il link ripulito?", "Ouvrir le lien nettoyé?",
+                                "Open the cleaned link?", "¿Abrir el enlace limpio?"))
+                        .setMessage(campaignTarget)
+                        .setNegativeButton(android.R.string.cancel,null)
+                        .setPositiveButton(android.R.string.ok,(dialog,which)->{
+                            if (!visible || selected != session || selection != selectionEpoch
+                                    || document != generation || selectedTab.access.active() || tabs.size() >= MAX_TABS
+                                    || !campaignText.equals(address.getText().toString())) return;
+                            openTab();
+                            loadAddress(campaignTarget);
+                        }).show();
+            });
+        }
         popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
         popup.item("☆", menuText("Preferiti", "Favoris", "Bookmarks", "Favoritos"), true,
                 this::openSavedSites);
