@@ -1,5 +1,6 @@
 package dev.aivexus.adskill;
 
+import android.app.Application;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -34,7 +35,7 @@ public final class TorReaderWorkerService extends Service {
     private final Messenger inbound = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private Messenger owner;
     private int operation;
-    private boolean started, stopping, bound, replied;
+    private boolean started, stopping, bound, replied, ownProcess;
     private TorReaderClient.Target target;
     private final ServiceConnection local = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder binder) {
@@ -50,6 +51,8 @@ public final class TorReaderWorkerService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        ownProcess = (getPackageName() + ":torworker").equals(Application.getProcessName());
+        if (!ownProcess) { stopSelf(); return; }
         main.postDelayed(() -> { if (!started) shutdown(); }, IDLE_TIMEOUT);
     }
 
@@ -121,7 +124,7 @@ public final class TorReaderWorkerService extends Service {
     }
 
     private void shutdown() {
-        if (stopping) return;
+        if (!ownProcess || stopping) return;
         stopping = true;
         main.removeCallbacksAndMessages(null);
         target = null;
@@ -137,6 +140,6 @@ public final class TorReaderWorkerService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) { return START_NOT_STICKY; }
-    @Override public IBinder onBind(Intent intent) { return inbound.getBinder(); }
+    @Override public IBinder onBind(Intent intent) { return ownProcess ? inbound.getBinder() : null; }
     @Override public void onDestroy() { shutdown(); super.onDestroy(); }
 }
