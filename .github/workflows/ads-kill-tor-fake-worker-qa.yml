@@ -147,7 +147,7 @@ jobs:
               panel.addView(start); panel.addView(close); panel.addView(status);
               setContentView(panel);
             }
-            @Override protected void onResume() { super.onResume(); controller.visible = true; controller.attach(status); }
+            @Override protected void onResume() { super.onResume(); controller.visible = true; controller.attach(status); note("UI_RESUME"); }
             @Override protected void onPause() { controller.visible = false; controller.detach(status); note("UI_PAUSE"); controller.stop(); super.onPause(); }
             @Override protected void onDestroy() { controller.detach(status); super.onDestroy(); }
           }
@@ -180,7 +180,7 @@ jobs:
                     stopSelf();
                     Reader.note("WORKER_EXIT");
                     android.os.Process.killProcess(android.os.Process.myPid());
-                  }, 1600);
+                  }, 4500);
                 }, 3600);
               }
               return true;
@@ -278,7 +278,14 @@ jobs:
           assert second and second!=first and second!=main_pid
           tap(close_button)
           await_counts("UI_CLOSE",1)
+          await_counts("UI_PAUSE",1)
+          end=time.monotonic()+3
+          while any(pkg in line for line in adb("shell","dumpsys","activity","activities").splitlines() if "topResumedActivity" in line):
+              assert time.monotonic()<end, "Reader did not leave foreground on Close"
+              time.sleep(.10)
           start_app()
+          await_counts("UI_RESUME",2)
+          open_button = xy("Open synthetic page")
           tap(open_button)
           await_counts("UI_WAIT",2)
           stopped_stayed_off(main_pid,2,2)
