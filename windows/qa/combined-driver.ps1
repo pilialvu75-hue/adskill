@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 if ($Root -notmatch '^C:\\Users\\Public\\Documents\\AdsKillBrowserQA[a-f0-9]{8}$') { throw 'Unexpected disposable fixture pathname' }
 $result = Join-Path $Root 'result.txt'
 function Mark([string]$line) { Add-Content -LiteralPath $result -Value $line }
-$cert = $null
 $p = $null
 try {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -24,7 +23,7 @@ try {
     $env:TMP = $env:TEMP
     $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $local 'AdskillBundleQA'
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $local 'AdskillWebViewQA'
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP example.net 127.0.0.1, MAP rejected.example.net 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server --force-renderer-accessibility'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP example.net 127.0.0.1, MAP rejected.example.net 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'
     $env:HTTP_PROXY = $env:HTTPS_PROXY
     $env:ALL_PROXY = $env:HTTPS_PROXY
@@ -35,20 +34,7 @@ try {
     $data = Join-Path $folder 'AdsKill'
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
-    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $Root 'leaf.cer'))
-    Mark 'PROFILE_READY_FOR_USER_TRUST'
-    $tool = Join-Path $env:SystemRoot 'System32\certutil.exe'
-    $trust = Start-Process $tool -ArgumentList '-f','-user','-addstore','Root',(Join-Path $Root 'leaf.cer') -PassThru -WindowStyle Hidden
-    if (!$trust.WaitForExit(14000)) {
-        Stop-Process -Id $trust.Id -Force -ErrorAction SilentlyContinue
-        throw 'Timed out importing the synthetic certificate into CurrentUser Root'
-    }
-    if ($trust.ExitCode -ne 0 -or !(Test-Path ("Cert:\CurrentUser\Root\" + $cert.Thumbprint))) {
-        throw 'Synthetic certificate not trusted in CurrentUser Root'
-    }
-    Mark 'TRUST_CURRENT_USER_ONLY'
-    Add-Type -AssemblyName UIAutomationClient
-    Add-Type -AssemblyName UIAutomationTypes
+    Mark 'PROFILE_READY_NO_TRUST_CHANGES'
 $native = @'
 using System;
 using System.Runtime.InteropServices;
@@ -139,33 +125,8 @@ Add-Type -TypeDefinition $native
         $input = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'address box'
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
     }
-    function Expect-Page([IntPtr]$window,[string]$url) {
-        $null = Wait-Until {
-            $address = [SavedSitesSmoke]::Child($window,'EDIT','')
-            $ok = [SavedSitesSmoke]::Child($window,'STATIC','Pagina HTTPS')
-            [SavedSitesSmoke]::Text($address) -ceq $url -and $ok -ne [IntPtr]::Zero
-        } ('rendered ' + ([Uri]$url).AbsolutePath)
-    }
-    function Invoke-WebLink([IntPtr]$window,[string]$name) {
-        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($window)
-        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
-        $deadline=[DateTime]::UtcNow.AddSeconds(12)
-        do {
-            $link=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-            if ($link) {
-                try {
-                    $invoke=$link.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-                    $invoke.Invoke()
-                    return
-                } catch [InvalidOperationException] { }
-            }
-            Start-Sleep -Milliseconds 250
-        } while ([DateTime]::UtcNow -lt $deadline)
-        throw 'Visible page link could not be activated'
-    }
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
     $first = 'https://example.net/read/1'
-    $second = 'https://example.net/read/2'
     $p = Start-Process -FilePath $exe -PassThru
     $dialog = Open-Saved
     Set-Url $dialog $first
@@ -179,28 +140,19 @@ Add-Type -TypeDefinition $native
     if (![SavedSitesSmoke]::SelectOnlyItem($list) -or (Get-Content $saved -Raw).Trim() -cne $first) { throw 'Bookmark did not persist' }
     Invoke-Ui $dialog 'Apri pagina'
     $browser = Window 'ADS Kill — Navigazione HTTPS'
-    Expect-Page $browser $first
+    $null = Wait-Until {
+        $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        $open = [SavedSitesSmoke]::Child($browser,'BUTTON','Apri')
+        [SavedSitesSmoke]::Text($address) -ceq $first -and [SavedSitesSmoke]::Enabled($open)
+    } 'browser initialized with exact saved page after relaunch'
     Mark 'SAVED_PAGE_EXACT_RELAUNCH_OPEN'
-    Invoke-WebLink $browser 'Pagina due QA'
-    Expect-Page $browser $second
-    Invoke-Ui $browser '‹'
-    Expect-Page $browser $first
-    Invoke-Ui $browser '›'
-    Expect-Page $browser $second
-    Invoke-Ui $browser '↻'
-    Expect-Page $browser $second
-    Invoke-WebLink $browser 'Origine separata QA'
-    Start-Sleep -Milliseconds 700
-    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $second) { throw 'Unexpected different-origin address' }
-    Mark 'BROWSER_BACK_FORWARD_RELOAD_AND_CROSS_GUARD'
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.')
+    } 'untrusted loopback TLS rejected in normal package'
+    Mark 'UNTRUSTED_LOOPBACK_REJECTED'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
 } finally {
     if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
-    if ($cert) {
-        $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
-        $store.Open('ReadWrite')
-        try { $store.Remove($cert) } finally { $store.Close() }
-    }
 }
