@@ -8,11 +8,14 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 13
     defaults:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -33,6 +36,7 @@ jobs:
           test "$(gpg --batch --with-colons --list-keys "$fpr" | awk -F: '$1=="fpr"{print $10;exit}')" = "$fpr"
           gpg --batch --status-fd 1 --verify "$bundle.asc" "$bundle" > verify.status
           awk -v f="$fpr" '$2=="VALIDSIG" && $NF==f {ok=1} END{exit !ok}' verify.status
+          echo "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9 *$bundle" | sha256sum -c
           sha256sum "$bundle"
           python - "$bundle" <<'PY'
           from pathlib import Path, PurePosixPath
@@ -92,3 +96,7 @@ jobs:
           cat version.txt
           ./runtime/tor.exe --verify-config -f offline.torrc --DataDirectory "$(cygpath -w "$(pwd)/state")"
           echo "PASS: verified publisher/Windows x64 and offline config. No launch of a Tor circuit or browser."
+      - name: Observe and explicitly stop the network-disabled Tor worker as a disposable standard user
+        shell: pwsh
+        timeout-minutes: 3
+        run: ./labs/windows-tor/tor-offline-worker.ps1
