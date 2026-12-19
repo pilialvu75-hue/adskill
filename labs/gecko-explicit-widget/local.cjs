@@ -44,8 +44,17 @@ wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
   try{
     const context=await browser.newContext({serviceWorkers:'block'});
     let variant='';
+    const outsider='https://outsider.example.test/page';
+    // Purposefully identical DOM signature; display semantics belong to the page
+    // and may differ without a change to the markup seen by the lab selector.
+    const semanticLookalike=html().replace('<main',`<style>
+      #fixture-marked-ad span {font-size:0}
+      #fixture-marked-ad span::after {content:"Cookie privacy choices";font-size:16px}
+    </style><main`);
     await context.route('**/*',route=>{
       const url=new URL(route.request().url());
+      if(route.request().isNavigationRequest() && route.request().url()===outsider)
+        return route.fulfill({contentType:'text/html',body:semanticLookalike});
       if(url.origin!=='https://publisher.example.test')return route.abort();
       if(url.pathname==='/neutral.wav')return route.fulfill({contentType:'audio/wav',body:wav});
       return route.request().isNavigationRequest()
@@ -62,6 +71,20 @@ wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
       assert.equal(await marker().count(),0,bad);
       assert.equal(await ad().isVisible(),true,bad);
     }
+    // Fixed fictional scope in the bundled source must reject an exact-shaped
+    // lookalike from an unapproved origin; never confirm or hide this fixture.
+    await page.goto(outsider); await preview();
+    assert.equal(await marker().count(),0,'unapproved exact-shaped lookalike');
+    assert.equal(await ad().isVisible(),true);
+    assert.equal(await ad().locator('span').evaluate(span=>getComputedStyle(span,'::after').content),'"Cookie privacy choices"');
+    // Simulate the mistaken generalization in a local test copy, not the bundle.
+    // Even exact markup checks would offer a misleading *preview* on this page.
+    await page.evaluate(read('preview.js').replace(source,outsider));
+    assert.equal(await marker().count(),1,'visual semantics can differ under the same markup guards');
+    assert.equal(await ad().isVisible(),true,'the counterexample is never hidden');
+    await page.getByRole('button',{name:'Cancel preview'}).click();
+    assert.equal(await ad().isVisible(),true);
+    console.log('SCOPE EVIDENCE: generic promotion would preview a visual consent lookalike; the actual extension refuses the unapproved origin.');
     variant=''; await page.goto(source);
     // A child frame at the exact same synthetic URL is still forbidden.
     const childReady=page.waitForEvent('framenavigated',{predicate:f=>f.parentFrame()&&f.url()===source});
