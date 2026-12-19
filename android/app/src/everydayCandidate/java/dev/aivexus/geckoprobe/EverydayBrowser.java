@@ -50,6 +50,7 @@ public final class EverydayBrowser extends Activity {
     private String current = "";
     private Button shield;
     private TextView status;
+    private EverydayFindBar findBar;
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
@@ -132,6 +133,8 @@ public final class EverydayBrowser extends Activity {
             return tab != null && !tab.access.active();
         });
         root.addView(toolbar);
+        findBar = new EverydayFindBar(this, dev.aivexus.adskill.BrowserStart.language(this));
+        root.addView(findBar.view());
         var canvas = new android.widget.FrameLayout(this);
         canvas.addView(engine, new android.widget.FrameLayout.LayoutParams(-1, -1));
         home = new dev.aivexus.adskill.EverydayHomeView(this, this::openSavedSites,
@@ -380,6 +383,7 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(next);
         if (tab == null) return;
         if (session != null && session != next && tabs.get(session) != null) tabs.get(session).reading = null;
+        if (findBar != null) findBar.close();
         if (policy != null) policy.revoke();
         invalidateDownloads(false);
         selectionEpoch++;
@@ -437,6 +441,7 @@ public final class EverydayBrowser extends Activity {
         int index = choices.indexOf(closed);
         boolean active = closed == session;
         if (active) {
+            if (findBar != null) findBar.close();
             engine.releaseSession();
             session = null;
         }
@@ -520,6 +525,13 @@ public final class EverydayBrowser extends Activity {
                             }
                         });
             }
+            var findProof = browserCommit;
+            popup.item("⌕", menuText("Trova nella pagina", "Rechercher dans la page", "Find in page", "Buscar en la página"),
+                    canFindInPage(selected, selectedTab, findProof),
+                    () -> {
+                        if (canFindInPage(selected, selectedTab, findProof))
+                            findBar.open(selected.getFinder(), () -> canFindInPage(selected, selectedTab, findProof));
+                    });
             popup.item("+", menuText("Aumenta zoom", "Zoom avant", "Zoom in", "Acercar"), browserCommit != null, () -> zoom(1));
             popup.item("−", menuText("Riduci zoom", "Zoom arrière", "Zoom out", "Alejar"), browserCommit != null, () -> zoom(-1));
             popup.item("↺", menuText("Ripristina zoom", "Réinitialiser le zoom", "Reset zoom", "Restablecer zoom"), browserCommit != null, () -> zoom(0));
@@ -542,6 +554,14 @@ public final class EverydayBrowser extends Activity {
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         popup.show();
+    }
+
+    private boolean canFindInPage(GeckoSession selected, Tab tab, PublicTrackerGrant.Commit proof) {
+        return findBar != null && visible && selected != null && selected == session
+                && engine.getSession() == selected && tabs.get(selected) == tab && tab != null
+                && !tab.localStart && !tab.access.active() && !selected.getSettings().getUsePrivateMode()
+                && proof != null && proof.ordinary() && proof == browserCommit && tab.proof == proof
+                && proof.session() == selected && current.equals(proof.document());
     }
 
     private void zoom(int direction) {
@@ -751,6 +771,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void resetCommit() {
+        if (findBar != null) findBar.close();
         invalidateDownloads(false);
         generation++;
         browserCommit = null;
@@ -873,6 +894,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onPause() {
+        if (findBar != null) findBar.close();
         recentlyClosed.clear();
         for (Tab tab : tabs.values()) tab.reading = null;
         visible = false;
@@ -998,6 +1020,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (findBar != null) findBar.close();
         invalidateDownloads(false);
         if (extension != null) {
             extension.setMessageDelegate(null,"attachmentproof");
