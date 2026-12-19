@@ -110,27 +110,48 @@ Log notice stdout
     $log = Join-Path $scratch 'tor.txt'
     $netstat = Join-Path $env:SystemRoot 'System32\netstat.exe'
     $samples = 0
+    $internalPairSamples = 0
     for ($i=0; $i -lt 12; $i++) {
         if (!(Get-Process -Id $workerPid -ErrorAction SilentlyContinue)) { throw 'Worker became unavailable before stop request' }
         $connections = & $netstat -ano
         if ($LASTEXITCODE -ne 0) { throw 'Cannot sample Windows TCP/UDP endpoints' }
-        if (@($connections | Where-Object { $_ -match ("^\s*(TCP|UDP)\s+.+\s+" + $workerPid + "\s*$") }).Count) {
-            throw 'Unexpected socket endpoint for disabled Tor worker'
+        $owned = @($connections | Where-Object { $_ -match ("^\s*(TCP|UDP)\s+.+\s+" + $workerPid + "\s*$") })
+        # Libevent implements Windows socketpairs using temporary localhost TCP.
+        # Allow only established reciprocal loopback peers in this same worker PID.
+        $pairs = @{}
+        foreach ($endpoint in $owned) {
+            if ($endpoint -notmatch '^\s*TCP\s+(\S+)\s+(\S+)\s+ESTABLISHED\s+\d+\s*$') {
+                throw 'Observed listener, UDP or non-established socket in disabled Tor worker'
+            }
+            $left = $Matches[1]; $right = $Matches[2]
+            if ($left -notmatch '^(127\.0\.0\.1|\[::1\]):[1-9]\d*$' -or
+                $right -notmatch '^(127\.0\.0\.1|\[::1\]):[1-9]\d*$') {
+                throw 'Observed non-loopback endpoint in disabled Tor worker'
+            }
+            $pairs[$left + '|' + $right] = $left + '|' + $right
         }
+        foreach ($pair in $pairs.Keys) {
+            $ends = $pair.Split('|')
+            if (!$pairs.ContainsKey($ends[1] + '|' + $ends[0])) {
+                throw 'Observed loopback endpoint with no reciprocal peer in the worker'
+            }
+        }
+        if ($pairs.Count -gt 0) { $internalPairSamples++ }
         $samples++
         Start-Sleep -Milliseconds 350
     }
     if (!(Test-Path $log) -or !(Select-String -Quiet -SimpleMatch 'DisableNetwork is set' $log)) {
         throw 'Did not observe Tor confirming DisableNetwork'
     }
-    Write-Host "DISABLED_WORKER_STANDARD_USER_AND_NO_ENDPOINTS_SAMPLES=$samples"
+    Write-Host "DISABLED_WORKER_STANDARD_USER_AND_NO_LISTENER_OR_NONLOOPBACK_SAMPLES=$samples"
+    Write-Host "SAME_PROCESS_RECIPROCAL_LOOPBACK_IPC_SAMPLES=$internalPairSamples"
     New-Item (Join-Path $root 'stop.flag') -ItemType File | Out-Null
     if (!$launcher.WaitForExit(11000) -or $launcher.ExitCode -ne 0) { throw 'Explicit stop did not result in clean launcher exit' }
     if (Get-CimInstance Win32_Process -Filter "ProcessId=$workerPid" | Where-Object { $_.ExecutablePath -ieq (Join-Path $root 'tor.exe') }) {
         throw 'Worker process still exists after explicit stop'
     }
     if ((Get-Content -LiteralPath $receipt) -cnotcontains 'EXPLICIT_FORCE_STOP_OBSERVED') { throw 'Explicit worker stop marker missing' }
-    Write-Host 'PASS: signed-archive Tor worker ran as synthetic non-admin with DisableNetwork, no observed TCP/UDP endpoints, and explicit process termination.'
+    Write-Host 'PASS: signed-archive Tor worker ran as synthetic non-admin with DisableNetwork, no observed listeners or outward sockets, and explicit process termination.'
 } finally {
     if (Test-Path -LiteralPath $receipt) { Get-Content -LiteralPath $receipt | Where-Object { $_ -notmatch '^WORKER_PID=' } | Write-Host }
     if ($workerPid -gt 0) {
