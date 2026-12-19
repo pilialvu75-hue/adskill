@@ -178,7 +178,7 @@ jobs:
             @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
           }
           JAVA
-          javac -source 8 -target 8 -bootclasspath "$platform" -d classes Reader.java Worker.java
+          javac --release 8 -classpath "$platform" -d classes Reader.java Worker.java
           mapfile -t classfiles < <(find classes -type f -name '*.class')
           "$bt/d8" --min-api 29 --lib "$platform" --output dex "${classfiles[@]}"
           "$bt/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o raw.apk
