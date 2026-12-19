@@ -34,17 +34,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Repository selection only for Gecko's own group in this test build.
-          python3 - android/settings.gradle <<'PYREPO'
-          from pathlib import Path
-          import sys
-          p=Path(sys.argv[1])
-          before="maven { url 'https://maven.mozilla.org/maven2/'; content { includeGroup 'org.mozilla.geckoview' } }"
-          after="exclusiveContent { forRepository { maven { url 'https://maven.mozilla.org/maven2/' } }; filter { includeGroup 'org.mozilla.geckoview' } }"
-          s=p.read_text()
-          assert s.count(before)==1
-          p.write_text(s.replace(before,after))
-          PYREPO
           bash android/signing/build_classic_x86.sh
           gradle -p android --no-daemon :app:assembleRelease \
             -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true
