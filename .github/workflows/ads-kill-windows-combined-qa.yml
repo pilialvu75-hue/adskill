@@ -9,7 +9,7 @@ permissions:
 jobs:
   packaged-browser:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,3 +48,8 @@ jobs:
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/packaged-public-smoke.ps1
+
+      - name: Verify the document-only HTTPS request boundary with a closed fixture
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./windows/qa/document-guard-smoke.ps1
