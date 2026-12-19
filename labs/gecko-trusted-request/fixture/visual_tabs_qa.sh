@@ -19,14 +19,27 @@ adb -s "$serial" shell input keyevent KEYCODE_BACK
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 ! adb -s "$serial" exec-out cat /sdcard/burst.xml | grep -q 'Scegli scheda'
 
+echo 'PASS: Gecko geometry, selected state, add, system Back and existing closed-tab guards.'
 # Enter Classic activity under the normal app identity; use real chooser controls
 # in the blank offline session. The fixture does not inspect any saved user state.
 adb -s "$serial" shell am force-stop "$app"
 adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.ProtectedBrowserActivity"
 wait_activity ProtectedBrowserActivity
-tap 'Schede (1/8)'
+classic_tabs() {
+  local expected="$1" coords
+  for i in {1..10}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
+    adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-toolbar.xml"
+    if coords="$(python3 "$d/tab_coords.py" "$d/classic-toolbar.xml" "$expected" 2>/dev/null)"; then
+      read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"; return
+    fi
+    sleep 1
+  done
+  python3 "$d/tab_coords.py" "$d/classic-toolbar.xml" "$expected"
+}
+classic_tabs 1
 tap 'Aggiungi una scheda'
-tap 'Schede (2/8)'
+classic_tabs 2
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-grid.xml"
 python3 - "$d/classic-grid.xml" <<'PY'
@@ -38,8 +51,9 @@ assert a[2] <= b[0] and a[1] == b[1], (a,b)
 assert [n.get("selected") for n in cards] == ["false","true"]
 PY
 tap 'Chiudi scheda 1'
-tap 'Schede (1/8)'
+echo 'PASS checkpoint: Classic closed the inactive first card.'
+classic_tabs 1
 tap 'Chiudi scheda 1'
-tap 'Schede (1/8)'
+classic_tabs 1
 tap 'Torna al browser'
 echo 'PASS: Gecko/Classic visual two-column tab entry, selected state, new tab, inactive and last close, and Back.'
