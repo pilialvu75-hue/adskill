@@ -1,0 +1,48 @@
+import http.server, ssl, sys
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+    def do_GET(self):
+        host = self.headers.get("Host", "")
+        if self.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if host == "example.net" and self.path == "/landing":
+            html = """<!doctype html><title>Fixture landing</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="/chapter">Fixture same-site chapter</a>"""
+        elif host == "example.net" and self.path == "/chapter":
+            html = """<!doctype html><title>Fixture chapter</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<p>Approved document visible</p><a href="/handoff">Fixture ordinary handoff</a>"""
+        elif host == "example.net" and self.path == "/handoff":
+            print("APPROVED " + self.path, flush=True)
+            self.send_response(302)
+            self.send_header("Location", "https://example.org/document")
+            self.end_headers()
+            return
+        elif host == "example.org":
+            print("DEST " + self.path, flush=True)
+            html = "<!doctype html><title>Closed Origin Two</title><p>Unapproved document</p>"
+        else:
+            print("UNAPPROVED_REQUEST", flush=True)
+            self.send_error(404)
+            return
+        if host == "example.net":
+            print("APPROVED " + self.path, flush=True)
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+with http.server.ThreadingHTTPServer(("127.0.0.1", 443), Fixture) as server:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(sys.argv[1], sys.argv[2])
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    print("FIXTURE_READY", flush=True)
+    server.serve_forever()
