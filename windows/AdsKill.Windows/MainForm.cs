@@ -108,13 +108,14 @@ public sealed class MainForm : Form
             "l'emulatore. Per testare WeWard li serve un blocco configurato nel sistema Android.",
             10, false, 110);
         var savedLinks = new Button { Text = "Siti salvati", Width = 172, Height = 38 };
-        savedLinks.Click += (_, _) => { using var dialog = new SavedSitesDialog(); dialog.ShowDialog(this); };
+        savedLinks.Click += (_, _) => {
+            using var dialog = new SavedSitesDialog();
+            if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SelectedPage is { } page)
+                OpenBrowser(page);
+        };
         outer.Controls.Add(savedLinks);
         var browser = new Button { Text = "Navigazione HTTPS", Width = 172, Height = 38 };
-        browser.Click += (_, _) => {
-            if (HostsElevation.IsElevated()) { MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore."); return; }
-            using var window = new BrowserForm(); window.ShowDialog(this);
-        };
+        browser.Click += (_, _) => OpenBrowser();
         outer.Controls.Add(browser);
 
         AddLabel("AGGIORNAMENTI ADS KILL", 15, true, 35);
@@ -152,6 +153,16 @@ public sealed class MainForm : Form
         RefreshState();
     }
 
+
+    private void OpenBrowser(string? savedPage = null)
+    {
+        if (HostsElevation.IsElevated()) {
+            MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+            return;
+        }
+        using var window = new BrowserForm(savedPage);
+        window.ShowDialog(this);
+    }
 
     private async Task CheckFilterAsync()
     {
