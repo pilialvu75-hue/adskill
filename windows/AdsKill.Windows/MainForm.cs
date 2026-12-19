@@ -21,7 +21,9 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timer;
     private bool _hostsBusy;
 
-    public MainForm()
+    internal string? PendingSavedPage { get; private set; }
+
+    public MainForm(bool fromBrowser = false)
     {
         Text = "Ads Kill — Windows 0.2.2 beta";
         Width = 635;
@@ -110,16 +112,28 @@ public sealed class MainForm : Form
         var savedLinks = new Button { Text = "Siti salvati", Width = 172, Height = 38 };
         savedLinks.Click += (_, _) => {
             using var dialog = new SavedSitesDialog();
-            if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SelectedPage is { } page)
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedPage is not { } page) return;
+            if (fromBrowser) {
+                PendingSavedPage = page;
+                Close();
+            } else {
                 OpenBrowser(page);
+            }
         };
         outer.Controls.Add(savedLinks);
-        var browser = new Button { Text = "Navigazione HTTPS", Width = 172, Height = 38 };
-        browser.Click += (_, _) => OpenBrowser();
-        outer.Controls.Add(browser);
+        if (fromBrowser) {
+            var back = new Button { Text = "Torna al browser", Width = 172, Height = 38 };
+            back.Click += (_, _) => Close();
+            outer.Controls.Add(back);
+        } else {
+            var browser = new Button { Text = "Navigazione HTTPS", Width = 172, Height = 38 };
+            browser.Click += (_, _) => OpenBrowser();
+            outer.Controls.Add(browser);
+        }
 
         AddLabel("AGGIORNAMENTI ADS KILL", 15, true, 35);
-        _updateStatus = AddLabel("Controllo automatico delle beta su GitHub...", 11, false, 45);
+        _updateStatus = AddLabel(fromBrowser ? "Controllo aggiornamenti disponibile." :
+            "Controllo automatico delle beta su GitHub...", 11, false, 45);
         var updatesRow = new FlowLayoutPanel {
             Width = 545, Height = 54, FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false
@@ -133,8 +147,11 @@ public sealed class MainForm : Form
         updatesRow.Controls.Add(_downloadUpdate);
         _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
         _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
-        Shown += async (_, _) => await CheckUpdatesAsync();
-        AddLabel("Controllo delle versioni all'avvio; scaricamento su conferma "
+        // Reopening settings never starts another update check. The elevated
+        // standalone maintenance dashboard keeps its established behaviour.
+        if (!fromBrowser) Shown += async (_, _) => await CheckUpdatesAsync();
+        AddLabel((fromBrowser ? "Controllo delle versioni su richiesta; scaricamento su conferma "
+            : "Controllo delle versioni all'avvio; scaricamento su conferma ")
             + "con verifica SHA-256. L'installazione resta manuale fino "
             + "all'introduzione di una firma digitale permanente.",
             10, false, 80);
