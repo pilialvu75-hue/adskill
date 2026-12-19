@@ -1,17 +1,13 @@
 name: ADS Kill - Windows standalone beta
 on:
-  push:
-    branches:
-      - main
-      - fix/windows-0.2.1-hosts-diagnostics
-      - feature/windows-auto-updater-0.2.0
+  pull_request:
     paths:
       - 'windows/**'
       - '.github/workflows/ads-kill-windows-autoupdate.yml'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: adskill-windows-${{ github.ref }}
@@ -46,31 +42,146 @@ jobs:
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           Copy-Item $exe -Destination $folder
           Copy-Item windows/README.md -Destination (Join-Path $folder 'README.md')
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^0\.2\.2([.+-]|$)') { throw "Unexpected binary version: $version" }
+          Write-Host ("Authenticode status: " + (Get-AuthenticodeSignature $exe).Status)
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "$hash  AdsKill.Windows.exe" | Set-Content (Join-Path $folder 'SHA256SUMS.txt') -Encoding utf8
-          Compress-Archive -Path "$folder/*" -DestinationPath 'AdsKill-Windows-v0.2.1-beta1-win-x64.zip' -Force
+          Compress-Archive -Path "$folder/*" -DestinationPath 'AdsKill-Windows-v0.2.2-beta1-win-x64.zip' -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: ADS-Kill-Windows-0.2.1-beta1
-          path: AdsKill-Windows-v0.2.1-beta1-win-x64.zip
+          name: ADS-Kill-Windows-0.2.2-beta1
+          path: AdsKill-Windows-v0.2.2-beta1-win-x64.zip
           retention-days: 30
-      - name: Publish GitHub release
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the portable ZIP and exercise the Saved Sites dialog
+        shell: powershell
+        timeout-minutes: 3
         run: |
-          $tag = 'adskill-windows-v0.2.1-beta1'
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag 'AdsKill-Windows-v0.2.1-beta1-win-x64.zip' `
-              --target "$env:GITHUB_SHA" --prerelease `
-              --title 'ADS Kill Windows 0.2.1 beta 1 - HOSTS/DNS diagnostic' `
-              --notes 'Standalone Windows 11 x64 HOSTS beta 0.2.1. Adds user-triggered four-domain Windows DNS resolution test to expose ineffective HOSTS rules, honest status labels and explicit warning that Android emulators like WEmulDroid can bypass host HOSTS. No guarantee to block WeWard rewarded ads. Automatic GitHub update check, verified ZIP, manual unsigned EXE installation; existing backup and restore unchanged.'
-            if ($LASTEXITCODE -ne 0) { throw "Cannot publish beta" }
-          } else {
-            gh release upload $tag 'AdsKill-Windows-v0.2.1-beta1-win-x64.zip' --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Cannot update beta asset" }
-            gh release edit $tag --target "$env:GITHUB_SHA"
-            if ($LASTEXITCODE -ne 0) { throw "Cannot update release target" }
+          $ErrorActionPreference = 'Stop'
+          $unpack = Join-Path $env:RUNNER_TEMP ("adskill-portable-" + [guid]::NewGuid().ToString("N"))
+          Expand-Archive -LiteralPath 'AdsKill-Windows-v0.2.2-beta1-win-x64.zip' -DestinationPath $unpack
+          $names = @(Get-ChildItem -LiteralPath $unpack -Force | ForEach-Object Name | Sort-Object)
+          if (($names -join ',') -cne 'AdsKill.Windows.exe,README.md,SHA256SUMS.txt') { throw "Unexpected ZIP contents" }
+          $exe = Join-Path $unpack 'AdsKill.Windows.exe'
+          $digest = (Get-Content -LiteralPath (Join-Path $unpack 'SHA256SUMS.txt') -Raw).Trim()
+          if ($digest -cnotmatch '^([A-F0-9]{64})  AdsKill\.Windows\.exe$') { throw "Malformed checksum receipt" }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $Matches[1]) { throw "Wrong packaged binary digest" }
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.2([.+-]|$)') { throw "Wrong packaged product version" }
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter 'mt.exe' -Recurse -File |
+            Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $mt) { throw "Windows SDK manifest tool not found" }
+          $manifest = Join-Path $unpack 'checked.manifest'
+          & $mt.FullName -nologo "-inputresource:$exe;#1" "-out:$manifest"
+          if ($LASTEXITCODE -ne 0) { throw "Executable manifest could not be read" }
+          [xml]$xml = Get-Content -LiteralPath $manifest -Raw
+          $level = $xml.SelectNodes("//*[local-name()='requestedExecutionLevel']")
+          if ($level.Count -ne 1 -or $level[0].level -cne 'asInvoker' -or $level[0].uiAccess -cne 'false') {
+            throw "Unexpected executable elevation manifest"
+          }
+          Write-Host "PASS: portable ZIP inventory, EXE version, SHA-256, asInvoker and no uiAccess."
+          # HWND observations are scoped to this process and use short timeouts.
+          $native = @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class SavedSitesSmoke {
+              private delegate bool EnumFn(IntPtr h, IntPtr context);
+              [DllImport("user32.dll")] private static extern bool EnumWindows(EnumFn callback, IntPtr context);
+              [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumFn callback, IntPtr context);
+              [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+              [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+              [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+              [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int cap);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextOut(IntPtr h,uint msg,UIntPtr w,StringBuilder s,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextIn(IntPtr h,uint msg,UIntPtr w,string s,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")] private static extern IntPtr Number(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
+              [DllImport("user32.dll", EntryPoint="PostMessageW")] private static extern bool Post(IntPtr h,uint msg,IntPtr w,IntPtr l);
+              private static string Caption(IntPtr h) {
+                  var b = new StringBuilder(512);
+                  UIntPtr result;
+                  if (TextOut(h,0x000D,(UIntPtr)512,b,2,500,out result) == IntPtr.Zero) return "";
+                  return b.ToString();
+              }
+              public static IntPtr Window(uint process, string titleStart) {
+                  IntPtr found=IntPtr.Zero;
+                  EnumWindows(delegate(IntPtr h, IntPtr _) {
+                      uint owner;
+                      GetWindowThreadProcessId(h,out owner);
+                      if (owner!=process || !IsWindowVisible(h) || !Caption(h).StartsWith(titleStart,StringComparison.Ordinal)) return true;
+                      found=h; return false;
+                  },IntPtr.Zero);
+                  return found;
+              }
+              public static IntPtr Child(IntPtr window, string type, string name) {
+                  IntPtr found=IntPtr.Zero;
+                  EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+                      var cls=new StringBuilder(200);
+                      GetClassName(h,cls,cls.Capacity);
+                      if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
+                         (!String.IsNullOrEmpty(name) && Caption(h)!=name)) return true;
+                      found=h; return false;
+                  },IntPtr.Zero);
+                  return found;
+              }
+              public static bool Click(IntPtr button) {
+                  // BN_CLICKED to the WinForms parent; unlike synchronous Invoke it does not wait on a modal dialog.
+                  return Post(GetParent(button),0x0111,(IntPtr)(GetDlgCtrlID(button)&0xffff),button);
+              }
+              public static bool SetText(IntPtr edit,string text) {
+                  UIntPtr result;
+                  return TextIn(edit,0x000C,UIntPtr.Zero,text,2,500,out result)!=IntPtr.Zero && result!=UIntPtr.Zero;
+              }
+              public static bool SelectOnlyItem(IntPtr list) {
+                  UIntPtr n;
+                  if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out n)==IntPtr.Zero || n.ToUInt64()!=1) return false;
+                  return Number(list,0x0186,UIntPtr.Zero,IntPtr.Zero,2,500,out n)!=IntPtr.Zero && n.ToUInt64()==0;
+              }
+          }
+          '@
+          Add-Type -TypeDefinition $native
+          function Wait-Until([scriptblock]$probe, [string]$stage) {
+            for ($n=0; $n -lt 40; $n++) {
+              $found = & $probe
+              if (($found -is [IntPtr] -and $found -ne [IntPtr]::Zero) -or ($found -is [bool] -and $found)) { return $found }
+              Start-Sleep -Milliseconds 250
+            }
+            throw "Saved Sites QA did not reach: $stage"
+          }
+          function Invoke-Ui([IntPtr]$parent, [string]$name) {
+            $button = Wait-Until { [SavedSitesSmoke]::Child($parent,'BUTTON',$name) } $name
+            if (-not [SavedSitesSmoke]::Click($button)) { throw "Could not dispatch button: $name" }
+          }
+          function Open-Saved($process) {
+            $main = Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Ads Kill') } 'portable main window'
+            Invoke-Ui $main 'Siti salvati'
+            return Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Siti salvati') } 'Saved Sites dialog'
+          }
+          if ($env:GITHUB_ACTIONS -cne 'true') { throw "Only run this smoke test in disposable hosted Actions" }
+          $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AdsKill'
+          if (Test-Path -LiteralPath $data) { throw "Refusing to use pre-existing ADS Kill data" }
+          $saved = Join-Path $data 'saved-sites-v1.txt'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+          $env:ALL_PROXY = $env:HTTPS_PROXY
+          $env:NO_PROXY = ''
+          $process = $null
+          try {
+            $process = Start-Process -FilePath $exe -PassThru
+            $window = Open-Saved $process
+            $inputBox = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'HTTPS input'
+            if (-not [SavedSitesSmoke]::SetText($inputBox,'https://example.net/read/1')) { throw 'Address control rejected fixture text' }
+            Invoke-Ui $window 'Salva sito'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Content -LiteralPath $saved -Raw).Trim() -ceq 'https://example.net/read/1') } 'saved exact page'
+            Stop-Process -Id $process.Id
+            $process.WaitForExit()
+            $process = Start-Process -FilePath $exe -PassThru
+            $window = Open-Saved $process
+            $list = Wait-Until { [SavedSitesSmoke]::Child($window,'LISTBOX','') } 'restored site list'
+            if ((Get-Content -LiteralPath $saved -Raw).Trim() -cne 'https://example.net/read/1' -or -not [SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Persisted page was not loaded into the dialog' }
+            Invoke-Ui $window 'Rimuovi sito'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Item -LiteralPath $saved).Length -eq 0) } 'removed saved page'
+            Write-Host 'PASS: unpacked EXE main window → Siti salvati → save exact HTTPS page → relaunch → remove.'
+          } finally {
+            if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id }
+            Remove-Item -LiteralPath $saved -ErrorAction SilentlyContinue
           }
