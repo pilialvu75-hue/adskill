@@ -153,7 +153,15 @@ jobs:
             if (-not [SavedSitesSmoke]::Click($button)) { throw "Could not dispatch button: $name" }
           }
           function Open-Saved($process) {
-            $main = Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Ads Kill') } 'portable main window'
+            $entry = Wait-Until {
+              $browser = [SavedSitesSmoke]::Window($process.Id,'ADS Kill — Navigazione HTTPS')
+              if ($browser -ne [IntPtr]::Zero) { $browser }
+              else { [SavedSitesSmoke]::Window($process.Id,'Ads Kill — Windows') }
+            } 'portable entry window'
+            if ($entry -eq [SavedSitesSmoke]::Window($process.Id,'ADS Kill — Navigazione HTTPS')) {
+              Invoke-Ui $entry 'Impostazioni e protezione'
+            }
+            $main = Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Ads Kill — Windows') } 'dashboard window'
             Invoke-Ui $main 'Siti salvati'
             return Wait-Until { [SavedSitesSmoke]::Window($process.Id,'Siti salvati') } 'Saved Sites dialog'
           }
