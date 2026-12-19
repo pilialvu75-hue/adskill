@@ -2,6 +2,10 @@ name: Tor per app local preview
 on:
   push:
     branches: [draft/android-tor-per-app-preview]
+  pull_request:
+    paths:
+      - '.github/workflows/tor-per-app-preview.yml'
+      - 'android/app/src/torPerAppPreview/**'
 permissions:
   contents: read
 jobs:
