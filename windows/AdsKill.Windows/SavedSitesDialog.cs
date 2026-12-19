@@ -4,6 +4,8 @@ namespace AdsKill.Windows;
 
 internal sealed class SavedSitesDialog : Form
 {
+    internal string? SelectedPage { get; private set; }
+
     internal SavedSitesDialog()
     {
         Text = "Siti salvati";
@@ -32,6 +34,12 @@ internal sealed class SavedSitesDialog : Form
             bar.Controls.Add(b);
         }
         Add("Salva sito", () => { status.Text = sites.Save(input.Text) ? "Pagina salvata." : "Indirizzo non valido, già salvato o elenco pieno."; Reload(); });
+        Add("Apri pagina", () => {
+            if (list.SelectedItem is not string page) return;
+            SelectedPage = SavedSites.Page(page);
+            if (SelectedPage is null) { status.Text = "Questa pagina non è apribile nella navigazione protetta."; return; }
+            DialogResult = DialogResult.OK;
+        });
         Add("Copia indirizzo", () => { if (list.SelectedItem is string page) { Clipboard.SetText(page); status.Text = "Indirizzo copiato."; } });
         Add("Rimuovi sito", () => { if (list.SelectedItem is string page && sites.Remove(page)) { Reload(); status.Text = "Sito rimosso."; } });
         Run(Reload);
