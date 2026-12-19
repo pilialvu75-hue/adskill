@@ -134,6 +134,9 @@ public final class TorReaderActivity extends Activity {
         address.setText(TorReaderNavigation.address(target));
         setOutcome(Outcome.NONE);
         if (transport.open(owner, target)) {
+            var keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
             status.setText("Connessione alla rete Tor…");
         }
     }
