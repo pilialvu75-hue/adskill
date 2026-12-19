@@ -1,4 +1,4 @@
-name: ADS Kill current Gecko: stock ETP per tab (closed TLS)
+name: "ADS Kill current Gecko: stock ETP per tab (closed TLS)"
 on:
   pull_request:
     paths:
