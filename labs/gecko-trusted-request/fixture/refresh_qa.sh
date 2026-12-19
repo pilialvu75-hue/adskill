@@ -100,6 +100,14 @@ tap() {
     sleep 1
   done
   echo "Missing UI state: $1"
+  python3 - "$d/ui.xml" <<'PY_UI' || true
+import sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter("node"):
+    if n.get("text") or n.get("content-desc"):
+        print(n.get("package"), n.get("text"), n.get("content-desc"), n.get("bounds"))
+PY_UI
+  adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
+  adb -s "$serial" logcat -d -s AndroidRuntime:E | tail -n 25 || true
   return 1
 }
 wait_marker() {
