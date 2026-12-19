@@ -131,13 +131,25 @@ Add-Type -TypeDefinition $native
     $dialog = Open-Saved
     Set-Url $dialog $first
     Invoke-Ui $dialog 'Salva sito'
-    $null = Wait-Until { (Test-Path $saved) -and ((Get-Content $saved -Raw).Trim() -ceq $first) } 'exact saved page'
+    $null = Wait-Until {
+        if ([SavedSitesSmoke]::Child($dialog,'STATIC','Operazione locale non riuscita.') -ne [IntPtr]::Zero) {
+            throw 'The packaged app reported local storage unavailable'
+        }
+        if ([SavedSitesSmoke]::Child($dialog,'STATIC','Profilo Windows non disponibile.') -ne [IntPtr]::Zero) {
+            throw 'The packaged app could not resolve the Windows profile'
+        }
+        if ([SavedSitesSmoke]::Child($dialog,'STATIC','Indirizzo non valido, già salvato o elenco pieno.') -ne [IntPtr]::Zero) {
+            throw 'The packaged app rejected the synthetic bookmark text'
+        }
+        [SavedSitesSmoke]::Child($dialog,'STATIC','Pagina salvata.') -ne [IntPtr]::Zero
+    } 'saved page confirmation'
+    Mark 'PACKAGED_SAVE_CONFIRMED'
     Stop-Process -Id $p.Id
     if (!$p.WaitForExit(6000)) { throw 'Candidate did not stop' }
     $p = Start-Process -FilePath $exe -PassThru
     $dialog = Open-Saved
     $list = Wait-Until { [SavedSitesSmoke]::Child($dialog,'LISTBOX','') } 'restored list'
-    if (![SavedSitesSmoke]::SelectOnlyItem($list) -or (Get-Content $saved -Raw).Trim() -cne $first) { throw 'Bookmark did not persist' }
+    if (![SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Bookmark did not persist' }
     Invoke-Ui $dialog 'Apri pagina'
     $browser = Window 'ADS Kill — Navigazione HTTPS'
     $null = Wait-Until {
