@@ -36,9 +36,16 @@ try {
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
     $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $Root 'leaf.cer'))
-    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
-    $store.Open('ReadWrite')
-    try { $store.Add($cert) } finally { $store.Close() }
+    Mark 'PROFILE_READY_FOR_USER_TRUST'
+    $tool = Join-Path $env:SystemRoot 'System32\certutil.exe'
+    $trust = Start-Process $tool -ArgumentList '-f','-user','-addstore','Root',(Join-Path $Root 'leaf.cer') -PassThru -WindowStyle Hidden
+    if (!$trust.WaitForExit(14000)) {
+        Stop-Process -Id $trust.Id -Force -ErrorAction SilentlyContinue
+        throw 'Timed out importing the synthetic certificate into CurrentUser Root'
+    }
+    if ($trust.ExitCode -ne 0 -or !(Test-Path ("Cert:\CurrentUser\Root\" + $cert.Thumbprint))) {
+        throw 'Synthetic certificate not trusted in CurrentUser Root'
+    }
     Mark 'TRUST_CURRENT_USER_ONLY'
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
