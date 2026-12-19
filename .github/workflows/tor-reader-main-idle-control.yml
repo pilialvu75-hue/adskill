@@ -69,7 +69,7 @@ jobs:
           adb -s "$serial" shell wm density 160
           # Disposable guest only: keep the device awake for the foreground idle test.
           adb -s "$serial" shell svc power stayon true
-          adb -s "$serial" shell settings put system screen_off_timeout 120000
+          adb -s "$serial" shell settings put system screen_off_timeout 600000
           adb -s "$serial" shell input keyevent 82
           if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
             echo 'Unexpected external Tor Browser'; exit 1
@@ -111,6 +111,14 @@ jobs:
             adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
             adb -s "$serial" shell dumpsys activity activities | sed -nE 's/.*topResumedActivity.*(MainActivity|ProtectedBrowserActivity|TorReaderActivity).*/QA_FOREGROUND \1/p' | head -2 || true
             adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null || true
+            # Print only OS exit metadata and code identifiers. Never log page text,
+            # request data, IP addresses, or exception messages.
+            adb -s "$serial" shell dumpsys activity exit-info "$app" |
+              grep -F "$app:torreader" |
+              sed -E 's/.*(process=).*?(reason=.+exitSubReason=\[[^]]+\] status=[^ ]+).*/QA_EXIT \2/; t; d' |
+              head -5 || true
+            adb -s "$serial" logcat -d -b crash -v brief AndroidRuntime:E libc:F DEBUG:F '*:S' |
+              python3 -c 'import re,sys; s=sys.stdin.read(); blocks=re.split(r"(?=E/AndroidRuntime.*FATAL EXCEPTION)",s); [print("QA_FATAL",*(re.findall(r"(?:[a-z][A-Za-z0-9_$]*\.)+[A-Z][\w$]*(?:Exception|Error)",b)[:4])) for b in blocks if "Process: dev.aivexus.adskill.beta:torreader," in b]' || true
             local root
             root="$d/ui.xml"
             if [[ -s "$root" ]]; then
@@ -175,6 +183,10 @@ jobs:
             local name="$1" marker="$2" started="$3"
             local deadline=$((SECONDS + 115))
             while (( SECONDS < deadline )); do
+              if [[ "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" != "$reader" ]]; then
+                echo "READER_PROCESS_CHANGED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return 1
+              fi
               if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 &&
                   grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
                   ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then
@@ -198,6 +210,7 @@ jobs:
             grep -F 'OK (1 test)' "$d/touch.log" >/dev/null
             # The cross-origin destination is only contacted after explicit consent.
             get_label 'Altro sito tramite Tor' >/dev/null
+            echo "PASS_LINK_DIALOG $label" | tee -a "$GITHUB_STEP_SUMMARY"
             tap 'Apri tramite Tor'
           }
           tap 'https://… oppure http://…onion'
