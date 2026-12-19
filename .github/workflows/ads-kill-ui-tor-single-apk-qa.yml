@@ -1,0 +1,95 @@
+name: ADS Kill .26 UI and Tor in one disposable APK
+on:
+  pull_request:
+    paths: ['.github/workflows/ads-kill-ui-tor-single-apk-qa.yml']
+permissions:
+  contents: read
+jobs:
+  one-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Compose the exact reviewed sources in temporary Git state and qualify one APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ui=4763c994d5a0b0531cb3337f143f2276c3e01768
+          tor=032c0f326d6f4e60d3ece04ffc9e0925355217ac
+          common=015ecb3a64624e799bb660d94652d0bb903c1fbb
+          git fetch --no-tags --depth=40 origin "$ui" "$tor"
+          test "$(git merge-base "$ui" "$tor")" = "$common"
+          git config user.name "Disposable QA"
+          git config user.email "fixture@localhost.invalid"
+          git checkout --detach "$ui"
+          git merge --no-ff --no-commit "$tor"
+          # No conflict resolution, production workflow dispatch, or feed/version edit.
+          git diff --cached --exit-code "$ui" -- . ':!.github/workflows/tor-reader-private-worker-candidate.yml' \
+            ':!tools/qa/ReaderTouch.java' ':!android/app/src/directOverlay/main/AndroidManifest.xml' \
+            ':!android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderActivity.java' \
+            ':!android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderTransport.java' \
+            ':!android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderWorkerService.java'
+          for path in \
+            android/app/src/directOverlay/main/AndroidManifest.xml \
+            android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderActivity.java \
+            android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderTransport.java \
+            android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderWorkerService.java \
+            tools/qa/ReaderTouch.java; do
+            test "$(git hash-object "$path")" = "$(git rev-parse "$tor:$path")"
+          done
+          echo 'PASS: exact browser and Tor sources composed without conflicts or production workflow changes.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Execute the already reviewed shell gates in series, sharing the same
+          # emulator, candidate APK, app UID, package, install and in-memory UI state.
+          python3 - "$RUNNER_TEMP/compose-qa.sh" <<'PY'
+          import sys,textwrap
+          from pathlib import Path
+          def block(path, step):
+              raw=Path(path).read_text().split(f"      - name: {step}\n",1)[1]
+              tail=raw.split("        run: |\n",1)[1].split("\n      - name:",1)[0]
+              return textwrap.dedent(tail)
+          browser=block(".github/workflows/ads-kill-beta26b3-upgrade-qa.yml",
+                        "Install authentic source builds in sequence with a disposable signing key")
+          tor=block(".github/workflows/tor-reader-private-worker-candidate.yml",
+                    "Follow visible Tor links without force-stop")
+          marker="# QA-only standalone instrumentation package; starting it does not restart the browser."
+          assert tor.count(marker)==1 and browser.count('install -r "$d/candidate.apk"')==1
+          tail=tor[tor.index(marker):]
+          assert 'install "$RUNNER_TEMP/tor-draft.apk"' not in tail
+          assert "emulator -avd" not in tail and "apksigner sign" not in tail
+          handoff=r'''
+          app=dev.aivexus.adskill.beta
+          serial=emulator-5554
+          export QA_PHASE=link
+          # Browser tests are offline. Reset only the disposable IME and stop the
+          # browser once between suites, before enabling network for Tor Check.
+          adb -s "$serial" shell ime reset
+          adb -s "$serial" shell am force-stop "$app"
+          adb -s "$serial" shell svc power stayon true
+          adb -s "$serial" shell settings put system screen_off_timeout 600000
+          adb -s "$serial" shell cmd connectivity airplane-mode disable
+          adb -s "$serial" shell svc wifi enable
+          installed="$(adb -s "$serial" shell pm path "$app" | sed -n 's/^package://p' | tr -d '\r')"
+          test -n "$installed"
+          expected_hash="$(sha256sum "$d/candidate.apk" | cut -d' ' -f1)"
+          running_hash="$(adb -s "$serial" exec-out cat "$installed" | sha256sum | cut -d' ' -f1)"
+          test "$expected_hash" = "$running_hash"
+          echo 'PASS: Tor suite uses the byte-identical installed candidate APK tested for UI.' | tee -a "$GITHUB_STEP_SUMMARY"
+          '''
+          after=r'''
+          last_hash="$(adb -s "$serial" exec-out cat "$installed" | sha256sum | cut -d' ' -f1)"
+          test "$expected_hash" = "$last_hash"
+          echo 'PASS: one build 31 APK kept its original install and bytes across both suites.' | tee -a "$GITHUB_STEP_SUMMARY"
+          '''
+          Path(sys.argv[1]).write_text('set -euo pipefail\nexport QA_BROWSER=classic\n'+browser+'\n'+handoff+'\n'+tail+'\n'+after)
+          PY
+          bash -n "$RUNNER_TEMP/compose-qa.sh"
+          bash "$RUNNER_TEMP/compose-qa.sh"
