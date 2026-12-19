@@ -1,0 +1,57 @@
+name: ADS Kill current Gecko: stock ETP per tab (closed TLS)
+on:
+  pull_request:
+    paths:
+      - labs/gecko-trusted-request/fixture/tab_etp_*
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayMozillaProtection.java
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
+      - .github/workflows/android-mozilla-tab-protection.yml
+permissions:
+  contents: read
+jobs:
+  emulated-gecko:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+        working-directory: labs/gecko-trusted-request/fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare disposable trust root, fixture and emulator
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq install libnss3-tools
+          d="$RUNNER_TEMP/gecko-probe"
+          mkdir -p "$d/nss" "$d/android/avd"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
+          printf 'subjectAltName=DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:doubleclick.net,DNS:aivexus.pages.dev,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
+          certutil -N -d "sql:$d/nss" --empty-password
+          certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "ndk;28.2.13676358" "$image"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name gecko-probe --package "$image" --path "$ANDROID_AVD_HOME/gecko-probe.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/gecko-probe.ini" && -s "$HOME/.android/avd/gecko-probe.ini" ]]; then
+            cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
+      - name: Compare stock session and Gecko-native standard opt-in
+        run: bash tab_etp_qa.sh
