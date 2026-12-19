@@ -179,13 +179,17 @@ internal sealed class BrowserForm : Form
             _open.PerformClick();
             await WaitDocument("/one");
             Record("TOOLBAR_TLS_FIRST_OK");
-            string reply = await core.ExecuteScriptAsync("typeof window.chrome?.webview?.postMessage");
-            if (reply != "\"undefined\"") {
-                // In some releases an exposed function rejects rather than disappearing.
-                string rejected = await core.ExecuteScriptAsync(
-                    "(() => { try { window.chrome.webview.postMessage('synthetic-fixture'); return false; } catch (_) { return true; } })()");
-                if (rejected != "true") throw new InvalidOperationException("PAGE_WEB_MESSAGE_ACCEPTED");
-            }
+            bool hostDelivery = false;
+            EventHandler<CoreWebView2WebMessageReceivedEventArgs> observe = (_, _) => hostDelivery = true;
+            core.WebMessageReceived += observe;
+            try {
+                // Older runtimes can retain a JavaScript stub. Read no message
+                // content: test the native receiving event rather than a JS throw.
+                await core.ExecuteScriptAsync(
+                    "(() => { try { window.chrome?.webview?.postMessage('synthetic-fixture'); } catch (_) {} })()");
+                await Task.Delay(750);
+                if (hostDelivery) throw new InvalidOperationException("PAGE_WEB_MESSAGE_DELIVERED");
+            } finally { core.WebMessageReceived -= observe; }
             Record("HOST_BRIDGE_BLOCKED");
             await core.ExecuteScriptAsync("document.querySelector('#local').click()");
             await WaitDocument("/two");
