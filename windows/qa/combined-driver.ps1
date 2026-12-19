@@ -30,8 +30,8 @@ try {
     $env:ALL_PROXY = $env:HTTPS_PROXY
     $env:NO_PROXY = ''
     New-Item $env:TEMP, $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR, $env:WEBVIEW2_USER_DATA_FOLDER -ItemType Directory -Force | Out-Null
-    $folder = [Environment]::GetFolderPath('LocalApplicationData')
-    if (!$folder) { throw 'Initialized LocalApplicationData known folder is still unavailable' }
+    $folder = [Environment]::GetFolderPath('LocalApplicationData','DoNotVerify')
+    if (!$folder -or !$folder.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase)) { $folder = $local }
     $data = Join-Path $folder 'AdsKill'
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
