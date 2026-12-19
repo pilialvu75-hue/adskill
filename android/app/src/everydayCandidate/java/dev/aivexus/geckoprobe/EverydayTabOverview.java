@@ -27,7 +27,8 @@ final class EverydayTabOverview {
         } catch (IllegalArgumentException ex) { return ""; }
     }
 
-    static void show(Activity owner, List<Card> cards, Runnable addTab) {
+    static void show(Activity owner, List<Card> cards, Runnable addTab,
+                     Runnable reopen, String reopenLabel) {
         var list = new LinearLayout(owner);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(owner, 12), dp(owner, 8), dp(owner, 12), dp(owner, 8));
@@ -37,6 +38,13 @@ final class EverydayTabOverview {
                 .setNegativeButton("Chiudi", null)
                 .setPositiveButton("+ Nuova scheda", (d, i) -> { if (addTab != null) addTab.run(); })
                 .create();
+        if (reopen != null) {
+            var undo = new Button(owner);
+            undo.setAllCaps(false);
+            undo.setText(reopenLabel);
+            undo.setOnClickListener(v -> { dialog.dismiss(); reopen.run(); });
+            list.addView(undo, new LinearLayout.LayoutParams(-1, dp(owner, 48)));
+        }
         for (int i = 0; i < cards.size(); i += 2) {
             var row = new LinearLayout(owner);
             list.addView(row);
