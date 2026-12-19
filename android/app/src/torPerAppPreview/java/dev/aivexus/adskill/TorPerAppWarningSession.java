@@ -5,8 +5,8 @@ import java.util.Map;
 
 /** In-memory UX policy only. Never changes Android VPN or routes a packet. */
 final class TorPerAppWarningSession {
-    enum Next { UNCHANGED, BLOCK_UNKNOWN, AVVISO, RIPROVA, CONTINUA_SENZA_VPN }
-    enum Choice { DISMISS, RETRY, CONTINUE_WITHOUT_VPN }
+    enum Next { UNCHANGED, BLOCK_UNKNOWN, AVVISO, RIPROVA, RIVEDI_PREFERENZA, CONTINUA_SENZA_VPN }
+    enum Choice { DISMISS, RETRY, REVIEW_PREFERENCE, CONTINUE_WITHOUT_VPN }
 
     private final Map<String, Episode> episodes = new HashMap<>();
     private static final class Episode {
@@ -22,6 +22,21 @@ final class TorPerAppWarningSession {
     }
 
     record Result(Next next, Object warningToken) {}
+    record RouteWarning(TorPerAppProfiles.Assessment assessment, Result session) {}
+
+    /** Classifies fresh synthetic observations before warning; no selection or connection changes. */
+    RouteWarning evaluateRoute(String name, int uid, TorPerAppProfiles.Attribution attribution,
+                               boolean installedInCurrentProfile, String self,
+                               Map<String, TorPerAppProfiles.Profile> selected,
+                               TorPerAppProfiles.Readiness readiness) {
+        boolean validUid = uid >= 0;
+        var effective = validUid ? attribution : TorPerAppProfiles.Attribution.INVALID_UID_OR_UNKNOWN;
+        var assessment = TorPerAppProfiles.assess(selected, name, effective,
+            installedInCurrentProfile, self, readiness);
+        var profile = selected == null || name == null ? null : selected.get(name);
+        return new RouteWarning(assessment, evaluate(name, uid, effective, installedInCurrentProfile,
+            self, profile, assessment.decision()));
+    }
 
     Result evaluate(String name, int uid, TorPerAppProfiles.Attribution attribution,
                     boolean installedInCurrentProfile, String self,
@@ -53,6 +68,7 @@ final class TorPerAppWarningSession {
             return Next.BLOCK_UNKNOWN;
         episodes.remove(name);
         if (choice == Choice.RETRY) return Next.RIPROVA;
+        if (choice == Choice.REVIEW_PREFERENCE) return Next.RIVEDI_PREFERENZA;
         if (choice == Choice.DISMISS || choice == null) return Next.AVVISO;
         // Replace the ticket so a stale second UI action cannot replay the decision.
         var accepted = new Episode(episode.profile, uid);
