@@ -1,0 +1,224 @@
+name: Released Tor reader single-request control versus repeat submit
+on:
+  push:
+    branches: [qa/android26-reader-main-idle-control]
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [idle_control, repeated_submit]
+    env:
+      QA_PHASE: ${{ matrix.phase }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare Android SDK without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Verify the exact published beta 2 APK without signing keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/published-beta2.apk"
+          curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+            -o "$apk" 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-android-beta-v0.1.26-beta2/AdsKill-Android-Beta-v0.1.26-beta2-signed.apk'
+          echo '7a61c6a0b0812551db5fd77567b67ca193a2f00c838711de8f620868357dbac8  '"$apk" | sha256sum --check
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" | grep -E "name='dev.aivexus.adskill.beta' versionCode='30'"
+
+      - name: Compare one read against a same-URL repeat through the visible button
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          d="$RUNNER_TEMP/tor-ui"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" platform-tools emulator "$image"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name torqa --package "$image" --path "$ANDROID_AVD_HOME/torqa.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/torqa.ini" && -s "$HOME/.android/avd/torqa.ini" ]]; then
+            cp "$HOME/.android/avd/torqa.ini" "$ANDROID_AVD_HOME/torqa.ini"
+          fi
+          emulator -avd torqa -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          serial=emulator-5554
+          for i in {1..90}; do
+            kill -0 "$ep"
+            if [[ "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s "$serial" shell wm size 320x640
+          adb -s "$serial" shell wm density 160
+          # Disposable guest only: keep the device awake for the foreground idle test.
+          adb -s "$serial" shell svc power stayon true
+          adb -s "$serial" shell settings put system screen_off_timeout 600000
+          adb -s "$serial" shell input keyevent 82
+          if adb -s "$serial" shell pm list packages | grep -q '^package:org.torproject.torbrowser'; then
+            echo 'Unexpected external Tor Browser'; exit 1
+          fi
+          adb -s "$serial" install "$RUNNER_TEMP/published-beta2.apk"
+          app=dev.aivexus.adskill.beta
+          adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          adb -s "$serial" shell input keyevent KEYCODE_MENU
+          stage=launch
+          diagnostics() {
+            local rc=$?
+            if [[ "$rc" = 0 ]]; then return; fi
+            echo "QA_FAILED stage=$stage status=$rc"
+            adb -s "$serial" shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -4 || true
+            adb -s "$serial" shell dumpsys window policy | grep -Ei 'keyguard.*(showing|occluded)|showing=.*(true|false)' | head -4 || true
+            adb -s "$serial" shell dumpsys activity activities | sed -nE 's/.*topResumedActivity.*(MainActivity|ProtectedBrowserActivity|TorReaderActivity).*/QA_FOREGROUND \1/p' | head -2 || true
+            adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null || true
+            # Print only OS exit metadata and code identifiers. Never log page text,
+            # request data, IP addresses, or exception messages.
+            sleep 3 # ActivityManager records exit information asynchronously.
+            adb -s "$serial" shell dumpsys activity exit-info "$app" |
+              python3 -c 'import re,sys; p=sys.argv[1]; print(*("QA_EXIT "+m.group(0) for l in sys.stdin if p in l for m in re.finditer(r"(?i)\b(?:reason|subreason|exitSubReason|status)\s*=\s*(?:\[?[-0-9]+\]?)",l)),sep="\n")' "$app:torreader" || true
+            adb -s "$serial" logcat -d -b crash -v brief |
+              python3 -c 'import re,sys; s=sys.stdin.read(); sections=re.split(r"(?=F/DEBUG.*Cmdline:)",s); [print("QA_SIGNAL",*(re.findall(r"signal [0-9]+ \(SIG[A-Z0-9]+\)",b)[:1]), "library_tor=" + str("libtor.so" in b), "tor_startup_symbol=" + str(any(x in b for x in ("hs_circuitmap_init", "hs_init", "Java_org_torproject_jni_TorService_runMain")))) for b in sections if "Cmdline: dev.aivexus.adskill.beta:torreader" in b]' || true
+            adb -s "$serial" logcat -d -b crash -v brief AndroidRuntime:E libc:F DEBUG:F '*:S' |
+              python3 -c 'import re,sys; s=sys.stdin.read(); blocks=re.split(r"(?=E/AndroidRuntime.*FATAL EXCEPTION)",s); [print("QA_FATAL",*(re.findall(r"(?:[a-z][A-Za-z0-9_$]*\.)+[A-Z][\w$]*(?:Exception|Error)",b)[:4])) for b in blocks if "Process: dev.aivexus.adskill.beta:torreader," in b]' || true
+            local root
+            root="$d/ui.xml"
+            if [[ -s "$root" ]]; then
+              for label in 'Navigazione protetta (beta)' 'Menu del browser' 'Lettore Tor integrato (solo testo)' 'Ricevuta tramite Tor. Solo testo.' 'Nessun tentativo fuori da Tor.'; do
+                if grep -Fq "$label" "$root"; then echo "QA_KNOWN_LABEL $label"; fi
+              done
+            fi
+          }
+          trap diagnostics ERR
+          # Enter as the real Android launcher does: this release opens the browser directly.
+          adb -s "$serial" shell am start -W -a android.intent.action.MAIN \
+            -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+          for i in {1..10}; do
+            activity=$(adb -s "$serial" shell dumpsys activity activities)
+            if grep -Eq 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*ProtectedBrowserActivity' <<<"$activity"
+          echo 'PASS_LAUNCHER published beta 2 opened Classic browser' | tee -a "$GITHUB_STEP_SUMMARY"
+          get_label() {
+            adb -s "$serial" shell uiautomator dump /sdcard/torqa.xml >/dev/null
+            adb -s "$serial" pull /sdcard/torqa.xml "$d/ui.xml" >/dev/null
+            python3 - "$d/ui.xml" "$1" <<'PY'
+          import sys,re,xml.etree.ElementTree as ET
+          for node in ET.parse(sys.argv[1]).iter('node'):
+              if sys.argv[2].casefold() not in (node.get('text','').casefold(),node.get('content-desc','').casefold()):
+                  continue
+              l,t,r,b = map(int,re.findall(r'\d+',node.get('bounds','')))
+              if r>l and b>t:
+                  print((l+r)//2,(t+b)//2)
+                  raise SystemExit(0)
+          raise SystemExit(1)
+          PY
+          }
+          tap() {
+            local xy px py
+            for i in {1..8}; do
+              if xy=$(get_label "$1" 2>/dev/null); then
+                read -r px py <<<"$xy"
+                adb -s "$serial" shell input tap "$px" "$py"
+                return
+              fi
+              sleep 1
+            done
+            echo "Missing visible control: $1"; return 1
+          }
+          stage=browser_menu
+          tap 'Menu del browser'
+          tap 'Tor'
+          tap 'Lettore Tor integrato (solo testo)'
+          stage=reader_open
+          for i in {1..8}; do
+            if get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          get_label 'Tor fermo. Inserisci un indirizzo e premi Apri tramite Tor.' >/dev/null
+          echo 'PASS_READER_ENTRY from browser menu without third-party Tor app' | tee -a "$GITHUB_STEP_SUMMARY"
+          normal=$(adb -s "$serial" shell pidof "$app" | tr -d '\r')
+          reader=$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')
+          test -n "$normal" && test -n "$reader" && test "$normal" != "$reader"
+          wait_page() {
+            local name="$1" marker="$2" started="$3"
+            local deadline=$((SECONDS + 115))
+            while (( SECONDS < deadline )); do
+              if [[ "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" != "$reader" ]]; then
+                echo "READER_PROCESS_CHANGED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return 1
+              fi
+              if get_label 'Ricevuta tramite Tor. Solo testo.' >/dev/null 2>&1 &&
+                  grep -Fi "$marker" "$d/ui.xml" >/dev/null &&
+                  ! grep -F 'android.webkit.WebView' "$d/ui.xml" >/dev/null; then
+                test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+                echo "PASS_PAGE $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"
+                return
+              fi
+              if grep -F 'Nessun tentativo fuori da Tor.' "$d/ui.xml" >/dev/null; then break; fi
+              sleep 1
+            done
+            echo "NOT_VERIFIED $name milliseconds=$(( $(date +%s%3N) - started ))" | tee -a "$GITHUB_STEP_SUMMARY"; return 1
+          }
+          no_tor_service() {
+            local services
+            services=$(adb -s "$serial" shell dumpsys activity services "$app") || return 1
+            ! grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' <<<"$services" >/dev/null
+          }
+          tap 'https://… oppure http://…onion'
+          adb -s "$serial" shell input text 'https://check.torproject.org/'
+          started=$(date +%s%3N)
+          tap 'Apri tramite Tor'
+          stage=initial_https
+          wait_page INITIAL 'Congratulations' "$started"
+          if [[ "$QA_PHASE" == idle_control ]]; then
+            stage=single_read_idle
+            started=$(date +%s%3N)
+            for i in {1..9}; do
+              sleep 5
+              test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+              no_tor_service
+            done
+            wait_page IDLE_CONTROL 'Congratulations' "$started"
+            echo 'PASS_ONE_READ_STAYS_VISIBLE without a second request' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            stage=same_address_second_submit
+            get_label 'https://check.torproject.org/' >/dev/null
+            started=$(date +%s%3N)
+            tap 'Apri tramite Tor'
+            for i in {1..6}; do
+              if get_label 'Connessione alla rete Tor…' >/dev/null 2>&1; then
+                echo 'SECOND_SUBMIT_STARTED same URL, no page link or dialog' | tee -a "$GITHUB_STEP_SUMMARY"
+                break
+              fi
+              sleep 1
+            done
+            grep -Fq 'Connessione alla rete Tor…' "$d/ui.xml"
+            wait_page SAME_ADDRESS_SECOND 'Congratulations' "$started"
+            echo 'PASS_SECOND_READ_STAYS_VISIBLE after repeating the same address' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          stage=home
+          adb -s "$serial" shell input keyevent KEYCODE_HOME
+          no_tor_service
