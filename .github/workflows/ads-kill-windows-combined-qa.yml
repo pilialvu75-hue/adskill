@@ -1,0 +1,46 @@
+name: ADS Kill Windows packaged browser and saved pages
+on:
+  pull_request:
+    paths:
+      - windows/**
+      - .github/workflows/ads-kill-windows-combined-qa.yml
+permissions:
+  contents: read
+jobs:
+  packaged-browser:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build normal package with no test observer or test switches
+        shell: pwsh
+        run: |
+          $code = Get-Content windows/AdsKill.Windows/BrowserForm.cs,windows/AdsKill.Windows/Program.cs -Raw
+          if (($code -join "") -match '(ADSKILL_UI_SMOKE|--qa-browser|browser-qa\.example\.test|test fixture|--host-resolver-rules)') { throw 'QA code in normal app' }
+          dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false --output qa-dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Join-Path (Resolve-Path qa-dist) 'AdsKill.Windows.exe'
+          $tool = Get-ChildItem (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin') -Filter 'mt.exe' -Recurse -File |
+            Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$tool) { throw 'Manifest tool not available' }
+          & $tool.FullName -nologo "-inputresource:$exe;#1" "-out:$env:RUNNER_TEMP\adskill-combined.manifest"
+          if ($LASTEXITCODE) { throw 'Executable manifest not readable' }
+          [xml]$manifest = Get-Content "$env:RUNNER_TEMP\adskill-combined.manifest" -Raw
+          $level = $manifest.SelectNodes("//*[local-name()='requestedExecutionLevel']")
+          if ($level.Count -ne 1 -or $level[0].level -cne 'asInvoker' -or $level[0].uiAccess -cne 'false') { throw 'Unexpected elevation manifest' }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  AdsKill.Windows.exe" | Set-Content qa-dist/SHA256SUMS.txt -Encoding utf8
+          Copy-Item windows/README.md qa-dist
+          Compress-Archive -Path qa-dist/AdsKill.Windows.exe,qa-dist/SHA256SUMS.txt,qa-dist/README.md -DestinationPath qa-portable.zip
+      - name: Exercise packaged WinForms entry as synthetic standard user
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./windows/qa/combined-smoke.ps1
