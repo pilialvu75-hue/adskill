@@ -18,11 +18,11 @@ open_favorite 'Selected fixture' 'Riprendi da dove ero'
 wait_count BOOK_TRACKED_SECOND 2
 test "$(count BOOK_TRACKED_FIRST)" = 1
 
-open_favorite 'Unchecked fixture' 'Open in protected browsing'
+open_favorite 'Unchecked fixture' 'Open in protected browser'
 wait_count BOOK_UNCHECKED_FIRST 1
 tap 'Unchecked next chapter'
 wait_count BOOK_UNCHECKED_SECOND 1
-open_favorite 'Unchecked fixture' 'Open in protected browsing'
+open_favorite 'Unchecked fixture' 'Open in protected browser'
 wait_count BOOK_UNCHECKED_FIRST 2
 test "$(count BOOK_UNCHECKED_SECOND)" = 1
 test "$(count BOOK_UNRELATED)" = 1
