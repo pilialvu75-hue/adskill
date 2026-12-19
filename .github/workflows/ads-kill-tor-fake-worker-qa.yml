@@ -318,10 +318,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.6.0'
       - name: Disposable Android reader and real Guardian worker
         shell: bash
         run: |
@@ -367,10 +367,10 @@ jobs:
           include ':app'
           GRADLE
           cat > "$d/app/build.gradle" <<'GRADLE'
-          plugins { id 'com.android.application' version '8.7.3' }
+          plugins { id 'com.android.application' version '9.4.0' }
           android {
               namespace 'dev.aivexus.adskill'
-              compileSdk 35
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
               defaultConfig {
                   applicationId 'dev.aivexus.qa.guardianprobe'
                   versionCode 1
@@ -495,13 +495,13 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
-          "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" platform-tools emulator "$image"
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
           printf '%s\n' 'android.useAndroidX=true' > "$d/gradle.properties"
           gradle -p "$d" --no-daemon :app:assembleDebug
           apk="$d/app/build/outputs/apk/debug/app-debug.apk"
           unzip -Z1 "$apk" > "$d/inventory"
           grep -Fx lib/x86_64/libtor.so "$d/inventory"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export ANDROID_USER_HOME="$d/android"
