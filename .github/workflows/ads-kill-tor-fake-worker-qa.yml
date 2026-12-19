@@ -184,7 +184,7 @@ jobs:
           "$bt/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o raw.apk
           zip -jq raw.apk dex/classes.dex
           "$bt/aapt2" dump permissions raw.apk > permissions.txt
-          ! grep -qi 'uses-permission' permissions.txt
+          if grep -qi 'uses-permission' permissions.txt; then echo 'Fixture unexpectedly requests a permission'; exit 1; fi
           "$bt/zipalign" -f 4 raw.apk aligned.apk
           keytool -genkeypair -keystore ephemeral.p12 -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
           "$bt/apksigner" sign --ks ephemeral.p12 --ks-pass pass:disposable --out fixture.apk aligned.apk
