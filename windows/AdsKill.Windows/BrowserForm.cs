@@ -210,6 +210,16 @@ internal sealed class BrowserTab : UserControl
             core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += GuardNavigate;
             core.FrameNavigationStarting += GuardNavigate;
+            // NavigationStarting also controls display, but may be too late
+            // to prevent transport of a follow-up document request.
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, e) => {
+                if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
+                    BrowserAddress.Origin(document!) == _approvedOrigin) return;
+                e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
+                    "Content-Type: text/plain\r\nCache-Control: no-store\r\n");
+            };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
