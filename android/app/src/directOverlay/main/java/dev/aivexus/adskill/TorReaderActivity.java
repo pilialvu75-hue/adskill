@@ -88,6 +88,19 @@ public final class TorReaderActivity extends Activity {
         submit = new Button(this);
         submit.setText("Apri tramite Tor");
         submit.setOnClickListener(v -> requestPage());
+        address.setOnEditorActionListener((view, action, key) -> {
+            if (key == null) {
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_GO) return false;
+                requestPage();
+                return true;
+            }
+            if (key.getKeyCode() != android.view.KeyEvent.KEYCODE_ENTER
+                    && key.getKeyCode() != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+            // Consume both phases, send on release only. The button and keyboard
+            // share the same foreground, availability and destination checks.
+            if (key.getAction() == android.view.KeyEvent.ACTION_UP && !key.isCanceled()) requestPage();
+            return true;
+        });
         var actions = new LinearLayout(this);
         back = new Button(this);
         back.setText("Indietro");
@@ -121,6 +134,7 @@ public final class TorReaderActivity extends Activity {
     }
 
     private void requestPage() {
+        if (!foreground || !ready || isFinishing()) return;
         var target = TorReaderClient.target(address.getText().toString());
         if (target == null) {
             address.setError("Serve un indirizzo HTTPS o .onion v3, senza credenziali o parametri.");
