@@ -53,3 +53,92 @@ jobs:
           name: ADS-Kill-Windows-0.2.2-beta1
           path: AdsKill-Windows-v0.2.2-beta1-win-x64.zip
           retention-days: 30
+      - name: Verify the portable ZIP and exercise the Saved Sites dialog
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unpack = Join-Path $env:RUNNER_TEMP ("adskill-portable-" + [guid]::NewGuid().ToString("N"))
+          Expand-Archive -LiteralPath 'AdsKill-Windows-v0.2.2-beta1-win-x64.zip' -DestinationPath $unpack
+          $names = @(Get-ChildItem -LiteralPath $unpack -Force | ForEach-Object Name | Sort-Object)
+          if (($names -join ',') -cne 'AdsKill.Windows.exe,README.md,SHA256SUMS.txt') { throw "Unexpected ZIP contents" }
+          $exe = Join-Path $unpack 'AdsKill.Windows.exe'
+          $digest = (Get-Content -LiteralPath (Join-Path $unpack 'SHA256SUMS.txt') -Raw).Trim()
+          if ($digest -cnotmatch '^([A-F0-9]{64})  AdsKill\.Windows\.exe$') { throw "Malformed checksum receipt" }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $Matches[1]) { throw "Wrong packaged binary digest" }
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.2([.+-]|$)') { throw "Wrong packaged product version" }
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter 'mt.exe' -Recurse -File |
+            Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $mt) { throw "Windows SDK manifest tool not found" }
+          $manifest = Join-Path $unpack 'checked.manifest'
+          & $mt.FullName -nologo "-inputresource:$exe;#1" "-out:$manifest"
+          if ($LASTEXITCODE -ne 0) { throw "Executable manifest could not be read" }
+          [xml]$xml = Get-Content -LiteralPath $manifest -Raw
+          $level = $xml.SelectNodes("//*[local-name()='requestedExecutionLevel']")
+          if ($level.Count -ne 1 -or $level[0].level -cne 'asInvoker' -or $level[0].uiAccess -cne 'false') {
+            throw "Unexpected executable elevation manifest"
+          }
+          Write-Host "PASS: portable ZIP inventory, EXE version, SHA-256, asInvoker and no uiAccess."
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $desc = [System.Windows.Automation.TreeScope]::Descendants
+          $children = [System.Windows.Automation.TreeScope]::Children
+          $ae = [System.Windows.Automation.AutomationElement]
+          function Wait-Until([scriptblock]$probe, [string]$stage) {
+            for ($n=0; $n -lt 40; $n++) {
+              $found = & $probe
+              if ($found) { return $found }
+              Start-Sleep -Milliseconds 250
+            }
+            throw "Saved Sites QA did not reach: $stage"
+          }
+          function Find-Name($parent, [string]$name) {
+            $cond = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, $name)
+            return $parent.FindFirst($desc, $cond)
+          }
+          function Find-Type($parent, $kind) {
+            $cond = [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, $kind)
+            return $parent.FindFirst($desc, $cond)
+          }
+          function Invoke-Ui($parent, [string]$name) {
+            $control = Wait-Until { Find-Name $parent $name } $name
+            $pattern = $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+          }
+          function Open-Saved($process) {
+            $condition = [System.Windows.Automation.PropertyCondition]::new($ae::ProcessIdProperty, [int]$process.Id)
+            $main = Wait-Until { $root.FindFirst($children, $condition) } 'portable main window'
+            Invoke-Ui $main 'Siti salvati'
+            $name = [System.Windows.Automation.PropertyCondition]::new($ae::NameProperty, 'Siti salvati')
+            $kind = [System.Windows.Automation.PropertyCondition]::new($ae::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+            $dialog = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@($condition, $name, $kind))
+            return Wait-Until { $root.FindFirst($desc, $dialog) } 'Saved Sites dialog'
+          }
+          if ($env:GITHUB_ACTIONS -cne 'true') { throw "Only run this smoke test in disposable hosted Actions" }
+          $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AdsKill'
+          if (Test-Path -LiteralPath $data) { throw "Refusing to use pre-existing ADS Kill data" }
+          $saved = Join-Path $data 'saved-sites-v1.txt'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+          $env:ALL_PROXY = $env:HTTPS_PROXY
+          $env:NO_PROXY = ''
+          $process = $null
+          try {
+            $process = Start-Process -FilePath $exe -PassThru
+            $window = Open-Saved $process
+            $inputBox = Wait-Until { Find-Type $window ([System.Windows.Automation.ControlType]::Edit) } 'HTTPS input'
+            $value = $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            $value.SetValue('https://example.net/read/1')
+            Invoke-Ui $window 'Salva sito'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Content -LiteralPath $saved -Raw).Trim() -ceq 'https://example.net/') } 'saved home'
+            Stop-Process -Id $process.Id
+            $process.WaitForExit()
+            $process = Start-Process -FilePath $exe -PassThru
+            $window = Open-Saved $process
+            $item = Wait-Until { Find-Name $window 'https://example.net/' } 'persisted saved home'
+            $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Invoke-Ui $window 'Rimuovi sito'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Item -LiteralPath $saved).Length -eq 0) } 'removed saved home'
+            Write-Host 'PASS: unpacked EXE main window → Siti salvati → save HTTPS home → relaunch → remove.'
+          } finally {
+            if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id }
+            Remove-Item -LiteralPath $saved -ErrorAction SilentlyContinue
+          }
