@@ -1,4 +1,4 @@
-name: Exact main live Tor links, cached Back and pause
+name: Released Tor reader single-request control versus repeat submit
 on:
   push:
     branches: [qa/android26-reader-main-idle-control]
@@ -7,7 +7,13 @@ permissions:
 jobs:
   unsigned:
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [idle_control, repeated_submit]
+    env:
+      QA_PHASE: ${{ matrix.phase }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +42,7 @@ jobs:
           "$bt/apksigner" verify --print-certs "$apk"
           "$bt/aapt" dump badging "$apk" | grep -E "name='dev.aivexus.adskill.beta' versionCode='30'"
 
-      - name: Follow visible Tor links without force-stop
+      - name: Compare one read against a same-URL repeat through the visible button
         shell: bash
         run: |
           set -euo pipefail
@@ -76,30 +82,6 @@ jobs:
           fi
           adb -s "$serial" install "$RUNNER_TEMP/published-beta2.apk"
           app=dev.aivexus.adskill.beta
-          # QA-only standalone instrumentation package; starting it does not restart the browser.
-          mkdir -p android/tortouch/src/main android/tortouch/src/androidTest/java/dev/aivexus/qa
-          echo "include ':tortouch'" >> android/settings.gradle
-          cp tools/qa/ReaderTouch.java android/tortouch/src/androidTest/java/dev/aivexus/qa/ReaderTouch.java
-          echo '<manifest/>' > android/tortouch/src/main/AndroidManifest.xml
-          cat > android/tortouch/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
-          android {
-              namespace 'dev.aivexus.qa'
-              compileSdk 35
-              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-              defaultConfig {
-                  applicationId 'dev.aivexus.qa'
-                  minSdk 29
-                  targetSdk 35
-                  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-              }
-          }
-          dependencies { androidTestImplementation 'androidx.test:runner:1.6.2' }
-          EOF
-          gradle -p android --no-daemon :tortouch:assembleDebug :tortouch:assembleDebugAndroidTest -PadskillDirectArm64=true -PadskillOtaBeta=true
-          adb -s "$serial" install android/tortouch/build/outputs/apk/debug/tortouch-debug.apk
-          adb -s "$serial" install -t android/tortouch/build/outputs/apk/androidTest/debug/tortouch-debug-androidTest.apk
-          # The shim build/install can consume much of the screen-awake budget.
           adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
           adb -s "$serial" shell input keyevent KEYCODE_MENU
           stage=launch
@@ -117,7 +99,7 @@ jobs:
             adb -s "$serial" shell dumpsys activity exit-info "$app" |
               python3 -c 'import re,sys; p=sys.argv[1]; print(*("QA_EXIT "+m.group(0) for l in sys.stdin if p in l for m in re.finditer(r"(?i)\b(?:reason|subreason|exitSubReason|status)\s*=\s*(?:\[?[-0-9]+\]?)",l)),sep="\n")' "$app:torreader" || true
             adb -s "$serial" logcat -d -b crash -v brief |
-              python3 -c 'import re,sys; s=sys.stdin.read(); sections=re.split(r"(?=F/DEBUG.*Cmdline:)",s); [print("QA_SIGNAL",*(re.findall(r"signal [0-9]+ \(SIG[A-Z0-9]+\)",b)[:1])) for b in sections if "Cmdline: dev.aivexus.adskill.beta:torreader" in b]' || true
+              python3 -c 'import re,sys; s=sys.stdin.read(); sections=re.split(r"(?=F/DEBUG.*Cmdline:)",s); [print("QA_SIGNAL",*(re.findall(r"signal [0-9]+ \(SIG[A-Z0-9]+\)",b)[:1]), "library_tor=" + str("libtor.so" in b), "tor_startup_symbol=" + str(any(x in b for x in ("hs_circuitmap_init", "hs_init", "Java_org_torproject_jni_TorService_runMain")))) for b in sections if "Cmdline: dev.aivexus.adskill.beta:torreader" in b]' || true
             adb -s "$serial" logcat -d -b crash -v brief AndroidRuntime:E libc:F DEBUG:F '*:S' |
               python3 -c 'import re,sys; s=sys.stdin.read(); blocks=re.split(r"(?=E/AndroidRuntime.*FATAL EXCEPTION)",s); [print("QA_FATAL",*(re.findall(r"(?:[a-z][A-Za-z0-9_$]*\.)+[A-Z][\w$]*(?:Exception|Error)",b)[:4])) for b in blocks if "Process: dev.aivexus.adskill.beta:torreader," in b]' || true
             local root
@@ -205,38 +187,38 @@ jobs:
             services=$(adb -s "$serial" shell dumpsys activity services "$app") || return 1
             ! grep -E 'ServiceRecord.*org[.]torproject[.]jni[.]TorService' <<<"$services" >/dev/null
           }
-          link() {
-            local label="$1"
-            adb -s "$serial" shell am instrument -w -e class dev.aivexus.qa.ReaderTouch -e label "$label" dev.aivexus.qa.test/androidx.test.runner.AndroidJUnitRunner | tee "$d/touch.log"
-            grep -F 'OK (1 test)' "$d/touch.log" >/dev/null
-            # The cross-origin destination is only contacted after explicit consent.
-            get_label 'Altro sito tramite Tor' >/dev/null
-            echo "PASS_LINK_DIALOG $label" | tee -a "$GITHUB_STEP_SUMMARY"
-            tap 'Apri tramite Tor'
-          }
           tap 'https://… oppure http://…onion'
           adb -s "$serial" shell input text 'https://check.torproject.org/'
           started=$(date +%s%3N)
           tap 'Apri tramite Tor'
           stage=initial_https
           wait_page INITIAL 'Congratulations' "$started"
-          started=$(date +%s%3N)
-          stage=first_link
-          link 'Forum'
-          wait_page LINK_ONE 'Tor Project Forum' "$started"
-          started=$(date +%s%3N)
-          stage=back_and_idle
-          tap 'Indietro'
-          wait_page BACK 'Congratulations' "$started"
-          no_tor_service
-          for i in {1..7}; do sleep 5; no_tor_service; done
-          started=$(date +%s%3N)
-          wait_page AFTER_PAUSE 'Congratulations' "$started"
-          started=$(date +%s%3N)
-          stage=second_link
-          link 'Volunteer'
-          wait_page LINK_TWO 'Tor Project' "$started"
+          if [[ "$QA_PHASE" == idle_control ]]; then
+            stage=single_read_idle
+            started=$(date +%s%3N)
+            for i in {1..9}; do
+              sleep 5
+              test "$(adb -s "$serial" shell pidof "$app:torreader" | tr -d '\r')" = "$reader"
+              no_tor_service
+            done
+            wait_page IDLE_CONTROL 'Congratulations' "$started"
+            echo 'PASS_ONE_READ_STAYS_VISIBLE without a second request' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            stage=same_address_second_submit
+            get_label 'https://check.torproject.org/' >/dev/null
+            started=$(date +%s%3N)
+            tap 'Apri tramite Tor'
+            for i in {1..6}; do
+              if get_label 'Connessione alla rete Tor…' >/dev/null 2>&1; then
+                echo 'SECOND_SUBMIT_STARTED same URL, no page link or dialog' | tee -a "$GITHUB_STEP_SUMMARY"
+                break
+              fi
+              sleep 1
+            done
+            grep -Fq 'Connessione alla rete Tor…' "$d/ui.xml"
+            wait_page SAME_ADDRESS_SECOND 'Congratulations' "$started"
+            echo 'PASS_SECOND_READ_STAYS_VISIBLE after repeating the same address' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           stage=home
           adb -s "$serial" shell input keyevent KEYCODE_HOME
           no_tor_service
-          echo 'PASS: fresh link, Back, foreground idle with no Tor binding, second link, Home teardown'
