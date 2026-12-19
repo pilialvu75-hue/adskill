@@ -158,9 +158,15 @@ swipe 355 375 355 800
 sleep 2
 test "$(count BLOCKED_PAGE)" = 1   # site CSS reserves that vertical gesture
 
+echo 'PASS: Gecko launcher and closed HTTPS gesture counts before Settings.'
 tap 'Browser menu'
 tap 'Settings'
-adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+for i in {1..15}; do
+  adb -s "$serial" shell dumpsys activity activities > "$d/activities"
+  if grep -Eq 'topResumedActivity.*MainActivity' "$d/activities"; then break; fi
+  sleep .5
+done
+grep -E 'topResumedActivity.*MainActivity' "$d/activities"
 swipe 355 375 355 800
 sleep 1
 test "$(count BLOCKED_PAGE)" = 1
