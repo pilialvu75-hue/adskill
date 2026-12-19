@@ -1,4 +1,6 @@
 # Runs after the stock closed fixture and reuses the same installed test APK.
+tap 'Aggiungi una scheda'
+tap 'Choose tab'
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/grid.xml"
 python3 - "$d/grid.xml" <<'PY'
@@ -9,7 +11,7 @@ card = lambda k: next(n for n in nodes if n.get("content-desc", "").startswith(f
 a,b = bounds(card(2)), bounds(card(4))
 assert a[2] <= b[0] and a[1] == b[1] and a[3] == b[3], (a,b)
 assert sum(n.get("selected") == "true" for n in (card(2), card(4))) == 1
-plus = next(n for n in nodes if n.get("content-desc") == "Nuova scheda")
+plus = next(n for n in nodes if n.get("content-desc") == "Aggiungi una scheda")
 p=bounds(plus)
 assert p[0] >= b[0] and p[1] > b[3], (p,b)
 PY
@@ -23,7 +25,7 @@ adb -s "$serial" shell am force-stop "$app"
 adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.ProtectedBrowserActivity"
 wait_activity ProtectedBrowserActivity
 tap 'Schede (1/8)'
-tap 'Nuova scheda'
+tap 'Aggiungi una scheda'
 tap 'Schede (2/8)'
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-grid.xml"
