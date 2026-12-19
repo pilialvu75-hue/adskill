@@ -11,7 +11,13 @@ try {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
         -not $id.Name.Split('\')[-1].StartsWith('AKWinQA')) { throw 'Expected only a synthetic non-admin identity' }
     Mark 'NON_ELEVATED_SYNTHETIC_ENTRY'
-    $profile = [Environment]::GetFolderPath('UserProfile')
+    # A new synthetic user may receive an empty known-folder value before first use.
+    $name = $id.Name.Split('\')[-1]
+    $profile = [Environment]::GetFolderPath('UserProfile','DoNotVerify')
+    if (!$profile -or [IO.Path]::GetFileName($profile) -cne $name) {
+        $profile = Join-Path (Join-Path $env:SystemDrive 'Users') $name
+    }
+    if (!(Test-Path -LiteralPath $profile -PathType Container)) { throw 'Synthetic profile was not loaded' }
     $local = Join-Path $profile 'AppData\Local'
     $env:LOCALAPPDATA = $local
     $env:TEMP = Join-Path $local 'Temp'
@@ -24,7 +30,9 @@ try {
     $env:ALL_PROXY = $env:HTTPS_PROXY
     $env:NO_PROXY = ''
     New-Item $env:TEMP, $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR, $env:WEBVIEW2_USER_DATA_FOLDER -ItemType Directory -Force | Out-Null
-    $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AdsKill'
+    $folder = [Environment]::GetFolderPath('LocalApplicationData')
+    if (!$folder) { throw 'Initialized LocalApplicationData known folder is still unavailable' }
+    $data = Join-Path $folder 'AdsKill'
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
     $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $Root 'leaf.cer'))
@@ -179,7 +187,7 @@ Add-Type -TypeDefinition $native
     if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $second) { throw 'Unexpected different-origin address' }
     Mark 'BROWSER_BACK_FORWARD_RELOAD_AND_CROSS_GUARD'
 } catch {
-    Mark ('FAIL: ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
+    Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
 } finally {
     if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
