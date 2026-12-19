@@ -14,7 +14,11 @@ if ($Child) {
         $env:TEMP = $scratch
         $env:TMP = $scratch
         $bin = Join-Path $Slot 'tor.exe'
-        if ((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -cne '67A4E82AF0FF88E04D0CDA06D185CE9F140001F182D485295F6E0442925ABF43') {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $stream = [IO.File]::OpenRead($bin)
+        try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $stream.Dispose(); $sha.Dispose() }
+        if ($actual -cne '67A4E82AF0FF88E04D0CDA06D185CE9F140001F182D485295F6E0442925ABF43') {
             throw 'Unexpected runtime bytes'
         }
         $stdout = Join-Path $scratch 'tor.txt'
@@ -28,7 +32,7 @@ if ($Child) {
         while (![IO.File]::Exists((Join-Path $Slot 'stop.flag'))) {
             if ($worker.HasExited) { throw ('Worker exited before explicit stop; code ' + $worker.ExitCode) }
             if ([DateTime]::UtcNow -gt $deadline) { throw 'Explicit stop signal was not received' }
-            Start-Sleep -Milliseconds 200
+            [Threading.Thread]::Sleep(200)
         }
         if ($worker.HasExited) { throw 'Worker was already gone when told to stop' }
         Stop-Process -Id $worker.Id -Force
