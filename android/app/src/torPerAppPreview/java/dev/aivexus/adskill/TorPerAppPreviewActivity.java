@@ -9,21 +9,24 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
 /** Opt-in debug UX only. No VPN, no requirement for internet, no launch of listed apps. */
 public final class TorPerAppPreviewActivity extends Activity {
-    private static final String KEY = "package_allowlist";
-    private final Map<String, CheckBox> boxes = new HashMap<>();
+    private static final String LEGACY_KEY = "package_allowlist";
+    private static final String KEY = "local_profiles";
+    private final Map<String, Spinner> controls = new HashMap<>();
     private SharedPreferences preferences;
     private TextView status;
 
@@ -70,54 +73,100 @@ public final class TorPerAppPreviewActivity extends Activity {
         header.setTextSize(25);
         list.addView(header);
         var explanation = new TextView(this);
-        explanation.setText("Tor disattivato. Salvi solo una lista locale, senza cambiare connessioni o DNS.\n\n"
-            + "Una futura attivazione userebbe Tor solo per queste app, al posto della VPN DNS di ADS Kill. "
-            + "Il paese di uscita non si sceglie per app: l’uscita è assegnata automaticamente da Tor. "
-            + "Il lettore Tor integrato è una funzione separata.");
+        explanation.setText("Solo preferenze locali. Tor e VPN non sono attivi: "
+            + "non cambiano connessioni, DNS o paese di uscita. "
+            + "Il lettore Tor integrato è separato.");
         list.addView(explanation);
         status = new TextView(this);
         list.addView(status);
         var apps = currentProfileApps();
-        Set<String> stored;
+        Map<String, TorPerAppProfiles.Profile> loaded;
         try {
-            stored = new HashSet<>(preferences.getStringSet(KEY, Set.of()));
-        } catch (ClassCastException invalid) {
-            stored = Set.of();
+            if (preferences.contains(KEY)) {
+                loaded = TorPerAppProfiles.decodePreview(preferences.getStringSet(KEY, Set.of()),
+                    apps.keySet(), getPackageName());
+            } else {
+                var old = preferences.getStringSet(LEGACY_KEY, Set.of());
+                if (old.isEmpty()) loaded = Map.of();
+                else {
+                    if (!TorPerAppSelection.valid(old, apps.keySet(), getPackageName()))
+                        throw new IllegalArgumentException("Invalid legacy apps");
+                    var migrated = new HashMap<String, TorPerAppProfiles.Profile>();
+                    for (String name : old)
+                        migrated.put(name, new TorPerAppProfiles.Profile(TorPerAppProfiles.Mode.TOR_AUTO, null));
+                    loaded = Map.copyOf(migrated);
+                }
+            }
+        } catch (ClassCastException | IllegalArgumentException invalid) {
+            loaded = Map.of();
+            status.setText("Una preferenza non è più disponibile. Rivedi le assegnazioni prima di salvarle.");
         }
-        Set<String> saved = stored;
-        boolean known = TorPerAppSelection.valid(saved, apps.keySet(), getPackageName());
-        if (!saved.isEmpty() && !known) status.setText("Una scelta salvata non è più disponibile. Seleziona di nuovo le app.");
+        var saved = loaded;
         if (apps.isEmpty()) status.setText("Nessuna app selezionabile in questo profilo.");
+        Locale displayLocale = Locale.getDefault();
+        String[] countries = Arrays.stream(Locale.getISOCountries())
+            .sorted(Comparator.comparing((String code) -> new Locale.Builder().setRegion(code).build()
+                .getDisplayCountry(displayLocale)).thenComparing(Comparator.naturalOrder()))
+            .toArray(String[]::new);
+        String[] labels = new String[countries.length + 2];
+        labels[0] = "Non assegnata";
+        labels[1] = "Paese automatico";
+        for (int j = 0; j < countries.length; j++)
+            labels[j + 2] = new Locale.Builder().setRegion(countries[j]).build()
+                .getDisplayCountry(displayLocale) + " (" + countries[j] + ")";
+        var options = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         apps.entrySet().stream().sorted(Comparator.comparing(Map.Entry<String,String>::getValue)
                 .thenComparing(Map.Entry::getKey)).forEach(app -> {
-            var checkbox = new CheckBox(this);
-            checkbox.setText(app.getValue() + "\n" + app.getKey());
-            checkbox.setChecked(known && saved.contains(app.getKey()));
-            boxes.put(app.getKey(), checkbox);
-            list.addView(checkbox);
+            var label = new TextView(this);
+            label.setText(app.getValue());
+            label.setPadding(0, inset / 2, 0, 0);
+            list.addView(label);
+            var spinner = new Spinner(this);
+            spinner.setContentDescription("Preferenza Paese: " + app.getValue());
+            spinner.setAdapter(options);
+            var profile = saved.get(app.getKey());
+            int choice = 0;
+            if (profile != null) {
+                if (profile.mode() == TorPerAppProfiles.Mode.TOR_AUTO) choice = 1;
+                else {
+                    int countryIndex = Arrays.asList(countries).indexOf(profile.country());
+                    if (countryIndex >= 0) choice = countryIndex + 2;
+                }
+            }
+            spinner.setSelection(choice, false);
+            controls.put(app.getKey(), spinner);
+            list.addView(spinner);
         });
 
         var save = new Button(this);
-        save.setText("Salva lista di prova");
+        save.setText("Salva preferenze locali");
         save.setOnClickListener(v -> {
-            var selected = new HashSet<String>();
-            boxes.forEach((name, checkbox) -> { if (checkbox.isChecked()) selected.add(name); });
-            if (!TorPerAppSelection.valid(selected, currentProfileApps().keySet(), getPackageName())) {
-                status.setText("Lista non salvata: scegli almeno un’app disponibile, fino a 64.");
-                return;
+            var selected = new HashMap<String, TorPerAppProfiles.Profile>();
+            controls.forEach((name, control) -> {
+                int choice = control.getSelectedItemPosition();
+                if (choice == 1) selected.put(name,
+                    new TorPerAppProfiles.Profile(TorPerAppProfiles.Mode.TOR_AUTO, null));
+                else if (choice >= 2 && choice < labels.length) selected.put(name,
+                    new TorPerAppProfiles.Profile(TorPerAppProfiles.Mode.TOR_COUNTRY, countries[choice - 2]));
+            });
+            try {
+                var entries = TorPerAppProfiles.encodePreview(selected, currentProfileApps().keySet(), getPackageName());
+                status.setText(preferences.edit().putStringSet(KEY, entries).remove(LEGACY_KEY).commit()
+                    ? "Preferenze locali salvate. VPN e Tor restano disattivati."
+                    : "Non è stato possibile salvare le preferenze.");
+            } catch (IllegalArgumentException invalid) {
+                status.setText("Preferenze non salvate: scegli fino a 64 app disponibili.");
             }
-            status.setText(preferences.edit().putStringSet(KEY, selected).commit()
-                ? "Lista locale salvata. Tor resta disattivato."
-                : "Non è stato possibile salvare la lista.");
         });
         list.addView(save);
         var clear = new Button(this);
-        clear.setText("Azzera lista");
+        clear.setText("Azzera preferenze");
         clear.setOnClickListener(v -> {
-            if (preferences.edit().remove(KEY).commit()) {
-                boxes.values().forEach(box -> box.setChecked(false));
-                status.setText("Lista rimossa. Tor resta disattivato.");
-            } else status.setText("Non è stato possibile rimuovere la lista.");
+            if (preferences.edit().remove(KEY).remove(LEGACY_KEY).commit()) {
+                controls.values().forEach(control -> control.setSelection(0));
+                status.setText("Preferenze rimosse. VPN e Tor restano disattivati.");
+            } else status.setText("Non è stato possibile rimuovere le preferenze.");
         });
         list.addView(clear);
     }
