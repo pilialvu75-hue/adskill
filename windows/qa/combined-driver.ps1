@@ -74,6 +74,7 @@ public static class SavedSitesSmoke {
     public static IntPtr Child(IntPtr window, string type, string name) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
             var cls=new StringBuilder(200);
             GetClassName(h,cls,cls.Capacity);
             if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
@@ -117,7 +118,9 @@ Add-Type -TypeDefinition $native
         if (![SavedSitesSmoke]::Click($button)) { throw "Button dispatch failed: $name" }
     }
     function Open-Saved {
-        $main = Window 'Ads Kill'
+        $browser = Window 'ADS Kill — Navigazione HTTPS'
+        Invoke-Ui $browser 'Impostazioni e protezione'
+        $main = Window 'Ads Kill — Windows'
         Invoke-Ui $main 'Siti salvati'
         return Window 'Siti salvati'
     }
