@@ -39,5 +39,29 @@ internal static class BrowserAddress
         return TryAddress("https://duckduckgo.com/?q=" + Uri.EscapeDataString(text), out url);
     }
 
+    // Never use renderer IsUserInitiated as proof: scripts may run in a gesture.
+    // Called only for a native main-frame link context menu, not navigation events.
+    internal static string? CrossSiteLink(string? page, string? frame, bool mainFrame,
+        string? link, string? approvedOrigin)
+    {
+        if (!mainFrame || !string.Equals(page, frame, StringComparison.Ordinal) ||
+            !TryAddress(page, out var from) || Origin(from!) != approvedOrigin ||
+            SavedSites.Page(from!.GetLeftPart(UriPartial.Path)) is null) return null;
+        if (from.Query.Length != 0 &&
+            !(from.IdnHost == "duckduckgo.com" && from.AbsolutePath == "/" &&
+              from.Query.StartsWith("?q=", StringComparison.Ordinal) &&
+              !from.Query.Contains('&') && !from.Query.Contains(';'))) return null;
+        var target = SavedSites.Page(link);
+        if (!TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
+        if (to!.AbsolutePath.Split('/', '.', '_', '-').Any(piece =>
+            piece.Equals("redirect", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("out", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("go", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("url", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("l", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("r", StringComparison.OrdinalIgnoreCase))) return null;
+        return target;
+    }
+
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
 }
