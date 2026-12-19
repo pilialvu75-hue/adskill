@@ -44,6 +44,11 @@ public final class BrowserStart {
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
     }
 
+    /** Explicit handoff to the established Classic flow, with no address or session data. */
+    public static void openClassic(Activity activity) {
+        open(activity, null);
+    }
+
     public static void settings(Activity activity) {
         // No launcher category: this opens the existing settings/dashboard, not a new browser.
         activity.startActivity(new Intent(activity, MainActivity.class).putExtra(FROM_BROWSER, true));
