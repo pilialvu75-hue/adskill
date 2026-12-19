@@ -1,9 +1,9 @@
 # Tor per app — gates before shipping
 
-This opt-in preview debugs only consent and app selection, inside the ADS Kill project.
+This opt-in preview debugs only consent, app selection, and local country preferences inside the ADS Kill project.
 `gradle -p android :app:assembleDebug -PadskillTorPerAppPreview=true`
 produces an isolated debug ID, not an OTA, with no Internet permission or VPN service. The
-stored app-private list is never consumed by DNS, the browser reader, or a router.
+stored app-private preferences are never consumed by DNS, the browser reader, or a router.
 Only launcher-visible installed apps in the current profile are candidates; other profiles and
 ADS Kill are excluded. This is not a security boundary for a future router. Future activation
 must freshly resolve package, signer, user and complete UID ownership, reject unknown
@@ -43,8 +43,11 @@ The integrated text reader is independent; no Tor Browser anonymity equivalence.
 ## Simultaneous app profiles — offline policy only
 
 The detached policy experiment adds explicit Direct, Tor Automatic, and Tor with a mandatory
-ISO 3166-1 alpha-2 country. No package or country is preselected. This is not a change to the
-offline allowlist UI or its storage schema; the preview text still describes automatic exits.
+ISO 3166-1 alpha-2 country. No package or country is preselected. The offline preview screen
+can save independent Automatic or preferred-country values for eligible apps, or leave apps
+unassigned; it offers no Direct action. The prior local list, if still valid, is shown with
+Automatic and migrates only on manual Save. Leaving the preview does not authorize anything.
+There is no actual country routing and the choice does not promise a verified exit.
 Its test matrix pairs synthetic profiles with synthetic exit observations and refuses wrong,
 unverified, or unavailable exits, shared/ambiguous UIDs and resolver-only attribution.
 “Direct” is an explicit policy decision, never the failure case of a Tor rule.
