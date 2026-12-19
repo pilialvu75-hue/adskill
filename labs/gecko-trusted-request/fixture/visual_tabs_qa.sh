@@ -1,0 +1,43 @@
+# Runs after the stock closed fixture and reuses the same installed test APK.
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/grid.xml"
+python3 - "$d/grid.xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+bounds = lambda n: tuple(map(int, re.findall(r'\d+', n.get("bounds", ""))))
+card = lambda k: next(n for n in nodes if n.get("content-desc", "").startswith(f"Apri scheda {k}:"))
+a,b = bounds(card(2)), bounds(card(4))
+assert a[2] <= b[0] and a[1] == b[1] and a[3] == b[3], (a,b)
+assert sum(n.get("selected") == "true" for n in (card(2), card(4))) == 1
+plus = next(n for n in nodes if n.get("content-desc") == "Nuova scheda")
+p=bounds(plus)
+assert p[0] >= b[0] and p[1] > b[3], (p,b)
+PY
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+! adb -s "$serial" exec-out cat /sdcard/burst.xml | grep -q 'Scegli scheda'
+
+# Enter Classic activity under the normal app identity; use real chooser controls
+# in the blank offline session. The fixture does not inspect any saved user state.
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -n "$app/dev.aivexus.adskill.ProtectedBrowserActivity"
+wait_activity ProtectedBrowserActivity
+tap 'Schede (1/8)'
+tap 'Nuova scheda'
+tap 'Schede (2/8)'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/classic-grid.xml"
+python3 - "$d/classic-grid.xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+cards=[n for n in ET.parse(sys.argv[1]).iter("node") if n.get("content-desc","").startswith("Apri scheda ")]
+assert len(cards) == 2, [n.attrib for n in cards]
+a,b=[tuple(map(int,re.findall(r'\d+',n.get("bounds","")))) for n in cards]
+assert a[2] <= b[0] and a[1] == b[1], (a,b)
+assert [n.get("selected") for n in cards] == ["false","true"]
+PY
+tap 'Chiudi scheda 1'
+tap 'Schede (1/8)'
+tap 'Chiudi scheda 1'
+tap 'Schede (1/8)'
+tap 'Torna al browser'
+echo 'PASS: Gecko/Classic visual two-column tab entry, selected state, new tab, inactive and last close, and Back.'
