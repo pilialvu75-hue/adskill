@@ -263,7 +263,6 @@ jobs:
           first_submit() {
             tap 'https://… oppure http://…onion'
             adb -s "$serial" shell input text 'https://check.torproject.org/'
-            adb -s "$serial" shell input keyevent KEYCODE_BACK
             tap 'Apri tramite Tor'
           }
           assert_quiet() {
