@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   browser-smoke:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +20,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Record Windows compatibility baseline
+        shell: pwsh
+        run: |
+          $windows = Get-CimInstance Win32_OperatingSystem
+          Write-Host ('WINDOWS_FAMILY=' + $windows.Caption + ' BUILD=' + $windows.BuildNumber)
       - name: Build actual WinForms UI EXE with isolated smoke observer
         shell: pwsh
         run: dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DefineConstants=ADSKILL_UI_SMOKE --output qa-dist
