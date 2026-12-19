@@ -1,6 +1,8 @@
 package dev.aivexus.adskill;
 
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -41,6 +43,39 @@ final class TorPerAppProfiles {
         if (profile.mode() == Mode.TOR_AUTO) return new Decision(Action.TOR_AUTO, null);
         if (!profile.country().equals(readiness.verifiedExitCountry())) return BLOCK;
         return new Decision(Action.TOR_COUNTRY, profile.country());
+    }
+
+    static Set<String> encodePreview(Map<String, Profile> profiles, Set<String> available, String self) {
+        if (profiles == null) throw new IllegalArgumentException("Invalid preference map");
+        if (profiles.isEmpty()) return Set.of();
+        if (!TorPerAppSelection.valid(profiles.keySet(), available, self))
+            throw new IllegalArgumentException("Invalid app selection");
+        var entries = new HashSet<String>();
+        profiles.forEach((name, profile) -> {
+            if (profile == null || profile.mode() == Mode.DIRECT)
+                throw new IllegalArgumentException("No direct routing setting in preview");
+            entries.add(name + "=" + (profile.mode() == Mode.TOR_AUTO ? "AUTO" : profile.country()));
+        });
+        return Set.copyOf(entries);
+    }
+
+    static Map<String, Profile> decodePreview(Set<String> entries, Set<String> available, String self) {
+        if (entries == null || entries.size() > TorPerAppSelection.MAX_PACKAGES)
+            throw new IllegalArgumentException("Invalid stored selection");
+        var profiles = new HashMap<String, Profile>();
+        for (String entry : entries) {
+            if (entry == null || entry.length() > 260) throw new IllegalArgumentException("Invalid stored entry");
+            int split = entry.indexOf('=');
+            if (split <= 0) throw new IllegalArgumentException("Invalid stored entry");
+            String name = entry.substring(0, split);
+            String preference = entry.substring(split + 1);
+            Profile profile = "AUTO".equals(preference)
+                ? new Profile(Mode.TOR_AUTO, null) : new Profile(Mode.TOR_COUNTRY, preference);
+            if (profiles.putIfAbsent(name, profile) != null)
+                throw new IllegalArgumentException("Duplicate stored app");
+        }
+        encodePreview(profiles, available, self);
+        return Map.copyOf(profiles);
     }
 
     private TorPerAppProfiles() {}
