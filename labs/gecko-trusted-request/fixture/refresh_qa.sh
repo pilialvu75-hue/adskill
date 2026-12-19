@@ -87,6 +87,11 @@ adb -s "$serial" push "$d/ads_kill.xml" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/files" "$dir/shared_prefs"
 adb -s "$serial" shell chmod 600 "$dir/files/everyday/cert9.db" "$dir/files/everyday/user.js" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell restorecon -R "$dir/files" "$dir/shared_prefs"
+# Dismiss only an uncredentialed lockscreen on this fresh, disposable guest
+# (the root bridge was restarted after the earlier boot check). Never bypass
+# a lock or act on security/permission dialogs on a physical device.
+adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+adb -s "$serial" shell wm dismiss-keyguard
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
 tap() {
@@ -100,6 +105,17 @@ tap() {
     sleep 1
   done
   echo "Missing UI state: $1"
+  adb -s "$serial" shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mShowingLockscreen' || true
+  if [[ -s "$d/ui.xml" ]]; then
+    python3 - "$d/ui.xml" <<'PYDIAG'
+import sys, xml.etree.ElementTree as ET
+for n in list(ET.parse(sys.argv[1]).iter('node'))[:35]:
+    fields = [n.get(k, '')[:90] for k in ('package', 'class', 'text', 'content-desc', 'resource-id')]
+    if any(fields[2:]):
+        print('FIXTURE_UI', *fields)
+PYDIAG
+  fi
+  adb -s "$serial" logcat -d -t 350 -s AndroidRuntime:E GeckoView:W GeckoRuntime:W | tail -n 25 || true
   return 1
 }
 wait_marker() {
