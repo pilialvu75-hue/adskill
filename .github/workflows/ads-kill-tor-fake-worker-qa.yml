@@ -1,0 +1,595 @@
+name: ADS Kill isolated fake Tor-worker lifecycle
+on:
+  pull_request:
+    paths: ['.github/workflows/ads-kill-tor-fake-worker-qa.yml']
+permissions:
+  contents: read
+jobs:
+  disposable-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Build and verify a no-permission disposable fixture APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/tor-worker-fixture"
+          mkdir -p "$d/classes" "$d/dex"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-35" "build-tools;35.0.0" platform-tools emulator "$image"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          cd "$d"
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.aivexus.qa.workerprobe">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+            <application android:allowBackup="false" android:label="Worker fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".Reader" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name=".Worker" android:exported="false" android:process=":worker"/>
+            </application>
+          </manifest>
+          XML
+          cat > Reader.java <<'JAVA'
+          package dev.aivexus.qa.workerprobe;
+          import android.app.Activity;
+          import android.content.*;
+          import android.os.*;
+          import android.util.Log;
+          import android.widget.*;
+          public final class Reader extends Activity {
+            static final String TAG = "WorkerFixture";
+            static final int RUN = 1, STOP = 2, RESULT = 3, ACK = 4;
+            static final int IDLE = 0, CONNECT = 1, ACTIVE = 2, STOPPING = 3, ACKED = 4, FAILED = 5;
+            private static Controller controller;
+            private TextView status;
+            static void note(String event) { Log.i(TAG, event); }
+            private static final class Controller {
+            private final Context app;
+            private final Handler ui = new Handler(Looper.getMainLooper());
+            private TextView status;
+            private String label = "Ready; tap to open";
+            Controller(Context app) { this.app = app; }
+            void attach(TextView view) { status = view; view.setText(label); }
+            void detach(TextView view) { if (status == view) status = null; }
+            private IBinder binder;
+            private int phase = IDLE;
+            private boolean visible, bound, requestedStop;
+            private Intent worker() { return new Intent(app, Worker.class); }
+            private void show(String value) { label = value; if (status != null) status.setText(label); }
+            private final Messenger client = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+              if (m.what == RESULT && phase == ACTIVE) {
+                note("UI_RESULT");
+                stop();
+              } else if (m.what == ACK && phase == STOPPING) {
+                phase = ACKED;
+                note("UI_ACK");
+                show("Cleanup acknowledged; waiting for process exit");
+              }
+              return true;
+            }));
+            private final ServiceConnection connection = new ServiceConnection() {
+              public void onServiceConnected(ComponentName n, IBinder b) {
+                if (phase != CONNECT) return;
+                binder = b;
+                try {
+                  b.linkToDeath(() -> ui.post(() -> workerDied(b)), 0);
+                  phase = ACTIVE;
+                  if (requestedStop || !visible) stop();
+                  else send(RUN);
+                } catch (RemoteException dead) { error(); }
+              }
+              public void onServiceDisconnected(ComponentName n) {} // only death recipient is a barrier
+              public void onBindingDied(ComponentName n) {} // never rebind automatically
+            };
+            private void send(int what) throws RemoteException {
+              Message request = Message.obtain(null, what);
+              request.replyTo = client;
+              new Messenger(binder).send(request);
+            }
+            private void error() {
+              app.stopService(worker());
+              phase = FAILED;
+              show("Receiver unavailable");
+              note("UI_FAIL");
+              unbind();
+            }
+            private void unbind() {
+              if (bound) { bound = false; app.unbindService(connection); }
+            }
+            private void workerDied(IBinder previous) {
+              if (binder != previous) return;
+              binder = null;
+              unbind();
+              if (phase == ACKED) {
+                note("UI_DEATH_AFTER_ACK");
+                phase = IDLE;
+                show("Ready; tap to open");
+              } else error();
+            }
+            private void start() {
+              if (!visible || phase == FAILED) return;
+              if (phase != IDLE) {
+                show("Wait for cleanup; tap again when ready");
+                note("UI_WAIT");
+                return;
+              }
+              requestedStop = false;
+              phase = CONNECT;
+              show("Opening");
+              note("UI_EXPLICIT_START");
+              app.startService(worker());
+              bound = app.bindService(worker(), connection, 0); // no restart-on-bind
+              if (!bound) error();
+            }
+            private void stop() {
+              if (phase == CONNECT) { requestedStop = true; return; }
+              if (phase != ACTIVE) return;
+              phase = STOPPING;
+              show("Finishing worker");
+              try { send(STOP); } catch (RemoteException dead) { error(); }
+            }
+            }
+            @Override protected void onCreate(Bundle bundle) {
+              super.onCreate(bundle);
+              if (controller == null) controller = new Controller(getApplicationContext());
+              LinearLayout panel = new LinearLayout(this);
+              panel.setOrientation(LinearLayout.VERTICAL);
+              panel.setPadding(24, 120, 24, 0);
+              Button start = new Button(this); start.setAllCaps(false); start.setText("Open synthetic page");
+              Button close = new Button(this); close.setAllCaps(false); close.setText("Close reader");
+              status = new TextView(this); controller.attach(status);
+              start.setOnClickListener(v -> controller.start());
+              close.setOnClickListener(v -> { note("UI_CLOSE"); controller.stop(); finish(); });
+              panel.addView(start); panel.addView(close); panel.addView(status);
+              setContentView(panel);
+            }
+            @Override protected void onResume() { super.onResume(); controller.visible = true; controller.attach(status); note("UI_RESUME"); }
+            @Override protected void onPause() { controller.visible = false; controller.detach(status); note("UI_PAUSE"); controller.stop(); super.onPause(); }
+            @Override protected void onDestroy() { controller.detach(status); super.onDestroy(); }
+          }
+          JAVA
+          cat > Worker.java <<'JAVA'
+          package dev.aivexus.qa.workerprobe;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.os.*;
+          public final class Worker extends Service {
+            private final Handler main = new Handler(Looper.getMainLooper());
+            private boolean stopping, running;
+            private void reply(Messenger client, int type) {
+              try { client.send(Message.obtain(null, type)); } catch (RemoteException gone) {}
+            }
+            private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), message -> {
+              Messenger client = message.replyTo;
+              if (client == null) return true;
+              if (message.what == Reader.RUN && !running && !stopping) {
+                running = true;
+                Reader.note("WORKER_RUN " + android.os.Process.myPid());
+                main.postDelayed(() -> { if (!stopping) reply(client, Reader.RESULT); }, 2000);
+              } else if (message.what == Reader.STOP && !stopping) {
+                stopping = true;
+                Reader.note("WORKER_STOP");
+                main.postDelayed(() -> {
+                  Reader.note("WORKER_ACK");
+                  reply(client, Reader.ACK);
+                  main.postDelayed(() -> {
+                    stopSelf();
+                    Reader.note("WORKER_EXIT");
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                  }, 4500);
+                }, 3600);
+              }
+              return true;
+            }));
+            @Override public int onStartCommand(Intent intent, int flags, int id) { return START_NOT_STICKY; }
+            @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
+          }
+          JAVA
+          javac --release 8 -classpath "$platform" -d classes Reader.java Worker.java
+          mapfile -t classfiles < <(find classes -type f -name '*.class')
+          "$bt/d8" --min-api 29 --lib "$platform" --output dex "${classfiles[@]}"
+          "$bt/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o raw.apk
+          zip -jq raw.apk dex/classes.dex
+          "$bt/aapt2" dump permissions raw.apk > permissions.txt
+          if grep -qi 'uses-permission' permissions.txt; then echo 'Fixture unexpectedly requests a permission'; exit 1; fi
+          "$bt/zipalign" -f 4 raw.apk aligned.apk
+          keytool -genkeypair -keystore ephemeral.p12 -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks ephemeral.p12 --ks-pass pass:disposable --out fixture.apk aligned.apk
+          rm -f ephemeral.p12
+          "$bt/apksigner" verify fixture.apk
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n worker -k "$image" -p "$ANDROID_AVD_HOME/worker.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/worker.ini" && -s "$HOME/.android/avd/worker.ini" ]]; then
+            cp "$HOME/.android/avd/worker.ini" "$ANDROID_AVD_HOME/worker.ini"
+          fi
+          emulator -avd worker -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >emu.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install fixture.apk
+          adb -s emulator-5554 logcat -c
+          python3 - <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as ET
+          pkg = "dev.aivexus.qa.workerprobe"
+          def adb(*args, check=True):
+              return sp.run(["adb","-s","emulator-5554",*args], check=check, text=True, stdout=sp.PIPE).stdout.strip()
+          def start_app():
+              adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",pkg+"/.Reader")
+          def logs():
+              return adb("logcat","-d","-s","WorkerFixture:I","*:S")
+          def count(event):
+              return sum(line.endswith(event) or event + " " in line for line in logs().splitlines())
+          def await_counts(event, expected, seconds=20, at_least=False):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  found=count(event)
+                  if found==expected or (at_least and found>=expected): return
+                  time.sleep(0.10)
+              raise AssertionError((event,expected,logs()))
+          def pid(name):
+              return adb("shell","pidof",name,check=False)
+          def nodes():
+              adb("shell","uiautomator","dump","/sdcard/fixture-ui.xml")
+              return list(ET.fromstring(adb("exec-out","cat","/sdcard/fixture-ui.xml")).iter("node"))
+          def xy(label):
+              node=next(x for x in nodes() if x.get("text")==label and x.get("clickable")=="true")
+              a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds")))
+              return tuple(map(str,((a+c)//2,(b+d)//2)))
+          def tap(point):
+              adb("shell","input","tap",*point)
+          def stopped_stayed_off(main_pid, starts, deaths):
+              await_counts("UI_DEATH_AFTER_ACK",deaths)
+              for _ in range(10):
+                  assert pid(pkg)==main_pid and not pid(pkg+":worker"), logs()
+                  assert count("WORKER_RUN")==starts and count("UI_EXPLICIT_START")==starts, logs()
+                  time.sleep(.25)
+          start_app()
+          open_button, close_button = xy("Open synthetic page"), xy("Close reader")
+          main_pid = pid(pkg)
+          assert main_pid and not pid(pkg+":worker")
+          tap(open_button)
+          await_counts("WORKER_RUN",1)
+          first=pid(pkg+":worker")
+          assert first and first!=main_pid
+          await_counts("UI_RESULT",1)
+          await_counts("UI_ACK",1)
+          assert pid(pkg+":worker")==first, logs()
+          tap(open_button)
+          await_counts("UI_WAIT",1)
+          assert "Wait for cleanup; tap again when ready" in [n.get("text") for n in nodes()] or count("UI_DEATH_AFTER_ACK")==1
+          stopped_stayed_off(main_pid,1,1)
+          tap(open_button)
+          await_counts("WORKER_RUN",2)
+          second=pid(pkg+":worker")
+          assert second and second!=first and second!=main_pid
+          earlier_pause, earlier_resume = count("UI_PAUSE"), count("UI_RESUME")
+          tap(close_button)
+          await_counts("UI_CLOSE",1)
+          await_counts("UI_PAUSE",earlier_pause+1,at_least=True)
+          end=time.monotonic()+3
+          while any(pkg in line for line in adb("shell","dumpsys","activity","activities").splitlines() if "topResumedActivity" in line):
+              assert time.monotonic()<end, "Reader did not leave foreground on Close"
+              time.sleep(.10)
+          start_app()
+          await_counts("UI_RESUME",earlier_resume+1,at_least=True)
+          open_button = xy("Open synthetic page")
+          tap(open_button)
+          await_counts("UI_WAIT",2)
+          stopped_stayed_off(main_pid,2,2)
+          tap(open_button)
+          await_counts("WORKER_RUN",3)
+          adb("shell","input","keyevent","KEYCODE_HOME")
+          stopped_stayed_off(main_pid,3,3)
+          assert count("WORKER_ACK")==3 and count("UI_FAIL")==0, logs()
+          print("PASS: distinct reader and worker processes; acknowledgement alone did not reopen.")
+          print("PASS: explicit second open only after binder death; no worker restart after close or Home.")
+          PY
+
+  guardian-worker:
+    needs: disposable-emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 015ecb3a64624e799bb660d94652d0bb903c1fbb
+          path: product-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Disposable Android reader and real Guardian worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/real-worker-fixture"
+          pkg=dev.aivexus.qa.guardianprobe
+          app="$d/app/src/main"
+          src="$app/java/dev/aivexus/adskill"
+          mkdir -p "$src"
+          orig="product-baseline/android/app/src/directOverlay/main/java/dev/aivexus/adskill/TorReaderClient.java"
+          test "$(git -C product-baseline rev-parse HEAD)" = 015ecb3a64624e799bb660d94652d0bb903c1fbb
+          test "$(git hash-object "$orig")" = 5fe422940c604b26e4d4b33bc6103a3bc9188ab5
+          cp "$orig" "$src/TorReaderClient.java"
+          python3 - .github/workflows/ads-kill-tor-fake-worker-qa.yml "$src/Reader.java" <<'PY'
+          from pathlib import Path
+          import sys,textwrap
+          fixture=Path(sys.argv[1]).read_text().split("cat > Reader.java <<'JAVA'\n", 1)[1].split("\n          JAVA\n", 1)[0]
+          fixture=textwrap.dedent(fixture).replace("package dev.aivexus.qa.workerprobe;", "package dev.aivexus.adskill;")
+          fixture=fixture.replace('"Open synthetic page"', '"Check Tor via isolated worker"')
+          fixture=fixture.replace('RUN = 1, STOP = 2, RESULT = 3, ACK = 4;', 'RUN = 1, STOP = 2, RESULT = 3, ACK = 4, NO_RESULT = 5;')
+          needle='note("UI_RESULT");'
+          assert fixture.count(needle) == 1
+          fixture=fixture.replace('} else if (m.what == ACK && phase == STOPPING)', '} else if (m.what == NO_RESULT && phase == ACTIVE) { note("UI_NO_RESULT"); stop(); }\n    else if (m.what == ACK && phase == STOPPING)')
+          assert fixture.count('note("UI_NO_RESULT")') == 1
+          Path(sys.argv[2]).write_text(fixture)
+          PY
+          cat > "$app/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:allowBackup="false" android:label="Guardian worker QA" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name="dev.aivexus.adskill.Reader" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name="dev.aivexus.adskill.Worker" android:exported="false" android:process=":worker"/>
+              <service android:name="org.torproject.jni.TorService" android:exported="false" android:process=":worker"/>
+            </application>
+          </manifest>
+          XML
+          cat > "$d/settings.gradle" <<'GRADLE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'GuardianWorkerFixture'
+          include ':app'
+          GRADLE
+          cat > "$d/app/build.gradle" <<'GRADLE'
+          plugins { id 'com.android.application' version '9.4.0' }
+          android {
+              namespace 'dev.aivexus.adskill'
+              compileSdk { version = release(37) { minorApiLevel = 2 } }
+              defaultConfig {
+                  applicationId 'dev.aivexus.qa.guardianprobe'
+                  versionCode 1
+                  versionName 'fixture'
+                  minSdk 29
+                  targetSdk 35
+                  ndk { abiFilters 'x86_64' }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies { implementation 'info.guardianproject:tor-android:0.4.9.18.1' }
+          GRADLE
+          cat > "$src/Worker.java" <<'JAVA'
+          package dev.aivexus.adskill;
+          import android.app.Service;
+          import android.content.*;
+          import android.os.*;
+          import org.torproject.jni.TorService;
+          import java.nio.file.Files;
+          import java.nio.charset.StandardCharsets;
+          import java.util.Locale;
+          import java.util.concurrent.*;
+          public final class Worker extends Service {
+            private static final String CHECK = "https://check.torproject.org/";
+            private static final int CUTOFF_MS = 3000;
+            private final Handler main = new Handler(Looper.getMainLooper());
+            private final TorReaderClient.Session session = new TorReaderClient.Session();
+            private final ExecutorService io = Executors.newSingleThreadExecutor();
+            private boolean started, bound, stopping, told;
+            private Messenger client;
+            private final IBinder.DeathRecipient uiDeath = () -> main.post(this::stop);
+            private final ServiceConnection localTor = new ServiceConnection() {
+              public void onServiceConnected(ComponentName name, IBinder binder) {
+                if (stopping || told) return;
+                if (!(binder instanceof TorService.LocalBinder local)) { Reader.note("GUARDIAN_BINDER_TYPE"); tell(false); return; }
+                Reader.note("LOCAL_GUARDIAN");
+                io.submit(() -> check(local.getService()));
+              }
+              public void onNullBinding(ComponentName name) { Reader.note("GUARDIAN_NULL_BINDING"); tell(false); }
+              public void onBindingDied(ComponentName name) { Reader.note("GUARDIAN_BINDING_DIED"); tell(false); }
+              public void onServiceDisconnected(ComponentName name) { Reader.note("GUARDIAN_DISCONNECTED"); tell(false); }
+            };
+            private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+              if (m.replyTo == null || m.sendingUid != getApplicationInfo().uid) return true;
+              if (client == null) client = m.replyTo;
+              if (!client.getBinder().equals(m.replyTo.getBinder())) return true;
+              if (m.what == Reader.RUN && !started && !stopping) {
+                started = true;
+                Reader.note("WORKER_RUN " + android.os.Process.myPid());
+                try {
+                  client.getBinder().linkToDeath(uiDeath, 0);
+                  Reader.note("UI_DEATH_LINKED");
+                  Files.write(TorService.getTorrc(this).toPath(),
+                    "SOCKSPort auto IsolateDestAddr IsolateDestPort\nHTTPTunnelPort 0\nSafeSocks 1\nSafeLogging 1\n"
+                        .getBytes(StandardCharsets.US_ASCII));
+                  Reader.note("GUARDIAN_CONFIG_WRITTEN");
+                  bound = bindService(new Intent(this, TorService.class), localTor, BIND_AUTO_CREATE);
+                  if (!bound) { Reader.note("GUARDIAN_BIND_REFUSED"); tell(false); }
+                  main.postDelayed(() -> tell(false), 62_000);
+                } catch (Exception | LinkageError unavailable) {
+                  Reader.note("GUARDIAN_START_" + unavailable.getClass().getSimpleName());
+                  tell(false);
+                }
+              } else if (m.what == Reader.STOP) stop();
+              return true;
+            }));
+            private void check(TorService tor) {
+              long end = SystemClock.elapsedRealtime() + 50_000;
+              boolean ok = false;
+              try {
+                var target = TorReaderClient.target(CHECK);
+                if (target == null || !target.tls() || !target.host().equals("check.torproject.org")
+                    || !target.path().equals("/") || target.port() != 443) return;
+                while (SystemClock.elapsedRealtime() < end && !Thread.currentThread().isInterrupted()) {
+                  if (tor.getTorControlConnection() != null
+                      && "1".equals(tor.getInfo("status/circuit-established"))) {
+                    var port = TorReaderClient.loopbackPort(tor.getInfo("net/listeners/socks"));
+                    if (port < 0) break;
+                    var page = session.fetch(target, port);
+                    String text = page.text().toLowerCase(Locale.ROOT);
+                    ok = text.contains("this browser is configured to use tor");
+                    break;
+                  }
+                  Thread.sleep(250);
+                }
+              } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+              catch (Exception | LinkageError unavailable) { /* categorical result only */ }
+              finally {
+                boolean result = ok;
+                main.post(() -> tell(result));
+              }
+            }
+            private void tell(boolean ok) {
+              if (stopping || told) return;
+              told = true;
+              Reader.note(ok ? "TOR_CHECK_OK" : "TOR_CHECK_UNAVAILABLE");
+              reply(ok ? Reader.RESULT : Reader.NO_RESULT);
+              // If the UI has already gone away, teardown is still bounded.
+              main.postDelayed(this::stop, 2000);
+            }
+            private void reply(int what) {
+              try { if (client != null) client.send(Message.obtain(null, what)); }
+              catch (RemoteException gone) { if (!stopping) stop(); }
+            }
+            private void stop() {
+              if (stopping) return;
+              stopping = true;
+              main.removeCallbacksAndMessages(null);
+              session.cancel();
+              io.shutdownNow();
+              if (bound) { bound = false; unbindService(localTor); }
+              Reader.note("WORKER_STOP_REQUESTED");
+              reply(Reader.ACK); // acknowledgement of cancellation and unbind, NOT native cleanup proof
+              main.postDelayed(() -> {
+                stopSelf();
+                Reader.note("WORKER_EXIT_REQUESTED");
+                android.os.Process.killProcess(android.os.Process.myPid()); // only own disposable child
+              }, CUTOFF_MS);
+            }
+            @Override public int onStartCommand(Intent intent, int flags, int id) { return START_NOT_STICKY; }
+            @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
+          }
+          JAVA
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
+          printf '%s\n' 'android.useAndroidX=true' > "$d/gradle.properties"
+          gradle -p "$d" --no-daemon :app:assembleDebug
+          apk="$d/app/build/outputs/apk/debug/app-debug.apk"
+          unzip -Z1 "$apk" > "$d/inventory"
+          grep -Fx lib/x86_64/libtor.so "$d/inventory"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n guardian -k "$image" -p "$ANDROID_AVD_HOME/guardian.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/guardian.ini" && -s "$HOME/.android/avd/guardian.ini" ]]; then
+            cp "$HOME/.android/avd/guardian.ini" "$ANDROID_AVD_HOME/guardian.ini"
+          fi
+          emulator -avd guardian -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'adb -s emulator-5554 uninstall "$pkg" >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install "$apk"
+          adb -s emulator-5554 logcat -c
+          python3 - <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as ET
+          pkg="dev.aivexus.qa.guardianprobe"
+          def adb(*args,check=True):
+              return sp.run(["adb","-s","emulator-5554",*args],check=check,text=True,stdout=sp.PIPE).stdout.strip()
+          def logs(): return adb("logcat","-d","-s","WorkerFixture:I","*:S")
+          def count(event): return sum(line.endswith(event) or event+" " in line for line in logs().splitlines())
+          def await_flag(event,n,timeout=20):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  if count(event)==n: return
+                  if count("TOR_CHECK_UNAVAILABLE") or count("UI_FAIL"): break
+                  time.sleep(.15)
+              raise AssertionError((event,n,logs()))
+          def pid(name): return adb("shell","pidof",name,check=False)
+          def nodes():
+              adb("shell","uiautomator","dump","/sdcard/guardian-worker-ui.xml")
+              return list(ET.fromstring(adb("exec-out","cat","/sdcard/guardian-worker-ui.xml")).iter("node"))
+          def xy(label):
+              node=next(x for x in nodes() if x.get("text")==label and x.get("clickable")=="true")
+              a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds")))
+              return tuple(map(str,((a+c)//2,(b+d)//2)))
+          def tap(point): adb("shell","input","tap",*point)
+          def start_app():
+              adb("shell","am","start","-W","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",pkg+"/dev.aivexus.adskill.Reader")
+          def stopped(main_pid,starts,deaths):
+              await_flag("UI_DEATH_AFTER_ACK",deaths)
+              for _ in range(8):
+                  assert pid(pkg)==main_pid and not pid(pkg+":worker"), logs()
+                  assert count("UI_EXPLICIT_START")==starts and count("WORKER_RUN")==starts, logs()
+                  time.sleep(.25)
+          start_app()
+          open_button,close_button=xy("Check Tor via isolated worker"),xy("Close reader")
+          main_pid=pid(pkg)
+          assert main_pid and not pid(pkg+":worker")
+          pids=set()
+          for n in (1,2):
+              tap(open_button)
+              await_flag("WORKER_RUN",n)
+              worker_pid=pid(pkg+":worker")
+              assert worker_pid and worker_pid!=main_pid and worker_pid not in pids, logs()
+              pids.add(worker_pid)
+              await_flag("LOCAL_GUARDIAN",n)
+              await_flag("TOR_CHECK_OK",n,80)
+              await_flag("UI_ACK",n)
+              assert pid(pkg+":worker")==worker_pid, logs()
+              if n==1:
+                  tap(open_button)
+                  await_flag("UI_WAIT",1)
+              stopped(main_pid,n,n)
+          assert count("TOR_CHECK_OK")==2 and count("UI_RESULT")==2, logs()
+          print("PASS: two explicit Tor Check requests succeeded through TLS SOCKS in separate worker lifetimes.")
+          tap(open_button)
+          await_flag("WORKER_RUN",3)
+          tap(close_button)
+          await_flag("UI_CLOSE",1)
+          stopped(main_pid,3,3)
+          start_app()
+          open_button=xy("Check Tor via isolated worker")
+          tap(open_button)
+          await_flag("WORKER_RUN",4)
+          adb("shell","input","keyevent","KEYCODE_HOME")
+          stopped(main_pid,4,4)
+          assert count("TOR_CHECK_OK")==2 and count("UI_RESULT")==2, logs()
+          print("PASS: acknowledged cancel/unbind and worker death also observed after Close and Home.")
+          PY
