@@ -123,6 +123,16 @@ wait_count() {
   echo "Expected $2 occurrences of $1"; cat "$d/pixels.log"; return 1
 }
 
+wait_activity() {
+  local cls="$1" state
+  for i in {1..20}; do
+    state="$(adb -s "$serial" shell dumpsys activity activities)"
+    if grep -F 'topResumedActivity' <<<"$state" | grep -q "$cls"; then return; fi
+    sleep .4
+  done
+  echo "Timed out waiting for $cls"; grep -F 'topResumedActivity' <<<"$state" || true; return 1
+}
+
 # Home and the installed fixtures must never issue an unsolicited request.
 swipe 355 360 355 805
 test "$(count REFRESH_PAGE)" = 0
@@ -160,7 +170,8 @@ test "$(count BLOCKED_PAGE)" = 1   # site CSS reserves that vertical gesture
 
 tap 'Browser menu'
 tap 'Settings'
-adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+wait_activity MainActivity
+echo 'PASS checkpoint: settings is the foreground activity.'
 swipe 355 375 355 800
 sleep 1
 test "$(count BLOCKED_PAGE)" = 1
@@ -171,20 +182,24 @@ echo 'PASS: non-debug build 32, Gecko launcher, one reload at top; no reload bel
 # Continue in the same installed package: reopen without sending any request
 # until the user expressly taps the undo button. Reuse the closed TLS fixture.
 adb -s "$serial" shell input keyevent KEYCODE_BACK
-adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
+wait_activity EverydayBrowser
 tap 'Choose tab'
 tap 'Chiudi scheda 1'
 sleep 1
 test "$(count BLOCKED_PAGE)" = 1
 tap 'Reopen last tab'
 wait_count BLOCKED_PAGE 2
+wait_count BLOCKED_READY 2
 go 'pull-blocked?private=synthetic'
 wait_count BLOCKED_PAGE 3
+wait_count BLOCKED_READY 3
 tap 'Choose tab'
 tap 'Chiudi scheda 3'
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/after-private.xml"
 grep -Fq 'Scegli scheda' "$d/after-private.xml"
 ! grep -Fq 'Reopen last tab' "$d/after-private.xml"
+grep -Fq 'Chiudi scheda 2' "$d/after-private.xml"
+! grep -Fq 'Chiudi scheda 3' "$d/after-private.xml"
 test "$(count BLOCKED_PAGE)" = 3
 echo 'PASS: reopened exact earlier ordinary page only on explicit tap; query URL not recoverable.'

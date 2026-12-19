@@ -88,7 +88,7 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
             --title "ADS Kill Android Beta 0.1.26-beta4" \
-            --notes "Nel browser Gecko, trascina la pagina dall’alto per ricaricare e riapri dal selettore l’ultima scheda ordinaria chiusa. Il recupero non registra cronologia, accessi o schede Tor. Sul browser Classic rimane il comando di ricarica. Stessa app, con aggiornamento nello stesso canale. Nessuna dichiarazione di parità con Brave o Tor Browser." \
+            --notes "Nel browser Gecko, trascina la pagina dall’alto per ricaricare e riapri dal selettore l’ultima scheda ordinaria chiusa. La voce di ripristino resta solo in memoria e non riguarda accessi o schede Tor. Sul browser Classic rimane il comando di ricarica. Stessa app, con aggiornamento nello stesso canale. Nessuna dichiarazione di parità con Brave o Tor Browser." \
             "$d/$apk" "$d/$receipt"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p "$apk" -p "$receipt" -D "$RUNNER_TEMP/draft"
           cmp "$d/$receipt" "$RUNNER_TEMP/draft/$receipt"

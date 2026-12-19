@@ -404,7 +404,10 @@ public final class EverydayBrowser extends Activity {
     private void reopenClosedTab() {
         if (!visible || tabs.size() >= MAX_TABS) return;
         var entry = recentlyClosed.take(android.os.SystemClock.elapsedRealtime());
-        if (entry == null || (entry.mozilla() && !EverydayMozillaProtection.standard(runtime))) return;
+        if (entry == null || (entry.mozilla() && !EverydayMozillaProtection.standard(runtime))) {
+            showTabs();
+            return;
+        }
         openTab(entry.mozilla());
         loadAddress(entry.url());
     }

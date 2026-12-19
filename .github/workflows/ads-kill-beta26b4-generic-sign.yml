@@ -6,17 +6,41 @@ on:
         description: Exact reviewed main commit
         required: true
         type: string
+      verified_ui_run:
+        description: Successful integrated beta 4 Gecko UI qualification run ID
+        required: true
+        type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   require-reviewed-main:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     env:
       EXPECTED: ${{ inputs.expected_main_sha }}
+      QA_RUN: ${{ inputs.verified_ui_run }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - run: |
-          test "$EXPECTED" = "$GITHUB_SHA"
+      - name: Require exact current main and the same tree qualified in the emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" == "$GITHUB_SHA" && "$QA_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QA_RUN" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.status == "completed" and .conclusion == "success" and .event == "pull_request"
+                  and .head_repository.full_name == $repo
+                  and .path == ".github/workflows/android-pull-to-refresh-ui.yml") | .head_sha')"
+          [[ "$tested" =~ ^[0-9a-f]{40}$ ]]
+          for sha in "$tested" "$EXPECTED"; do
+            tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)"
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$tree?recursive=1" |
+              jq -er 'if .truncated then error("truncated source tree")
+                else [.tree[] | select(.type != "tree") | {path,sha,mode,type}] | sort_by(.path) end'               > "$RUNNER_TEMP/tree-$sha.json"
+          done
+          cmp "$RUNNER_TEMP/tree-$tested.json" "$RUNNER_TEMP/tree-$EXPECTED.json"
   build-reviewed-unsigned:
     needs: require-reviewed-main
     if: github.ref == 'refs/heads/main' && needs.require-reviewed-main.result == 'success'

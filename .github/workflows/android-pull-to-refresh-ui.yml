@@ -29,6 +29,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Verify the reopen guard in this same checkout
+        run: |
+          set -euo pipefail
+          cd "$(git rev-parse --show-toplevel)"
+          d=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
+          javac -d "$RUNNER_TEMP/closed-tab-jvm" "$d"/{HttpsNavigation,EverydayAddress,CommittedPublicDocument,RecentlyClosedTab}.java android/tests/RecentlyClosedTabTest.java
+          java -cp "$RUNNER_TEMP/closed-tab-jvm" dev.aivexus.geckoprobe.RecentlyClosedTabTest
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail
