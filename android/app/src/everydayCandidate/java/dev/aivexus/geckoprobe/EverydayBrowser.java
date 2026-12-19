@@ -32,7 +32,7 @@ public final class EverydayBrowser extends Activity {
         final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
         Tab(int label) { this.label = label; }
     }
-    private GeckoView engine;
+    private EverydayRefreshView engine;
     private dev.aivexus.adskill.EverydayHomeView home;
     private EditText address;
     private dev.aivexus.adskill.AddressClearControl addressClear;
@@ -82,7 +82,7 @@ public final class EverydayBrowser extends Activity {
             status.setVisibility(android.view.View.VISIBLE);
             return;
         }
-        engine = new GeckoView(this);
+        engine = new EverydayRefreshView(this, this::refreshFromPull);
         engine.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_YES);
         engine.setAutofillEnabled(dev.aivexus.adskill.BrowserStart.everydayAutofill(this));
         shield = new Button(this);
@@ -135,7 +135,7 @@ public final class EverydayBrowser extends Activity {
             if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
         });
         reload = chromeButton(navigation, "↻", menuText("Ricarica", "Actualiser", "Reload", "Recargar"), () -> {
-            if (session != null && !current.isEmpty()) { resetCommit(); session.reload(); }
+            reloadSelectedPage();
         });
         newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
                 () -> { if (tabs.size() < MAX_TABS) openTab(); });
@@ -213,6 +213,30 @@ public final class EverydayBrowser extends Activity {
         control.setOnClickListener(v -> action.run());
         addBalanced(row, control);
         return control;
+    }
+
+    private void reloadSelectedPage() {
+        var tab = tabs.get(session);
+        if (!visible || tab == null || tab.localStart || tab.access.active() || tab.addressError != null
+                || current.isEmpty() || engine.getSession() != session) return;
+        resetCommit();
+        session.reload();
+    }
+
+    /** Snapshot the committed browser document; an in-flight gesture cannot follow tab/URL changes. */
+    private Runnable refreshFromPull() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        var proof = browserCommit;
+        if (!visible || tab == null || tab.localStart || tab.access.active() || tab.addressError != null
+                || proof == null || proof.session() != selected || !proof.ordinary()
+                || !current.equals(proof.document()) || EverydayMozillaProtection.excluded(current)
+                || engine.getSession() != selected) return null;
+        long selection = selectionEpoch, navigation = generation;
+        return () -> {
+            if (visible && session == selected && browserCommit == proof && selection == selectionEpoch
+                    && navigation == generation && !tab.access.active()) reloadSelectedPage();
+        };
     }
 
     private void renderPosition() {
@@ -795,6 +819,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onPause() {
         visible = false;
+        if (engine != null) engine.cancelRefreshGesture();
         invalidateDownloads(true);
         if (policy != null) {
             policy.revoke();
