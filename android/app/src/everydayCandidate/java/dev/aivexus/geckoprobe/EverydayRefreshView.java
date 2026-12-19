@@ -1,0 +1,94 @@
+package dev.aivexus.geckoprobe;
+
+import android.content.Context;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.view.accessibility.AccessibilityManager;
+import java.util.function.Supplier;
+import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.PanZoomController;
+
+/** Observes the gesture without intercepting page touches or dispatching any event twice. */
+final class EverydayRefreshView extends GeckoView {
+    private static final long MAX_GESTURE_MS = 1_600;
+    private static final float VERTICAL_BIAS = 1.65f;
+    private final Supplier<Runnable> candidate;
+    private final float threshold;
+    private final int slop;
+    private final AccessibilityManager accessibility;
+    private Pending pending;
+
+    private static final class Pending {
+        final float left, top;
+        final Runnable refresh;
+        boolean engineAllows;
+        Pending(float left, float top, Runnable refresh) {
+            this.left = left;
+            this.top = top;
+            this.refresh = refresh;
+        }
+    }
+
+    EverydayRefreshView(Context context, Supplier<Runnable> candidate) {
+        super(context);
+        this.candidate = candidate;
+        slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        threshold = Math.max(slop * 4f, 104 * getResources().getDisplayMetrics().density);
+        accessibility = context.getSystemService(AccessibilityManager.class);
+    }
+
+    void cancelRefreshGesture() {
+        pending = null;
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+        if (!hasWindowFocus) cancelRefreshGesture();
+        super.onWindowFocusChanged(hasWindowFocus);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            cancelRefreshGesture();
+            Runnable refresh = event.getPointerCount() == 1
+                    && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+                    && (accessibility == null || !accessibility.isTouchExplorationEnabled())
+                    ? candidate.get() : null;
+            if (refresh == null) return super.onTouchEvent(event);
+            Pending start = new Pending(event.getX(), event.getY(), refresh);
+            pending = start;
+            // Gecko resolves the touch block asynchronously (including content/CSS effects).
+            // If Gecko doesn't establish eligibility before release, do not reload.
+            super.onTouchEventForDetailResult(event).accept(result -> {
+                if (pending == start && result != null) {
+                    start.engineAllows = result.handledResult() == PanZoomController.INPUT_RESULT_HANDLED
+                        && (result.scrollableDirections() & PanZoomController.SCROLLABLE_FLAG_TOP) == 0
+                        && (result.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
+                }
+            }, failure -> {
+                if (pending == start) cancelRefreshGesture();
+            });
+            return true;
+        }
+
+        Pending start = pending;
+        if (start == null) return super.onTouchEvent(event);
+        float dx = Math.abs(event.getX() - start.left), dy = event.getY() - start.top;
+        if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1
+                || action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP
+                || event.getEventTime() - event.getDownTime() > MAX_GESTURE_MS
+                || dy < -slop || (dx > slop && dy < VERTICAL_BIAS * dx)
+                || (accessibility != null && accessibility.isTouchExplorationEnabled())) {
+            cancelRefreshGesture();
+            return super.onTouchEvent(event);
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            boolean refresh = start.engineAllows && dy >= threshold && dy >= VERTICAL_BIAS * dx;
+            cancelRefreshGesture();
+            boolean handled = super.onTouchEvent(event);
+            if (refresh) post(start.refresh);
+            return handled;
+        }
+        return super.onTouchEvent(event);
+    }
+}

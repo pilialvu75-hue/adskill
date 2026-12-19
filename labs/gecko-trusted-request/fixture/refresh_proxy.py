@@ -1,0 +1,66 @@
+"""Only closed, synthetic HTTPS; this CONNECT fixture opens no outbound sockets."""
+import socketserver
+import ssl
+import sys
+from urllib.parse import urlsplit
+
+TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+TLS.load_cert_chain(sys.argv[1], sys.argv[2])
+PAGE = b"""<!doctype html><meta name=viewport content="width=device-width, initial-scale=1">
+<title>Swipe QA</title><style>body{min-height:2900px}html{TEST_CSS}</style>
+<h1>Swipe QA</h1><p>Disposable scroll fixture</p>
+<script>
+addEventListener('load', () => fetch('/TEST_READY', {cache: 'no-store'}));
+let reported = false;
+addEventListener('scroll', () => {
+    if (!reported && window.scrollY > 250) {
+        reported = true; fetch('/scrolled-away', {cache: 'no-store'});
+    }
+}, {passive: true});
+</script>"""
+class Proxy(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(8)
+        line = self.rfile.readline(8192).split()
+        if len(line) != 3 or line[:2] != [b'CONNECT', b'www.mozilla.org:443']:
+            return
+        for _ in range(100):
+            row = self.rfile.readline(8192)
+            if row == b'\r\n':
+                break
+        else:
+            return
+        self.wfile.write(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+        self.wfile.flush()
+        with TLS.wrap_socket(self.request, server_side=True) as conn, conn.makefile('rb') as src:
+            conn.settimeout(8)
+            request = src.readline(8192).split()
+            if len(request) != 3 or request[0] != b'GET':
+                return
+            for _ in range(100):
+                row = src.readline(8192)
+                if row == b'\r\n':
+                    break
+            else:
+                return
+            path = urlsplit(request[1].decode('ascii', errors='replace')).path
+            routes = {'/pull-qa': 'REFRESH_PAGE', '/pull-blocked': 'BLOCKED_PAGE',
+                      '/scrolled-away': 'SCROLLED_AWAY', '/refresh-ready': 'REFRESH_READY',
+                      '/blocked-ready': 'BLOCKED_READY'}
+            mark = routes.get(path)
+            body = b''
+            if mark:
+                print(mark, flush=True)
+            if path in ('/pull-qa', '/pull-blocked'):
+                blocked = path == '/pull-blocked'
+                body = PAGE.replace(b'TEST_CSS', b'overscroll-behavior-y:none' if blocked else b'')
+                body = body.replace(b'TEST_READY', b'blocked-ready' if blocked else b'refresh-ready')
+            conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n'
+                         b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
+                         + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+Server(('127.0.0.1', 18445), Proxy).serve_forever()
