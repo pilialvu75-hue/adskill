@@ -48,3 +48,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/packaged-public-smoke.ps1
+      - name: Verify native cross-origin confirmation in closed TLS fixture
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./windows/qa/cross-site-smoke.ps1
