@@ -323,10 +323,12 @@ jobs:
           fi
           if [[ "$QA_PHASE" == link ]]; then
             stage=active_close
+            close_xy=$(get_label 'Chiudi sessione Tor')
+            read -r close_x close_y <<<"$close_xy"
             tap 'Apri tramite Tor'
             child_started >/dev/null || { echo 'QA_CLOSE_CHILD_NOT_OBSERVED'; exit 1; }
             echo 'QA_CLOSE_WHILE_WORKER_ACTIVE'
-            tap 'Chiudi sessione Tor'
+            adb -s "$serial" shell input tap "$close_x" "$close_y"
             worker_stopped
             seen=$(starts)
             assert_quiet "$seen"
