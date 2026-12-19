@@ -5,6 +5,89 @@ namespace AdsKill.Windows;
 
 internal sealed class BrowserForm : Form
 {
+    private const int MaxTabs = 8;
+    private readonly TabControl _tabs = new() {
+        Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
+    };
+    private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
+    private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
+    private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
+    private bool _ready;
+
+    internal BrowserForm(string? selectedPage = null)
+    {
+        if (HostsElevation.IsElevated())
+            throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
+        Text = "ADS Kill — Navigazione HTTPS";
+        Width = 1050; Height = 750;
+        MinimumSize = new(560, 340);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
+        actions.Controls.Add(_new);
+        actions.Controls.Add(_close);
+        actions.Controls.Add(_count);
+        Controls.Add(_tabs);
+        Controls.Add(actions);
+        _new.Click += (_, _) => AddTab();
+        _close.Click += (_, _) => CloseTab();
+        _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
+        AddTab(selectedPage);
+        Shown += (_, _) => { _ready = true; ActivateTab(); };
+    }
+
+    private void AddTab(string? savedPage = null)
+    {
+        if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
+        var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
+        var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
+        browser.TitleChanged += value => {
+            if (!page.IsDisposed) {
+                page.Text = value;
+                page.ToolTipText = value;
+                page.AccessibleName = value;
+            }
+        };
+        page.Controls.Add(browser);
+        _tabs.TabPages.Add(page);
+        _tabs.SelectedTab = page;
+        ActivateTab();
+    }
+
+    private void CloseTab()
+    {
+        if (_tabs.SelectedTab is not { } page) return;
+        var next = _tabs.SelectedIndex;
+        _tabs.TabPages.Remove(page);
+        page.Dispose();
+        if (_tabs.TabCount == 0) AddTab();
+        else _tabs.SelectedIndex = Math.Min(next, _tabs.TabCount - 1);
+        ActivateTab();
+    }
+
+    private void ActivateTab()
+    {
+        _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
+        _count.AccessibleName = _count.Text;
+        _new.Enabled = _tabs.TabCount < MaxTabs;
+        _close.Enabled = _tabs.TabCount != 0;
+        if (_ready && _tabs.SelectedTab?.Controls[0] is BrowserTab browser) browser.Activate();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if ((keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            && _tabs.TabCount > 1) {
+            var step = (keyData & Keys.Shift) != 0 ? -1 : 1;
+            _tabs.SelectedIndex = (_tabs.SelectedIndex + step + _tabs.TabCount) % _tabs.TabCount;
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.T)) { AddTab(); return true; }
+        if (keyData == (Keys.Control | Keys.W)) { CloseTab(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+}
+
+internal sealed class BrowserTab : UserControl
+{
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "https://esempio.it/" };
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
@@ -13,14 +96,13 @@ internal sealed class BrowserForm : Form
     private readonly Button _reload = new() { Text = "↻", AccessibleName = "Ricarica", Enabled = false, AutoSize = true };
     private readonly Label _status = new() { Text = "Avvio browser…", Dock = DockStyle.Bottom, Height = 26 };
     private string? _approvedOrigin;
-    private readonly string? _selectedPage;
+    private string? _selectedPage;
+    private bool _started;
+    internal event Action<string>? TitleChanged;
 
-    internal BrowserForm(string? selectedPage = null)
+    internal BrowserTab(string? selectedPage)
     {
-        if (HostsElevation.IsElevated()) throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
         _selectedPage = SavedSites.Page(selectedPage);
-        Text = "ADS Kill — Navigazione HTTPS";
-        Width = 1050; Height = 750;
         var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 5, RowCount = 1 };
         for (int i = 0; i < 5; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
@@ -31,11 +113,21 @@ internal sealed class BrowserForm : Form
         bar.Controls.Add(_open, 4, 0);
         Controls.Add(_view); Controls.Add(_status); Controls.Add(bar);
         _open.Click += (_, _) => OpenAddress();
-        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core) core.GoBack(); };
-        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core) core.GoForward(); };
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
-        Shown += async (_, _) => await InitializeAsync();
+    }
+
+    internal void Activate()
+    {
+        if (IsDisposed || Disposing) return;
+        if (!_started) {
+            _started = true;
+            _ = InitializeAsync();
+        } else {
+            OpenExplicitBookmarkWhenVisible();
+        }
     }
 
     private async Task InitializeAsync()
@@ -44,9 +136,9 @@ internal sealed class BrowserForm : Form
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
             var folder = WindowsAppData.PathFor("browser-profile");
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
-            if (IsDisposed) return;
+            if (IsDisposed || Disposing) return;
             await _view.EnsureCoreWebView2Async(env);
-            if (IsDisposed) return;
+            if (IsDisposed || Disposing) return;
             var core = _view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -60,23 +152,39 @@ internal sealed class BrowserForm : Form
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
+            core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
-                if (e.IsSuccess && BrowserAddress.TryAddress(core.Source, out Uri? uri) && BrowserAddress.Origin(uri!) == _approvedOrigin)
+                if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
+                    UpdatePageTitle(core);
+                }
                 UpdateNavigationButtons(core);
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = true;
-            if (_selectedPage is not null) {
-                _address.Text = _selectedPage;
-                OpenAddress();
-            }
+            OpenExplicitBookmarkWhenVisible();
         } catch (WebView2RuntimeNotFoundException) {
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
         } catch (Exception) {
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
+    }
+
+    private void OpenExplicitBookmarkWhenVisible()
+    {
+        if (!Visible || !_open.Enabled || _selectedPage is not { } page) return;
+        _selectedPage = null;
+        _address.Text = page;
+        OpenAddress();
+    }
+
+    private void UpdatePageTitle(CoreWebView2 core)
+    {
+        if (IsDisposed || Disposing || !HasApprovedDocument(core)) return;
+        var title = string.Concat((core.DocumentTitle ?? "").Take(48).Select(ch => char.IsControl(ch) ||
+            char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format ? ' ' : ch)).Trim();
+        TitleChanged?.Invoke(title.Length == 0 ? "Pagina HTTPS" : title);
     }
 
     private bool HasApprovedDocument(CoreWebView2 core) =>
@@ -104,6 +212,7 @@ internal sealed class BrowserForm : Form
             _status.Text = "Inserisci un indirizzo valido HTTPS."; return;
         }
         _approvedOrigin = BrowserAddress.Origin(uri!);
+        TitleChanged?.Invoke("Caricamento…");
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }
 
