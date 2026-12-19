@@ -128,7 +128,7 @@ public final class BrowserTabOverview {
         }
         var footer = new FrameLayout(owner);
         shell.addView(footer, new LinearLayout.LayoutParams(-1, dp(owner, 76)));
-        var plus = action(owner, "+", "Nuova scheda", PURPLE, PANEL);
+        var plus = action(owner, "+", "Aggiungi una scheda", PURPLE, PANEL);
         plus.setEnabled(addTab != null);
         plus.setAlpha(addTab != null ? 1f : .45f);
         var plusSize = new FrameLayout.LayoutParams(dp(owner, 56), dp(owner, 56), Gravity.END | Gravity.CENTER_VERTICAL);
