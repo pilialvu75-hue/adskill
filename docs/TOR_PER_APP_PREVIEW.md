@@ -70,6 +70,18 @@ This is additional to the single-profile lab matrix; it is not packet-capture ev
 
 ## When a configured Tor profile is unavailable (offline UX contract)
 
+The assessment distinguishes no isolated route, an unconfirmed exit country, a verified exit
+in a different country, and a route whose evidence matches the preference. A saved preference
+is never proof of a route. On failure it offers **Riprova** or **Rivedi preferenza** as
+manual UI commands; reviewing neither saves a change nor starts any route. Neither command
+silently selects another country or switches to direct traffic. `BLOCK` means only
+“do not authorize an unverified route at this offline model boundary.” It is not a network
+cutoff, does not touch unselected or unrelated apps, and has no Android runtime side effects.
+Unknown/ambiguous ownership gets no warning action. No warning UI or VPN was activated.
+
+The earlier separate expert choice below is a model only, not a feature of this assessment
+or of the actual offline preview screen:
+
 No protected flow silently becomes direct, but no permanent denial is intended. Only a 
 currently attributed, affected app can show a warning:
 **“Tor non disponibile per questa app. Se continui senza VPN, questa app userà la connessione normale.”**
