@@ -6,11 +6,13 @@ on:
     paths:
       - '.github/workflows/tor-per-app-preview.yml'
       - 'android/app/src/torPerAppPreview/**'
+      - 'tools/qa/tor_per_app_preview_ui.sh'
 permissions:
   contents: read
 jobs:
   offline-preview:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -33,3 +35,8 @@ jobs:
           "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/tor-per-app-manifest.txt"
           ! grep -E 'android.permission.INTERNET|android.permission.QUERY_ALL_PACKAGES|android.permission.BIND_VPN_SERVICE|AdsVpnService' "$RUNNER_TEMP/tor-per-app-manifest.txt"
           grep -F 'TorPerAppPreviewActivity' "$RUNNER_TEMP/tor-per-app-manifest.txt"
+      - name: Save and reopen synthetic app profiles on offline Android 15
+        run: |
+          apk="$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -s "$apk"
+          bash tools/qa/tor_per_app_preview_ui.sh "$apk"
