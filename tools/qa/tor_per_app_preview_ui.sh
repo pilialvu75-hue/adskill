@@ -74,7 +74,7 @@ def snapshot():
     return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/torqa.xml")).iter("node"))
 
 def match(nodes, field, value):
-    return next((n for n in nodes if n.get(field) == value), None)
+    return next((n for n in nodes if n.get(field, "").casefold() == value.casefold()), None)
 
 def rect(node):
     return [int(x) for x in re.findall(r"[0-9]+", node.attrib["bounds"])]
