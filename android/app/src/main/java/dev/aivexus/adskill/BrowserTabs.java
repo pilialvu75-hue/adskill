@@ -46,10 +46,14 @@ final class BrowserTabs<T> {
         return entries.set(selected, replacement);
     }
 
-    T removeActive() {
-        if (selected < 0) return null;
-        T removed = entries.remove(selected);
-        selected = Math.min(selected, size() - 1);
+    T removeActive() { return remove(active()); }
+
+    T remove(T tab) {
+        int position = indexOf(tab);
+        if (position < 0) return null;
+        T removed = entries.remove(position);
+        if (position < selected) selected--;
+        else if (position == selected) selected = Math.min(position, size() - 1);
         return removed;
     }
 
