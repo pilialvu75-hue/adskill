@@ -87,6 +87,26 @@ adb -s "$serial" push "$d/ads_kill.xml" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/files" "$dir/shared_prefs"
 adb -s "$serial" shell chmod 600 "$dir/files/everyday/cert9.db" "$dir/files/everyday/user.js" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell restorecon -R "$dir/files" "$dir/shared_prefs"
+if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  python3 - "$d/saved_links.db" <<'PYDB'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript("""
+      PRAGMA user_version=2;
+      CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE,
+          title TEXT NOT NULL DEFAULT '', title_search TEXT NOT NULL DEFAULT '');
+      CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL);
+      INSERT INTO migrations VALUES('legacy_preferences');
+      INSERT INTO bookmarks(url, title, title_search) VALUES
+        ('https://manhuaplus.com/manga/synthetic-reading-series/chapter-1/', 'Selected fixture', 'selected fixture'),
+        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture');
+    """)
+PYDB
+  adb -s "$serial" shell mkdir -p "$dir/databases"
+  adb -s "$serial" push "$d/saved_links.db" "$dir/databases/saved_links.db"
+  adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
+  adb -s "$serial" shell restorecon -R "$dir/databases"
+fi
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
 tap() {
@@ -132,6 +152,11 @@ wait_activity() {
   done
   echo "Timed out waiting for $cls"; grep -F 'topResumedActivity' <<<"$state" || true; return 1
 }
+
+if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  source ./favorite_resume_qa.sh
+  exit 0
+fi
 
 # Home and the installed fixtures must never issue an unsolicited request.
 swipe 355 360 355 805
