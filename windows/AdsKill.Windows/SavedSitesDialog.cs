@@ -20,7 +20,9 @@ internal sealed class SavedSitesDialog : Form
         root.Controls.Add(input); root.Controls.Add(list);
         var bar = new FlowLayoutPanel { Width = 515, Height = 40 };
         root.Controls.Add(bar); root.Controls.Add(status);
-        var sites = new SavedSites(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AdsKill", "saved-sites-v1.txt"));
+        SavedSites sites;
+        try { sites = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt")); }
+        catch (IOException) { status.Text = "Profilo Windows non disponibile."; return; }
         void Run(Action operation) {
             try { operation(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) {
