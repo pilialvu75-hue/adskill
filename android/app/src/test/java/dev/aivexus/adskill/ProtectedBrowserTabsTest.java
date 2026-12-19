@@ -95,7 +95,9 @@ public final class ProtectedBrowserTabsTest {
             var firstCard = find(grid, View.class, "Apri scheda 1: first.example", true);
             assertNotNull(firstCard);
             assertFalse(firstCard.isSelected());
-            assertNotNull(find(grid, View.class, "Apri scheda 2: second.example, scheda attiva", true));
+            var secondCard = findByDescriptionPrefix(grid, "Apri scheda 2:");
+            assertNotNull(secondCard);
+            assertTrue(secondCard.isSelected());
             assertTrue(firstCard.performClick());
             assertSame(first, find(root, WebView.class, null, true));
             assertNull(find(root, Button.class, "Apri ignored.example:443", true));
@@ -310,6 +312,17 @@ public final class ProtectedBrowserTabsTest {
             @Override public String getMethod() { return "GET"; }
             @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
         });
+    }
+
+    private static View findByDescriptionPrefix(View node, String prefix) {
+        if (node.getVisibility() != View.VISIBLE) return null;
+        if (node.getContentDescription() != null && node.getContentDescription().toString().startsWith(prefix)) return node;
+        if (node instanceof ViewGroup group)
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findByDescriptionPrefix(group.getChildAt(i), prefix);
+                if (found != null) return found;
+            }
+        return null;
     }
 
     private static <T extends View> T find(View node, Class<T> type, String label, boolean visible) {
