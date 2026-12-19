@@ -25,9 +25,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class SavedLinksActivity extends Activity {
-    public static final String RESUME_FAVORITE = "dev.aivexus.adskill.RESUME_FAVORITE";
-    public static final String RESUME_ORIGINAL = "dev.aivexus.adskill.RESUME_ORIGINAL";
-    public static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
+    static final String LINK = "dev.aivexus.adskill.SAVED_LINK";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Long> earlier = new ArrayList<>();
     private final Runnable searchPage = this::refresh;
@@ -196,35 +194,14 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void actions(SavedLinkDatabase.Entry entry) {
-        var resume = new FavoriteResume(this);
-        boolean everyday = getCallingActivity() != null
-                && "dev.aivexus.geckoprobe.EverydayBrowser".equals(getCallingActivity().getClassName());
-        var labels = new java.util.ArrayList<>(java.util.List.of("Apri nella navigazione protetta", "Rinomina…", "Elimina…"));
-        boolean eligible = everyday && FavoriteResume.supported(entry.url);
-        boolean enabled = eligible && resume.enabled(entry.id, entry.url);
-        if (eligible) {
-            labels.add(enabled ? "Riprendi da dove ero" : "Attiva ripresa per questo preferito");
-            if (enabled) {
-                labels.add("Azzera avanzamento");
-                labels.add("Disattiva ripresa");
-            }
-        }
         new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
-            .setItems(labels.toArray(String[]::new), (dialog, which) -> {
-                if (which == 0) open(entry.url);
-                else if (which == 1) rename(entry);
-                else if (which == 2) confirmDelete(entry);
-                else if (eligible && which == 3 && !enabled) {
-                    resume.enableOrReset(entry.id, entry.url);
-                    actions(entry);
-                } else if (eligible && enabled && which == 3) {
-                    setResult(RESULT_OK, new Intent().putExtra(LINK, resume.destination(entry.id, entry.url))
-                            .putExtra(RESUME_FAVORITE, entry.id).putExtra(RESUME_ORIGINAL, entry.url));
-                    finish();
-                } else if (eligible && enabled && which == 4) {
-                    resume.enableOrReset(entry.id, entry.url);
-                } else if (eligible && enabled && which == 5) resume.disable(entry.id);
-            }).setNegativeButton("Annulla", null).show();
+            .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
+                (dialog, which) -> {
+                    if (which == 0) open(entry.url);
+                    else if (which == 1) rename(entry);
+                    else if (which == 2) confirmDelete(entry);
+                })
+            .setNegativeButton("Annulla", null).show();
     }
 
     private void rename(SavedLinkDatabase.Entry entry) {
@@ -281,7 +258,6 @@ public final class SavedLinksActivity extends Activity {
                 String result;
                 try {
                     result = store.delete(entry.id) ? "Link eliminato" : "Link già rimosso";
-                    new FavoriteResume(this).disable(entry.id);
                 } catch (RuntimeException error) {
                     result = "Eliminazione non riuscita";
                 }
