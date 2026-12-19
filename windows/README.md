@@ -1,6 +1,12 @@
-# ADS Kill Windows 0.2.2 Beta 1 (candidate)
+# ADS Kill Windows 0.2.3 Beta 1 (candidate)
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
+
+## Installazione su Windows 11 x64
+
+Il file `AdsKill-Windows-v0.2.3-beta1-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Chiudi ADS Kill prima di eseguirlo. Gli aggiornamenti tramite Setup usano la stessa cartella; la vecchia cartella estratta dallo ZIP non viene eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
+
+L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarla usa `python windows/installer/make-brand-icon.py` con CairoSVG.
 
 ## What's new
 
