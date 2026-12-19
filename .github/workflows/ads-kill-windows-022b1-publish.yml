@@ -1,0 +1,86 @@
+name: ADS Kill Windows 0.2.2 beta 1 promotion
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: adskill-windows-022b1-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED: ${{ inputs.expected_main_sha }}
+      TESTED: 4676edafb865de5724d2b99994c5ce107e6e8058
+      SOURCE_RUN: '50456719002'
+      UI_RUN: '50456719009'
+      TAG: adskill-windows-v0.2.2-beta1
+      ZIP: AdsKill-Windows-v0.2.2-beta1-win-x64.zip
+    steps:
+      - name: Require exact reviewed source and successful test runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$EXPECTED" ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          for pair in "$SOURCE_RUN:ads-kill-windows-autoupdate.yml" "$UI_RUN:ads-kill-windows-combined-qa.yml"; do
+            run="${pair%%:*}"; workflow="${pair#*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg sha "$TESTED" --arg path ".github/workflows/$workflow" --arg repo "$GITHUB_REPOSITORY" '
+                .status == "completed" and .conclusion == "success" and .head_sha == $sha and .path == $path
+                and .head_repository.full_name == $repo and .event == "pull_request"' >/dev/null
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17296788491" --jq .name)" = ADS-Kill-Windows-0.2.2-beta1
+      - uses: actions/download-artifact@v4
+        with:
+          name: ADS-Kill-Windows-0.2.2-beta1
+          repository: ${{ github.repository }}
+          run-id: '50456719002'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Validate portable ZIP and publish without overwrite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          python3 - "candidate/$ZIP" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          path = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(path) as z:
+              assert sorted(z.namelist()) == ['AdsKill.Windows.exe', 'README.md', 'SHA256SUMS.txt']
+              receipt = z.read('SHA256SUMS.txt').decode('utf-8-sig').strip()
+              m = re.fullmatch(r'([A-F0-9]{64})  AdsKill\.Windows\.exe', receipt)
+              assert m is not None
+              with z.open('AdsKill.Windows.exe') as exe:
+                  assert hashlib.file_digest(exe, 'sha256').hexdigest() == m.group(1).lower()
+          PY
+          digest="$(sha256sum "candidate/$ZIP" | cut -d' ' -f1)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+             gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing release or tag.' >&2
+            exit 1
+          fi
+          gh release create "$TAG" "candidate/$ZIP" --repo "$GITHUB_REPOSITORY" --target "$EXPECTED" \
+            --draft --prerelease --title 'ADS Kill Windows 0.2.2 beta 1' \
+            --notes 'Beta portatile Windows 11 x64. Avvio nel browser, schede, X e Invio nella barra, Preferiti con pagina esatta, un solo accesso a Impostazioni e protezione. Collaudata su Windows Server con account standard; prova su Windows 11 ASUS ancora da fare. Nessuna integrazione Tor. EXE non firmato Authenticode, aggiornamento manuale: non disattivare le protezioni di Windows. Le operazioni HOSTS già esistenti restano separate dal browser.'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir "$RUNNER_TEMP/windows-draft"
+          test "$(sha256sum "$RUNNER_TEMP/windows-draft/$ZIP" | cut -d' ' -f1)" = "$digest"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP"
+          curl --fail --location --silent --show-error --retry 4 --retry-all-errors --max-time 120 "$url" -o "$RUNNER_TEMP/windows-public.zip"
+          test "$(sha256sum "$RUNNER_TEMP/windows-public.zip" | cut -d' ' -f1)" = "$digest"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+            jq -e --arg zip "$ZIP" --arg digest "sha256:$digest" '
+              .draft == false and .prerelease == true
+              and ([.assets[] | select(.name == $zip and .digest == $digest)] | length) == 1' >/dev/null
+          echo "Verified public Windows ZIP: $url"

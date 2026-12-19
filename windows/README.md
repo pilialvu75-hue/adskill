@@ -1,8 +1,14 @@
-# ADS Kill Windows 0.2.1 Beta 1
+# ADS Kill Windows 0.2.2 Beta 1 (candidate)
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
 ## What's new
+
+### 0.2.2 — siti salvati in ADS Kill
+
+- **Siti salvati** riprende la funzione di conservare pagine HTTPS: salva, copia o rimuove l’indirizzo della pagina, non solo la home, dalla stessa app Windows. Gli indirizzi home già salvati restano disponibili. Nessuna sincronizzazione, cronologia o apertura automatica. I nuovi indirizzi devono avere un percorso semplice e non possono contenere credenziali, parametri, frammenti, porte non standard o percorsi di accesso noti.
+- Restano il filtro HOSTS esistente e **Controlla aggiornamenti**. **Navigazione HTTPS** apre WebView2 nella stessa app senza privilegi amministrativi. Solo HOSTS chiede UAC; il processo del timer Ricompensa resta attivo per ripristinare il blocco dopo 60 secondi. I nuovi backup sono sotto la cartella di sistema drivers/etc/AdsKill-backups, quelli vecchi non sono spostati. Navigazione da barra, solo HTTPS e stesso sito, niente popup, estensioni, download, Google Password Manager, Brave o Tor. AIVEXUS con Cloudflare Access non funziona nel browser interno di questa candidata: il passaggio a un’altra origine non è autorizzato; usare il browser di sistema separatamente. L’EXE resta non firmato. L'installazione è manuale e il canale Windows non cambia.
+
 
 ### 0.2.1 — verificare se il blocco raggiunge davvero il programma
 
@@ -20,7 +26,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 - Require SHA-256 `digest` advertised in GitHub's release asset API; verify the downloaded archive before finalizing it under `%LOCALAPPDATA%\AdsKill\updates`. On a failed checksum, delete the partial file.
 - Open the download folder. **The beta does not automatically install or execute downloaded unsigned EXE files**. You must close Ads Kill, extract the ZIP, replace the portable app folder and reopen it.
 - The updater does not collect telemetry or browsing data; it contacts GitHub's public releases API on startup (GitHub may see the network IP as with any web request).
-- HOSTS file marker, backup, UAC requirements and protection toggle behavior unchanged.
+- HOSTS marker and original backups are preserved. New backups use the protected system directory. The dedicated fixed HOSTS commands prompt for UAC; the browser is never elevated.
 
 ## How to test
 

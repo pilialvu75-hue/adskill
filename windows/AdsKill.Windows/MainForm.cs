@@ -19,11 +19,13 @@ public sealed class MainForm : Form
     private GithubReleaseUpdater.ReleaseInfo? _newRelease;
     private readonly CancellationTokenSource _updateCancel = new();
     private readonly System.Windows.Forms.Timer _timer;
-    private DateTimeOffset? _rewardDeadline;
+    private bool _hostsBusy;
 
-    public MainForm()
+    internal string? PendingSavedPage { get; private set; }
+
+    public MainForm(bool fromBrowser = false)
     {
-        Text = "Ads Kill — Windows 0.2.1 beta";
+        Text = "Ads Kill — Windows 0.2.2 beta";
         Width = 635;
         Height = 835;
         MinimumSize = new Size(580, 465);
@@ -57,7 +59,7 @@ public sealed class MainForm : Form
         }
 
         AddLabel("Ads Kill", 25, true, 49);
-        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.1", 11, false, 34);
+        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.2", 11, false, 34);
         _status = AddLabel("Verifica protezione...", 17, true, 39);
         _rules = AddLabel("Regole: " + HostsSections.Domains.Length + " domini", 11, false, 32);
 
@@ -86,13 +88,9 @@ public sealed class MainForm : Form
         _enable = AddButton("Attiva blocco", 150);
         _disable = AddButton("Disattiva blocco", 158);
         _reward = AddButton("Ricompensa: 60 s", 175);
-        _enable.Click += (_, _) => ChangeProtection(true);
-        _disable.Click += (_, _) =>
-        {
-            _rewardDeadline = null;
-            ChangeProtection(false);
-        };
-        _reward.Click += (_, _) => BeginReward();
+        _enable.Click += async (_, _) => await ChangeProtectionAsync(HostsCommand.Enable);
+        _disable.Click += async (_, _) => await ChangeProtectionAsync(HostsCommand.Disable);
+        _reward.Click += async (_, _) => await ChangeProtectionAsync(HostsCommand.Reward);
 
         _message = AddLabel("", 11, false, 73);
         AddLabel("VERIFICA REALE DEL FILTRO WINDOWS", 15, true, 35);
@@ -111,8 +109,31 @@ public sealed class MainForm : Form
             "il file HOSTS del PC. Questa beta Windows NON filtra il traffico dentro " +
             "l'emulatore. Per testare WeWard li serve un blocco configurato nel sistema Android.",
             10, false, 110);
+        var savedLinks = new Button { Text = "Siti salvati", Width = 172, Height = 38 };
+        savedLinks.Click += (_, _) => {
+            using var dialog = new SavedSitesDialog();
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedPage is not { } page) return;
+            if (fromBrowser) {
+                PendingSavedPage = page;
+                Close();
+            } else {
+                OpenBrowser(page);
+            }
+        };
+        outer.Controls.Add(savedLinks);
+        if (fromBrowser) {
+            var back = new Button { Text = "Torna al browser", Width = 172, Height = 38 };
+            back.Click += (_, _) => Close();
+            outer.Controls.Add(back);
+        } else {
+            var browser = new Button { Text = "Navigazione HTTPS", Width = 172, Height = 38 };
+            browser.Click += (_, _) => OpenBrowser();
+            outer.Controls.Add(browser);
+        }
+
         AddLabel("AGGIORNAMENTI ADS KILL", 15, true, 35);
-        _updateStatus = AddLabel("Controllo automatico delle beta su GitHub...", 11, false, 45);
+        _updateStatus = AddLabel(fromBrowser ? "Controllo aggiornamenti disponibile." :
+            "Controllo automatico delle beta su GitHub...", 11, false, 45);
         var updatesRow = new FlowLayoutPanel {
             Width = 545, Height = 54, FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false
@@ -126,8 +147,11 @@ public sealed class MainForm : Form
         updatesRow.Controls.Add(_downloadUpdate);
         _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
         _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
-        Shown += async (_, _) => await CheckUpdatesAsync();
-        AddLabel("Controllo delle versioni all'avvio; scaricamento su conferma "
+        // Reopening settings never starts another update check. The elevated
+        // standalone maintenance dashboard keeps its established behaviour.
+        if (!fromBrowser) Shown += async (_, _) => await CheckUpdatesAsync();
+        AddLabel((fromBrowser ? "Controllo delle versioni su richiesta; scaricamento su conferma "
+            : "Controllo delle versioni all'avvio; scaricamento su conferma ")
             + "con verifica SHA-256. L'installazione resta manuale fino "
             + "all'introduzione di una firma digitale permanente.",
             10, false, 80);
@@ -141,11 +165,21 @@ public sealed class MainForm : Form
             10, false, 78);
 
         _timer = new System.Windows.Forms.Timer { Interval = 1000 };
-        _timer.Tick += (_, _) => TickTimer();
+        _timer.Tick += (_, _) => RefreshState();
         _timer.Start();
         RefreshState();
     }
 
+
+    private void OpenBrowser(string? savedPage = null)
+    {
+        if (HostsElevation.IsElevated()) {
+            MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+            return;
+        }
+        using var window = new BrowserForm(savedPage);
+        window.ShowDialog(this);
+    }
 
     private async Task CheckFilterAsync()
     {
@@ -218,75 +252,29 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ChangeProtection(bool protect)
+    private async Task ChangeProtectionAsync(HostsCommand command)
     {
-        try
-        {
-            var result = HostsStore.SetProtected(protect);
-            _message.Text = result.Changed
-                ? (protect ? "Protezione attivata." : "Protezione disattivata.")
-                    + " Backup: " + result.BackupPath
-                : "Nessuna modifica: lo stato era già quello richiesto.";
-            if (result.DnsWarning is not null) _message.Text += "\n" + result.DnsWarning;
-        }
-        catch (Exception ex)
-        {
-            _message.Text = "Operazione non completata.";
-            MessageBox.Show(this, ex.Message,
-                "Ads Kill — modifica non riuscita", MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-        }
+        if (_hostsBusy) return;
+        _hostsBusy = true;
         RefreshState();
-    }
-
-    private void BeginReward()
-    {
-        try
-        {
-            HostsStore.SetProtected(false);
-            _rewardDeadline = DateTimeOffset.UtcNow.AddSeconds(60);
-            _message.Text = "Blocco sospeso per 60 secondi. "
-                + "Mantieni questa finestra aperta: ripristino automatico alla scadenza.";
-            RefreshState();
+        _message.Text = command == HostsCommand.Reward
+            ? "Conferma UAC. L'intervallo e il ripristino saranno gestiti dal processo HOSTS."
+            : "Conferma UAC per modificare soltanto la sezione HOSTS di ADS Kill.";
+        try {
+            int exit = await HostsElevation.ApplyAsync(command);
+            if (!IsDisposed) _message.Text = exit switch {
+                0 => "Operazione completata.",
+                3 => "Regole salvate; cache DNS non aggiornata. Riavvia il browser se necessario.",
+                _ => "Operazione HOSTS non riuscita. Controlla lo stato prima di proseguire."
+            };
+        } catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) {
+            if (!IsDisposed) _message.Text = "Autorizzazione annullata. Nessuna modifica applicata.";
+        } catch (Exception) {
+            if (!IsDisposed) _message.Text = "Impossibile avviare l'operazione HOSTS.";
+        } finally {
+            _hostsBusy = false;
+            if (!IsDisposed) RefreshState();
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Ads Kill — errore",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    private void TickTimer()
-    {
-        if (_rewardDeadline is null)
-        {
-            RefreshState();
-            return;
-        }
-
-        var remaining = _rewardDeadline.Value - DateTimeOffset.UtcNow;
-        if (remaining > TimeSpan.Zero)
-        {
-            _message.Text = "Ricompensa: " + Math.Ceiling(remaining.TotalSeconds)
-                + " secondi rimasti. Lascia Ads Kill aperto.";
-            RefreshState();
-            return;
-        }
-
-        try
-        {
-            HostsStore.SetProtected(true);
-            _rewardDeadline = null;
-            _message.Text = "Protezione riattivata automaticamente.";
-        }
-        catch (Exception ex)
-        {
-            _rewardDeadline = null;
-            _message.Text = "Riattivazione non riuscita: premi Attiva blocco.";
-            MessageBox.Show(this, ex.Message, "Riattivazione richiesta",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        RefreshState();
     }
 
     private void RefreshState()
@@ -299,9 +287,9 @@ public sealed class MainForm : Form
             _rules.Text = enabled
                 ? HostsSections.Domains.Length + " domini pubblicitari nel file HOSTS"
                 : "Regole Ads Kill non presenti nel file HOSTS";
-            _enable.Enabled = !enabled && _rewardDeadline is null;
-            _disable.Enabled = enabled || _rewardDeadline is not null;
-            _reward.Enabled = enabled && _rewardDeadline is null;
+            _enable.Enabled = !enabled && !_hostsBusy;
+            _disable.Enabled = enabled && !_hostsBusy;
+            _reward.Enabled = enabled && !_hostsBusy;
         }
         catch (Exception ex)
         {
@@ -317,24 +305,6 @@ public sealed class MainForm : Form
     {
         _updateCancel.Cancel();
         _timer.Stop();
-        if (_rewardDeadline is not null)
-        {
-            try
-            {
-                HostsStore.SetProtected(true);
-                _rewardDeadline = null;
-            }
-            catch (Exception ex)
-            {
-                e.Cancel = true;
-                _timer.Start();
-                MessageBox.Show(this,
-                    "Non posso chiudere mentre il blocco è sospeso e il ripristino fallisce: "
-                    + ex.Message + "\nPremi Attiva blocco oppure Disattiva blocco per scegliere.",
-                    "Ads Kill — ripristino", MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-            }
-        }
         base.OnFormClosing(e);
     }
 }

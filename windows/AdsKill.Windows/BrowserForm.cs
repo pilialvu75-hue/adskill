@@ -1,0 +1,289 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace AdsKill.Windows;
+
+internal sealed class BrowserForm : Form
+{
+    private const int MaxTabs = 8;
+    private readonly TabControl _tabs = new() {
+        Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
+    };
+    private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
+    private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
+    private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
+    private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
+    private bool _ready;
+
+    internal BrowserForm(string? selectedPage = null)
+    {
+        if (HostsElevation.IsElevated())
+            throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
+        Text = "ADS Kill — Navigazione HTTPS";
+        Width = 1050; Height = 750;
+        MinimumSize = new(560, 340);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
+        actions.Controls.Add(_new);
+        actions.Controls.Add(_close);
+        actions.Controls.Add(_count);
+        actions.Controls.Add(_settings);
+        Controls.Add(_tabs);
+        Controls.Add(actions);
+        _new.Click += (_, _) => AddTab();
+        _close.Click += (_, _) => CloseTab();
+        _settings.Click += (_, _) => OpenSettings();
+        _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
+        AddTab(selectedPage);
+        Shown += (_, _) => { _ready = true; ActivateTab(); };
+    }
+
+    private void AddTab(string? savedPage = null)
+    {
+        if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
+        var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
+        var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
+        browser.TitleChanged += value => {
+            if (!page.IsDisposed) {
+                page.Text = value;
+                page.ToolTipText = value;
+                page.AccessibleName = value;
+            }
+        };
+        page.Controls.Add(browser);
+        _tabs.TabPages.Add(page);
+        _tabs.SelectedTab = page;
+        ActivateTab();
+    }
+
+    private void OpenSettings()
+    {
+        using var settings = new MainForm(fromBrowser: true);
+        settings.ShowDialog(this);
+        if (settings.PendingSavedPage is not { } page) { ActivateTab(); return; }
+        if (_tabs.TabCount >= MaxTabs) {
+            MessageBox.Show(this, "Chiudi una scheda per aprire il preferito.");
+            return;
+        }
+        AddTab(page);
+    }
+
+    private void CloseTab()
+    {
+        if (_tabs.SelectedTab is not { } page) return;
+        var next = _tabs.SelectedIndex;
+        _tabs.TabPages.Remove(page);
+        page.Dispose();
+        if (_tabs.TabCount == 0) AddTab();
+        else _tabs.SelectedIndex = Math.Min(next, _tabs.TabCount - 1);
+        ActivateTab();
+    }
+
+    private void ActivateTab()
+    {
+        _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
+        _count.AccessibleName = _count.Text;
+        _new.Enabled = _tabs.TabCount < MaxTabs;
+        _close.Enabled = _tabs.TabCount != 0;
+        if (_ready && _tabs.SelectedTab?.Controls[0] is BrowserTab browser) browser.Activate();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if ((keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            && _tabs.TabCount > 1) {
+            var step = (keyData & Keys.Shift) != 0 ? -1 : 1;
+            _tabs.SelectedIndex = (_tabs.SelectedIndex + step + _tabs.TabCount) % _tabs.TabCount;
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.T)) { AddTab(); return true; }
+        if (keyData == (Keys.Control | Keys.W)) { CloseTab(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+}
+
+internal sealed class BrowserTab : UserControl
+{
+    private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
+    private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "https://esempio.it/" };
+    private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
+    private readonly Button _clear = new() {
+        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
+    };
+    private readonly FlowLayoutPanel _home = new() {
+        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        AutoScroll = true, Padding = new(12)
+    };
+    private readonly FlowLayoutPanel _shortcuts = new() {
+        FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = true
+    };
+    private bool _isBlank = true;
+    private readonly Button _back = new() { Text = "‹", AccessibleName = "Indietro", Enabled = false, AutoSize = true };
+    private readonly Button _forward = new() { Text = "›", AccessibleName = "Avanti", Enabled = false, AutoSize = true };
+    private readonly Button _reload = new() { Text = "↻", AccessibleName = "Ricarica", Enabled = false, AutoSize = true };
+    private readonly Label _status = new() { Text = "Avvio browser…", Dock = DockStyle.Bottom, Height = 26 };
+    private string? _approvedOrigin;
+    private string? _selectedPage;
+    private bool _started;
+    internal event Action<string>? TitleChanged;
+
+    internal BrowserTab(string? selectedPage)
+    {
+        _selectedPage = SavedSites.Page(selectedPage);
+        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 6, RowCount = 1 };
+        for (int i = 0; i < 6; i++)
+            bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
+        bar.Controls.Add(_back, 0, 0);
+        bar.Controls.Add(_forward, 1, 0);
+        bar.Controls.Add(_reload, 2, 0);
+        bar.Controls.Add(_address, 3, 0);
+        bar.Controls.Add(_clear, 4, 0);
+        bar.Controls.Add(_open, 5, 0);
+        var content = new Panel { Dock = DockStyle.Fill };
+        _home.Controls.Add(new Label { Text = "Preferiti", AutoSize = true, Margin = new(3, 3, 3, 6) });
+        _home.Controls.Add(_shortcuts);
+        _home.Resize += (_, _) => _shortcuts.MaximumSize = new(Math.Max(180, _home.ClientSize.Width - 32), 0);
+        content.Controls.Add(_view);
+        content.Controls.Add(_home);
+        _home.BringToFront();
+        Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
+        _open.Click += (_, _) => OpenAddress();
+        _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
+        _address.TextChanged += (_, _) => _clear.Enabled = _address.TextLength != 0;
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
+        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
+        _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
+    }
+
+    internal void Activate()
+    {
+        if (IsDisposed || Disposing) return;
+        RefreshHome();
+        if (!_started) {
+            _started = true;
+            _ = InitializeAsync();
+        } else {
+            OpenExplicitBookmarkWhenVisible();
+        }
+    }
+
+    private async Task InitializeAsync()
+    {
+        try {
+            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            var folder = WindowsAppData.PathFor("browser-profile");
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
+            if (IsDisposed || Disposing) return;
+            await _view.EnsureCoreWebView2Async(env);
+            if (IsDisposed || Disposing) return;
+            var core = _view.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsWebMessageEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.NavigationStarting += GuardNavigate;
+            core.FrameNavigationStarting += GuardNavigate;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+            core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
+            core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
+            core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
+            core.NavigationCompleted += (_, e) => {
+                _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
+                if (e.IsSuccess && HasApprovedDocument(core)) {
+                    _address.Text = core.Source;
+                    UpdatePageTitle(core);
+                }
+                UpdateNavigationButtons(core);
+            };
+            _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
+            _open.Enabled = true;
+            RefreshHome();
+            OpenExplicitBookmarkWhenVisible();
+        } catch (WebView2RuntimeNotFoundException) {
+            if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
+        } catch (Exception) {
+            if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
+        }
+    }
+
+    private void RefreshHome()
+    {
+        if (!_isBlank) return;
+        foreach (var old in _shortcuts.Controls.Cast<Control>().ToArray()) old.Dispose();
+        IEnumerable<string> pages = [];
+        try {
+            pages = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt")).Read()
+                .Select(page => SavedSites.Page(page)).OfType<string>().Take(6).ToArray();
+        } catch (IOException) {
+            // The browser remains usable if its local favorites cannot be read.
+        } catch (UnauthorizedAccessException) { }
+        foreach (string page in pages) {
+            var uri = new Uri(page);
+            var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
+            if (label.Length > 48) label = label[..47] + "…";
+            var tile = new Button {
+                Text = label, AccessibleName = "Apri preferito: " + label,
+                AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled
+            };
+            tile.Click += (_, _) => {
+                if (!_isBlank || !_open.Enabled || !Visible) return;
+                _address.Text = page;
+                OpenAddress();
+            };
+            _shortcuts.Controls.Add(tile);
+        }
+        if (_shortcuts.Controls.Count == 0)
+            _shortcuts.Controls.Add(new Label { Text = "Nessun preferito salvato.", AutoSize = true });
+    }
+
+    private void OpenExplicitBookmarkWhenVisible()
+    {
+        if (!Visible || !_open.Enabled || _selectedPage is not { } page) return;
+        _selectedPage = null;
+        _address.Text = page;
+        OpenAddress();
+    }
+
+    private void UpdatePageTitle(CoreWebView2 core)
+    {
+        if (IsDisposed || Disposing || !HasApprovedDocument(core)) return;
+        var title = string.Concat((core.DocumentTitle ?? "").Take(48).Select(ch => char.IsControl(ch) ||
+            char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format ? ' ' : ch)).Trim();
+        TitleChanged?.Invoke(title.Length == 0 ? "Pagina HTTPS" : title);
+    }
+
+    private bool HasApprovedDocument(CoreWebView2 core) =>
+        _approvedOrigin is not null && BrowserAddress.TryAddress(core.Source, out Uri? uri) &&
+        BrowserAddress.Origin(uri!) == _approvedOrigin;
+
+    private void UpdateNavigationButtons(CoreWebView2 core)
+    {
+        bool approved = HasApprovedDocument(core);
+        _back.Enabled = approved && core.CanGoBack;
+        _forward.Enabled = approved && core.CanGoForward;
+        _reload.Enabled = approved;
+    }
+
+    private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
+            e.Cancel = true;
+            _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+        }
+    }
+    private void OpenAddress()
+    {
+        if (_view.CoreWebView2 is null || !BrowserAddress.TryAddress(_address.Text, out Uri? uri)) {
+            _status.Text = "Inserisci un indirizzo valido HTTPS."; return;
+        }
+        _approvedOrigin = BrowserAddress.Origin(uri!);
+        _isBlank = false;
+        _home.Visible = false;
+        TitleChanged?.Invoke("Caricamento…");
+        _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
+    }
+
+}

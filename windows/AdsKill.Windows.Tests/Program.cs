@@ -52,10 +52,86 @@ Verify(utf16Rejected, "reject UTF-16 to prevent corruption");
 
 Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2"), "detect next beta");
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1"), "detect stable");
-Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1"), "detect new minor version");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta1"), "ignore current");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1"), "ignore current");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete");
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
+
+var testPath = Path.Combine(Path.GetTempPath(), "adskill-" + Guid.NewGuid(), "sites.txt");
+try {
+    var sites = new SavedSites(testPath);
+    Verify(sites.Read().Count == 0, "missing favorites is empty");
+    Directory.CreateDirectory(Path.GetDirectoryName(testPath)!);
+    File.WriteAllText(testPath, "https://example.com/\n");
+    Verify(sites.Save("https://EXAMPLE.COM:443/news/Read-1"), "save exact HTTPS page");
+    Verify(!sites.Save("https://example.com/news/Read-1"), "deduplicate exact canonical address");
+    Verify(sites.Save("https://example.com/other"), "keep distinct pages on the same host");
+    Verify(!sites.Save("https://example.com/share?token=sample"), "reject sensitive query");
+    Verify(!sites.Save("https://example.com/share?"), "reject empty query marker");
+    Verify(!sites.Save("https://name:secret@example.com/"), "reject credentials");
+    Verify(!sites.Save("https://@example.com/"), "reject empty user-info syntax");
+    Verify(!sites.Save("http://example.com/"), "reject HTTP");
+    Verify(!sites.Save("https://example.com:444/"), "reject nonstandard port");
+    Verify(!sites.Save("https://example.com/#fragment"), "reject fragment");
+    Verify(!sites.Save("https://127.0.0.1/"), "reject literal address");
+    Verify(!sites.Save("https://sample.onion/"), "reject onion");
+    Verify(!sites.Save("https://sample.internal/read/1"), "reject internal subpage");
+    Verify(!sites.Save("https://auth.example.com/read/1") && !sites.Save("https://auth.example.com/"),
+        "reject an auth subdomain for new bookmarks");
+    Verify(!sites.Save("https://example.com/account/overview"), "reject account path");
+    Verify(!sites.Save("https://example.com/public/%61uth"), "reject encoded path");
+    Verify(!sites.Save("https://example.com/public/../other"), "reject rewritten path");
+    Verify(new SavedSites(testPath).Read().SequenceEqual(new [] {
+        "https://example.com/", "https://example.com/news/Read-1", "https://example.com/other"
+    }), "round trip exact paths and legacy home");
+    Verify(sites.Remove("https://example.com/news/Read-1") && sites.Read().Count == 2, "remove exact saved page");
+    File.Delete(testPath);
+    var longPagePrefix = "https://example.com/" + new string('a', 2000) + "/";
+    for (int i = 0; i < 40; ++i)
+        if (!sites.Save(longPagePrefix + i)) throw new Exception("long address fixture rejected");
+    Verify(sites.Read().Count == 40
+        && !sites.Save(longPagePrefix + "extra"), "full long-entry list round trips within its size cap");
+}
+finally { if (Directory.Exists(Path.GetDirectoryName(testPath))) Directory.Delete(Path.GetDirectoryName(testPath)!, true); }
+
+Verify(HostsElevation.Parse(new[] { "--hosts-enable" }) == HostsCommand.Enable, "exact allowlisted enable");
+Verify(HostsElevation.Parse(new[] { "--hosts-disable" }) == HostsCommand.Disable, "exact allowlisted disable");
+Verify(HostsElevation.Parse(new[] { "--hosts-reward-60" }) == HostsCommand.Reward, "fixed reward timer");
+Verify(HostsElevation.Parse(new[] { "--hosts-enable", "C:/fake/hosts" }) is null, "reject extra path");
+Verify(HostsElevation.Parse(new[] { "https://example.com/" }) is null, "reject URL as command");
+Verify(HostsElevation.ExecuteChild(new[] { "--HOSTS-enable" }) == 2, "reject unknown option before elevation");
+
+var rollback = Path.Combine(Path.GetTempPath(), "adskill-hosts-" + Guid.NewGuid());
+Directory.CreateDirectory(rollback);
+string testHosts = Path.Combine(rollback, "hosts");
+string testBackups = Path.Combine(rollback, "backups");
+File.WriteAllBytes(testHosts, utf8);
+try {
+    bool failed = false;
+    try {
+        HostsStore.SetProtectedCore(testHosts, testBackups, true,
+            (_, _, _, _) => throw new IOException("fixture replacement rejected"),
+            () => throw new InvalidOperationException("do not flush DNS after failure"));
+    } catch (IOException) { failed = true; }
+    Verify(failed && File.ReadAllBytes(testHosts).SequenceEqual(utf8), "failed atomic replacement preserves original HOSTS");
+    Verify(Directory.GetFiles(testBackups).Length == 1
+        && File.ReadAllBytes(Directory.GetFiles(testBackups)[0]).SequenceEqual(utf8), "exact backup survives failure");
+    Verify(!Directory.EnumerateFiles(rollback, "hosts.adskill-*").Any(), "clean temporary file on failure");
+    Verify(HostsStore.SetProtectedCore(testHosts, testBackups, true, File.Replace, () => null).Changed, "enable fixture");
+    Verify(HostsStore.SetProtectedCore(testHosts, testBackups, false, File.Replace, () => null).Changed, "remove fixture rules");
+    Verify(File.ReadAllBytes(testHosts).SequenceEqual(utf8), "fixture hosts round trip");
+}
+finally { Directory.Delete(rollback, true); }
+
+Verify(BrowserAddress.TryAddress("https://example.com/watch?v=fixture", out var video)
+    && BrowserAddress.Origin(video!) == "https://example.com", "HTTPS video address and exact origin");
+Verify(!BrowserAddress.TryAddress("HTTP://example.com/", out _), "deny non-TLS");
+Verify(!BrowserAddress.TryAddress("https://user@example.com/", out _), "deny user-info");
+Verify(!BrowserAddress.TryAddress("https://example.com:444/", out _), "deny nonstandard port");
+Verify(!BrowserAddress.TryAddress("file:///C:/Windows/", out _), "deny local files");
+Verify(!BrowserAddress.TryAddress("https://example.onion/", out _), "deny Tor addresses in WebView2");
+Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var access)
+    && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");
