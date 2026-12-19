@@ -1,4 +1,4 @@
-name: ADS Kill .26 beta4 to beta5 exact upgrade and French browser QA
+name: ADS Kill .26 beta5 to beta6 exact upgrade and French browser QA
 on:
   pull_request:
     paths: ['.github/workflows/ads-kill-beta26b3-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
@@ -33,10 +33,10 @@ jobs:
           bt="$ANDROID_HOME/build-tools/36.0.0"
           d="$RUNNER_TEMP/one-feed"
           mkdir -p "$d"
-          # Pin the main source tree used for the earlier beta4 candidate.
-          git fetch --no-tags --depth=1 origin 097928110349c1b90ef453e7b9975d9182962113
-          git worktree add --detach "$d/input" 097928110349c1b90ef453e7b9975d9182962113
-          test "$(git -C "$d/input" rev-parse HEAD)" = "097928110349c1b90ef453e7b9975d9182962113"
+          # Pin the main source tree used for the earlier beta5 candidate.
+          git fetch --no-tags --depth=1 origin 5079aa9455773fd36521a75f22debcc39ac3835f
+          git worktree add --detach "$d/input" 5079aa9455773fd36521a75f22debcc39ac3835f
+          test "$(git -C "$d/input" rev-parse HEAD)" = "5079aa9455773fd36521a75f22debcc39ac3835f"
           image='system-images;android-35;google_apis;x86_64'
           "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -58,17 +58,17 @@ jobs:
           fi
           (cd "$d/input" && bash android/signing/build_classic_x86.sh)
           gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
-            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true
           input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           if [[ "$QA_BROWSER" == classic ]]; then
-            (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta4)
+            (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta5)
           fi
           bash android/signing/build_classic_x86.sh
           gradle -p android --no-daemon :app:assembleRelease \
-            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true
           candidate="$PWD/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           if [[ "$QA_BROWSER" == classic ]]; then
-            bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta5
+            bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta6
           else
             for apk in "$input" "$candidate"; do
               unzip -Z1 "$apk" > "$d/native-inventory"
@@ -78,8 +78,8 @@ jobs:
           fi
           "$bt/aapt" dump badging "$input" > "$d/old-id"
           "$bt/aapt" dump badging "$candidate" > "$d/new-id"
-          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='32' versionName='0.1.26-beta4'" "$d/old-id"
-          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='33' versionName='0.1.26-beta5'" "$d/new-id"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='33' versionName='0.1.26-beta5'" "$d/old-id"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='34' versionName='0.1.26-beta6'" "$d/new-id"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export ANDROID_USER_HOME="$d/android"
@@ -107,7 +107,7 @@ jobs:
           done
           adb -s emulator-5554 install --no-incremental "$d/disposable.apk"
           adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/first"
-          grep -E 'versionCode=32( |$)' "$d/first"
+          grep -E 'versionCode=33( |$)' "$d/first"
           boot_first="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/first" | head -n 1 | tr -d '\r')"
           test -n "$boot_first"
           # Seed only an isolated emulator using synthetic UI preferences, never user data.
@@ -151,7 +151,7 @@ jobs:
           sleep 2
           adb -s emulator-5554 install --no-incremental -r "$d/candidate.apk"
           adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/next"
-          grep -E 'versionCode=33( |$)' "$d/next"
+          grep -E 'versionCode=34( |$)' "$d/next"
           boot_next="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/next" | head -n 1 | tr -d '\r')"
           test "$boot_first" = "$boot_next"
           test "$app_uid" = "$(adb -s emulator-5554 shell stat -c %u "$app" | tr -d '\r')"
@@ -161,7 +161,7 @@ jobs:
             echo "Unexpected downgrade succeeded"; exit 1
           fi
           grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE' "$d/downgrade"
-          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -E 'versionCode=33( |$)'
+          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -E 'versionCode=34( |$)'
           echo 'Upgrade retained app identity and data; Android rejected a return to the older version.'
           adb -s emulator-5554 shell input keyevent 82
           adb -s emulator-5554 shell cmd connectivity airplane-mode enable
@@ -403,4 +403,4 @@ jobs:
           assert not any(n.get("text") in ("QA IME Go", "Tous les favoris") for n in nodes), "Go did not dismiss the keyboard and browser home"
           PYIME
           echo "PASS: $QA_BROWSER software IME Go submitted the exact URL through Android InputConnection." | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "PASS: $QA_BROWSER Android 15 upgrade 32→33 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PASS: $QA_BROWSER Android 15 upgrade 33→34 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"

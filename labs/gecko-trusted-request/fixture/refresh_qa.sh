@@ -19,7 +19,7 @@ PY
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -35,7 +35,7 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='33' versionName='0.1.26-beta5'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='34' versionName='0.1.26-beta6'" "$d/badging"
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -210,7 +210,7 @@ sleep 1
 test "$(count BLOCKED_PAGE)" = 1
 test "$(count REFRESH_PAGE)" = 3
 
-echo 'PASS: non-debug build 33, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
+echo 'PASS: non-debug build 34, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
 
 # Continue in the same installed package: reopen without sending any request
 # until the user expressly taps the undo button. Reuse the closed TLS fixture.
