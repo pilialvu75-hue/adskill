@@ -2,6 +2,7 @@
 (() => {
   const page = 'https://publisher.example.test/page';
   const selector = 'aside#fixture-marked-ad[data-fixture-kind="fixed-display-ad"]';
+  const undoKey = '__qaWidgetUndo';
   const marker = 'adskill-widget-lab-preview';
   const current = () => window === window.top && location.href === page
       && document.visibilityState === 'visible';
@@ -17,15 +18,23 @@
         || getComputedStyle(slot).position !== 'fixed') return null;
     return slot;
   };
-  if (!current() || document.getElementById(marker)) return;
+  if (!current()) return;
+  // A second trusted browser action undoes the same local mutation.
+  if (typeof globalThis[undoKey] === 'function') { globalThis[undoKey](); return; }
+  if (document.getElementById(marker)) return;
   const slot = target();
-  if (!slot) return;
+  if (!slot || getComputedStyle(slot).visibility !== 'visible') return;
+  const rect = slot.getBoundingClientRect();
+  if (rect.width < 230 || rect.height < 100 || rect.top < 0 || rect.left < 0
+      || rect.right > innerWidth || rect.bottom > innerHeight) return;
   const host = document.createElement('div');
   host.id = marker;
-  Object.assign(host.style,{position:'fixed',top:'1px',left:'1px',zIndex:'2147483647'});
+  Object.assign(host.style,{position:'fixed',top:rect.top+'px',left:rect.left+'px',
+    width:rect.width+'px',height:rect.height+'px',zIndex:'2147483647'});
   const pane = host.attachShadow({mode:'open'});
   const box = document.createElement('section');
-  Object.assign(box.style,{background:'white',color:'black',padding:'8px',border:'2px solid black'});
+  Object.assign(box.style,{background:'white',color:'black',padding:'5px',border:'2px solid black',
+    width:'100%',height:'100%',boxSizing:'border-box',overflow:'auto'});
   box.setAttribute('aria-label','Preview marked advertisement');
   const label = document.createElement('p');
   label.textContent = 'Preview: Synthetic floating ad. No changes yet.';
@@ -42,22 +51,21 @@
     box.append(button);
     return button;
   };
-  const cancel = control('Cancel preview', () => host.remove());
-  const confirm = control('Hide this marked ad', () => {
+  control('Cancel preview', () => host.remove());
+  control('Hide this marked ad', () => {
     if (target() !== slot) { host.remove(); return; }
     const original = slot.style.getPropertyValue('visibility');
     const priority = slot.style.getPropertyPriority('visibility');
     slot.style.setProperty('visibility','hidden','important');
-    label.textContent = 'Only this fixture ad is hidden.';
-    cancel.remove(); confirm.remove();
-    control('Undo ad hide', () => {
+    host.remove();
+    globalThis[undoKey] = () => {
+      delete globalThis[undoKey];
       if (target() === slot && slot.style.getPropertyValue('visibility') === 'hidden'
           && slot.style.getPropertyPriority('visibility') === 'important') {
         if (original) slot.style.setProperty('visibility',original,priority);
         else slot.style.removeProperty('visibility');
       }
-      host.remove();
-    });
+    };
   });
   pane.append(box); document.documentElement.append(host);
 })();

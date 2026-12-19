@@ -12,7 +12,7 @@
     "scripting"
   ],
   "action": {
-    "default_title": "QA: preview marked panel"
+    "default_title": "QA: preview or undo marked panel"
   },
   "background": {
     "scripts": [

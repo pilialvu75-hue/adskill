@@ -110,10 +110,9 @@ wait_marker WIDGET_PAGE
 tap 'QA Browser Action'
 visible 'Synthetic floating ad'
 tap 'Hide this marked ad'
-visible 'Only this fixture ad is hidden.'
 ! visible 'Synthetic floating ad' || { echo 'Ad remained visible'; exit 1; }
 visible 'Cookie privacy choices'
-tap 'Undo ad hide'
+tap 'QA Browser Action'
 visible 'Synthetic floating ad'
 enter 'https://publisher.example.test/next'
 wait_marker WIDGET_NEXT

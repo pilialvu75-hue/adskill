@@ -23,7 +23,7 @@ const html=(bad='')=>'<!doctype html><meta charset=utf-8><title>Synthetic lab</t
   +'<main style="height:2400px"><p>Reading document</p><audio id="neutral" src="/neutral.wav"></audio>'
   +'<button id="start" onclick="document.getElementById(&quot;neutral&quot;).play()">Play sample</button>'
   +Object.entries(special).map(([id,node])=>'<div id="'+id+'">'+node+'</div>').join('')
-  +'</main><aside id="fixture-marked-ad" data-fixture-kind="fixed-display-ad" style="position:fixed;bottom:40px;left:2px">'
+  +'</main><aside id="fixture-marked-ad" data-fixture-kind="fixed-display-ad" style="position:fixed;bottom:40px;left:2px;width:250px;height:120px">'
   +(bad?special[bad]:good)+'</aside>';
 const wav=Buffer.alloc(44+16000);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);
 wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
@@ -88,7 +88,7 @@ wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
     assert.equal(await ad().isVisible(),false);
     assert.equal(await page.evaluate(()=>scrollY),y);
     for(const id of Object.keys(special)) assert.equal(await page.locator('#'+id).isVisible(),true,id);
-    await page.getByRole('button',{name:'Undo ad hide'}).click();
+    await preview(); // The second explicit browser action is routed to undo.
     assert.equal(await ad().isVisible(),true);
     assert.equal(await marker().count(),0);
     await preview();await page.getByRole('button',{name:'Hide this marked ad'}).click();
