@@ -51,6 +51,7 @@ public final class BrowserTabOverview {
         back.setOnClickListener(v -> dialog.dismiss());
         header.addView(back, new LinearLayout.LayoutParams(dp(owner, 48), dp(owner, 48)));
         var heading = text(owner, "Schede · " + cards.size(), 24, INK);
+        heading.setContentDescription("Scegli scheda");
         heading.setPadding(dp(owner, 14), 0, 0, 0);
         heading.setTypeface(null, Typeface.BOLD);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
@@ -119,7 +120,11 @@ public final class BrowserTabOverview {
                 card.addView(close, closeSize);
                 close.setOnClickListener(v -> { dialog.dismiss(); data.close().run(); });
             }
-            if (i + 1 == cards.size()) row.addView(new View(owner), new LinearLayout.LayoutParams(0, 1, 1));
+            if (i + 1 == cards.size()) {
+                var spacer = new LinearLayout.LayoutParams(0, 1, 1);
+                spacer.setMargins(dp(owner, 5), 0, dp(owner, 5), 0);
+                row.addView(new View(owner), spacer);
+            }
         }
         var footer = new FrameLayout(owner);
         shell.addView(footer, new LinearLayout.LayoutParams(-1, dp(owner, 76)));
