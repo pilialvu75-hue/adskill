@@ -408,13 +408,13 @@ jobs:
             private final ServiceConnection localTor = new ServiceConnection() {
               public void onServiceConnected(ComponentName name, IBinder binder) {
                 if (stopping || told) return;
-                if (!(binder instanceof TorService.LocalBinder local)) { tell(false); return; }
+                if (!(binder instanceof TorService.LocalBinder local)) { Reader.note("GUARDIAN_BINDER_TYPE"); tell(false); return; }
                 Reader.note("LOCAL_GUARDIAN");
                 io.submit(() -> check(local.getService()));
               }
-              public void onNullBinding(ComponentName name) { tell(false); }
-              public void onBindingDied(ComponentName name) { tell(false); }
-              public void onServiceDisconnected(ComponentName name) { tell(false); }
+              public void onNullBinding(ComponentName name) { Reader.note("GUARDIAN_NULL_BINDING"); tell(false); }
+              public void onBindingDied(ComponentName name) { Reader.note("GUARDIAN_BINDING_DIED"); tell(false); }
+              public void onServiceDisconnected(ComponentName name) { Reader.note("GUARDIAN_DISCONNECTED"); tell(false); }
             };
             private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), m -> {
               if (m.replyTo == null || m.sendingUid != getApplicationInfo().uid) return true;
@@ -425,13 +425,18 @@ jobs:
                 Reader.note("WORKER_RUN " + android.os.Process.myPid());
                 try {
                   client.getBinder().linkToDeath(uiDeath, 0);
-                  Files.writeString(TorService.getTorrc(this).toPath(),
-                    "SOCKSPort auto IsolateDestAddr IsolateDestPort\nHTTPTunnelPort 0\nSafeSocks 1\nSafeLogging 1\n",
-                    StandardCharsets.US_ASCII);
+                  Reader.note("UI_DEATH_LINKED");
+                  Files.write(TorService.getTorrc(this).toPath(),
+                    "SOCKSPort auto IsolateDestAddr IsolateDestPort\nHTTPTunnelPort 0\nSafeSocks 1\nSafeLogging 1\n"
+                        .getBytes(StandardCharsets.US_ASCII));
+                  Reader.note("GUARDIAN_CONFIG_WRITTEN");
                   bound = bindService(new Intent(this, TorService.class), localTor, BIND_AUTO_CREATE);
-                  if (!bound) tell(false);
+                  if (!bound) { Reader.note("GUARDIAN_BIND_REFUSED"); tell(false); }
                   main.postDelayed(() -> tell(false), 62_000);
-                } catch (Exception | LinkageError unavailable) { tell(false); }
+                } catch (Exception | LinkageError unavailable) {
+                  Reader.note("GUARDIAN_START_" + unavailable.getClass().getSimpleName());
+                  tell(false);
+                }
               } else if (m.what == Reader.STOP) stop();
               return true;
             }));
