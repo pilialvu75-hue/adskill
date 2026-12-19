@@ -18,6 +18,7 @@ public final class EverydayBrowser extends Activity {
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
     private static final int MAX_TABS = 4;
     private int serial;
+    private final RecentlyClosedTab recentlyClosed = new RecentlyClosedTab();
     private static final class Tab {
         final int label;
         String address = "", title = "";
@@ -248,9 +249,15 @@ public final class EverydayBrowser extends Activity {
         reload.setEnabled(!tab.address.isEmpty());
     }
 
-    private void openTab() {
+    private void openTab() { openTab(false); }
+
+    private void openTab(boolean mozillaProtection) {
         var candidate = new GeckoSession();
         var tab = new Tab(++serial);
+        if (mozillaProtection) {
+            candidate.getSettings().setUseTrackingProtection(true);
+            tab.mozillaTracking = true;
+        }
         tabs.put(candidate, tab);
         candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onTitleChange(GeckoSession source, String title) {
@@ -362,11 +369,29 @@ public final class EverydayBrowser extends Activity {
                     () -> { if (selected != session) chooseTab(selected); },
                     () -> closeOverviewTab(selected)));
         }
-        EverydayTabOverview.show(this, cards, tabs.size() < MAX_TABS ? this::openTab : null);
+        boolean room = tabs.size() < MAX_TABS;
+        EverydayTabOverview.show(this, cards, room ? this::openTab : null,
+                room && recentlyClosed.peek(android.os.SystemClock.elapsedRealtime()) != null
+                        ? this::reopenClosedTab : null,
+                menuText("Riapri l’ultima scheda", "Rouvrir le dernier onglet",
+                        "Reopen last tab", "Reabrir la última pestaña"));
+    }
+
+    private void reopenClosedTab() {
+        if (!visible || tabs.size() >= MAX_TABS) return;
+        var entry = recentlyClosed.take(android.os.SystemClock.elapsedRealtime());
+        if (entry == null || (entry.mozilla() && !EverydayMozillaProtection.standard(runtime))) return;
+        openTab(entry.mozilla());
+        loadAddress(entry.url());
     }
 
     private void closeOverviewTab(GeckoSession closed) {
-        if (!tabs.containsKey(closed)) return;
+        var tab = tabs.get(closed);
+        if (tab == null) return;
+        var proof = tab.proof;
+        recentlyClosed.remember(tab.address,
+                proof != null && proof.ordinary() && proof.session() == closed && proof.document().equals(tab.address),
+                tab.access.active(), tab.mozillaTracking, android.os.SystemClock.elapsedRealtime());
         var choices = new java.util.ArrayList<>(tabs.keySet());
         int index = choices.indexOf(closed);
         boolean active = closed == session;
@@ -794,6 +819,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onPause() {
+        recentlyClosed.clear();
         visible = false;
         invalidateDownloads(true);
         if (policy != null) {
