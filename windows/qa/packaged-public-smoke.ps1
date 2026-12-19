@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Only run in disposable hosted Actions' }
 $chunk = [guid]::NewGuid().ToString('N').Substring(0,8)
 $user = 'AKWinQA' + $chunk
@@ -28,10 +28,10 @@ try {
     $lines | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','ORDINARY_DASHBOARD_BROWSER_READY','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED','PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','BROWSER_FIRST_BLANK_SINGLE_SETTINGS','SETTINGS_PROTECTION_UPDATES_VISIBLE_RETURN_RETAINS_TAB','PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED','PACKAGED_TABS_NEW_SWITCH_CLOSE_AND_NO_AUTORESTORE')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
-    Write-Host 'PASS: normal packaged non-elevated Windows EXE dashboard launched its browser and native NavigationCompleted confirmed HTTPS to example.com.'
+    Write-Host 'PASS: normal packaged non-elevated Windows EXE started at a blank browser; Settings returned to the same tab, and native NavigationCompleted confirmed HTTPS to example.com.'
 } finally {
     if ($child -and !$child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction Continue }
     if ($account) {
