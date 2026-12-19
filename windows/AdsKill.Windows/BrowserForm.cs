@@ -9,6 +9,7 @@ internal sealed class BrowserForm : Form
     private readonly TabControl _tabs = new() {
         Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
     };
+    private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
     private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
     private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
@@ -24,12 +25,14 @@ internal sealed class BrowserForm : Form
         Width = 1050; Height = 750;
         MinimumSize = new(560, 340);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
+        actions.Controls.Add(_homeButton);
         actions.Controls.Add(_new);
         actions.Controls.Add(_close);
         actions.Controls.Add(_count);
         actions.Controls.Add(_settings);
         Controls.Add(_tabs);
         Controls.Add(actions);
+        _homeButton.Click += (_, _) => ShowHome();
         _new.Click += (_, _) => AddTab();
         _close.Click += (_, _) => CloseTab();
         _settings.Click += (_, _) => OpenSettings();
@@ -42,6 +45,14 @@ internal sealed class BrowserForm : Form
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
+        MountTab(page, savedPage);
+        _tabs.TabPages.Add(page);
+        _tabs.SelectedTab = page;
+        ActivateTab();
+    }
+
+    private static void MountTab(TabPage page, string? savedPage = null)
+    {
         var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
@@ -51,8 +62,15 @@ internal sealed class BrowserForm : Form
             }
         };
         page.Controls.Add(browser);
-        _tabs.TabPages.Add(page);
-        _tabs.SelectedTab = page;
+    }
+
+    private void ShowHome()
+    {
+        if (_tabs.SelectedTab is not { } page) return;
+        // Dispose the old document instead of hiding a live WebView behind Home.
+        if (page.Controls.Count > 0) page.Controls[0].Dispose();
+        page.Text = page.ToolTipText = page.AccessibleName = "Nuova scheda";
+        MountTab(page);
         ActivateTab();
     }
 
@@ -85,7 +103,7 @@ internal sealed class BrowserForm : Form
         _count.AccessibleName = _count.Text;
         _new.Enabled = _tabs.TabCount < MaxTabs;
         _close.Enabled = _tabs.TabCount != 0;
-        if (_ready && _tabs.SelectedTab?.Controls[0] is BrowserTab browser) browser.Activate();
+        if (_ready && _tabs.SelectedTab is { Controls.Count: > 0 } page && page.Controls[0] is BrowserTab browser) browser.Activate();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -105,14 +123,14 @@ internal sealed class BrowserForm : Form
 internal sealed class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
-    private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "https://esempio.it/" };
+    private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _clear = new() {
         Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
     };
     private readonly FlowLayoutPanel _home = new() {
         Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-        AutoScroll = true, Padding = new(12)
+        AutoScroll = true, Padding = new(24), BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText
     };
     private readonly FlowLayoutPanel _shortcuts = new() {
         FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = true
@@ -140,6 +158,13 @@ internal sealed class BrowserTab : UserControl
         bar.Controls.Add(_clear, 4, 0);
         bar.Controls.Add(_open, 5, 0);
         var content = new Panel { Dock = DockStyle.Fill };
+        var headline = new Label { Text = "ADS Kill", AutoSize = true, Margin = new(3, 3, 3, 4) };
+        headline.Font = new Font(Font.FontFamily, 21, FontStyle.Bold);
+        _home.Controls.Add(headline);
+        _home.Controls.Add(new Label {
+            Text = "Cerca o digita un indirizzo nella barra, poi premi Invio.",
+            AutoSize = true, Margin = new(3, 3, 3, 18)
+        });
         _home.Controls.Add(new Label { Text = "Preferiti", AutoSize = true, Margin = new(3, 3, 3, 6) });
         _home.Controls.Add(_shortcuts);
         _home.Resize += (_, _) => _shortcuts.MaximumSize = new(Math.Max(180, _home.ClientSize.Width - 32), 0);
@@ -277,10 +302,11 @@ internal sealed class BrowserTab : UserControl
     }
     private void OpenAddress()
     {
-        if (_view.CoreWebView2 is null || !BrowserAddress.TryAddress(_address.Text, out Uri? uri)) {
-            _status.Text = "Inserisci un indirizzo valido HTTPS."; return;
+        if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
+            _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
         _approvedOrigin = BrowserAddress.Origin(uri!);
+        _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
