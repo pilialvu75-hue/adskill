@@ -204,6 +204,9 @@ grep -Fq 'Chiudi scheda 2' "$d/after-private.xml"
 test "$(count BLOCKED_PAGE)" = 3
 echo 'PASS: reopened exact earlier ordinary page only on explicit tap; query URL not recoverable.'
 
+# The preceding assertion leaves the tab overview dialog open.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
 # Exercise the real Gecko menu on the same installed non-debug build.
 go 'pull-blocked?private=synthetic'
 wait_count BLOCKED_PAGE 4
