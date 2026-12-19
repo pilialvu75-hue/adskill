@@ -29,20 +29,49 @@ final class TorPerAppProfiles {
     private static final Set<String> COUNTRIES = Set.copyOf(Arrays.asList(Locale.getISOCountries()));
     private static final Decision BLOCK = new Decision(Action.BLOCK, null);
 
+    enum Availability {
+        UNKNOWN_APP, NO_SELECTION, ROUTE_UNAVAILABLE, COUNTRY_UNCONFIRMED,
+        COUNTRY_MISMATCH, ROUTE_CONFIRMED, EXPLICIT_DIRECT
+    }
+
+    /** Preview-only UI commands: neither command authorizes routing or edits preferences. */
+    enum Remedy { RETRY, REVIEW_PREFERENCE }
+
+    record Assessment(Availability availability, Decision decision, Set<Remedy> remedies) {}
+
+    private static final Set<Remedy> USER_REMEDIES = Set.of(Remedy.RETRY, Remedy.REVIEW_PREFERENCE);
+
+    static Assessment assess(Map<String, Profile> selectedProfiles, String attributedPackage,
+                             Attribution attribution, boolean installedInCurrentProfile,
+                             String self, Readiness readiness) {
+        if (attribution != Attribution.EXACT_UID || !installedInCurrentProfile
+            || !TorPerAppSelection.eligible(attributedPackage, self))
+            return new Assessment(Availability.UNKNOWN_APP, BLOCK, Set.of());
+        var profile = selectedProfiles == null ? null : selectedProfiles.get(attributedPackage);
+        // An unselected packet at this model boundary must never default to direct.
+        if (profile == null) return new Assessment(Availability.NO_SELECTION, BLOCK, Set.of());
+        if (profile.mode() == Mode.DIRECT)
+            return new Assessment(Availability.EXPLICIT_DIRECT,
+                new Decision(Action.EXPLICIT_DIRECT, null), Set.of());
+        if (readiness == null || !readiness.isolatedAndReady()
+            || !attributedPackage.equals(readiness.ownerPackage()))
+            return new Assessment(Availability.ROUTE_UNAVAILABLE, BLOCK, USER_REMEDIES);
+        if (profile.mode() == Mode.TOR_AUTO)
+            return new Assessment(Availability.ROUTE_CONFIRMED, new Decision(Action.TOR_AUTO, null), Set.of());
+        String observed = readiness.verifiedExitCountry();
+        if (observed == null || !COUNTRIES.contains(observed))
+            return new Assessment(Availability.COUNTRY_UNCONFIRMED, BLOCK, USER_REMEDIES);
+        if (!profile.country().equals(observed))
+            return new Assessment(Availability.COUNTRY_MISMATCH, BLOCK, USER_REMEDIES);
+        return new Assessment(Availability.ROUTE_CONFIRMED,
+            new Decision(Action.TOR_COUNTRY, profile.country()), Set.of());
+    }
+
     static Decision decide(Map<String, Profile> selectedProfiles, String attributedPackage,
                            Attribution attribution, boolean installedInCurrentProfile,
                            String self, Readiness readiness) {
-        if (attribution != Attribution.EXACT_UID || !installedInCurrentProfile
-            || !TorPerAppSelection.eligible(attributedPackage, self)) return BLOCK;
-        var profile = selectedProfiles.get(attributedPackage);
-        // Unguarded/unselected normal mode outside a future TUN does not use this function.
-        // A packet that reached the routing boundary must not default to direct.
-        if (profile == null) return BLOCK;
-        if (profile.mode() == Mode.DIRECT) return new Decision(Action.EXPLICIT_DIRECT, null);
-        if (readiness == null || !readiness.isolatedAndReady() || !attributedPackage.equals(readiness.ownerPackage())) return BLOCK;
-        if (profile.mode() == Mode.TOR_AUTO) return new Decision(Action.TOR_AUTO, null);
-        if (!profile.country().equals(readiness.verifiedExitCountry())) return BLOCK;
-        return new Decision(Action.TOR_COUNTRY, profile.country());
+        return assess(selectedProfiles, attributedPackage, attribution, installedInCurrentProfile,
+            self, readiness).decision();
     }
 
     static Set<String> encodePreview(Map<String, Profile> profiles, Set<String> available, String self) {
