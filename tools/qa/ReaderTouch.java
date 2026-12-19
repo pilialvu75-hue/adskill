@@ -19,10 +19,10 @@ public final class ReaderTouch {
         var ui = inst.getUiAutomation();
         String label = InstrumentationRegistry.getArguments().getString("label");
         assertNotNull(label);
+        AccessibilityNodeInfo root=null;
         for (int n=0; n<9; n++) {
-            var root=ui.getRootInActiveWindow();
-            assertNotNull(root);
-            assertEquals("dev.aivexus.adskill.beta", root.getPackageName().toString());
+            root=readerWindow(ui);
+            assertNotNull("Reader accessibility window unavailable after startup",root);
             var loc=character(root,label);
             if (loc != null) {
                 long t=SystemClock.uptimeMillis();
@@ -38,9 +38,8 @@ public final class ReaderTouch {
             if (!scroll(root)) break;
             SystemClock.sleep(300);
         }
-        var root=ui.getRootInActiveWindow();
-        assertNotNull(root);
-        assertEquals("dev.aivexus.adskill.beta", root.getPackageName().toString());
+        root=readerWindow(ui);
+        assertNotNull("Reader accessibility window unavailable after scrolling",root);
         // Android exposes ClickableSpan actions via the service connection when
         // text character rectangles are unavailable on a disposable emulator.
         // Match only the named fixture link; do not dump page text or addresses.
@@ -48,6 +47,14 @@ public final class ReaderTouch {
         assertNotNull("Known fixture link unavailable by touch and accessibility",span);
         span.onClick(null);
         System.out.println("QA_LINK_ACTIVATION accessibility");
+    }
+    private static AccessibilityNodeInfo readerWindow(android.app.UiAutomation ui) {
+        for(int i=0;i<20;i++) {
+            var root=ui.getRootInActiveWindow();
+            if(root != null && "dev.aivexus.adskill.beta".contentEquals(root.getPackageName())) return root;
+            SystemClock.sleep(350);
+        }
+        return null;
     }
     private static ClickableSpan span(AccessibilityNodeInfo node, String label) {
         if(node==null) return null;
