@@ -113,10 +113,11 @@ jobs:
             adb -s "$serial" shell pidof "$app:torreader" 2>/dev/null || true
             # Print only OS exit metadata and code identifiers. Never log page text,
             # request data, IP addresses, or exception messages.
+            sleep 3 # ActivityManager records exit information asynchronously.
             adb -s "$serial" shell dumpsys activity exit-info "$app" |
-              grep -F "$app:torreader" |
-              sed -E 's/.*(process=).*?(reason=.+exitSubReason=\[[^]]+\] status=[^ ]+).*/QA_EXIT \2/; t; d' |
-              head -5 || true
+              python3 -c 'import re,sys; p=sys.argv[1]; print(*("QA_EXIT "+m.group(0) for l in sys.stdin if p in l for m in re.finditer(r"(?i)\b(?:reason|subreason|exitSubReason|status)\s*=\s*(?:\[?[-0-9]+\]?)",l)),sep="\n")' "$app:torreader" || true
+            adb -s "$serial" logcat -d -b crash -v brief |
+              python3 -c 'import re,sys; s=sys.stdin.read(); sections=re.split(r"(?=F/DEBUG.*Cmdline:)",s); [print("QA_SIGNAL",*(re.findall(r"signal [0-9]+ \(SIG[A-Z0-9]+\)",b)[:1])) for b in sections if "Cmdline: dev.aivexus.adskill.beta:torreader" in b]' || true
             adb -s "$serial" logcat -d -b crash -v brief AndroidRuntime:E libc:F DEBUG:F '*:S' |
               python3 -c 'import re,sys; s=sys.stdin.read(); blocks=re.split(r"(?=E/AndroidRuntime.*FATAL EXCEPTION)",s); [print("QA_FATAL",*(re.findall(r"(?:[a-z][A-Za-z0-9_$]*\.)+[A-Z][\w$]*(?:Exception|Error)",b)[:4])) for b in blocks if "Process: dev.aivexus.adskill.beta:torreader," in b]' || true
             local root
