@@ -55,7 +55,8 @@ Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta1"), "ignore current");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta2"), "ignore current");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta2", "adskill-windows-v0.2.3-beta1"), "installed beta1 discovers candidate beta2");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete");
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
@@ -135,3 +136,19 @@ Verify(!BrowserAddress.TryAddress("file:///C:/Windows/", out _), "deny local fil
 Verify(!BrowserAddress.TryAddress("https://example.onion/", out _), "deny Tor addresses in WebView2");
 Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var access)
     && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");
+
+
+Verify(BrowserAddress.TrySubmit("parole sintetiche", out var search)
+    && search!.AbsoluteUri == "https://duckduckgo.com/?q=parole%20sintetiche", "explicit text search");
+Verify(BrowserAddress.TrySubmit("météo paris", out var unicodeSearch)
+    && unicodeSearch!.AbsoluteUri == "https://duckduckgo.com/?q=m%C3%A9t%C3%A9o%20paris", "search encoding");
+Verify(BrowserAddress.TrySubmit("example.com/lettura", out var host)
+    && host!.AbsoluteUri == "https://example.com/lettura", "schemeless public HTTPS host");
+Verify(BrowserAddress.TrySubmit("example.com:443", out var portHost)
+    && portHost!.AbsoluteUri == "https://example.com/", "schemeless default TLS port");
+foreach (var entry in new[] { "https://", "http://example.com", "//example.com", "example.com:444",
+    "file:///C:/Windows/", "utente:segreto@example.com", "https://@example.com",
+    "name@example.com", "example.com/?token=sample#", "https://esempio .com", "127.0.0.1",
+    "http: sito", "query /path", "   " })
+    Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
+Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");
