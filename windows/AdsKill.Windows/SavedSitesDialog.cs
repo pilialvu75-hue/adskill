@@ -11,8 +11,8 @@ internal sealed class SavedSitesDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(12) };
         Controls.Add(root);
-        root.Controls.Add(new Label { Text = "Salva solo la home HTTPS. Copia l'indirizzo e aprilo nel tuo browser.", Width = 520 });
-        var input = new TextBox { Width = 515, PlaceholderText = "https://esempio.it/" };
+        root.Controls.Add(new Label { Text = "Salva pagine HTTPS senza parametri o dati di accesso.", Width = 520 });
+        var input = new TextBox { Width = 515, PlaceholderText = "https://esempio.it/articolo" };
         var list = new ListBox { Width = 515, Height = 225 };
         var status = new Label { Width = 520 };
         root.Controls.Add(input); root.Controls.Add(list);
@@ -31,9 +31,9 @@ internal sealed class SavedSitesDialog : Form
             b.Click += (_,_) => Run(action);
             bar.Controls.Add(b);
         }
-        Add("Salva sito", () => { status.Text = sites.Save(input.Text) ? "Home salvata." : "Indirizzo non valido, già salvato o elenco pieno."; Reload(); });
-        Add("Copia indirizzo", () => { if (list.SelectedItem is string home) { Clipboard.SetText(home); status.Text = "Indirizzo copiato."; } });
-        Add("Rimuovi sito", () => { if (list.SelectedItem is string home && sites.Remove(home)) { Reload(); status.Text = "Sito rimosso."; } });
+        Add("Salva sito", () => { status.Text = sites.Save(input.Text) ? "Pagina salvata." : "Indirizzo non valido, già salvato o elenco pieno."; Reload(); });
+        Add("Copia indirizzo", () => { if (list.SelectedItem is string page) { Clipboard.SetText(page); status.Text = "Indirizzo copiato."; } });
+        Add("Rimuovi sito", () => { if (list.SelectedItem is string page && sites.Remove(page)) { Reload(); status.Text = "Sito rimosso."; } });
         Run(Reload);
     }
 }

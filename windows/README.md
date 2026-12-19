@@ -6,7 +6,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 
 ### 0.2.2 — siti salvati in ADS Kill
 
-- **Siti salvati** riprende la funzione di conservare le home HTTPS: salva, copia o rimuove dalla stessa app Windows. Nessuna sincronizzazione, cronologia o apertura automatica. URL con credenziali, query, frammenti o porte non standard vengono rifiutati.
+- **Siti salvati** riprende la funzione di conservare pagine HTTPS: salva, copia o rimuove l’indirizzo della pagina, non solo la home, dalla stessa app Windows. Gli indirizzi home già salvati restano disponibili. Nessuna sincronizzazione, cronologia o apertura automatica. I nuovi indirizzi devono avere un percorso semplice e non possono contenere credenziali, parametri, frammenti, porte non standard o percorsi di accesso noti.
 - Restano il filtro HOSTS esistente e **Controlla aggiornamenti**. **Navigazione HTTPS** apre WebView2 nella stessa app senza privilegi amministrativi. Solo HOSTS chiede UAC; il processo del timer Ricompensa resta attivo per ripristinare il blocco dopo 60 secondi. I nuovi backup sono sotto la cartella di sistema drivers/etc/AdsKill-backups, quelli vecchi non sono spostati. Navigazione da barra, solo HTTPS e stesso sito, niente popup, estensioni, download, Google Password Manager, Brave o Tor. AIVEXUS con Cloudflare Access non funziona nel browser interno di questa candidata: il passaggio a un’altra origine non è autorizzato; usare il browser di sistema separatamente. L’EXE resta non firmato. L'installazione è manuale e il canale Windows non cambia.
 
 

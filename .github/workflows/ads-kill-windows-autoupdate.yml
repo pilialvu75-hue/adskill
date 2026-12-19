@@ -171,16 +171,16 @@ jobs:
             $inputBox = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'HTTPS input'
             if (-not [SavedSitesSmoke]::SetText($inputBox,'https://example.net/read/1')) { throw 'Address control rejected fixture text' }
             Invoke-Ui $window 'Salva sito'
-            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Content -LiteralPath $saved -Raw).Trim() -ceq 'https://example.net/') } 'saved home'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Content -LiteralPath $saved -Raw).Trim() -ceq 'https://example.net/read/1') } 'saved exact page'
             Stop-Process -Id $process.Id
             $process.WaitForExit()
             $process = Start-Process -FilePath $exe -PassThru
             $window = Open-Saved $process
             $list = Wait-Until { [SavedSitesSmoke]::Child($window,'LISTBOX','') } 'restored site list'
-            if ((Get-Content -LiteralPath $saved -Raw).Trim() -cne 'https://example.net/' -or -not [SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Persisted home was not loaded into the dialog' }
+            if ((Get-Content -LiteralPath $saved -Raw).Trim() -cne 'https://example.net/read/1' -or -not [SavedSitesSmoke]::SelectOnlyItem($list)) { throw 'Persisted page was not loaded into the dialog' }
             Invoke-Ui $window 'Rimuovi sito'
-            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Item -LiteralPath $saved).Length -eq 0) } 'removed saved home'
-            Write-Host 'PASS: unpacked EXE main window → Siti salvati → save HTTPS home → relaunch → remove.'
+            $null = Wait-Until { (Test-Path -LiteralPath $saved) -and ((Get-Item -LiteralPath $saved).Length -eq 0) } 'removed saved page'
+            Write-Host 'PASS: unpacked EXE main window → Siti salvati → save exact HTTPS page → relaunch → remove.'
           } finally {
             if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id }
             Remove-Item -LiteralPath $saved -ErrorAction SilentlyContinue

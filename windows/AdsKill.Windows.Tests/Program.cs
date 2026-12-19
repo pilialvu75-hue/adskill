@@ -64,17 +64,36 @@ var testPath = Path.Combine(Path.GetTempPath(), "adskill-" + Guid.NewGuid(), "si
 try {
     var sites = new SavedSites(testPath);
     Verify(sites.Read().Count == 0, "missing favorites is empty");
-    Verify(sites.Save("https://example.com/news"), "save HTTPS home");
-    Verify(!sites.Save("https://EXAMPLE.COM/other"), "deduplicate home");
+    Directory.CreateDirectory(Path.GetDirectoryName(testPath)!);
+    File.WriteAllText(testPath, "https://example.com/\n");
+    Verify(sites.Save("https://EXAMPLE.COM:443/news/Read-1"), "save exact HTTPS page");
+    Verify(!sites.Save("https://example.com/news/Read-1"), "deduplicate exact canonical address");
+    Verify(sites.Save("https://example.com/other"), "keep distinct pages on the same host");
     Verify(!sites.Save("https://example.com/share?token=sample"), "reject sensitive query");
+    Verify(!sites.Save("https://example.com/share?"), "reject empty query marker");
     Verify(!sites.Save("https://name:secret@example.com/"), "reject credentials");
+    Verify(!sites.Save("https://@example.com/"), "reject empty user-info syntax");
     Verify(!sites.Save("http://example.com/"), "reject HTTP");
     Verify(!sites.Save("https://example.com:444/"), "reject nonstandard port");
     Verify(!sites.Save("https://example.com/#fragment"), "reject fragment");
     Verify(!sites.Save("https://127.0.0.1/"), "reject literal address");
     Verify(!sites.Save("https://sample.onion/"), "reject onion");
-    Verify(new SavedSites(testPath).Read().SequenceEqual(new [] {"https://example.com/"}), "persist only exact home");
-    Verify(sites.Remove("https://example.com/") && sites.Read().Count == 0, "remove saved site");
+    Verify(!sites.Save("https://sample.internal/read/1"), "reject internal subpage");
+    Verify(!sites.Save("https://auth.example.com/read/1") && !sites.Save("https://auth.example.com/"),
+        "reject an auth subdomain for new bookmarks");
+    Verify(!sites.Save("https://example.com/account/overview"), "reject account path");
+    Verify(!sites.Save("https://example.com/public/%61uth"), "reject encoded path");
+    Verify(!sites.Save("https://example.com/public/../other"), "reject rewritten path");
+    Verify(new SavedSites(testPath).Read().SequenceEqual(new [] {
+        "https://example.com/", "https://example.com/news/Read-1", "https://example.com/other"
+    }), "round trip exact paths and legacy home");
+    Verify(sites.Remove("https://example.com/news/Read-1") && sites.Read().Count == 2, "remove exact saved page");
+    File.Delete(testPath);
+    var longPagePrefix = "https://example.com/" + new string('a', 2000) + "/";
+    for (int i = 0; i < 40; ++i)
+        if (!sites.Save(longPagePrefix + i)) throw new Exception("long address fixture rejected");
+    Verify(sites.Read().Count == 40
+        && !sites.Save(longPagePrefix + "extra"), "full long-entry list round trips within its size cap");
 }
 finally { if (Directory.Exists(Path.GetDirectoryName(testPath))) Directory.Delete(Path.GetDirectoryName(testPath)!, true); }
 
