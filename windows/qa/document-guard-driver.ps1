@@ -182,6 +182,16 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '‹'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'Back restored the synthetic results'
     Mark 'ENTER_SEARCH_RESULT_AND_BACK'
+    Hit-Link 'Fixture outside result'
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
+    } 'ordinary search result outside the approved origin was stopped'
+    if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'OUTWARD /address-entry') { throw 'Unapproved outside result reached the destination' }
+    Set-Url $browser 'https://example.org/address-entry'
+    Submit-Address
+    Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
+    Mark 'OUTSIDE_RESULT_DENIED_DIRECT_ADDRESS_ALLOWED'
     Open-Source
     Hit-Link 'Fixture same-site chapter'
     $null = Wait-Until {
