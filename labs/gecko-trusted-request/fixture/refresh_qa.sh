@@ -19,7 +19,7 @@ PY
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -35,7 +35,7 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='33' versionName='0.1.26-beta5'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='34' versionName='0.1.26-beta6'" "$d/badging"
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -87,6 +87,26 @@ adb -s "$serial" push "$d/ads_kill.xml" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/files" "$dir/shared_prefs"
 adb -s "$serial" shell chmod 600 "$dir/files/everyday/cert9.db" "$dir/files/everyday/user.js" "$dir/shared_prefs/ads_kill.xml"
 adb -s "$serial" shell restorecon -R "$dir/files" "$dir/shared_prefs"
+if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  python3 - "$d/saved_links.db" <<'PYDB'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript("""
+      PRAGMA user_version=2;
+      CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE,
+          title TEXT NOT NULL DEFAULT '', title_search TEXT NOT NULL DEFAULT '');
+      CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL);
+      INSERT INTO migrations VALUES('legacy_preferences');
+      INSERT INTO bookmarks(url, title, title_search) VALUES
+        ('https://manhuaplus.com/manga/synthetic-reading-series/chapter-1/', 'Selected fixture', 'selected fixture'),
+        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture');
+    """)
+PYDB
+  adb -s "$serial" shell mkdir -p "$dir/databases"
+  adb -s "$serial" push "$d/saved_links.db" "$dir/databases/saved_links.db"
+  adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
+  adb -s "$serial" shell restorecon -R "$dir/databases"
+fi
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
 tap() {
@@ -100,6 +120,14 @@ tap() {
     sleep 1
   done
   echo "Missing UI state: $1"
+  python3 - "$d/ui.xml" <<'PY_UI' || true
+import sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter("node"):
+    if n.get("text") or n.get("content-desc"):
+        print(n.get("package"), n.get("text"), n.get("content-desc"), n.get("bounds"))
+PY_UI
+  adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
+  adb -s "$serial" logcat -d -s AndroidRuntime:E | tail -n 25 || true
   return 1
 }
 wait_marker() {
@@ -132,6 +160,11 @@ wait_activity() {
   done
   echo "Timed out waiting for $cls"; grep -F 'topResumedActivity' <<<"$state" || true; return 1
 }
+
+if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  source ./favorite_resume_qa.sh
+  exit 0
+fi
 
 # Home and the installed fixtures must never issue an unsolicited request.
 swipe 355 360 355 805
@@ -177,7 +210,7 @@ sleep 1
 test "$(count BLOCKED_PAGE)" = 1
 test "$(count REFRESH_PAGE)" = 3
 
-echo 'PASS: non-debug build 33, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
+echo 'PASS: non-debug build 34, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
 
 # Continue in the same installed package: reopen without sending any request
 # until the user expressly taps the undo button. Reuse the closed TLS fixture.
@@ -203,3 +236,44 @@ grep -Fq 'Chiudi scheda 2' "$d/after-private.xml"
 ! grep -Fq 'Chiudi scheda 3' "$d/after-private.xml"
 test "$(count BLOCKED_PAGE)" = 3
 echo 'PASS: reopened exact earlier ordinary page only on explicit tap; query URL not recoverable.'
+
+# The earlier test finishes inside the tab overview.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+go 'pull-blocked'
+wait_count BLOCKED_PAGE 4
+wait_count BLOCKED_READY 4
+sleep 1
+tap 'Browser menu'
+tap 'Find in page'
+tap 'Find text on page'
+adb -s "$serial" shell input text 'NeedleQA'
+tap 'Next match'
+tap '1 / 2'
+tap 'Next match'
+tap '2 / 2'
+tap 'Previous match'
+tap '1 / 2'
+tap 'Close find in page'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-closed.xml"
+if grep -Fq 'Find text on page' "$d/find-closed.xml"; then exit 1; fi
+test "$(count BLOCKED_PAGE)" = 4
+tap 'Browser menu'
+tap 'Find in page'
+tap 'Find text on page'
+adb -s "$serial" shell input text 'NoMatchingFixtureText'
+tap 'Next match'
+tap 'No matches'
+# The query neither crosses tabs nor appears as a command on a blank tab.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'New tab'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-new-tab.xml"
+if grep -Eq 'Find text on page|NoMatchingFixtureText' "$d/find-new-tab.xml"; then exit 1; fi
+tap 'Browser menu'
+adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-home-menu.xml"
+if grep -Fq 'Find in page' "$d/find-home-menu.xml"; then exit 1; fi
+test "$(count BLOCKED_PAGE)" = 4
+echo 'PASS: native Gecko find in page, match navigation, no match, dismiss/tab isolation, and no new requests.'
