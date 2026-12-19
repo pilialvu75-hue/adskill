@@ -82,6 +82,19 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public static int VisibleButtonCount(IntPtr window, string name) {
+        int count=0;
+        EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+            if (IsWindowVisible(h)) {
+                var cls=new StringBuilder(200);
+                GetClassName(h,cls,cls.Capacity);
+                if (cls.ToString().IndexOf("BUTTON",StringComparison.OrdinalIgnoreCase)>=0 &&
+                    Caption(h)==name) count++;
+            }
+            return true;
+        },IntPtr.Zero);
+        return count;
+    }
     public static bool Click(IntPtr button) {
         // BN_CLICKED to the WinForms parent; unlike synchronous Invoke it does not wait on a modal dialog.
         return Post(GetParent(button),0x0111,(IntPtr)(GetDlgCtrlID(button)&0xffff),button);
@@ -123,9 +136,13 @@ Add-Type -TypeDefinition $native
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
     $target = 'https://example.com/'
     $p = Start-Process -FilePath $exe -PassThru
-    $main = Window 'Ads Kill'
-    Invoke-Ui $main 'Navigazione HTTPS'
     $browser = Window 'ADS Kill — Navigazione HTTPS'
+    if ([SavedSitesSmoke]::Window($p.Id,'Ads Kill — Windows') -ne [IntPtr]::Zero) {
+        throw 'Dashboard was shown automatically in a standard launch'
+    }
+    if ([SavedSitesSmoke]::VisibleButtonCount($browser,'Impostazioni e protezione') -ne 1) {
+        throw 'Expected exactly one settings entry in the browser'
+    }
     $null = Wait-Until {
         if ([SavedSitesSmoke]::Child($browser,'STATIC','Impossibile inizializzare il browser WebView2.') -ne [IntPtr]::Zero) {
             throw 'WebView2 initialization did not succeed in the ordinary browser'
@@ -133,7 +150,9 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
     } 'normal browser ready'
     if ([SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero) { throw 'Browser displayed navigation success before the only requested address' }
-    Mark 'ORDINARY_DASHBOARD_BROWSER_READY'
+    $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
+    if ($address -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Text($address) -cne '') { throw 'Browser did not start blank' }
+    Mark 'BROWSER_FIRST_BLANK_SINGLE_SETTINGS'
     Set-Url $browser $target
     Invoke-Ui $browser 'Apri'
     $null = Wait-Until {
@@ -191,6 +210,18 @@ Add-Type -TypeDefinition $native
     Expect-Blank
     Select-Tab 'Example Domain'
     Expect-First
+    Invoke-Ui $browser 'Impostazioni e protezione'
+    $settings = Window 'Ads Kill — Windows'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($settings,'BUTTON','Siti salvati') } 'settings still exposes saved pages'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($settings,'BUTTON','Controlla aggiornamenti') } 'settings still exposes updates'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($settings,'BUTTON','Attiva blocco') } 'settings still exposes protection'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($settings,'STATIC','Controllo aggiornamenti disponibile.') } 'no automatic update check from settings'
+    Invoke-Ui $settings 'Torna al browser'
+    $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Ads Kill — Windows') -eq [IntPtr]::Zero } 'settings closes without a second browser'
+    if ((Window 'ADS Kill — Navigazione HTTPS') -ne $browser) { throw 'Original browser was not restored' }
+    Expect-Count 'Schede: 2/8'
+    Expect-First
+    Mark 'SETTINGS_PROTECTION_UPDATES_VISIBLE_RETURN_RETAINS_TAB'
     Select-Tab 'Nuova scheda'
     Expect-Blank
     Invoke-Ui $browser 'Chiudi scheda'
