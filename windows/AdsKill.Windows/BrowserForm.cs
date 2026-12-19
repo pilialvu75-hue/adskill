@@ -7,7 +7,10 @@ internal sealed class BrowserForm : Form
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "https://esempio.it/" };
-    private readonly Button _open = new() { Text = "Apri", Enabled = false, Dock = DockStyle.Right };
+    private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
+    private readonly Button _back = new() { Text = "‹", AccessibleName = "Indietro", Enabled = false, AutoSize = true };
+    private readonly Button _forward = new() { Text = "›", AccessibleName = "Avanti", Enabled = false, AutoSize = true };
+    private readonly Button _reload = new() { Text = "↻", AccessibleName = "Ricarica", Enabled = false, AutoSize = true };
     private readonly Label _status = new() { Text = "Avvio browser…", Dock = DockStyle.Bottom, Height = 26 };
     private string? _approvedOrigin;
 
@@ -16,11 +19,19 @@ internal sealed class BrowserForm : Form
         if (HostsElevation.IsElevated()) throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
         Text = "ADS Kill — Navigazione HTTPS";
         Width = 1050; Height = 750;
-        var bar = new Panel { Dock = DockStyle.Top, Height = 36 };
-        bar.Controls.Add(_address);
-        bar.Controls.Add(_open);
+        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 5, RowCount = 1 };
+        for (int i = 0; i < 5; i++)
+            bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
+        bar.Controls.Add(_back, 0, 0);
+        bar.Controls.Add(_forward, 1, 0);
+        bar.Controls.Add(_reload, 2, 0);
+        bar.Controls.Add(_address, 3, 0);
+        bar.Controls.Add(_open, 4, 0);
         Controls.Add(_view); Controls.Add(_status); Controls.Add(bar);
         _open.Click += (_, _) => OpenAddress();
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core) core.GoBack(); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core) core.GoForward(); };
+        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
         Shown += async (_, _) => await InitializeAsync();
     }
@@ -72,10 +83,12 @@ internal sealed class BrowserForm : Form
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
+            core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.NavigationCompleted += (_, e) => {
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && BrowserAddress.TryAddress(core.Source, out Uri? uri) && BrowserAddress.Origin(uri!) == _approvedOrigin)
                     _address.Text = core.Source;
+                UpdateNavigationButtons(core);
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = true;
@@ -87,6 +100,18 @@ internal sealed class BrowserForm : Form
 #endif
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
+    }
+
+    private bool HasApprovedDocument(CoreWebView2 core) =>
+        _approvedOrigin is not null && BrowserAddress.TryAddress(core.Source, out Uri? uri) &&
+        BrowserAddress.Origin(uri!) == _approvedOrigin;
+
+    private void UpdateNavigationButtons(CoreWebView2 core)
+    {
+        bool approved = HasApprovedDocument(core);
+        _back.Enabled = approved && core.CanGoBack;
+        _forward.Enabled = approved && core.CanGoForward;
+        _reload.Enabled = approved;
     }
 
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
@@ -149,11 +174,14 @@ internal sealed class BrowserForm : Form
             Record("HOST_BRIDGE_BLOCKED");
             await core.ExecuteScriptAsync("document.querySelector('#local').click()");
             await WaitDocument("/two");
-            core.GoBack();
+            if (!_back.Enabled) throw new InvalidOperationException("Toolbar Back unavailable");
+            _back.PerformClick();
             await WaitDocument("/one");
-            core.GoForward();
+            if (!_forward.Enabled) throw new InvalidOperationException("Toolbar Forward unavailable");
+            _forward.PerformClick();
             await WaitDocument("/two");
-            core.Reload();
+            if (!_reload.Enabled) throw new InvalidOperationException("Toolbar Reload unavailable");
+            _reload.PerformClick();
             await WaitDocument("/two");
             Record("NAV_BACK_FORWARD_RELOAD_OK");
             await core.ExecuteScriptAsync("document.querySelector('#cross').click()");
