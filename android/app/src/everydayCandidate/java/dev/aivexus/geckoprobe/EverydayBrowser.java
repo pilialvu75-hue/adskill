@@ -68,6 +68,7 @@ public final class EverydayBrowser extends Activity {
         var root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setText(experimentalFilterBuild() ? "Anteprima interna · Filtro pixel disattivato" : "Browser ADS Kill");
         status.setVisibility(experimentalFilterBuild() ? android.view.View.VISIBLE : android.view.View.GONE);
         root.addView(status);
@@ -476,6 +477,7 @@ public final class EverydayBrowser extends Activity {
                         if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
                     });
             if (EverydayMozillaProtection.standard(runtime)) {
+                popup.heading(mozillaStatus(selected));
                 popup.item("◈", selectedTab.mozillaTracking
                         ? menuText("Disattiva protezione Mozilla", "Désactiver la protection Mozilla", "Turn off Mozilla protection", "Desactivar la protección de Mozilla")
                         : menuText("Attiva protezione Mozilla", "Activer la protection Mozilla", "Turn on Mozilla protection", "Activar la protección de Mozilla"),
@@ -709,12 +711,23 @@ public final class EverydayBrowser extends Activity {
         session.loadUri(url);
     }
 
+    /** Report the active Gecko session setting, not a count of network events. */
+    private String mozillaStatus(GeckoSession selected) {
+        return selected != null && selected.getSettings().getUseTrackingProtection()
+                ? menuText("Mozilla Standard attiva · questa scheda", "Mozilla Standard active · cet onglet",
+                        "Mozilla Standard on · this tab", "Mozilla Estándar activa · esta pestaña")
+                : menuText("Mozilla Standard non attiva · questa scheda", "Mozilla Standard inactive · cet onglet",
+                        "Mozilla Standard off · this tab", "Mozilla Estándar inactiva · esta pestaña");
+    }
+
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (!experimentalFilterBuild()) {
             var tab = tabs.get(session);
-            boolean tracking = tab != null && tab.mozillaTracking;
-            status.setText(tracking ? "Protezione Mozilla · questa scheda" : "");
+            boolean tracking = tab != null && !tab.localStart && !tab.access.active()
+                    && EverydayMozillaProtection.standard(runtime)
+                    && session.getSettings().getUseTrackingProtection();
+            status.setText(tracking ? mozillaStatus(session) : "");
             status.setVisibility(tracking ? android.view.View.VISIBLE : android.view.View.GONE);
             return;
         }
