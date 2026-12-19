@@ -1,0 +1,5 @@
+# Explicit synthetic panel proof (not installed in ADS Kill)
+
+This folder is a closed local Firefox fixture, not a feature or a rule for live sites. Only the exact fictional HTTPS URL is eligible. The fixed, inert single-marker fixture element remains visible until a trusted confirmation; Undo restores that element’s previous visibility and never reloads a page. An altered or stale selection fails closed.
+
+The packaged extension source uses only `activeTab` and `scripting`, no host permissions, storage, network API, dynamic scripts, or native messaging. The fixture tests the action handler with an API double and exercises the exact content script against a Firefox DOM. This does **not** by itself prove the host GeckoView's action grant. For an Android integration exercise, Mozilla exposes `WebExtension.Action.click()` and `WebExtensionController.setTabActive()`; verify at ADS Kill's pinned engine version via a disposable Android host button and confirm the exact current session is granted before considering production. No global installation/injection or arbitrary selector fallback.

@@ -1,0 +1,25 @@
+name: Gecko explicit widget lab
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/gecko-explicit-widget-lab.yml"
+      - "labs/gecko-explicit-widget/**"
+permissions:
+  contents: read
+jobs:
+  offline-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/widget-lab/node_modules"
+          npm install --prefix "$RUNNER_TEMP/widget-lab" --ignore-scripts playwright@1.57.0
+          "$NODE_PATH/.bin/playwright" install --with-deps firefox
+          node labs/gecko-explicit-widget/local.cjs
