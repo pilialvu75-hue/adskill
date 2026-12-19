@@ -50,7 +50,13 @@ internal sealed class BrowserForm : Form
                 "AdsKill", "browser-profile");
 #if ADSKILL_UI_SMOKE
             if (IsDisposableSmoke) {
-                folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AdsKill", "browser-profile");
+                // Start-Process -Credential may leave environment variables from the runner.
+                // Use only the registered profile of the synthetic account for this fixture.
+                stage = "private-profile";
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(profile), @"^AdsKillQA[a-fA-F0-9]{8}$"))
+                    throw new InvalidOperationException("Disposable account profile not resolved");
+                folder = Path.Combine(profile, "AppData", "Local", "AdsKill", "browser-profile");
                 Directory.CreateDirectory(folder);
                 SmokeLog("WEBVIEW_PROFILE=" + folder);
             }
