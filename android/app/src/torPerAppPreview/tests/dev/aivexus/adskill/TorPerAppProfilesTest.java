@@ -1,6 +1,7 @@
 package dev.aivexus.adskill;
 
 import java.util.Map;
+import java.util.Set;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import static dev.aivexus.adskill.TorPerAppProfiles.*;
@@ -46,6 +47,26 @@ public final class TorPerAppProfilesTest {
         }
         assertEquals(Action.BLOCK, TorPerAppProfiles.decide(fixture, "test.fixture.one",
             Attribution.EXACT_UID, false, SELF, new Readiness("test.fixture.one", true, "FR")).action());
+    }
+
+    @Test public void separateCountryPreferencesRoundTripWithAutomaticButNotDirect() {
+        var selected = Map.of("test.fixture.one", fixture.get("test.fixture.one"),
+            "test.fixture.two", fixture.get("test.fixture.two"),
+            "test.fixture.three", fixture.get("test.fixture.three"));
+        var available = fixture.keySet();
+        var encoded = encodePreview(selected, available, SELF);
+        assertEquals(Set.of("test.fixture.one=FR", "test.fixture.two=IT", "test.fixture.three=AUTO"), encoded);
+        assertEquals(selected, decodePreview(encoded, available, SELF));
+        assertEquals(Map.of(), decodePreview(Set.of(), available, SELF));
+        assertThrows(IllegalArgumentException.class, () -> encodePreview(fixture, available, SELF));
+    }
+
+    @Test public void invalidOrStalePreferencesAreNotRestoredAsDifferentRoutes() {
+        for (var entries : java.util.List.of(Set.of("test.fixture.one=FR", "test.fixture.one=IT"),
+                Set.of("test.fixture.one=ZZ"), Set.of("test.fixture.one=DIRECT"),
+                Set.of("test.fixture.one=it"), Set.of("test.fixture.one"), Set.of("test.fixture.gone=IT"))) {
+            assertThrows(IllegalArgumentException.class, () -> decodePreview(entries, fixture.keySet(), SELF));
+        }
     }
 
     @Test public void countryIsExplicitAndOnlySupportedInCountryMode() {
