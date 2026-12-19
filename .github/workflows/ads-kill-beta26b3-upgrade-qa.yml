@@ -313,13 +313,22 @@ jobs:
                           && (editor.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
                   go.setEnabled(eligible);
                   go.setText(eligible ? "QA IME Go" : "QA IME action unavailable");
+                  if (eligible) go.post(() -> {
+                      int[] origin = new int[2];
+                      go.getLocationOnScreen(origin);
+                      if (go.isShown() && go.getWidth() > 0 && go.getHeight() > 0)
+                          android.util.Log.i("AdsQaIme", "GO_BUTTON " + (origin[0] + go.getWidth()/2)
+                                  + " " + (origin[1] + go.getHeight()/2));
+                  });
               }
               @Override public View onCreateInputView() {
                   go = new Button(this);
+                  go.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> render());
                   go.setOnClickListener(v -> {
                       InputConnection connection = getCurrentInputConnection();
                       if (connection != null && go.isEnabled())
-                          connection.performEditorAction(EditorInfo.IME_ACTION_GO);
+                          android.util.Log.i("AdsQaIme", "GO_CLICK accepted="
+                                  + connection.performEditorAction(EditorInfo.IME_ACTION_GO));
                   });
                   render();
                   return go;
@@ -347,19 +356,28 @@ jobs:
           tap_from "$d/ime-start.xml" 'Nouvel onglet'
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-home.xml"
+          adb -s emulator-5554 logcat -c
           tap_from "$d/ime-home.xml" 'Rechercher ou saisir une adresse'
           adb -s emulator-5554 shell input text 'https://example.org/ime-go'
-          for attempt in {1..5}; do
-            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-focused.xml"
-            if grep -Fq 'QA IME Go' "$d/ime-focused.xml"; then break; fi
+          for attempt in {1..15}; do
+            adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
+            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+).*/\1/p' "$d/ime-log" | tail -n 1)"
+            if [[ -n "$point" ]]; then break; fi
+            sleep 1
           done
-          grep -Fq 'Effacer l’adresse' "$d/ime-focused.xml"
-          tap_from "$d/ime-focused.xml" 'QA IME Go'
+          test -n "$point" || { adb -s emulator-5554 shell dumpsys input_method | grep -E 'mInputShown|mCurMethodId|mCurFocusedWindow|imeOptions'; cat "$d/ime-log"; exit 1; }
+          read -r x y <<<"$point"
+          adb -s emulator-5554 shell input tap "$x" "$y"
+          for attempt in {1..10}; do
+            adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
+            if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
+            sleep 1
+          done
+          grep -F 'GO_CLICK accepted=true' "$d/ime-log"
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
-            if ! grep -Fq 'QA IME Go' "$d/ime-submitted.xml"; then break; fi
+            if ! grep -Fq 'Tous les favoris' "$d/ime-submitted.xml"; then break; fi
           done
           python3 - "$d/ime-submitted.xml" <<'PYIME'
           import sys, xml.etree.ElementTree as ET
