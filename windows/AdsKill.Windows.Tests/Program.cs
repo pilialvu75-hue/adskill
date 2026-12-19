@@ -7,6 +7,29 @@ static void Verify(bool ok, string reason)
     Console.WriteLine("PASS: " + reason);
 }
 
+const string accessFront = "https://aivexus.pages.dev/protected";
+const string accessIdentity = "https://aivexus-pages.cloudflareaccess.com/cdn-cgi/access/login/aivexus.pages.dev";
+const string accessWithQuery = accessIdentity + "?synthetic=only-fixture";
+Verify(AivexusAccessPolicy.Create(accessFront + "?sensitive=excluded") is null
+    && AivexusAccessPolicy.Create(accessIdentity) is null, "managed Access requires a clean exact AIVEXUS entry");
+var accessPolicy = AivexusAccessPolicy.Create(accessFront)!;
+Verify(!accessPolicy.AdmitTopLevel(accessWithQuery, 1, true, false)
+    && accessPolicy.AdmitTopLevel(accessFront, 1, false, true), "Access only begins from explicit AIVEXUS navigation");
+Verify(!accessPolicy.AdmitTopLevel(accessWithQuery, 2, true, false)
+    && !accessPolicy.AdmitTopLevel(accessWithQuery, 1, false, true)
+    && !accessPolicy.AdmitTopLevel(accessWithQuery.Replace(".com/", ".com.example.org/"), 1, true, false)
+    && accessPolicy.AdmitTopLevel(accessWithQuery, 1, true, false), "same browser-owned chain, exact identity only");
+Verify(!accessPolicy.AdmitTopLevel(accessIdentity, 2, false, true), "no interaction before successful identity commit");
+accessPolicy.OnTopLevelComplete(1, true, accessWithQuery);
+Verify(!accessPolicy.AdmitTopLevel(accessIdentity, 2, false, false)
+    && accessPolicy.AdmitTopLevel(accessIdentity, 2, false, true), "identity continuation requires native user gesture");
+Verify(!accessPolicy.AdmitTopLevel(accessFront, 3, true, false)
+    && !accessPolicy.AdmitTopLevel(accessFront + "?other=1", 2, true, false)
+    && !accessPolicy.AdmitTopLevel("http://aivexus.pages.dev/protected", 2, true, false)
+    && accessPolicy.AdmitTopLevel(accessFront, 2, true, false), "only exact HTTPS return on the admitted interaction chain");
+accessPolicy.OnTopLevelComplete(2, true, accessFront);
+Verify(!accessPolicy.AdmitTopLevel(accessIdentity, 4, false, true), "completed managed flow cannot be replayed");
+
 string original = "# original entry\r\n127.0.0.1 localhost\r\n";
 string protectedHosts = HostsSections.Enable(original);
 Verify(HostsSections.IsEnabled(protectedHosts), "enable protection");
