@@ -50,7 +50,6 @@ test "$(count BOOK_UNSAFE)" = 0
 echo 'Favorite check state, manual point, reset, and ineligible route stayed local; auto remains verified.' | tee -a "$GITHUB_STEP_SUMMARY"
 
 adb -s "$serial" shell input keyevent KEYCODE_BACK
-adb -s "$serial" shell input keyevent KEYCODE_BACK
 open_favorite 'Dotted fixture' 'Attiva ripresa per questo preferito'
 tap 'Riprendi da dove ero'
 wait_count BOOK_DOTTED_FIRST 1
