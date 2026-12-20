@@ -13,6 +13,9 @@ s=p.read_text()
 s=s.replace("applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')",
             "applicationId('dev.aivexus.adskill.etpqa')")
 s=s.replace("else abiFilters 'arm64-v8a'","else abiFilters 'x86_64'")
+strip_x86 = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+assert s.count(strip_x86) == 1
+s=s.replace(strip_x86, "['armeabi-v7a', 'x86'].each { abi ->")
 s=s.replace("            minifyEnabled false","            signingConfig signingConfigs.debug\n            debuggable true\n            minifyEnabled false")
 p.write_text(s)
 route=Path(sys.argv[2])
@@ -29,11 +32,17 @@ settings.write_text(text.replace(old,"""            exclusiveContent {
                 filter { includeGroup 'org.mozilla.geckoview' }
             }"""))
 PY
-gradle -p "$root/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+gradle -p "$root/android" --no-daemon :app:assembleRelease \
+  -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true \
+  -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true \
+  -PadskillBeta26Seventh=true
 apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
 test -s "$apk"
+unzip -Z1 "$apk" > "$d/native-inventory"
+grep -Fx "lib/x86_64/libxul.so" "$d/native-inventory"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.etpqa'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.etpqa' versionCode='35' versionName='0.1.26-beta7'" "$d/badging"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Android Debug' "$d/certs"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
@@ -41,6 +50,21 @@ git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_proxy.py" > "$d/pinned_tls_proxy.py"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
+echo 'QA MEDIA: preparing fixture encoder'
+if ! command -v ffmpeg || ! command -v ffprobe; then
+  sudo apt-get -qq install ffmpeg
+fi
+command -v ffmpeg
+command -v ffprobe
+export QA_ARTICLE_MEDIA_DIR="$d/article-media"
+mkdir -p "$QA_ARTICLE_MEDIA_DIR"
+for item in direct:blue:440 intro:red:330 content:green:550; do
+  IFS=: read -r clip color tone <<<"$item"
+  ffmpeg -y -loglevel error -f lavfi -i "color=c=$color:s=160x90:r=15:d=1.6" \
+    -f lavfi -i "sine=frequency=$tone:sample_rate=48000:duration=1.6" \
+    -shortest -c:v libvpx -deadline realtime -c:a libopus "$QA_ARTICLE_MEDIA_DIR/$clip.webm"
+  test "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$QA_ARTICLE_MEDIA_DIR/$clip.webm" | sort | xargs)" = "audio video"
+done
 python3 tab_etp_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
@@ -143,3 +167,29 @@ probe 'Sonda disattiva' DISABLED 1
 tap 'Menu del browser'
 has_label 'Mozilla Standard non attiva · questa scheda'
 echo 'QA PASS: Mozilla Standard opt-in stops the synthetic tracker only in the enabled tab; other tab, opt-out and neutral requests unaffected. Not Brave filtering.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Leave the protection menu and open an untouched, unfiltered tab.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Nuova scheda'
+tap 'Cerca o digita un URL'
+adb -s "$serial" shell input keycombination 113 29
+adb -s "$serial" shell input text 'https://www.mozilla.org/qa-article'
+adb -s "$serial" shell input keyevent KEYCODE_ENTER
+wait_marker QA_ARTICLE_GET
+echo "QA MEDIA: unfiltered article loaded; opening direct player"
+! grep -Eq '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_GET$' "$d/pixels.log"
+tap 'Riproduci contenuto QA'
+wait_marker QA_ARTICLE_DIRECT_GET
+wait_marker QA_ARTICLE_DIRECT_ENDED
+echo "QA MEDIA: direct video ended; opening staged player"
+! grep -Eq '^QA_ARTICLE_(INTRO|CONTENT)_GET$' "$d/pixels.log"
+tap 'Riproduci con introduzione QA'
+wait_marker QA_ARTICLE_INTRO_GET
+wait_marker QA_ARTICLE_INTRO_ENDED
+echo "QA MEDIA: staged intro ended normally"
+wait_marker QA_ARTICLE_CONTENT_GET
+wait_marker QA_ARTICLE_CONTENT_ENDED
+! grep -Fxq QA_ARTICLE_ERROR "$d/pixels.log"
+test "$(grep -E '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_ENDED$' "$d/pixels.log" | xargs)" = \
+  'QA_ARTICLE_DIRECT_ENDED QA_ARTICLE_INTRO_ENDED QA_ARTICLE_CONTENT_ENDED'
+echo 'QA MEDIA: direct and two-stage video (VP8 and Opus) played to completion with controls, fixed banner unchanged, no skipped segment. Closed TLS fixture only; not BFM or audible output validation.' | tee -a "$GITHUB_STEP_SUMMARY"
