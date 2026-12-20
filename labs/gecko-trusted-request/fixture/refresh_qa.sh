@@ -286,3 +286,26 @@ adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-home-menu.xml"
 if grep -Fq 'Find in page' "$d/find-home-menu.xml"; then exit 1; fi
 test "$(count BLOCKED_PAGE)" = 4
 echo 'PASS: native Gecko find in page, match navigation, no match, dismiss/tab isolation, and no new requests.'
+
+# Baseline characterization: these outcomes are logged separately rather
+# than converting an inconclusive page shape into a false regression pass.
+go pull-short
+wait_count SHORT_READY 1
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_PAGE=$(count SHORT_PAGE)"
+go pull-short-blocked
+wait_count SHORT_BLOCKED_READY 1
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_BLOCKED_PAGE=$(count SHORT_BLOCKED_PAGE)"
+go pull-nested
+wait_count NESTED_READY 1
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_TOP=$(count NESTED_PAGE)"
+swipe 355 850 355 450
+wait_marker NESTED_SCROLLED
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_OFF_TOP=$(count NESTED_PAGE)"
