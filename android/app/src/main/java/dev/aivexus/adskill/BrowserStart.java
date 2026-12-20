@@ -49,6 +49,19 @@ public final class BrowserStart {
         activity.startActivity(new Intent(activity, MainActivity.class).putExtra(FROM_BROWSER, true));
     }
 
+    public static void update(Activity activity) {
+        activity.startActivity(new Intent(activity, QuickUpdateActivity.class));
+    }
+
+    public static String updateLabel(Context context) {
+        return switch (language(context)) {
+            case "it" -> "Aggiorna";
+            case "fr" -> "Mettre à jour";
+            case "es" -> "Actualizar";
+            default -> "Update";
+        };
+    }
+
     public static String settingsLabel(Context context) {
         return switch (language(context)) {
             case "it" -> "Impostazioni";

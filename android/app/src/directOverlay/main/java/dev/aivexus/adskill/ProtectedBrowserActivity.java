@@ -1012,6 +1012,7 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
         Menu menu = popup.getMenu();
+        menuAction(menu, BrowserStart.updateLabel(this), tab != null && !tab.privateEntry, () -> BrowserStart.update(this));
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);

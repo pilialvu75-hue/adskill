@@ -30,6 +30,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".ProtectedBrowserActivity" android:exported="false"/>
+        <activity android:name=".QuickUpdateActivity" android:exported="false"
+            android:launchMode="singleTop"/>
         <activity android:name=".SavedLinksActivity" android:exported="false"/>
         <provider
             android:name=".UpdateApkProvider"
