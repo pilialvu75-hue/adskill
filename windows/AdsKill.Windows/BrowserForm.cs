@@ -162,6 +162,7 @@ internal sealed class BrowserTab : UserControl
     private string? _approvedOrigin;
     private string? _selectedPage;
     private string? _reopenCandidate;
+    private ulong? _lastTopLevelNavigation;
     internal string? CanReopenPage => _reopenCandidate;
     private bool _started;
     internal event Action<string>? TitleChanged;
@@ -231,6 +232,7 @@ internal sealed class BrowserTab : UserControl
             core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += (_, e) => {
                 _reopenCandidate = null;
+                _lastTopLevelNavigation = e.NavigationId;
                 GuardNavigate(core, e);
             };
             core.FrameNavigationStarting += GuardNavigate;
@@ -254,7 +256,8 @@ internal sealed class BrowserTab : UserControl
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
-                    _reopenCandidate = SavedSites.Page(core.Source);
+                    if (_lastTopLevelNavigation == e.NavigationId)
+                        _reopenCandidate = SavedSites.Page(core.Source);
                     UpdatePageTitle(core);
                 }
                 UpdateNavigationButtons(core);
@@ -341,6 +344,7 @@ internal sealed class BrowserTab : UserControl
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
         _reopenCandidate = null;
+        _lastTopLevelNavigation = null;
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
