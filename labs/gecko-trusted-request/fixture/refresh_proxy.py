@@ -73,7 +73,7 @@ class Proxy(socketserver.StreamRequestHandler):
                 if path == dotted + '543/' and uri.query == 'qa=synthetic':
                     print('BOOK_DOTTED_QUERY', flush=True)
                 elif path == dotted + '543/':
-                    conn.sendall(b'HTTP/1.1 302 Found\\r\\nLocation: /manga/dotted-reading-fixture/chapter-544/\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n')
+                    conn.sendall(b'HTTP/1.1 302 Found\r\nLocation: /manga/dotted-reading-fixture/chapter-544/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                     return
                 elif path == dotted + '544/':
                     print('BOOK_DOTTED_REDIRECT', flush=True)
