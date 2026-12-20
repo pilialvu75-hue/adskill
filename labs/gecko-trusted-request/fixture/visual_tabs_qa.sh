@@ -1,5 +1,15 @@
-# Runs after the stock closed fixture and reuses the same installed test APK.
+# Reuse the same installed beta6 APK but start the visual scenario from a clean Activity.
+# The shared Find-in-page test ends with the browser menu open, not the chooser.
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+wait_activity EverydayBrowser
+before_grid="$(count REFRESH_PAGE)"
+go pull-qa
+wait_count REFRESH_PAGE "$((before_grid + 1))"
+tap 'Choose tab'
 tap 'Aggiungi una scheda'
+go pull-qa
+wait_count REFRESH_PAGE "$((before_grid + 2))"
 tap 'Choose tab'
 adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
 adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/grid.xml"
@@ -8,9 +18,9 @@ import re, sys, xml.etree.ElementTree as ET
 nodes = list(ET.parse(sys.argv[1]).iter("node"))
 bounds = lambda n: tuple(map(int, re.findall(r'\d+', n.get("bounds", ""))))
 card = lambda k: next(n for n in nodes if n.get("content-desc", "").startswith(f"Apri scheda {k}:"))
-a,b = bounds(card(2)), bounds(card(4))
+a,b = bounds(card(2)), bounds(card(2))
 assert a[2] <= b[0] and a[1] == b[1] and a[3] == b[3], (a,b)
-assert sum(n.get("selected") == "true" for n in (card(2), card(4))) == 1
+assert sum(n.get("selected") == "true" for n in (card(1), card(2))) == 1
 plus = next(n for n in nodes if n.get("content-desc") == "Aggiungi una scheda")
 p=bounds(plus)
 assert p[0] >= b[0] and p[1] > b[3], (p,b)
