@@ -58,7 +58,7 @@ public final class FavoriteResume {
                 || host.equals("aivexus.pages.dev") || host.endsWith(".cloudflareaccess.com")
                 || host.matches(".*\\.(onion|local|localhost|test|invalid|internal|lan|arpa)")
                 || host.split("\\.")[0].matches("auth|login|account|accounts|sso|signin")) return false;
-        return !path.matches("(?i).*(?:^|[/\\-])(?:auth|login|logout|sign-in|signin|register|account|oauth|sso|private|secret|token|key|invite|shared?|members?|checkout|order|admin|profile|preview|access|dashboard)(?:[/\\-]|$).*");
+        return !path.matches("(?i).*(?:^|[/\\-])(?:auth|login|logout|sign-in|signin|register|accounts?|oauth|sso|private|secret|token|key|invite|shared?|members?|checkout|orders?|admin|profile|preview|access|dashboard|password|passwd|callback|verify|session|reset|recovery|personal|billing|payment|confirm|authorize)(?:[/\\-]|$).*");
     }
 
     public static boolean safeManualOrigin(String original) {
