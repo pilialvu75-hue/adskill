@@ -207,8 +207,10 @@ public final class SavedLinksActivity extends Activity {
                 primary.setMaxLines(2);
                 primary.setEllipsize(TextUtils.TruncateAt.END);
                 var site = BrowserGuard.https(entry.url);
-                secondary.setText(entry.title.isEmpty() || site == null ? "" : site.getHost());
-                secondary.setVisibility(entry.title.isEmpty() ? View.GONE : View.VISIBLE);
+                boolean checked = new FavoriteResume(SavedLinksActivity.this).enabled(entry.id, entry.url);
+                String siteName = entry.title.isEmpty() || site == null ? "" : site.getHost() + " · ";
+                secondary.setText(siteName + (checked ? "✓ Ripresa attiva" : "☐ Ripresa non attiva"));
+                secondary.setVisibility(View.VISIBLE);
                 secondary.setMaxLines(2);
                 secondary.setEllipsize(TextUtils.TruncateAt.END);
                 return row;
@@ -238,27 +240,50 @@ public final class SavedLinksActivity extends Activity {
         labels.add(t("favorites_rename")); callbacks.add(() -> rename(entry));
         labels.add(t("favorites_delete")); callbacks.add(() -> confirmDelete(entry));
         labels.add(t("favorites_address")); callbacks.add(() -> showAddress(entry));
-        if ((manage || everyday) && FavoriteResume.supported(entry.url)) {
-            var resume = new FavoriteResume(this);
-            if (!resume.enabled(entry.id, entry.url)) {
-                labels.add("Attiva ripresa per questo preferito");
-                callbacks.add(() -> { resume.enableOrReset(entry.id, entry.url); actions(entry); });
-            } else {
-                if (everyday && !manage) {
-                    labels.add("Riprendi da dove ero");
-                    callbacks.add(() -> {
-                        setResult(RESULT_OK, new Intent().putExtra(LINK, resume.destination(entry.id, entry.url))
-                                .putExtra(RESUME_FAVORITE, entry.id).putExtra(RESUME_ORIGINAL, entry.url));
-                        finish();
-                    });
-                }
-                labels.add("Azzera avanzamento"); callbacks.add(() -> resume.enableOrReset(entry.id, entry.url));
-                labels.add("Disattiva ripresa"); callbacks.add(() -> resume.disable(entry.id));
+        var resume = new FavoriteResume(this);
+        boolean enabled = resume.enabled(entry.id, entry.url);
+        boolean automatic = FavoriteResume.supported(entry.url);
+        boolean manual = FavoriteResume.safeManualOrigin(entry.url);
+        if (enabled) {
+            if (everyday && !manage && (automatic || manual)) {
+                labels.add("Riprendi da dove ero");
+                callbacks.add(() -> {
+                    setResult(RESULT_OK, new Intent().putExtra(LINK, resume.destination(entry.id, entry.url))
+                            .putExtra(RESUME_FAVORITE, entry.id).putExtra(RESUME_ORIGINAL, entry.url));
+                    finish();
+                });
             }
+            labels.add("Azzera avanzamento");
+            callbacks.add(() -> { resume.enableOrReset(entry.id, entry.url); refresh(); });
         }
-        new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
+        var header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        int inset = Math.round(20 * getResources().getDisplayMetrics().density);
+        header.setPadding(inset, inset, inset, 0);
+        var title = new TextView(this);
+        title.setText(entry.title.isEmpty() ? "Link salvato" : entry.title);
+        title.setTextSize(20);
+        header.addView(title);
+        var check = new android.widget.CheckBox(this);
+        check.setText(enabled ? "Ripresa attiva per questo preferito" : "Attiva ripresa per questo preferito");
+        check.setChecked(enabled);
+        header.addView(check);
+        var detail = new TextView(this);
+        detail.setText(automatic ? "Avanzamento automatico sui capitoli riconosciuti"
+                : manual ? "Manuale: usa «Salva questo punto» dal menu della pagina"
+                : "Questo indirizzo non può conservare un punto sicuro; puoi sempre aprire l’originale.");
+        header.addView(detail);
+        var dialog = new AlertDialog.Builder(this).setCustomTitle(header)
             .setItems(labels.toArray(String[]::new), (d, which) -> callbacks.get(which).run())
-            .setNegativeButton("Annulla", null).show();
+            .setNegativeButton("Annulla", null).create();
+        check.setOnCheckedChangeListener((button, checked) -> {
+            if (checked) resume.enableOrReset(entry.id, entry.url);
+            else resume.disable(entry.id);
+            dialog.dismiss();
+            refresh();
+            actions(entry);
+        });
+        dialog.show();
     }
 
     private void showAddress(SavedLinkDatabase.Entry entry) {
