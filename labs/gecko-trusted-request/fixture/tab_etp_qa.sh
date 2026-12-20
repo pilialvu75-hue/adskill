@@ -41,6 +41,17 @@ git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_proxy.py" > "$d/pinned_tls_proxy.py"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
+command -v ffmpeg
+command -v ffprobe
+export QA_ARTICLE_MEDIA_DIR="$d/article-media"
+mkdir -p "$QA_ARTICLE_MEDIA_DIR"
+for item in direct:blue:440 intro:red:330 content:green:550; do
+  IFS=: read -r clip color tone <<<"$item"
+  ffmpeg -y -loglevel error -f lavfi -i "color=c=$color:s=160x90:r=15:d=1.6" \
+    -f lavfi -i "sine=frequency=$tone:sample_rate=48000:duration=1.6" \
+    -shortest -c:v libvpx -deadline realtime -c:a libopus "$QA_ARTICLE_MEDIA_DIR/$clip.webm"
+  test "$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$QA_ARTICLE_MEDIA_DIR/$clip.webm" | sort | xargs)" = "audio video"
+done
 python3 tab_etp_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
@@ -143,3 +154,27 @@ probe 'Sonda disattiva' DISABLED 1
 tap 'Menu del browser'
 has_label 'Mozilla Standard non attiva · questa scheda'
 echo 'QA PASS: Mozilla Standard opt-in stops the synthetic tracker only in the enabled tab; other tab, opt-out and neutral requests unaffected. Not Brave filtering.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Leave the protection menu before navigating to the unfiltered article.
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Cerca o digita un URL'
+adb -s "$serial" shell input keycombination 113 29
+adb -s "$serial" shell input text 'https://www.mozilla.org/qa-article'
+adb -s "$serial" shell input keyevent KEYCODE_ENTER
+wait_marker QA_ARTICLE_GET
+has_label 'Riquadro installazione QA'
+! grep -Eq '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_GET$' "$d/pixels.log"
+tap 'Riproduci contenuto QA'
+wait_marker QA_ARTICLE_DIRECT_GET
+wait_marker QA_ARTICLE_DIRECT_ENDED
+! grep -Eq '^QA_ARTICLE_(INTRO|CONTENT)_GET$' "$d/pixels.log"
+tap 'Riproduci con introduzione QA'
+wait_marker QA_ARTICLE_INTRO_GET
+wait_marker QA_ARTICLE_INTRO_ENDED
+wait_marker QA_ARTICLE_CONTENT_GET
+wait_marker QA_ARTICLE_CONTENT_ENDED
+! grep -Fxq QA_ARTICLE_ERROR "$d/pixels.log"
+test "$(grep -E '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_ENDED$' "$d/pixels.log" | xargs)" = \
+  'QA_ARTICLE_DIRECT_ENDED QA_ARTICLE_INTRO_ENDED QA_ARTICLE_CONTENT_ENDED'
+has_label 'Riquadro installazione QA'
+echo 'QA MEDIA: direct and two-stage video (VP8 and Opus) played to completion with controls, fixed banner unchanged, no skipped segment. Closed TLS fixture only; not BFM or audible output validation.' | tee -a "$GITHUB_STEP_SUMMARY"
