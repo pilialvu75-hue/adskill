@@ -2,6 +2,9 @@ name: ADS Kill Android - visual tab overview (Gecko and Classic)
 on:
   pull_request:
     paths:
+      - android/app/build.gradle
+      - labs/gecko-trusted-request/fixture/refresh_qa.sh
+      - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/main/java/dev/aivexus/adskill/BrowserTabOverview.java
       - android/app/src/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/main/java/dev/aivexus/adskill/BrowserTabs.java
