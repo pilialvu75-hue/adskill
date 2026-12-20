@@ -99,7 +99,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       INSERT INTO migrations VALUES('legacy_preferences');
       INSERT INTO bookmarks(url, title, title_search) VALUES
         ('https://manhuaplus.com/manga/synthetic-reading-series/chapter-1/', 'Selected fixture', 'selected fixture'),
-        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture');
+        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture'),
+        ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
+        ('https://manhuaplus.com/account/?token=synthetic', 'Ineligible fixture', 'ineligible fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
