@@ -29,11 +29,15 @@ settings.write_text(text.replace(old,"""            exclusiveContent {
                 filter { includeGroup 'org.mozilla.geckoview' }
             }"""))
 PY
-gradle -p "$root/android" --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true
+gradle -p "$root/android" --no-daemon :app:assembleRelease \
+  -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true \
+  -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true \
+  -PadskillBeta26Seventh=true
 apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
 test -s "$apk"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.etpqa'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.etpqa' versionCode='35' versionName='0.1.26-beta7'" "$d/badging"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Android Debug' "$d/certs"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
@@ -41,6 +45,10 @@ git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/public_tls_proxy.py" > "$d/pinned_tls_proxy.py"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
+echo 'QA MEDIA: preparing fixture encoder'
+if ! command -v ffmpeg || ! command -v ffprobe; then
+  sudo apt-get -qq install ffmpeg
+fi
 command -v ffmpeg
 command -v ffprobe
 export QA_ARTICLE_MEDIA_DIR="$d/article-media"
