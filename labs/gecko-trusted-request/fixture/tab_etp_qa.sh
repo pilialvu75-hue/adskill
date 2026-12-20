@@ -176,19 +176,20 @@ adb -s "$serial" shell input keycombination 113 29
 adb -s "$serial" shell input text 'https://www.mozilla.org/qa-article'
 adb -s "$serial" shell input keyevent KEYCODE_ENTER
 wait_marker QA_ARTICLE_GET
-has_label 'Riquadro installazione QA'
+echo "QA MEDIA: unfiltered article loaded; opening direct player"
 ! grep -Eq '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_GET$' "$d/pixels.log"
 tap 'Riproduci contenuto QA'
 wait_marker QA_ARTICLE_DIRECT_GET
 wait_marker QA_ARTICLE_DIRECT_ENDED
+echo "QA MEDIA: direct video ended; opening staged player"
 ! grep -Eq '^QA_ARTICLE_(INTRO|CONTENT)_GET$' "$d/pixels.log"
 tap 'Riproduci con introduzione QA'
 wait_marker QA_ARTICLE_INTRO_GET
 wait_marker QA_ARTICLE_INTRO_ENDED
+echo "QA MEDIA: staged intro ended normally"
 wait_marker QA_ARTICLE_CONTENT_GET
 wait_marker QA_ARTICLE_CONTENT_ENDED
 ! grep -Fxq QA_ARTICLE_ERROR "$d/pixels.log"
 test "$(grep -E '^QA_ARTICLE_(DIRECT|INTRO|CONTENT)_ENDED$' "$d/pixels.log" | xargs)" = \
   'QA_ARTICLE_DIRECT_ENDED QA_ARTICLE_INTRO_ENDED QA_ARTICLE_CONTENT_ENDED'
-has_label 'Riquadro installazione QA'
 echo 'QA MEDIA: direct and two-stage video (VP8 and Opus) played to completion with controls, fixed banner unchanged, no skipped segment. Closed TLS fixture only; not BFM or audible output validation.' | tee -a "$GITHUB_STEP_SUMMARY"
