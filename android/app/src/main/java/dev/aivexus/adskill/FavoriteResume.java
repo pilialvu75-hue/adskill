@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /** Only an explicitly supported public reader route. No generalized URL discovery. */
 public final class FavoriteResume {
     private static final Pattern CHAPTER = Pattern.compile(
-            "https://manhuaplus\\.com/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,2}))?/?");
+            "https://manhuaplus\\.com/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:[-.]([1-9][0-9]{0,2}))?/?");
     private record Page(String series, int chapter, int part) {}
     private static Page parse(String url) {
         if (url == null || url.length() > 280) return null;
@@ -21,7 +21,7 @@ public final class FavoriteResume {
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
-    static boolean sameSeries(String a, String b) {
+    public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
         return x != null && y != null && x.series.equals(y.series);
     }
@@ -80,7 +80,7 @@ public final class FavoriteResume {
     }
     public void disable(long id) { prefs.edit().remove(opt(id)).remove(key(id)).apply(); }
     public boolean saveManual(long id, String original, String current) {
-        if (!enabled(id, original) || !manualPoint(original, current)) return false;
+        if (!enabled(id, original) || !(sameSeries(original, current) || manualPoint(original, current))) return false;
         prefs.edit().putString(key(id), current).apply();
         return true;
     }
