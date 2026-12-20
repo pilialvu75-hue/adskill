@@ -341,7 +341,14 @@ jobs:
               }
               @Override public void onStartInputView(EditorInfo info, boolean restarting) {
                   super.onStartInputView(info, restarting);
+                  android.util.Log.i("AdsQaIme", "INPUT_VIEW package=" + info.packageName
+                          + " action=" + (info.imeOptions & EditorInfo.IME_MASK_ACTION));
                   render();
+              }
+              @Override public void onWindowShown() {
+                  super.onWindowShown();
+                  render();
+                  if (go != null) go.postDelayed(this::render, 350);
               }
           }
           IME_JAVA
@@ -380,7 +387,12 @@ jobs:
             if [[ -n "$point" ]]; then break; fi
             sleep 1
           done
-          test -n "$point" || { adb -s emulator-5554 shell dumpsys input_method | grep -E 'mInputShown|mCurMethodId|mCurFocusedWindow|imeOptions'; cat "$d/ime-log"; exit 1; }
+          if [[ -z "$point" ]]; then
+            echo "QA IME did not expose a visible Go button after focusing the browser address field"
+            adb -s emulator-5554 shell dumpsys input_method | grep -Ei 'inputshown|curmethodid|focusedwindow|imeoptions|InputMethodInfo|mShowRequested' || true
+            cat "$d/ime-log"
+            exit 1
+          fi
           read -r x y <<<"$point"
           adb -s emulator-5554 shell input tap "$x" "$y"
           for attempt in {1..10}; do
