@@ -2,6 +2,7 @@
 # Runs only on the already-disposable emulator prepared by the PR workflow.
 set -euo pipefail
 d="$RUNNER_TEMP/gecko-probe"
+export COSMETIC_REPO="$(git rev-parse --show-toplevel)"
 work="$d/cosmetic"
 mkdir -p "$work"
 python3 - "$work" <<'PY'
@@ -11,7 +12,9 @@ dest = Path(sys.argv[1])
 harness = Path("refresh_qa.sh").read_text()
 boundary = "# Home and the installed fixtures must never issue an unsolicited request."
 assert harness.count(boundary) == 1
-(dest / "harness.sh").write_text(harness.split(boundary)[0])
+checkout = 'root="$(git rev-parse --show-toplevel)"'
+assert harness.count(checkout) == 1
+(dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
 proxy = Path("refresh_proxy.py").read_text()
 anchor = "            conn.sendall("
 assert proxy.count(anchor) == 1
