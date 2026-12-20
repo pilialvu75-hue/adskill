@@ -474,25 +474,24 @@ public final class ProtectedBrowserActivity extends Activity {
     private void showTabPicker() {
         var listed = tabs.snapshot();
         if (listed.isEmpty()) return;
-        String[] labels = new String[listed.size()];
+        var cards = new java.util.ArrayList<BrowserTabOverview.Card>();
         for (int i = 0; i < listed.size(); i++) {
             Tab tab = listed.get(i);
+            boolean hidden = authSuspendsReader(tab) || tab.clearOnPublicCommit;
             String origin = tab.guard.origin();
-            labels[i] = origin == null ? "Nuova scheda" : origin;
+            String host = !hidden && origin != null ? BrowserTabOverview.host("https://" + origin) : "";
+            boolean committed = !hidden && !tab.mainFrameFailed && tab.visiblePage != null
+                    && tab.visiblePage.equals(tab.web.getUrl());
+            String title = committed ? tab.web.getTitle() : "";
+            cards.add(new BrowserTabOverview.Card(i + 1, title == null ? "" : title, host,
+                    tab == tabs.active(), hidden, () -> {
+                        if (tab == tabs.active() || !tabs.contains(tab)) return;
+                        deactivate(tabs.active());
+                        tabs.select(tab);
+                        refreshTabUi();
+                    }, () -> closeTab(tab)));
         }
-        new AlertDialog.Builder(this).setTitle("Scegli scheda")
-            .setSingleChoiceItems(labels, listed.indexOf(tabs.active()), (dialog, index) -> {
-                dialog.dismiss();
-                Tab selected = listed.get(index);
-                if (selected == tabs.active() || !tabs.contains(selected)) return;
-                deactivate(tabs.active());
-                tabs.select(selected);
-                refreshTabUi();
-            })
-            .setNeutralButton("Chiudi scheda", (dialog, which) -> closeActiveTab())
-            .setPositiveButton("Nuova scheda", (dialog, which) -> addTab())
-            .setNegativeButton("Annulla", null).show().getButton(AlertDialog.BUTTON_POSITIVE)
-            .setEnabled(tabs.canAdd());
+        BrowserTabOverview.show(this, cards, tabs.canAdd() ? this::addTab : null, null, "");
     }
 
     private void disposeTab(Tab tab) {
@@ -509,8 +508,10 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.web.destroy();
     }
 
-    private void closeActiveTab() {
-        Tab tab = tabs.removeActive();
+    private void closeActiveTab() { closeTab(tabs.active()); }
+
+    private void closeTab(Tab selected) {
+        Tab tab = tabs.remove(selected);
         if (tab == null) return;
         disposeTab(tab);
         if (tabs.active() == null) addTab();
