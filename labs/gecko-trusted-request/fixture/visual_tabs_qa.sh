@@ -18,7 +18,7 @@ import re, sys, xml.etree.ElementTree as ET
 nodes = list(ET.parse(sys.argv[1]).iter("node"))
 bounds = lambda n: tuple(map(int, re.findall(r'\d+', n.get("bounds", ""))))
 card = lambda k: next(n for n in nodes if n.get("content-desc", "").startswith(f"Apri scheda {k}:"))
-a,b = bounds(card(2)), bounds(card(2))
+a,b = bounds(card(1)), bounds(card(2))
 assert a[2] <= b[0] and a[1] == b[1] and a[3] == b[3], (a,b)
 assert sum(n.get("selected") == "true" for n in (card(1), card(2))) == 1
 plus = next(n for n in nodes if n.get("content-desc") == "Aggiungi una scheda")
