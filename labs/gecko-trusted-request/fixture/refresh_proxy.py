@@ -62,6 +62,8 @@ class Proxy(socketserver.StreamRequestHandler):
                     '/read/synthetic-public-guide/': ('BOOK_MANUAL_FIRST', 'Initial manual page', 'Manual next fixture page', '/read/synthetic-public-guide/reading-next-part/'),
                     '/read/synthetic-public-guide/reading-next-part/': ('BOOK_MANUAL_SECOND', 'Next manual page', '', ''),
                     '/account/': ('BOOK_UNSAFE', 'Forbidden saved point', '', ''),
+                    '/manga/dotted-reading-fixture/chapter-540.6/': ('BOOK_DOTTED_FIRST', 'Initial dotted chapter', 'Jump to chapter 542', '/manga/dotted-reading-fixture/chapter-542/'),
+                    '/manga/dotted-reading-fixture/chapter-542/': ('BOOK_DOTTED_JUMP', 'Chapter 542', '', ''),
                     '/unrelated-fixture/': ('BOOK_UNRELATED', 'Unrelated test page', '', ''),
                     unchecked + '1/': ('BOOK_UNCHECKED_FIRST', 'Initial unchecked chapter', 'Unchecked next chapter', unchecked + '2/'),
                     unchecked + '2/': ('BOOK_UNCHECKED_SECOND', 'Next unchecked chapter', '', ''),
