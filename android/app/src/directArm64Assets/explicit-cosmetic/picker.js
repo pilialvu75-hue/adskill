@@ -6,7 +6,10 @@
       && document.visibilityState === 'visible';
   if (!visible()) return;
   if (typeof globalThis[stateKey] === 'function') { globalThis[stateKey](); return; }
-  const marked = 'aside[aria-label],aside[data-ad-slot],aside[data-app-promotion]';
+  const legacyVendorHost = /^(?:www\.)?manhuaplus\.com$/.test(location.hostname);
+  const vendorPanel = 'div.pubadx-adcash-sticky';
+  const standardPanel = 'aside[aria-label],aside[data-ad-slot],aside[data-app-promotion]';
+  const marked = legacyVendorHost ? standardPanel + ',' + vendorPanel : standardPanel;
   const sensitive = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,video,audio,iframe,embed,object,input,textarea,select,article,main,[data-nosnippet]';
   const blocked = /paywall|subscribe|abonne|abbona|consent|cookie|captcha|privac|payment|checkout|sign.?in|log.?in/i;
   const label = /^(?:ad(?:vertisement)?|pub(?:licit[eé])?|annonce publicitaire|annuncio pubblicitario|pubblicit[aà]|publicidad|app promotion|promotion de l.application|promozione app)$/i;
@@ -14,7 +17,7 @@
     if (!node.isConnected || !node.matches(marked) || node.parentElement !== document.body
         || node.matches(sensitive) || node.querySelector(sensitive)
         || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
-    if (!label.test((node.getAttribute('aria-label') || '').trim())
+    if (!(legacyVendorHost && node.matches(vendorPanel)) && !label.test((node.getAttribute('aria-label') || '').trim())
         && !node.hasAttribute('data-ad-slot') && node.getAttribute('data-app-promotion') !== 'true') return null;
     const css = getComputedStyle(node), r = node.getBoundingClientRect();
     return css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
