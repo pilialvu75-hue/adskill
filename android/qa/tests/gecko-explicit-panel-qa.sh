@@ -7,7 +7,6 @@ work="$d/cosmetic"
 mkdir -p "$work"
 python3 - "$work" <<'PY'
 from pathlib import Path
-import os
 import sys
 dest = Path(sys.argv[1])
 harness = Path("refresh_qa.sh").read_text()
@@ -17,43 +16,6 @@ checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
 (dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
 proxy = Path("refresh_proxy.py").read_text()
-# Transient diagnostics only in this CI build; no product diagnostic code or URLs are added.
-repo = Path(os.environ["COSMETIC_REPO"])
-assert (repo / "android/app/build.gradle").is_file()
-p = repo / "android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java"
-source = p.read_text()
-needle = '        if (canHidePanel() && engine.hasWindowFocus()) cosmetic.click(session);'
-assert source.count(needle) == 1
-p.write_text(source.replace(needle, '''        android.util.Log.i("AdSkillPickerQA", "native clicked eligible=" + canHidePanel()
-                + " focus=" + engine.hasWindowFocus());
-''' + needle))
-p = repo / "android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayCosmeticAction.java"
-source = p.read_text()
-needle = '        action.click();'
-assert source.count(needle) == 1
-p.write_text(source.replace(needle, '        android.util.Log.i("AdSkillPickerQA", "native dispatch");\n' + needle))
-p = repo / "android/app/src/directArm64Assets/explicit-cosmetic/action.js"
-source = p.read_text()
-needle = '  if (!tab.active'
-assert source.count(needle) == 1
-source = source.replace(needle, '''  console.error("ADSKILL_PICKER_QA action received; active=" + tab.active
-      + " private=" + !!tab.incognito + " id=" + Number.isInteger(tab.id) + " URL=" + !!tab.url);
-''' + needle).replace('    // No retry,', '    console.error("ADSKILL_PICKER_QA injection rejected");\n    // No retry,')
-p.write_text(source)
-p = repo / "android/app/src/directArm64Assets/explicit-cosmetic/picker.js"
-source = p.read_text()
-needle = '  const page = location.href;'
-assert source.count(needle) == 1
-source = source.replace(needle, '''  const qa = (status) => {
-    if (location.hostname === 'www.mozilla.org' && location.pathname === '/cosmetic-qa') 
-      document.documentElement.setAttribute('data-adskill-picker-qa',status);
-  };
-  qa('loaded');
-''' + needle)
-source = source.replace('  document.documentElement.append(host);', '''  document.documentElement.append(host);
-  qa('rendered-' + candidates.length);
-''')
-p.write_text(source)
 anchor = "            conn.sendall(b\'HTTP/1.1 200 OK"
 assert proxy.count(anchor) == 1
 fixture = '''
@@ -77,14 +39,9 @@ fixture = '''
                   say(!safe()?'cosmetic-regression':next==='hidden'?'cosmetic-hidden':'cosmetic-restored');
                 });
                 observer.observe(ad,{attributes:true,attributeFilter:['style']});
-                const phases = new MutationObserver(() => {
-                    const status = document.documentElement.getAttribute('data-adskill-picker-qa');
-                    if (/^(loaded|rendered-[0-4])$/.test(status)) say('cosmetic-'+status);
-                });
-                phases.observe(document.documentElement,{attributes:true,attributeFilter:['data-adskill-picker-qa']});
                 addEventListener('load',()=>say('cosmetic-ready'));
                 </script>"""
-            elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression','/cosmetic-loaded','/cosmetic-rendered-0','/cosmetic-rendered-1'):
+            elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
                 print(path[1:].upper().replace('-','_'), flush=True)
 '''
 (dest / "refresh_proxy.py").write_text(proxy.replace(anchor, fixture + anchor))
@@ -110,12 +67,7 @@ PY_UI
 done
 test "${ready:-0}" = 1 || { echo "Native cosmetic action not enabled"; cat "$d/cosmetic-action.xml"; exit 1; }
 tap 'Hide a panel'
-if ! tap 'Panel 1'; then
-    echo 'Fixture and static diagnostic stages:'
-    grep -E '^COSMETIC_' "$d/pixels.log" || true
-    adb -s "$serial" logcat -d | grep -E 'AdSkillPickerQA|ADSKILL_PICKER_QA' | tail -n 40 || true
-    exit 1
-fi
+tap 'Panel 1'
 test "$(count COSMETIC_HIDDEN)" = 0  # Opening and previewing never mutates the target.
 tap 'Hide this panel'
 wait_count COSMETIC_HIDDEN 1

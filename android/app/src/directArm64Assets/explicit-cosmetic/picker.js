@@ -33,6 +33,8 @@
     font:'14px sans-serif',pointerEvents:'auto',maxHeight:'45vh',overflow:'auto'});
   Object.assign(outline.style,{position:'absolute',boxSizing:'border-box',border:'3px solid #785aff',
     pointerEvents:'none',display:'none'});
+  box.setAttribute('role','dialog');
+  box.setAttribute('aria-modal','false');
   box.setAttribute('aria-label','ADS Kill');
   const lang = (navigator.language || 'en').slice(0,2);
   const words = ({
@@ -40,7 +42,8 @@
     fr:['Encarts publicitaires détectés','Aucun encart publicitaire admissible','Encart','Masquer cet encart','Annuler','Encart masqué sur cette page','Restaurer'],
     es:['Recuadros publicitarios detectados','No hay recuadros publicitarios aptos','Recuadro','Ocultar este recuadro','Cancelar','Recuadro oculto en esta página','Restaurar']
   })[lang] || ['Recognized advertising panels','No eligible advertising panels','Panel','Hide this panel','Cancel','Panel hidden on this page','Restore'];
-  let changed = null;
+  let changed = null, firstControl = null;
+  const focusControl = () => firstControl?.focus({preventScroll:true});
   const close = () => {
     host.remove();
     window.removeEventListener('pagehide', restore);
@@ -69,8 +72,9 @@
       fn();
     });
     box.append(b);
+    if (!firstControl) firstControl = b;
   };
-  const render = (text) => { box.replaceChildren(info); info.textContent = text; };
+  const render = (text) => { box.replaceChildren(info); firstControl = null; info.textContent = text; };
   const confirm = node => {
     const r = bounds(node);
     if (!r) { close(); return; }
@@ -86,9 +90,10 @@
       globalThis[stateKey] = restore;
       node.style.setProperty('visibility','hidden','important');
       outline.style.display = 'none';
-      render(words[5]); button(words[6],restore);
+      render(words[5]); button(words[6],restore); focusControl();
     });
     button(words[4],close);
+    focusControl();
   };
   const candidates = Array.from(document.querySelectorAll(marked)).slice(0,24).filter(bounds).slice(0,4);
   render(candidates.length ? words[0] : words[1]);
@@ -98,5 +103,6 @@
   window.addEventListener('pagehide',restore);
   document.addEventListener('visibilitychange',checkVisible);
   pane.append(outline,box);
-  document.documentElement.append(host);
+  document.body.append(host);
+  focusControl();
 })();

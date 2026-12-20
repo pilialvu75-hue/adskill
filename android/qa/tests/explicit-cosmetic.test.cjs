@@ -31,7 +31,7 @@ function fake() {
       append(...items){this.children.push(...items);},
       replaceChildren(...items){this.children=items;},
       attachShadow(){return this.shadow=mk('shadow');},
-      setAttribute(){}, addEventListener(name,fn){handlers[name]=fn;},
+      setAttribute(){}, focus(){this.focused=true;}, addEventListener(name,fn){handlers[name]=fn;},
       click(trusted=true){handlers.click({isTrusted:trusted,stopImmediatePropagation(){}});},
       remove(){this.isConnected=false;}
     };
@@ -58,7 +58,7 @@ function fake() {
   w.addEventListener=(name,fn)=>events[name]=fn;
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
-  const buttons=()=>doc.documentElement.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
+  const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
   return {ad,consent,player,run,site,buttons,events,doc};
 }
 
@@ -72,9 +72,10 @@ function fake() {
   await action(defaults);
   assert.deepEqual(injections.map(x=>JSON.parse(x)),[{target:{tabId:3,frameIds:[0]},files:['picker.js']}]);
   let t=fake(); t.run();
-  const host=t.doc.documentElement.children.at(-1);
+  const host=t.doc.body.children.at(-1);
   assert.deepEqual(host.styles.position,['fixed','important']);
   assert.deepEqual(host.styles['pointer-events'],['none','important']);
+  assert.equal(t.buttons()[0].focused,true,'initial choice obtains focus for accessibility');
   assert.equal(t.buttons().length,2,'only the benign marked panel and Cancel');
   t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
   t.buttons()[0].click(false); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
