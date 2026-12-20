@@ -21,6 +21,13 @@ public final class FavoriteResume {
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
+    /** Covers an explicitly selected full chapter after a split chapter, at most one skipped number. */
+    public static boolean autoAdvance(String from, String to) {
+        if (next(from, to)) return true;
+        var a = parse(from); var b = parse(to);
+        return a != null && b != null && a.series.equals(b.series)
+                && a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2;
+    }
     public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
         return x != null && y != null && x.series.equals(y.series);
@@ -85,7 +92,7 @@ public final class FavoriteResume {
         return true;
     }
     public void advance(long id, String original, String from, String to) {
-        if (enabled(id, original) && destination(id, original).equals(from) && next(from, to))
+        if (enabled(id, original) && destination(id, original).equals(from) && autoAdvance(from, to))
             prefs.edit().putString(key(id), to).apply();
     }
 }
