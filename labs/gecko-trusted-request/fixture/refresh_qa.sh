@@ -202,6 +202,29 @@ test "$(count REFRESH_PAGE)" = 2
 
 tap 'Reload'
 wait_count REFRESH_PAGE 3           # ordinary toolbar reload remains available
+# Baseline characterization: these outcomes are logged separately rather
+# than converting an inconclusive page shape into a false regression pass.
+go pull-short
+wait_count SHORT_READY 1
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_PAGE=$(count SHORT_PAGE)"
+go pull-short-blocked
+wait_count SHORT_BLOCKED_READY 1
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_BLOCKED_PAGE=$(count SHORT_BLOCKED_PAGE)"
+go pull-nested
+wait_count NESTED_READY 1
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_TOP=$(count NESTED_PAGE)"
+swipe 355 850 355 450
+wait_marker NESTED_SCROLLED
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_OFF_TOP=$(count NESTED_PAGE)"
+
 go pull-blocked
 wait_count BLOCKED_PAGE 1
 wait_marker BLOCKED_READY
