@@ -3,7 +3,18 @@ set -euo pipefail
 
 root="$(pwd)"
 tmp="$(mktemp -d)"
-trap 'if [[ -n "${emulator_pid:-}" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+finish() {
+  local status=$?
+  if (( status != 0 )); then
+    echo "Native update harness failed (exit $status)"
+    tail -n 120 "$tmp/emulator.log" 2>/dev/null || true
+    timeout 6 adb devices -l || true
+    test ! -f "$tmp/ui.xml" || cat "$tmp/ui.xml"
+  fi
+  if [[ -n "${emulator_pid:-}" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
+  rm -rf "$tmp"
+}
+trap finish EXIT
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 image="system-images;android-35;google_apis;x86_64"
 "$sdk" "platforms;android-35" "build-tools;35.0.0" platform-tools emulator "$image"
@@ -65,17 +76,38 @@ test -s "$tmp/current.cert"
 cmp "$tmp/current.cert" "$tmp/update.cert"
 cmp android/app/src/main/java/dev/aivexus/adskill/UpdateClient.java "$tmp/android/app/src/main/java/dev/aivexus/adskill/UpdateClient.java"
 cd "$root"
-printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n adskill-native-update -k "$image" >/dev/null
-sudo chown "$(id -u)" /dev/kvm
+test -c /dev/kvm
+sudo chgrp "$(id -gn)" /dev/kvm
+sudo chmod g+rw /dev/kvm
+test -r /dev/kvm && test -w /dev/kvm
+export ANDROID_USER_HOME="$tmp/emulator-home" ANDROID_AVD_HOME="$tmp/emulator-home/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+  --name adskill-native-update --package "$image" --path "$ANDROID_AVD_HOME/adskill-native-update.avd"
+if [[ ! -s "$ANDROID_AVD_HOME/adskill-native-update.ini" && -s "$HOME/.android/avd/adskill-native-update.ini" ]]; then
+  cp "$HOME/.android/avd/adskill-native-update.ini" "$ANDROID_AVD_HOME/adskill-native-update.ini"
+fi
+test -s "$ANDROID_AVD_HOME/adskill-native-update.ini"
+emulator -accel-check
+echo 'Starting disposable Android emulator (120s discovery budget)'
 emulator -avd adskill-native-update -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$tmp/emulator.log" 2>&1 &
 emulator_pid=$!
 A=(adb -s emulator-5554)
-"${A[@]}" wait-for-device
-for i in {1..100}; do
-  [[ "$("${A[@]}" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
-  sleep 2
+booted=false
+deadline=$((SECONDS + 120))
+while (( SECONDS < deadline )); do
+  if ! kill -0 "$emulator_pid" 2>/dev/null; then
+    echo 'Android emulator process exited before boot'
+    exit 1
+  fi
+  state="$(timeout 5 "${A[@]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+  if [[ "$state" == 1 ]]; then booted=true; break; fi
+  sleep 3
 done
-[[ "$("${A[@]}" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+if [[ "$booted" != true ]]; then echo 'Android guest did not boot in 120 seconds'; exit 1; fi
+echo 'Android guest boot completed'
+"${A[@]}" shell wm size 720x1280
+"${A[@]}" shell wm density 240
 "${A[@]}" shell cmd connectivity airplane-mode enable
 "${A[@]}" shell svc wifi disable
 "${A[@]}" shell input keyevent 82
@@ -106,7 +138,7 @@ PY
 wait_text() {
   for i in {1..8}; do
     if dump && xy "$1" "$2"; then return; fi
-    if [[ "${3:-}" == scroll ]]; then "${A[@]}" shell input swipe 500 1450 500 550 350; fi
+    if [[ "${3:-}" == scroll ]]; then "${A[@]}" shell input swipe 360 1050 360 350 350; fi
   done
   echo "Missing visible label $1 (package $2)" >&2
   return 1
