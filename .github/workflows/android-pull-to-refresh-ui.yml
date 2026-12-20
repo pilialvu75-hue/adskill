@@ -1,4 +1,4 @@
-name: ADS Kill Android .26 beta7 gestures and tabs (closed TLS)
+name: ADS Kill Android .26 beta8 gestures and tabs (closed TLS)
 on:
   pull_request:
     paths:
