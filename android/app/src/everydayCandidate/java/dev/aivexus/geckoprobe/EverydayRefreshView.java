@@ -33,7 +33,7 @@ final class EverydayRefreshView extends GeckoView {
         super(context);
         this.candidate = candidate;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
-        threshold = Math.max(slop * 4f, 104 * getResources().getDisplayMetrics().density);
+        threshold = Math.max(slop * 4f, 72 * getResources().getDisplayMetrics().density);
         accessibility = context.getSystemService(AccessibilityManager.class);
     }
 
