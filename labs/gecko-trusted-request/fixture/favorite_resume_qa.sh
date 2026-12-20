@@ -48,3 +48,19 @@ tap 'Ripresa attiva per questo preferito'
 tap 'Annulla'
 test "$(count BOOK_UNSAFE)" = 0
 echo 'Favorite check state, manual point, reset, and ineligible route stayed local; auto remains verified.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+open_favorite 'Dotted fixture' 'Attiva ripresa per questo preferito'
+tap 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_FIRST 1
+sleep 2
+tap 'Jump to chapter 542'
+wait_count BOOK_DOTTED_JUMP 1
+sleep 2
+tap 'Browser menu'
+tap 'Salva questo punto'
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 2
+test "$(count BOOK_DOTTED_FIRST)" = 1
+echo 'PASS: selected dotted chapter 540.6, deliberate jump to 542, manual save and reopen from Favorites.' | tee -a "$GITHUB_STEP_SUMMARY"
