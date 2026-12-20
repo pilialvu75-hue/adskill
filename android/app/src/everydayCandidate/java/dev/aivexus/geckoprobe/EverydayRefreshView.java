@@ -61,9 +61,20 @@ final class EverydayRefreshView extends GeckoView {
             // If Gecko doesn't establish eligibility before release, do not reload.
             super.onTouchEventForDetailResult(event).accept(result -> {
                 if (pending == start && result != null) {
-                    start.engineAllows = result.handledResult() == PanZoomController.INPUT_RESULT_HANDLED
-                        && (result.scrollableDirections() & PanZoomController.SCROLLABLE_FLAG_TOP) == 0
-                        && (result.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
+                    final int kind = result.handledResult();
+                    final int directions = result.scrollableDirections();
+                    final boolean verticalOverscroll =
+                            (result.overscrollDirections() & PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0;
+                    // Gecko returns UNHANDLED for an ordinary root with no room to
+                    // pan. Never accept UNHANDLED alone: require no scrollable
+                    // directions and an affirmative vertical overscroll flag.
+                    // Content-handled/ignored, CSS vetoes and nested scroll keep
+                    // the default behavior; all document/gesture guards still apply.
+                    start.engineAllows = verticalOverscroll
+                            && ((kind == PanZoomController.INPUT_RESULT_HANDLED
+                                    && (directions & PanZoomController.SCROLLABLE_FLAG_TOP) == 0)
+                                || (kind == PanZoomController.INPUT_RESULT_UNHANDLED
+                                    && directions == PanZoomController.SCROLLABLE_FLAG_NONE));
                 }
             }, failure -> {
                 if (pending == start) cancelRefreshGesture();

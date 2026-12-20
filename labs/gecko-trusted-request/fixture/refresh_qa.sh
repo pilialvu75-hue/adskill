@@ -19,7 +19,7 @@ PY
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -35,7 +35,7 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='36' versionName='0.1.26-beta8'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -203,6 +203,48 @@ test "$(count REFRESH_PAGE)" = 2
 
 tap 'Reload'
 wait_count REFRESH_PAGE 3           # ordinary toolbar reload remains available
+
+go pull-short
+wait_count SHORT_READY 1
+sleep 2
+swipe 355 360 355 410             # short document still needs deliberate motion
+sleep 1
+test "$(count SHORT_PAGE)" = 1
+swipe 355 375 355 510
+wait_count SHORT_READY 2
+sleep 2
+test "$(count SHORT_PAGE)" = 2   # exactly one reload, not another navigation
+go 'pull-short?qa=synthetic'
+wait_count SHORT_READY 3
+sleep 2
+swipe 355 375 355 510
+sleep 2
+test "$(count SHORT_PAGE)" = 3   # existing query/document eligibility stays unchanged
+
+for test_case in 'short-blocked SHORT_BLOCKED' 'touch-css TOUCH_CSS' 'touch-js TOUCH_JS'; do
+  read -r route marker <<<"$test_case"
+  go "pull-$route"
+  wait_count "${marker}_READY" 1
+  sleep 2
+  swipe 355 375 355 510
+  if [[ "$marker" == TOUCH_JS ]]; then wait_count TOUCH_CANCELLED 1; fi
+  sleep 2
+  test "$(count "${marker}_PAGE")" = 1
+done
+
+go pull-nested
+wait_count NESTED_READY 1
+sleep 2
+swipe 355 440 355 580
+sleep 2
+test "$(count NESTED_PAGE)" = 1  # inner top with vertical overscroll containment
+swipe 355 850 355 450
+wait_marker NESTED_SCROLLED
+swipe 355 440 355 580
+sleep 2
+test "$(count NESTED_PAGE)" = 1  # scrolled inner region is not the top document
+echo 'PASS: short ordinary page reloads once; short CSS/document exclusions, content handler and nested scrolling are unchanged.'
+
 go pull-blocked
 wait_count BLOCKED_PAGE 1
 wait_marker BLOCKED_READY
@@ -220,7 +262,7 @@ sleep 1
 test "$(count BLOCKED_PAGE)" = 1
 test "$(count REFRESH_PAGE)" = 3
 
-echo 'PASS: non-debug build 34, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
+echo 'PASS: non-debug build 36, Gecko launcher, one reload at top; no reload below threshold, off-top, diagonal, horizontal, CSS-blocked, Home or Settings; toolbar retained.'
 
 # Continue in the same installed package: reopen without sending any request
 # until the user expressly taps the undo button. Reuse the closed TLS fixture.

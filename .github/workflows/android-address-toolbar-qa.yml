@@ -2,6 +2,8 @@ name: ADS Kill Android address toolbar at 360dp
 on:
   pull_request:
     paths:
+      - android/app/build.gradle
+      - labs/gecko-trusted-request/fixture/refresh_qa.sh
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserAddressToolbar.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java

@@ -64,6 +64,8 @@ public final class EverydayBrowser extends Activity {
     private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
     private EverydayLocalHistory localHistory;
     private WebExtension extension;
+    private final EverydayCosmeticAction cosmetic = new EverydayCosmeticAction();
+    private Button hidePanelTool;
     private boolean visible, ready, on;
     private long generation;
     private EverydayAttachment downloads;
@@ -172,10 +174,13 @@ public final class EverydayBrowser extends Activity {
         newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
                 () -> { if (tabs.size() < MAX_TABS) openTab(); });
         tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
-        // Bottom actions stay separate from the address toolbar.
+        hidePanelTool = chromeButton(navigation, "◫", menuText("Nascondi un riquadro", "Masquer un encart",
+                "Hide a panel", "Ocultar un recuadro"), this::hidePanel);
+        hidePanelTool.setEnabled(false);
         root.addView(navigation);
         downloads = new EverydayAttachment(this, runtime);
         openTab();
+        cosmetic.connect(runtime, () -> !isDestroyed(), this::refreshCosmeticAction);
         connectFilter(runtime);
         if (state == null) acceptInbound(getIntent(), false);
         // Do not retain an external address in the stored Activity intent.
@@ -645,6 +650,22 @@ public final class EverydayBrowser extends Activity {
         popup.show();
     }
 
+    private boolean canHidePanel() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        var proof = browserCommit;
+        return cosmetic.ready(selected) && canFindInPage(selected, tab, proof)
+                && tab.addressError == null && !EverydayMozillaProtection.excluded(current);
+    }
+
+    private void refreshCosmeticAction() {
+        if (hidePanelTool != null) hidePanelTool.setEnabled(canHidePanel());
+    }
+
+    private void hidePanel() {
+        if (canHidePanel() && engine.hasWindowFocus()) cosmetic.click(session);
+    }
+
     private boolean canFindInPage(GeckoSession selected, Tab tab, PublicTrackerGrant.Commit proof) {
         return findBar != null && visible && selected != null && selected == session
                 && engine.getSession() == selected && tabs.get(selected) == tab && tab != null
@@ -843,6 +864,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderShield() {
+        refreshCosmeticAction();
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (siteTool != null) siteTool.setEnabled(siteInformationOrigin() != null);
         if (!experimentalFilterBuild()) {
@@ -1117,6 +1139,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cosmetic.dispose();
         if (findBar != null) findBar.close();
         invalidateDownloads(false);
         if (extension != null) {
