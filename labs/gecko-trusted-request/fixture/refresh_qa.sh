@@ -116,6 +116,13 @@ tap() {
   for i in {1..15}; do
     adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
     adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
+    # Retry only the disposable emulator's known system Launcher ANR, never an app ANR.
+    if grep -Fq "Pixel Launcher isn't responding" "$d/ui.xml" &&
+       coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" 'Close app' 2>/dev/null)"; then
+      read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"
+      sleep 1
+      continue
+    fi
     if coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" "$1" 2>/dev/null)"; then
       read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"; return
     fi
@@ -182,7 +189,7 @@ swipe 100 520 530 522              # horizontal
 sleep 2
 test "$(count REFRESH_PAGE)" = 1
 
-swipe 355 375 355 800
+swipe 355 375 355 510  # 90dp native pull: above 72dp, below beta6's 104dp
 wait_count REFRESH_PAGE 2           # valid top pull, exactly one request
 sleep 2
 test "$(count REFRESH_PAGE)" = 2
