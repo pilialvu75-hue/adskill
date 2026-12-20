@@ -5,7 +5,10 @@ def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
 def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
 def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull == 'true'
+def beta26Seventh = providers.gradleProperty('adskillBeta26Seventh').orNull == 'true'
 def beta26Sixth = providers.gradleProperty('adskillBeta26Sixth').orNull == 'true'
+if (beta26Seventh && !beta26Sixth)
+    throw new GradleException('ADS Kill .26 beta7 requires the .26 beta6 release mode')
 def beta26Fifth = providers.gradleProperty('adskillBeta26Fifth').orNull == 'true'
 def beta26Fourth = providers.gradleProperty('adskillBeta26Fourth').orNull == 'true'
 def beta26Third = providers.gradleProperty('adskillBeta26Third').orNull == 'true'
@@ -126,8 +129,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
-                it.versionName.set(beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
+                it.versionCode.set(beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
+                it.versionName.set(beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
             }
         }
     }

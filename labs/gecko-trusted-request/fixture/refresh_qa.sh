@@ -19,7 +19,7 @@ PY
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -35,7 +35,7 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='34' versionName='0.1.26-beta6'" "$d/badging"
+grep -F "package: name='dev.aivexus.adskill.beta' versionCode='35' versionName='0.1.26-beta7'" "$d/badging"
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -99,7 +99,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       INSERT INTO migrations VALUES('legacy_preferences');
       INSERT INTO bookmarks(url, title, title_search) VALUES
         ('https://manhuaplus.com/manga/synthetic-reading-series/chapter-1/', 'Selected fixture', 'selected fixture'),
-        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture');
+        ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture'),
+        ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
+        ('https://manhuaplus.com/account/?token=synthetic', 'Ineligible fixture', 'ineligible fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
@@ -114,6 +116,13 @@ tap() {
   for i in {1..15}; do
     adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
     adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null
+    # Retry only the disposable emulator's known system Launcher ANR, never an app ANR.
+    if grep -Fq "Pixel Launcher isn't responding" "$d/ui.xml" &&
+       coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" 'Close app' 2>/dev/null)"; then
+      read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"
+      sleep 1
+      continue
+    fi
     if coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" "$1" 2>/dev/null)"; then
       read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"; return
     fi
@@ -180,7 +189,7 @@ swipe 100 520 530 522              # horizontal
 sleep 2
 test "$(count REFRESH_PAGE)" = 1
 
-swipe 355 375 355 800
+swipe 355 375 355 510  # 90dp native pull: above 72dp, below beta6's 104dp
 wait_count REFRESH_PAGE 2           # valid top pull, exactly one request
 sleep 2
 test "$(count REFRESH_PAGE)" = 2

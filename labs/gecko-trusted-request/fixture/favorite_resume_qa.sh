@@ -27,3 +27,24 @@ wait_count BOOK_UNCHECKED_FIRST 2
 test "$(count BOOK_UNCHECKED_SECOND)" = 1
 test "$(count BOOK_UNRELATED)" = 1
 echo 'Favorite resume: opt-in, committed next chapter, unrelated path ignored, unchecked bookmark reopens original.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+open_favorite 'Manual fixture' 'Attiva ripresa per questo preferito'
+tap 'Riprendi da dove ero'
+wait_count BOOK_MANUAL_FIRST 1
+sleep 2
+tap 'Manual next fixture page'
+wait_count BOOK_MANUAL_SECOND 1
+sleep 2
+tap 'Browser menu'
+tap 'Salva questo punto'
+open_favorite 'Manual fixture' 'Riprendi da dove ero'
+wait_count BOOK_MANUAL_SECOND 2
+open_favorite 'Manual fixture' 'Azzera avanzamento'
+tap 'Manual fixture'
+tap 'Riprendi da dove ero'
+wait_count BOOK_MANUAL_FIRST 2
+open_favorite 'Ineligible fixture' 'Attiva ripresa per questo preferito'
+tap 'Ripresa attiva per questo preferito'
+tap 'Annulla'
+test "$(count BOOK_UNSAFE)" = 0
+echo 'Favorite check state, manual point, reset, and ineligible route stayed local; auto remains verified.' | tee -a "$GITHUB_STEP_SUMMARY"

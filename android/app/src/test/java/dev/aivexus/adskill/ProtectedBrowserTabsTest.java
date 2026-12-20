@@ -8,7 +8,6 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ListView;
 import java.util.Collections;
 import java.util.Map;
 import org.junit.Test;
@@ -17,6 +16,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowPopupMenu;
 import android.view.Menu;
 
@@ -90,8 +90,15 @@ public final class ProtectedBrowserTabsTest {
             assertNotNull(find(root, Button.class, "Schede (2/8)", true));
 
             find(root, Button.class, "Schede (2/8)", true).performClick();
-            ListView choice = ShadowAlertDialog.getLatestAlertDialog().getListView();
-            choice.performItemClick(null, 0, choice.getAdapter().getItemId(0));
+            var grid = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+            assertNotNull(find(grid, Button.class, "Aggiungi una scheda", true));
+            var firstCard = find(grid, View.class, "Apri scheda 1: first.example", true);
+            assertNotNull(firstCard);
+            assertFalse(firstCard.isSelected());
+            var secondCard = findByDescriptionPrefix(grid, "Apri scheda 2:");
+            assertNotNull(secondCard);
+            assertTrue(secondCard.isSelected());
+            assertTrue(firstCard.performClick());
             assertSame(first, find(root, WebView.class, null, true));
             assertNull(find(root, Button.class, "Apri ignored.example:443", true));
             assertNull(find(root, Button.class, "Apri jump.example:443", true));
@@ -305,6 +312,17 @@ public final class ProtectedBrowserTabsTest {
             @Override public String getMethod() { return "GET"; }
             @Override public Map<String, String> getRequestHeaders() { return Collections.emptyMap(); }
         });
+    }
+
+    private static View findByDescriptionPrefix(View node, String prefix) {
+        if (node.getVisibility() != View.VISIBLE) return null;
+        if (node.getContentDescription() != null && node.getContentDescription().toString().startsWith(prefix)) return node;
+        if (node instanceof ViewGroup group)
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findByDescriptionPrefix(group.getChildAt(i), prefix);
+                if (found != null) return found;
+            }
+        return null;
     }
 
     private static <T extends View> T find(View node, Class<T> type, String label, boolean visible) {

@@ -34,6 +34,30 @@ public class FavoriteResumeTest {
         assertFalse(new FavoriteResume(ctx).enabled(41, FIRST));
     }
 
+    @Test public void checkmarkCanPersistWithoutSavingAnUnsafeUrl() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        String manual = "https://manhuaplus.com/read/public-reading-guide/";
+        String point = manual + "next-reading-page/";
+        String unsafe = "https://manhuaplus.com/account/?token=synthetic";
+        assertFalse(store.enabled(80, manual));
+        store.enableOrReset(80, manual);
+        assertTrue(new FavoriteResume(ctx).enabled(80, manual));
+        assertTrue(store.saveManual(80, manual, point));
+        assertFalse(store.saveManual(80, manual, point + "?opaque=secret"));
+        assertFalse(store.saveManual(80, manual, point.replace("manhuaplus.com", "elsewhere.example.org")));
+        assertFalse(store.saveManual(80, manual, "https://manhuaplus.com/read/private-reading-page/"));
+        assertEquals(point, store.destination(80, manual));
+        store.enableOrReset(80, manual);
+        assertEquals(manual, store.destination(80, manual));
+        store.enableOrReset(81, unsafe);
+        assertTrue(store.enabled(81, unsafe));
+        assertFalse(FavoriteResume.safeManualOrigin(unsafe));
+        assertFalse(store.saveManual(81, unsafe, point));
+        store.disable(81);
+        assertFalse(store.enabled(81, unsafe));
+    }
+
     @Test public void onlyExactReaderAndImmediateForwardStepQualify() {
         assertTrue(FavoriteResume.next(FIRST, SECOND));
         assertTrue(FavoriteResume.next(SECOND, BASE + "chapter-531/"));

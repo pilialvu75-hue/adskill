@@ -22,9 +22,11 @@ public final class EverydayBrowser extends Activity {
     private static final class ReadingResume {
         final long id;
         final String original, first;
+        final boolean automatic;
         String committed, pending;
         ReadingResume(long id, String original, String first) {
             this.id = id; this.original = original; this.first = first;
+            this.automatic = dev.aivexus.adskill.FavoriteResume.supported(original);
         }
     }
 
@@ -482,6 +484,22 @@ public final class EverydayBrowser extends Activity {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
         var selectedTab = tabs.get(selected);
+        if (selectedTab != null && selectedTab.reading != null && !selectedTab.reading.automatic) {
+            var reading = selectedTab.reading;
+            popup.item("✓", "Salva questo punto", true, () -> {
+                var store = new dev.aivexus.adskill.FavoriteResume(this);
+                var proof = browserCommit;
+                boolean saved = visible && selected == session && engine.getSession() == selected
+                        && !selected.getSettings().getUsePrivateMode() && !selectedTab.access.active()
+                        && selectedTab.reading == reading && reading.pending == null
+                        && proof != null && proof.ordinary() && proof == selectedTab.proof
+                        && current.equals(proof.document()) && current.equals(reading.committed)
+                        && store.saveManual(reading.id, reading.original, current);
+                android.widget.Toast.makeText(this, saved ? "Punto salvato" :
+                        "Questa pagina non è idonea per una ripresa sicura", android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+
         popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
         popup.item("☆", menuText("Preferiti", "Favoris", "Bookmarks", "Favoritos"), true,
                 this::openSavedSites);
@@ -960,7 +978,9 @@ public final class EverydayBrowser extends Activity {
                 && browserCommit != null && flow.committed.equals(browserCommit.document())
                 && flow.committed.equals(req.triggerUri) && req.hasUserGesture
                 && !req.isRedirect && !req.isDirectNavigation
-                && dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri)) {
+                && (flow.automatic
+                    ? dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri)
+                    : dev.aivexus.adskill.FavoriteResume.manualPoint(flow.original, req.uri))) {
             flow.pending = req.uri;
         } else tab.reading = null;
     }
@@ -975,8 +995,10 @@ public final class EverydayBrowser extends Activity {
             flow.pending = null;
         } else if (visible && actual.equals(flow.pending) && flow.committed != null) {
             var store = new dev.aivexus.adskill.FavoriteResume(this);
-            store.advance(flow.id, flow.original, flow.committed, actual);
-            if (!actual.equals(store.destination(flow.id, flow.original))) { tab.reading = null; return; }
+            if (flow.automatic) {
+                store.advance(flow.id, flow.original, flow.committed, actual);
+                if (!actual.equals(store.destination(flow.id, flow.original))) { tab.reading = null; return; }
+            }
             flow.committed = actual;
             flow.pending = null;
         } else tab.reading = null;
@@ -991,7 +1013,10 @@ public final class EverydayBrowser extends Activity {
             String original = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.RESUME_ORIGINAL);
             var resume = new dev.aivexus.adskill.FavoriteResume(this);
             if (resume.enabled(resumeId, original) && resume.destination(resumeId, original).equals(link)
-                    && EverydayAddress.allowed(link)) {
+                    && EverydayAddress.allowed(link)
+                    && (dev.aivexus.adskill.FavoriteResume.supported(original)
+                        || dev.aivexus.adskill.FavoriteResume.safeManualOrigin(original))
+                    && !session.getSettings().getUsePrivateMode()) {
                 var tab = tabs.get(session);
                 if (tab == null || tab.access.active()) return;
                 tab.reading = new ReadingResume(resumeId, original, link);
