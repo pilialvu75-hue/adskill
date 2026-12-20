@@ -5,6 +5,17 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
+# Disposable test binary only: record numeric APZ classification, never page data.
+python3 - "$root/android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayRefreshView.java" <<'PYTRACE'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+needle='if (pending == start && result != null) {'
+assert s.count(needle) == 1
+extra='\n                    android.util.Log.i("PullShapeQA", "kind=" + result.handledResult() + " scroll=" + result.scrollableDirections() + " over=" + result.overscrollDirections());'
+p.write_text(s.replace(needle, needle + extra))
+PYTRACE
 # Retain the Gecko binary for this x86_64 emulator only. Every other
 # launcher, ID, signing mode, build flag and application source is left normal.
 python3 - "$root/android/app/build.gradle" <<'PY'
@@ -202,6 +213,37 @@ test "$(count REFRESH_PAGE)" = 2
 
 tap 'Reload'
 wait_count REFRESH_PAGE 3           # ordinary toolbar reload remains available
+# Baseline characterization: these outcomes are logged separately rather
+# than converting an inconclusive page shape into a false regression pass.
+go pull-short
+wait_count SHORT_READY 1
+adb -s "$serial" logcat -c
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_PAGE=$(count SHORT_PAGE)"
+adb -s "$serial" logcat -d -s PullShapeQA:I
+go pull-short-blocked
+wait_count SHORT_BLOCKED_READY 1
+adb -s "$serial" logcat -c
+swipe 355 375 355 510
+sleep 3
+echo "PAGE_SHAPE SHORT_BLOCKED_PAGE=$(count SHORT_BLOCKED_PAGE)"
+adb -s "$serial" logcat -d -s PullShapeQA:I
+go pull-nested
+wait_count NESTED_READY 1
+adb -s "$serial" logcat -c
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_TOP=$(count NESTED_PAGE)"
+adb -s "$serial" logcat -d -s PullShapeQA:I
+swipe 355 850 355 450
+wait_marker NESTED_SCROLLED
+adb -s "$serial" logcat -c
+swipe 355 440 355 580
+sleep 3
+echo "PAGE_SHAPE NESTED_OFF_TOP=$(count NESTED_PAGE)"
+adb -s "$serial" logcat -d -s PullShapeQA:I
+
 go pull-blocked
 wait_count BLOCKED_PAGE 1
 wait_marker BLOCKED_READY
