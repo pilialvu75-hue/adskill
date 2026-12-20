@@ -14,7 +14,10 @@ boundary = "# Home and the installed fixtures must never issue an unsolicited re
 assert harness.count(boundary) == 1
 checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
-(dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
+phone = 'shell wm size 720x1280'
+assert harness.count(phone) == 1
+(dest / "harness.sh").write_text(harness.split(boundary)[0]
+    .replace(checkout, 'root="$COSMETIC_REPO"').replace(phone, 'shell wm size 540x1280'))
 proxy = Path("refresh_proxy.py").read_text()
 anchor = "            conn.sendall("
 assert proxy.count(anchor) == 1
@@ -50,7 +53,7 @@ cd "$work"
 # Stable shared launcher, app sandbox, ephemeral trust and closed proxy.
 source ./harness.sh
 # Sourced by the closed-TLS Android emulator harness.
-adb -s "$serial" shell wm size 540x1280 # 360dp at the harness' 240dpi
+# The harness sets 360dp before the Activity starts (240dpi).
 toolbar_xml() {
   adb -s "$serial" shell uiautomator dump /sdcard/toolbar.xml >/dev/null
   adb -s "$serial" exec-out cat /sdcard/toolbar.xml > "$d/toolbar.xml"
@@ -81,6 +84,20 @@ assert info.attrib["enabled"]==sys.argv[2]
 PY_UI
 }
 
+# Wait for the first stable browser window; never skip the geometry/disabled assertions.
+for retry in {1..9}; do
+  toolbar_xml
+  if grep -Fq 'content-desc="Home"' "$d/toolbar.xml"; then break; fi
+  sleep 1
+done
+if ! grep -Fq 'content-desc="Home"' "$d/toolbar.xml"; then
+  python3 - "$d/toolbar.xml" <<'PY_START'
+import sys, xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter("node"):
+    if n.get("content-desc") or n.get("text"):
+        print(n.get("package"), n.get("text"), n.get("content-desc"), n.get("bounds"))
+PY_START
+fi
 assert_toolbar false
 go cosmetic-qa
 wait_count COSMETIC_PAGE 1
