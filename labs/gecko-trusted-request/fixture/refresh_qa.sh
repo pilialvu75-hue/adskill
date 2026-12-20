@@ -180,7 +180,7 @@ swipe 100 520 530 522              # horizontal
 sleep 2
 test "$(count REFRESH_PAGE)" = 1
 
-swipe 355 375 355 800
+swipe 355 375 355 510  # 90dp native pull: above 72dp, below beta6's 104dp
 wait_count REFRESH_PAGE 2           # valid top pull, exactly one request
 sleep 2
 test "$(count REFRESH_PAGE)" = 2
