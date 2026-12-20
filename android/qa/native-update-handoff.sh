@@ -149,6 +149,31 @@ system_installer='(com\.google\.android|com\.android)\.packageinstaller'
 launch() { "${A[@]}" shell am start -W -n "$pkg/dev.aivexus.adskill.MainActivity"; }
 request_update() { tap 'Check beta updates' "$own" scroll; tap Download "$own"; }
 launch
+# A runner showed a host-emulator Pixel Launcher ANR over our already launched
+# app. Recover only this exact unrelated system dialog, once, before the test.
+if ! dump || ! xy Settings "$own" >/dev/null; then
+  launcher_close="$(python3 - "$tmp/ui.xml" <<'PY'
+import re,sys,xml.etree.ElementTree as ET
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+title = [n for n in nodes if n.get("package") == "android"
+    and n.get("resource-id") == "android:id/alertTitle"
+    and n.get("text") == "Pixel Launcher isn't responding"]
+close = [n for n in nodes if n.get("package") == "android"
+    and n.get("resource-id") == "android:id/aerr_close"
+    and n.get("text") == "Close app" and n.get("enabled") == "true"]
+if len(title) == len(close) == 1:
+    a,b,c,d=map(int,re.findall(r"\d+",close[0].attrib["bounds"]))
+    if a<c and b<d:
+        print((a+c)//2,(b+d)//2)
+PY
+  )"
+  if [[ -n "$launcher_close" ]]; then
+    echo 'Recovering exact Pixel Launcher ANR before any updater action'
+    read -r x y <<<"$launcher_close"
+    "${A[@]}" shell input tap "$x" "$y"
+    launch
+  fi
+fi
 tap Settings "$own"
 printf invalid | fixture
 request_update
