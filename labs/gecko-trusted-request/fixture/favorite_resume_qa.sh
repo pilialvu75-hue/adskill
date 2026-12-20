@@ -58,9 +58,26 @@ sleep 2
 tap 'Jump to chapter 542'
 wait_count BOOK_DOTTED_JUMP 1
 sleep 2
-tap 'Browser menu'
-tap 'Salva questo punto'
 open_favorite 'Dotted fixture' 'Riprendi da dove ero'
 wait_count BOOK_DOTTED_JUMP 2
 test "$(count BOOK_DOTTED_FIRST)" = 1
-echo 'PASS: selected dotted chapter 540.6, deliberate jump to 542, manual save and reopen from Favorites.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+tap 'Query chapter'
+wait_count BOOK_DOTTED_QUERY 1
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 3
+sleep 2
+tap 'Redirecting chapter'
+wait_count BOOK_DOTTED_REDIRECT 1
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 4
+sleep 2
+tap 'Far chapter'
+wait_count BOOK_DOTTED_FAR 1
+sleep 2
+tap 'Browser menu'
+tap 'Salva questo punto'
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_FAR 2
+test "$(count BOOK_DOTTED_FIRST)" = 1
+echo 'PASS: automatic 540.6 to 542 on deliberate link, query and redirect do not move progress; manual fallback for 545.' | tee -a "$GITHUB_STEP_SUMMARY"
