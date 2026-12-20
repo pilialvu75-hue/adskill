@@ -78,16 +78,20 @@ public final class FavoriteResume {
     public boolean enabled(long id, String original) {
         return id > 0 && (prefs.getBoolean(opt(id), false) || supported(original) && sameSeries(original, prefs.getString(key(id), null)));
     }
+    private static boolean eligiblePoint(String original, String candidate) {
+        return supported(original) ? sameSeries(original, candidate) : manualPoint(original, candidate);
+    }
+
     public String destination(long id, String original) {
         String saved = prefs.getString(key(id), null);
-        return enabled(id, original) && (sameSeries(original, saved) || manualPoint(original, saved)) ? saved : original;
+        return enabled(id, original) && eligiblePoint(original, saved) ? saved : original;
     }
     public void enableOrReset(long id, String original) {
         if (id > 0) prefs.edit().putBoolean(opt(id), true).remove(key(id)).apply();
     }
     public void disable(long id) { prefs.edit().remove(opt(id)).remove(key(id)).apply(); }
     public boolean saveManual(long id, String original, String current) {
-        if (!enabled(id, original) || !(sameSeries(original, current) || manualPoint(original, current))) return false;
+        if (!enabled(id, original) || !eligiblePoint(original, current)) return false;
         prefs.edit().putString(key(id), current).apply();
         return true;
     }
