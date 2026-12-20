@@ -16,7 +16,7 @@ checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
 (dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
 proxy = Path("refresh_proxy.py").read_text()
-anchor = "            conn.sendall("
+anchor = "            conn.sendall(b\'HTTP/1.1 200 OK"
 assert proxy.count(anchor) == 1
 fixture = '''
             if path == '/cosmetic-qa':
