@@ -58,3 +58,11 @@ jobs:
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
       - name: Verify the product menu action on the disposable emulator
         run: bash "$(git rev-parse --show-toplevel)/android/qa/tests/gecko-explicit-panel-qa.sh"
+      - name: Retain the screenshot of the synthetic fixture only
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-picker-diagnostic
+          path: ${{ runner.temp }}/gecko-probe/synthetic-picker-only.png
+          if-no-files-found: ignore
+          retention-days: 2
