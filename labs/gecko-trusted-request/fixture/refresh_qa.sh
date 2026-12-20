@@ -176,6 +176,19 @@ if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
   exit 0
 fi
 
+# Open the real quick route with exactly two chrome taps while the device
+# has no external route. Verify that the automatic check cannot stage an APK.
+tap 'Browser menu'
+tap 'Update'
+wait_activity QuickUpdateActivity
+tap 'GitHub check failed: verify Internet and try again.'
+adb -s "$serial" shell test ! -f "$dir/cache/adskill_update.apk"
+adb -s "$serial" shell test ! -f "$dir/cache/adskill_update.part"
+test "$(count REFRESH_PAGE)" = 0
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+echo 'PASS: two taps start the existing check and offline failure never stages an APK or opens the installer.'
+
 # Home and the installed fixtures must never issue an unsolicited request.
 swipe 355 360 355 805
 test "$(count REFRESH_PAGE)" = 0

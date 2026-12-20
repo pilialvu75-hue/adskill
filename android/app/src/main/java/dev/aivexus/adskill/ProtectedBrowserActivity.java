@@ -717,6 +717,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(library, "Cronologia", tab != null, this::showHistory);
         addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
         menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
+        menuAction(menu, BrowserStart.updateLabel(this), tab != null && !tab.privateEntry, () -> BrowserStart.update(this));
         popup.show();
     }
 

@@ -581,6 +581,10 @@ public final class EverydayBrowser extends Activity {
                 this::openSavedSites);
         popup.quick(dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
                 () -> dev.aivexus.adskill.BrowserStart.settings(this));
+        popup.quick(dev.aivexus.adskill.BrowserStart.updateLabel(this),
+                selected != null && selectedTab != null && !selectedTab.access.active()
+                        && !selected.getSettings().getUsePrivateMode(),
+                () -> dev.aivexus.adskill.BrowserStart.update(this));
         if (browserCommit != null && selectedTab != null && !selectedTab.access.active()) {
             popup.heading(menuText("Pagina", "Page", "Page", "Página"));
             popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),

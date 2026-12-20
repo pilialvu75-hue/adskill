@@ -1136,6 +1136,7 @@ public final class ProtectedBrowserActivity extends Activity {
         menuAction(tor, "Avvia Tor Browser (app esterna)", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser (app esterna)", true, this::promptPrivateTorAddress);
         menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
+        menuAction(menu, BrowserStart.updateLabel(this), tab != null && !tab.privateEntry, () -> BrowserStart.update(this));
         popup.show();
     }
 
