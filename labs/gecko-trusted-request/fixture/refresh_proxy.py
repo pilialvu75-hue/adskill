@@ -70,6 +70,8 @@ class Proxy(socketserver.StreamRequestHandler):
                     '/read/synthetic-public-guide/reading-next-part/': ('BOOK_MANUAL_SECOND', 'Next manual page', '', ''),
                     '/account/': ('BOOK_UNSAFE', 'Forbidden saved point', '', ''),
                     '/manga/dotted-reading-fixture/chapter-540.6/': ('BOOK_DOTTED_FIRST', 'Initial dotted chapter', 'Jump to chapter 542', '/manga/dotted-reading-fixture/chapter-542/'),
+                    '/manga/dotted-reading-fixture/chapter-541/': ('BOOK_DOTTED_WHOLE', 'Chapter 541', 'Read chapter 541.6', '/manga/dotted-reading-fixture/chapter-541.6/'),
+                    '/manga/dotted-reading-fixture/chapter-541.6/': ('BOOK_DOTTED_PART', 'Chapter 541.6', 'Continue to chapter 542', '/manga/dotted-reading-fixture/chapter-542/'),
                     '/manga/dotted-reading-fixture/chapter-542/': ('BOOK_DOTTED_JUMP', 'Chapter 542', '', ''),
                     '/manga/another-reading-series/chapter-2/': ('BOOK_WRONG_TITLE', 'Other fixture title', '', ''),
                     '/unrelated-fixture/': ('BOOK_UNRELATED', 'Unrelated test page', '', ''),
@@ -94,6 +96,8 @@ class Proxy(socketserver.StreamRequestHandler):
                     link = f'<a href="{href}">{action}</a>' if action else ''
                     if path == testbase + '2/':
                         link += '<p><a href="/manga/another-reading-series/chapter-2/">Other title fixture</a></p>'
+                    if path == dotted + '540.6/':
+                        link += f'<p><a href="{dotted}541/">Read chapter 541</a></p>'
                     if path == dotted + '542/':
                         link += (f'<p><a href="{dotted}543/?qa=synthetic">Query chapter</a></p>'
                                  f'<p><a href="{dotted}543/">Redirecting chapter</a></p>'
