@@ -58,16 +58,19 @@ public class FavoriteResumeTest {
         assertFalse(store.enabled(81, unsafe));
     }
 
-    @Test public void dottedChapterJumpIsNotAutomaticButCanBeSavedExplicitly() {
+    @Test public void dottedChapterCanAdvanceTwoToWholeChapterButNotBeyond() {
         var store = new FavoriteResume(RuntimeEnvironment.getApplication());
         String dotted = BASE + "chapter-540.6/", target = BASE + "chapter-542/";
         assertTrue(FavoriteResume.supported(dotted));
         assertFalse(FavoriteResume.next(dotted, target));
         store.enableOrReset(91, dotted);
         store.advance(91, dotted, dotted, target);
-        assertEquals(dotted, store.destination(91, dotted));
-        assertTrue(store.saveManual(91, dotted, target));
         assertEquals(target, store.destination(91, dotted));
+        assertFalse(FavoriteResume.autoAdvance(dotted, BASE + "chapter-542-2/"));
+        assertFalse(FavoriteResume.autoAdvance(dotted, BASE + "chapter-543/"));
+        assertFalse(FavoriteResume.autoAdvance(dotted, target + "?synthetic=secret"));
+        assertTrue(store.saveManual(91, dotted, BASE + "chapter-545/"));
+        assertEquals(BASE + "chapter-545/", store.destination(91, dotted));
         assertFalse(store.saveManual(91, dotted, target + "?token=synthetic"));
         assertFalse(store.saveManual(91, dotted, target.replace("tales-of-demons-and-gods01", "different-series")));
     }
