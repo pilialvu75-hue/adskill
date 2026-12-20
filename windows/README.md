@@ -1,4 +1,12 @@
-# ADS Kill Windows 0.2.3 Beta 1 (candidate)
+# ADS Kill Windows 0.2.3 Beta 3 (candidate)
+
+Per Windows x64, la candidata mantiene lo stesso Setup per utente, gli stessi
+preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
+riaprire l'ultima pagina HTTPS idonea chiusa tramite ↶ o Ctrl+Maiusc+T.
+Il ripristino tiene un solo indirizzo in memoria: non conserva query di ricerca,
+accessi o la cronologia della scheda e non avvia richieste prima del clic.
+Il canale Aggiorna cerca lo ZIP verificato e non esegue il Setup automaticamente.
+La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
