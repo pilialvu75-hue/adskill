@@ -7,7 +7,13 @@
   if (!visible()) return;
   if (typeof globalThis[stateKey] === 'function') { globalThis[stateKey](); return; }
   const legacyVendorHost = /^(?:www\.)?manhuaplus\.com$/.test(location.hostname);
-  const vendorPanel = 'div.pubadx-adcash-sticky';
+  const vendorPanel = 'div.pubadx-adcash-sticky,ins.pubadx-slot[data-zoneid],div[class^="pax3wrap-"],div[class*=" pax3wrap-"]';
+  const verifiedVendorMarker = node => legacyVendorHost && (
+    node.matches('div.pubadx-adcash-sticky') ||
+    (node.matches('ins.pubadx-slot[data-zoneid]') && /^\d{1,12}$/.test(node.getAttribute('data-zoneid') || '')) ||
+    (node.matches('div[class^="pax3wrap-"],div[class*=" pax3wrap-"]') &&
+      [...node.classList].some(token => /^pax3wrap-[a-z0-9]{2,30}$/.test(token)))
+  );
   const standardPanel = 'aside[aria-label],aside[data-ad-slot],aside[data-app-promotion]';
   const marked = legacyVendorHost ? standardPanel + ',' + vendorPanel : standardPanel;
   const sensitive = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,video,audio,iframe,embed,object,input,textarea,select,article,main,[data-nosnippet]';
@@ -17,7 +23,8 @@
     if (!node.isConnected || !node.matches(marked) || node.parentElement !== document.body
         || node.matches(sensitive) || node.querySelector(sensitive)
         || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
-    if (!(legacyVendorHost && node.matches(vendorPanel)) && !label.test((node.getAttribute('aria-label') || '').trim())
+    if (!node.matches(standardPanel) && !verifiedVendorMarker(node)) return null;
+    if (!verifiedVendorMarker(node) && !label.test((node.getAttribute('aria-label') || '').trim())
         && !node.hasAttribute('data-ad-slot') && node.getAttribute('data-app-promotion') !== 'true') return null;
     const css = getComputedStyle(node), r = node.getBoundingClientRect();
     return css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
