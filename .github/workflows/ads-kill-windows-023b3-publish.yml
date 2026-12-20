@@ -102,6 +102,8 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/windows-draft"
           (cd "$RUNNER_TEMP/windows-draft" && sha256sum --strict -c SHA256SUMS.txt)
           cmp SHA256SUMS.txt "$RUNNER_TEMP/windows-draft/SHA256SUMS.txt"
+          # Since draft verification may take time, fail closed before exposure.
+          test "$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
           mkdir -p "$RUNNER_TEMP/windows-public"
           for file in "$ZIP" "$SETUP"; do
@@ -110,13 +112,28 @@ jobs:
           done
           cp SHA256SUMS.txt "$RUNNER_TEMP/windows-public/"
           (cd "$RUNNER_TEMP/windows-public" && sha256sum --strict -c SHA256SUMS.txt)
-          for asset in "$ZIP" "$SETUP"; do
-            expected_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$asset" | cut -d ' ' -f1)"
-            curl --fail --silent --show-error --retry 4 --retry-all-errors --max-time 120 \
+          zip_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$ZIP" | cut -d ' ' -f1)"
+          setup_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$SETUP" | cut -d ' ' -f1)"
+          release_base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # The exact reader request can return 200 from a stale cache.
+          # Poll the predicate, not just HTTP status, and never write again here.
+          seen=false
+          for attempt in {1..8}; do
+            if curl --fail --silent --show-error --max-time 12 \
               -A 'AdsKillWindows/0.2' -H 'Accept: application/vnd.github+json' \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | \
-              jq -e --arg tag "$TAG" --arg asset "$asset" --arg digest "$expected_digest" \
-                --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$asset" \
-                'any(.[]; .tag_name == $tag and (.draft == false) and (.prerelease == true) and
-                   any(.assets[]; .name == $asset and .digest == $digest and .browser_download_url == $url))' >/dev/null
+              jq -e --arg tag "$TAG" --arg zip "$ZIP" --arg setup "$SETUP" \
+                --arg zip_digest "$zip_digest" --arg setup_digest "$setup_digest" \
+                --arg base "$release_base" '
+                  any(.[]; .tag_name == $tag and (.draft == false) and (.prerelease == true) and
+                    any(.assets[]; .name == $zip and .digest == $zip_digest and .browser_download_url == ($base + "/" + $zip)) and
+                    any(.assets[]; .name == $setup and .digest == $setup_digest and .browser_download_url == ($base + "/" + $setup)))' >/dev/null; then
+              seen=true
+              break
+            fi
+            if [[ "$attempt" -lt 8 ]]; then sleep 12; fi
           done
+          if [[ "$seen" != true ]]; then
+            echo 'Release was published, but the monitored feed did not confirm both verified assets. Inspect manually; no rollback attempted.' >&2
+            exit 1
+          fi
