@@ -1,6 +1,7 @@
 """Closed loopback TLS with stock Gecko classifier; never proxies to destination domains."""
 from pathlib import Path
 import os
+from tab_etp_article import response as article_response
 p=Path(os.environ["RUNNER_TEMP"])/"gecko-probe"/"pinned_tls_proxy.py"
 src=p.read_text()
 def one(old,new):
@@ -33,6 +34,8 @@ function run(phase){
 }
 </script>""")
 one('            if host == "www.mozilla.org" and path == "/qa-zoom":','''
+            if article_response(conn, host, path, headers, os.environ["QA_ARTICLE_MEDIA_DIR"]):
+                return
             if host == "www.iana.org" and path == "/etp-audio.wav":
                 import struct
                 data = b"\\x00\\x00" * 8000
@@ -60,4 +63,4 @@ one('            if host == "www.mozilla.org" and path == "/qa-zoom":','''
                              "Connection: close\\r\\n\\r\\n").encode() + PNG)
                 return
             if host == "www.mozilla.org" and path == "/qa-zoom":''')
-exec(compile(src,str(p),"exec"),{"__name__":"__main__"})
+exec(compile(src,str(p),"exec"),{"__name__":"__main__", "article_response":article_response, "os":os})
