@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout home, settingsPage;
     private TextView state, queries, blocked, timer, permissions, savedCount, updateStatus;
-    private Button power, pause, blockNext, endAllowance, checkUpdates;
+    private Button power, pause, blockNext, endAllowance, checkUpdates, installStagedUpdate;
     private CheckBox smart;
     private LinearLayout savedChoicesContainer;
     private boolean preferencesVisible = false;
@@ -399,6 +399,10 @@ public final class MainActivity extends Activity {
         updater.addView(checkUpdates);
         updateStatus = label("", 12, false, UiPrefs.secondary(this));
         updater.addView(updateStatus);
+        installStagedUpdate = actionButton(t("install"), true);
+        installStagedUpdate.setVisibility(View.GONE);
+        installStagedUpdate.setOnClickListener(v -> openStagedUpdateInstaller());
+        updater.addView(installStagedUpdate);
         updateStatus.setText(debugBuild() ? t("debug_no_inplace") : t("signed_update_ready"));
         Button githubReleases = actionButton(t("open_releases"), false);
         githubReleases.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
@@ -606,6 +610,7 @@ public final class MainActivity extends Activity {
     }
 
     private void downloadUpdate(UpdateClient.Release release) {
+        installStagedUpdate.setVisibility(View.GONE);
         diagnostic(StarterDiagnostics.Event.UPDATE_DOWNLOAD);
         checkUpdates.setEnabled(false);
         updateStatus.setText(t("download_progress"));
@@ -614,12 +619,8 @@ public final class MainActivity extends Activity {
                 checkUpdates.setEnabled(true);
                 diagnostic(StarterDiagnostics.Event.UPDATE_STAGED);
                 updateStatus.setText(t("download_ready"));
-                new AlertDialog.Builder(MainActivity.this)
-                    .setTitle(t("install_title"))
-                    .setMessage(t("download_ready"))
-                    .setPositiveButton(t("install"), (dialog, which) ->
-                        UpdateClient.requestInstall(MainActivity.this))
-                    .setNegativeButton(t("cancel"), null).show();
+                installStagedUpdate.setVisibility(View.VISIBLE);
+                openStagedUpdateInstaller();
             }
             @Override public void error(String message) {
                 diagnostic(StarterDiagnostics.Event.UPDATE_DOWNLOAD_FAILED);
@@ -627,6 +628,12 @@ public final class MainActivity extends Activity {
                 updateStatus.setText(message);
             }
         });
+    }
+
+    private void openStagedUpdateInstaller() {
+        if (isFinishing() || isDestroyed() || !receiverActive || !hasWindowFocus()
+            || installStagedUpdate.getVisibility() != View.VISIBLE) return;
+        UpdateClient.requestInstall(this);
     }
 
     @Override protected void onResume() {
