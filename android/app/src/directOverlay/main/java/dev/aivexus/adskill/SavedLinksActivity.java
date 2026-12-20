@@ -269,7 +269,7 @@ public final class SavedLinksActivity extends Activity {
         check.setChecked(enabled);
         header.addView(check);
         var detail = new TextView(this);
-        detail.setText(automatic ? "Automatico sui capitoli consecutivi. Per un salto, usa «Salva questo punto»."
+        detail.setText(automatic ? "Automatico sui passaggi riconosciuti tra capitoli. Altrimenti, usa «Salva questo punto»."
                 : manual ? "Manuale: usa «Salva questo punto» dal menu della pagina"
                 : "Questo indirizzo non può conservare un punto sicuro; puoi sempre aprire l’originale.");
         header.addView(detail);
