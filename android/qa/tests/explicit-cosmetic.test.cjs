@@ -1,0 +1,89 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.join(__dirname,'../../app/src/directArm64Assets/explicit-cosmetic');
+const get = (name,i) => process.argv[i] || fs.readFileSync(path.join(root,name),'utf8');
+const manifest = JSON.parse(get('manifest.json',2));
+const source = get('action.js',3);
+const picker = get('picker.js',4);
+assert.deepEqual(manifest.permissions,['activeTab','scripting']);
+for (const key of ['host_permissions','optional_host_permissions','content_scripts','externally_connectable','web_accessible_resources'])
+  assert.ok(!(key in manifest),key);
+
+const defaults = {active:true,id:3,url:'https://publisher.example.test/article'};
+let action;
+const injections = [];
+vm.runInNewContext(source,{URL,browser:{
+  action:{onClicked:{addListener:fn=>action=fn}},
+  scripting:{executeScript:async data=>injections.push(JSON.stringify(data))}
+}});
+
+function fake() {
+  const events = {};
+  const mk = (tag) => {
+    const styles = {}, handlers = {};
+    return {tag,styles,children:[],textContent:'',id:'',className:'',isConnected:true,
+      style:{setProperty:(name,value,priority)=>styles[name]=[value,priority],
+             getPropertyValue:name=>styles[name]?.[0]||'',getPropertyPriority:name=>styles[name]?.[1]||'',
+             removeProperty:name=>delete styles[name]},
+      append(...items){this.children.push(...items);},
+      replaceChildren(...items){this.children=items;},
+      attachShadow(){return this.shadow=mk('shadow');},
+      setAttribute(){}, addEventListener(name,fn){handlers[name]=fn;},
+      click(trusted=true){handlers.click({isTrusted:trusted,stopImmediatePropagation(){}});},
+      remove(){this.isConnected=false;}
+    };
+  };
+  const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
+    createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
+  const ad=mk('aside'), consent=mk('aside'), player=mk('aside');
+  for(const node of [ad,consent,player]){
+    node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
+    node.hasAttribute=()=>false;node.matches=selector=>selector.startsWith('aside');
+    node.getBoundingClientRect=()=>({x:10,y:440,top:440,left:10,bottom:540,right:260,width:250,height:100});
+  }
+  ad.querySelector=()=>null;
+  consent.textContent='Cookie choices'; consent.querySelector=()=>null;
+  player.querySelector=()=>mk('video');
+  doc.querySelectorAll=()=>[ad,consent,player];
+  const w={}; w.top=w;
+  const site={href:defaults.url};
+  const context=vm.createContext({window:w,document:doc,navigator:{language:'en'},location:site,
+    innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:'block',position:'fixed',
+      visibility:node.style.getPropertyValue('visibility')||'visible'}),
+    console
+  });
+  w.addEventListener=(name,fn)=>events[name]=fn;
+  w.removeEventListener=name=>delete events[name];
+  const run=()=>vm.runInContext(picker,context);
+  const buttons=()=>doc.documentElement.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
+  return {ad,consent,player,run,site,buttons,events,doc};
+}
+
+(async()=>{
+  for (const override of [{active:false},{id:null},{incognito:true},
+      {url:'http://publisher.example.test/article'},{url:'https://publisher.example.test:444/article'},
+      {url:'https://publisher.example.test/login'},{url:'https://publisher.example.test/?token=xyz'},
+      {url:'https://aivexus.pages.dev/'},{url:'https://sample.onion/'},{url:'https://127.0.0.1/'}])
+    await action({...defaults,...override});
+  assert.equal(injections.length,0);
+  await action(defaults);
+  assert.deepEqual(injections.map(x=>JSON.parse(x)),[{target:{tabId:3,frameIds:[0]},files:['picker.js']}]);
+  let t=fake(); t.run();
+  const host=t.doc.documentElement.children.at(-1);
+  assert.deepEqual(host.styles.position,['fixed','important']);
+  assert.deepEqual(host.styles['pointer-events'],['none','important']);
+  assert.equal(t.buttons().length,2,'only the benign marked panel and Cancel');
+  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
+  t.buttons()[0].click(false); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
+  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('visibility'),'hidden');
+  for (const protectedNode of [t.consent,t.player]) assert.equal(protectedNode.style.getPropertyValue('visibility'),'');
+  t.run(); assert.equal(t.ad.style.getPropertyValue('visibility'),'','second browser action undoes');
+  t=fake(); t.run();t.buttons()[0].click();t.site.href+='?next=1';t.buttons()[0].click();
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'','stale URL');
+  t=fake(); t.run();t.buttons()[0].click();t.buttons()[0].click();t.events.pagehide();
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'','pagehide restores before BFCache');
+  console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
+})().catch(err=>{console.error(err);process.exitCode=1;});

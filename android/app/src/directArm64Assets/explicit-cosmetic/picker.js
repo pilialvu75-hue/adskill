@@ -1,0 +1,102 @@
+'use strict';
+(() => {
+  const page = location.href;
+  const stateKey = '__adskillExplicitCosmetic';
+  const visible = () => window === window.top && location.href === page
+      && document.visibilityState === 'visible';
+  if (!visible()) return;
+  if (typeof globalThis[stateKey] === 'function') { globalThis[stateKey](); return; }
+  const marked = 'aside[aria-label],aside[data-ad-slot],aside[data-app-promotion]';
+  const sensitive = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,video,audio,iframe,embed,object,input,textarea,select,article,main,[data-nosnippet]';
+  const blocked = /paywall|subscribe|abonne|abbona|consent|cookie|captcha|privac|payment|checkout|sign.?in|log.?in/i;
+  const label = /^(?:ad(?:vertisement)?|pub(?:licit[eé])?|annonce publicitaire|annuncio pubblicitario|pubblicit[aà]|publicidad|app promotion|promotion de l.application|promozione app)$/i;
+  const bounds = node => {
+    if (!node.isConnected || !node.matches(marked) || node.parentElement !== document.body
+        || node.matches(sensitive) || node.querySelector(sensitive)
+        || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
+    if (!label.test((node.getAttribute('aria-label') || '').trim())
+        && !node.hasAttribute('data-ad-slot') && node.getAttribute('data-app-promotion') !== 'true') return null;
+    const css = getComputedStyle(node), r = node.getBoundingClientRect();
+    return css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
+      && r.width >= 100 && r.height >= 35 && r.left >= 0 && r.top >= 0
+      && r.right <= innerWidth && r.bottom <= innerHeight && r.width*r.height <= innerWidth*innerHeight*0.4 ? r : null;
+  };
+  const host = document.createElement('div'), pane = host.attachShadow({mode:'closed'});
+  const box = document.createElement('section'), info = document.createElement('p');
+  const outline = document.createElement('div');
+  host.style.setProperty('all','initial','important');
+  // Match priority of the reset: normal declarations cannot override "all:initial !important".
+  for (const [property,value] of Object.entries({display:'block',position:'fixed',inset:'0',
+    'pointer-events':'none','z-index':'2147483647'})) host.style.setProperty(property,value,'important');
+  Object.assign(box.style,{position:'absolute',top:'8px',left:'8px',right:'8px',background:'#fff',
+    color:'#171717',padding:'8px',border:'2px solid #264b92',borderRadius:'8px',
+    font:'14px sans-serif',pointerEvents:'auto',maxHeight:'45vh',overflow:'auto'});
+  Object.assign(outline.style,{position:'absolute',boxSizing:'border-box',border:'3px solid #785aff',
+    pointerEvents:'none',display:'none'});
+  box.setAttribute('aria-label','ADS Kill');
+  const lang = (navigator.language || 'en').slice(0,2);
+  const words = ({
+    it:['Riquadri pubblicitari riconosciuti','Nessun riquadro pubblicitario idoneo','Riquadro','Nascondi questo riquadro','Annulla','Riquadro nascosto in questa pagina','Ripristina'],
+    fr:['Encarts publicitaires détectés','Aucun encart publicitaire admissible','Encart','Masquer cet encart','Annuler','Encart masqué sur cette page','Restaurer'],
+    es:['Recuadros publicitarios detectados','No hay recuadros publicitarios aptos','Recuadro','Ocultar este recuadro','Cancelar','Recuadro oculto en esta página','Restaurar']
+  })[lang] || ['Recognized advertising panels','No eligible advertising panels','Panel','Hide this panel','Cancel','Panel hidden on this page','Restore'];
+  let changed = null;
+  const close = () => {
+    host.remove();
+    window.removeEventListener('pagehide', restore);
+    document.removeEventListener('visibilitychange', checkVisible);
+    if (!changed) delete globalThis[stateKey];
+  };
+  const checkVisible = () => { if (!visible()) close(); };
+  const restore = () => {
+    const saved = changed;
+    changed = null;
+    if (saved && saved.node.style.getPropertyValue('visibility') === 'hidden'
+        && saved.node.style.getPropertyPriority('visibility') === 'important') {
+      if (saved.value) saved.node.style.setProperty('visibility',saved.value,saved.priority);
+      else saved.node.style.removeProperty('visibility');
+    }
+    close();
+  };
+  const button = (text, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = text;
+    Object.assign(b.style,{appearance:'auto',margin:'3px',minHeight:'40px',font:'inherit',color:'#171717',background:'#f3f5fa'});
+    b.addEventListener('click', e => {
+      e.stopImmediatePropagation();
+      if (!e.isTrusted) return;
+      if (!visible()) { close(); return; }
+      fn();
+    });
+    box.append(b);
+  };
+  const render = (text) => { box.replaceChildren(info); info.textContent = text; };
+  const confirm = node => {
+    const r = bounds(node);
+    if (!r) { close(); return; }
+    Object.assign(outline.style,{display:'block',top:r.top+'px',left:r.left+'px',width:r.width+'px',height:r.height+'px'});
+    render(words[0]);
+    button(words[3], () => {
+      const now = bounds(node);
+      if (!now || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
+        close(); return;
+      }
+      changed = {node,value:node.style.getPropertyValue('visibility'),
+        priority:node.style.getPropertyPriority('visibility')};
+      globalThis[stateKey] = restore;
+      node.style.setProperty('visibility','hidden','important');
+      outline.style.display = 'none';
+      render(words[5]); button(words[6],restore);
+    });
+    button(words[4],close);
+  };
+  const candidates = Array.from(document.querySelectorAll(marked)).slice(0,24).filter(bounds).slice(0,4);
+  render(candidates.length ? words[0] : words[1]);
+  candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
+  button(words[4],close);
+  globalThis[stateKey] = close;
+  window.addEventListener('pagehide',restore);
+  document.addEventListener('visibilitychange',checkVisible);
+  pane.append(outline,box);
+  document.documentElement.append(host);
+})();
