@@ -88,7 +88,7 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
             --title "ADS Kill Android Beta 0.1.26-beta9" \
-            --notes "Ricarica della pagina ripristinata con il gesto dall’alto, anche quando il sito intercetta lo scorrimento. Stessa app, firma e canale Aggiorna; Windows invariato." \
+            --notes "Ricarica col gesto dall’alto corretta. In Gecko, «Nascondi un riquadro» consente di scegliere e ripristinare manualmente il riquadro. Stessa app, firma e canale Aggiorna; Windows invariato." \
             "$d/$apk" "$d/$receipt"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p "$apk" -p "$receipt" -D "$RUNNER_TEMP/draft"
           cmp "$d/$receipt" "$RUNNER_TEMP/draft/$receipt"
