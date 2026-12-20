@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "ADS Kill isolated marker lab",
+  "version": "0.1",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adskill-widget-lab@aivexus.test"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "QA: preview or undo marked panel"
+  },
+  "background": {
+    "scripts": [
+      "action.js"
+    ]
+  }
+}
