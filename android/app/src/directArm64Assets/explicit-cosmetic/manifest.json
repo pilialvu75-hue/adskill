@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "ADS Kill explicit panel controls",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adskill-explicit-cosmetic@aivexus.test"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Hide or restore an advertising panel"
+  },
+  "background": {
+    "scripts": [
+      "action.js"
+    ]
+  }
+}

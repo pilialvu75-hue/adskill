@@ -1,7 +1,12 @@
 name: ADS Kill .26 beta6 to beta7 exact upgrade and French browser QA
 on:
   pull_request:
-    paths: ['.github/workflows/ads-kill-beta26b7-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+    paths:
+      - .github/workflows/ads-kill-beta26b7-upgrade-qa.yml
+      - android/app/build.gradle
+      - android/signing/check_single_feed_beta2.sh
+      - android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserAddressToolbar.java
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayCosmeticAction.java
 permissions:
   contents: read
 jobs:
