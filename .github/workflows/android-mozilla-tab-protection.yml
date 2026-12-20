@@ -6,6 +6,7 @@ on:
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayMozillaProtection.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
       - .github/workflows/android-mozilla-tab-protection.yml
+      - .github/workflows/ads-kill-beta26b10-generic-sign.yml
 permissions:
   contents: read
 jobs:

@@ -75,6 +75,24 @@ public class FavoriteResumeTest {
         assertFalse(store.saveManual(91, dotted, target.replace("tales-of-demons-and-gods01", "different-series")));
     }
 
+    @Test public void wholeChapterToSplitThenFollowingWholeKeepsContiguousProgress() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        String original = BASE + "chapter-540.6/", whole = BASE + "chapter-541/";
+        String part = BASE + "chapter-541.6/", target = BASE + "chapter-542/";
+        store.enableOrReset(92, original);
+        store.advance(92, original, original, whole);
+        assertEquals(whole, store.destination(92, original));
+        assertFalse(FavoriteResume.autoAdvance(whole, part + "?private=synthetic"));
+        assertFalse(FavoriteResume.autoAdvance(whole, part.replace("tales-of-demons-and-gods01", "different-series")));
+        assertFalse(FavoriteResume.autoAdvance(part, whole));
+        assertFalse(FavoriteResume.autoAdvance(part, BASE + "chapter-541.9/"));
+        store.advance(92, original, whole, part);
+        assertEquals(part, store.destination(92, original));
+        store.advance(92, original, part, target);
+        assertEquals(target, new FavoriteResume(ctx).destination(92, original));
+    }
+
     @Test public void recognizedIntegerReaderNeverUsesGeneralManualPathFallback() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);

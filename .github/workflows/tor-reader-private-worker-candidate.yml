@@ -1,7 +1,7 @@
 name: Candidate private Tor worker - repeated navigation and teardown
 on:
   pull_request:
-    paths: ['.github/workflows/tor-reader-private-worker-candidate.yml', 'tools/qa/ReaderTouch.java', 'android/app/src/directOverlay/main/**']
+    paths: ['.github/workflows/tor-reader-private-worker-candidate.yml', '.github/workflows/ads-kill-beta26b10-generic-sign.yml', 'tools/qa/ReaderTouch.java', 'android/app/src/directOverlay/main/**']
 permissions:
   contents: read
 jobs:

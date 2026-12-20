@@ -312,6 +312,16 @@ jobs:
           import android.widget.Button;
           public final class QaIme extends InputMethodService {
               private Button go;
+              // Wait for the real IME window animation and for the latest layout.
+              private final Runnable reportGo = () -> {
+                  if (go == null || !go.isEnabled() || !isInputViewShown()
+                          || !go.isShown() || go.getWidth() <= 0 || go.getHeight() <= 0) return;
+                  int[] origin = new int[2];
+                  go.getLocationOnScreen(origin);
+                  int x = origin[0] + go.getWidth()/2, y = origin[1] + go.getHeight()/2;
+                  if (x >= 0 && y >= 0)
+                      android.util.Log.i("AdsQaIme", "GO_BUTTON " + x + " " + y);
+              };
               private void render() {
                   if (go == null) return;
                   EditorInfo editor = getCurrentInputEditorInfo();
@@ -319,13 +329,8 @@ jobs:
                           && (editor.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
                   go.setEnabled(eligible);
                   go.setText(eligible ? "QA IME Go" : "QA IME action unavailable");
-                  if (eligible) go.post(() -> {
-                      int[] origin = new int[2];
-                      go.getLocationOnScreen(origin);
-                      if (go.isShown() && go.getWidth() > 0 && go.getHeight() > 0)
-                          android.util.Log.i("AdsQaIme", "GO_BUTTON " + (origin[0] + go.getWidth()/2)
-                                  + " " + (origin[1] + go.getHeight()/2));
-                  });
+                  go.removeCallbacks(reportGo);
+                  if (eligible) go.postDelayed(reportGo, 700);
               }
               @Override public View onCreateInputView() {
                   go = new Button(this);
@@ -341,6 +346,12 @@ jobs:
               }
               @Override public void onStartInputView(EditorInfo info, boolean restarting) {
                   super.onStartInputView(info, restarting);
+                  android.util.Log.i("AdsQaIme", "INPUT_VIEW package=" + info.packageName
+                          + " action=" + (info.imeOptions & EditorInfo.IME_MASK_ACTION));
+                  render();
+              }
+              @Override public void onWindowShown() {
+                  super.onWindowShown();
                   render();
               }
           }
@@ -380,15 +391,26 @@ jobs:
             if [[ -n "$point" ]]; then break; fi
             sleep 1
           done
-          test -n "$point" || { adb -s emulator-5554 shell dumpsys input_method | grep -E 'mInputShown|mCurMethodId|mCurFocusedWindow|imeOptions'; cat "$d/ime-log"; exit 1; }
+          if [[ -z "$point" ]]; then
+            echo "QA IME did not expose a visible Go button after focusing the browser address field"
+            adb -s emulator-5554 shell dumpsys input_method | grep -Ei 'inputshown|curmethodid|focusedwindow|imeoptions|InputMethodInfo|mShowRequested' || true
+            cat "$d/ime-log"
+            exit 1
+          fi
           read -r x y <<<"$point"
+          echo "Tapping visible QA IME Go at $x,$y"
           adb -s emulator-5554 shell input tap "$x" "$y"
           for attempt in {1..10}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
             if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
             sleep 1
           done
-          grep -F 'GO_CLICK accepted=true' "$d/ime-log"
+          if ! grep -F 'GO_CLICK accepted=true' "$d/ime-log"; then
+            echo "QA IME click was not accepted through InputConnection"
+            adb -s emulator-5554 shell dumpsys input_method | grep -Ei 'inputshown|curmethodid|focusedwindow|imeoptions|InputMethodInfo|mShowRequested' || true
+            cat "$d/ime-log"
+            exit 1
+          fi
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
