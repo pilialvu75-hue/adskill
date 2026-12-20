@@ -62,6 +62,7 @@ public final class EverydayBrowser extends Activity {
     private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
     private EverydayLocalHistory localHistory;
     private WebExtension extension;
+    private final EverydayCosmeticAction cosmetic = new EverydayCosmeticAction();
     private boolean visible, ready, on;
     private long generation;
     private EverydayAttachment downloads;
@@ -162,6 +163,7 @@ public final class EverydayBrowser extends Activity {
         root.addView(navigation);
         downloads = new EverydayAttachment(this, runtime);
         openTab();
+        cosmetic.connect(runtime, () -> !isDestroyed());
         connectFilter(runtime);
         if (state == null) acceptInbound(getIntent(), false);
         // Do not retain an external address in the stored Activity intent.
@@ -543,6 +545,8 @@ public final class EverydayBrowser extends Activity {
                             }
                         });
             }
+            popup.item("◫", menuText("Nascondi un riquadro", "Masquer un encart",
+                    "Hide a panel", "Ocultar un recuadro"), canHidePanel(), this::hidePanel);
             var findProof = browserCommit;
             popup.item("⌕", menuText("Trova nella pagina", "Rechercher dans la page", "Find in page", "Buscar en la página"),
                     canFindInPage(selected, selectedTab, findProof),
@@ -572,6 +576,18 @@ public final class EverydayBrowser extends Activity {
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         popup.show();
+    }
+
+    private boolean canHidePanel() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        var proof = browserCommit;
+        return cosmetic.ready(selected) && canFindInPage(selected, tab, proof)
+                && tab.addressError == null && !EverydayMozillaProtection.excluded(current);
+    }
+
+    private void hidePanel() {
+        if (canHidePanel()) cosmetic.click(session);
     }
 
     private boolean canFindInPage(GeckoSession selected, Tab tab, PublicTrackerGrant.Commit proof) {
@@ -1045,6 +1061,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cosmetic.dispose();
         if (findBar != null) findBar.close();
         invalidateDownloads(false);
         if (extension != null) {
