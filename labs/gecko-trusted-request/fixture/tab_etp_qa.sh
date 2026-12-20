@@ -13,6 +13,9 @@ s=p.read_text()
 s=s.replace("applicationId(otaBeta ? 'dev.aivexus.adskill.beta' : 'dev.aivexus.adskill')",
             "applicationId('dev.aivexus.adskill.etpqa')")
 s=s.replace("else abiFilters 'arm64-v8a'","else abiFilters 'x86_64'")
+strip_x86 = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+assert s.count(strip_x86) == 1
+s=s.replace(strip_x86, "['armeabi-v7a', 'x86'].each { abi ->")
 s=s.replace("            minifyEnabled false","            signingConfig signingConfigs.debug\n            debuggable true\n            minifyEnabled false")
 p.write_text(s)
 route=Path(sys.argv[2])
@@ -36,6 +39,8 @@ gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillBeta26Seventh=true
 apk="$(find "$root/android/app/build/outputs/apk/release" -name '*.apk' -print -quit)"
 test -s "$apk"
+unzip -Z1 "$apk" > "$d/native-inventory"
+grep -Fx "lib/x86_64/libxul.so" "$d/native-inventory"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$d/badging"
 grep -F "package: name='dev.aivexus.adskill.etpqa' versionCode='35' versionName='0.1.26-beta7'" "$d/badging"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$d/certs"
@@ -163,8 +168,9 @@ tap 'Menu del browser'
 has_label 'Mozilla Standard non attiva · questa scheda'
 echo 'QA PASS: Mozilla Standard opt-in stops the synthetic tracker only in the enabled tab; other tab, opt-out and neutral requests unaffected. Not Brave filtering.' | tee -a "$GITHUB_STEP_SUMMARY"
 
-# Leave the protection menu before navigating to the unfiltered article.
+# Leave the protection menu and open an untouched, unfiltered tab.
 adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Nuova scheda'
 tap 'Cerca o digita un URL'
 adb -s "$serial" shell input keycombination 113 29
 adb -s "$serial" shell input text 'https://www.mozilla.org/qa-article'
