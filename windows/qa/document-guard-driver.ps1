@@ -182,6 +182,24 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '‹'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'Back restored the synthetic results'
     Mark 'ENTER_SEARCH_RESULT_AND_BACK'
+    Invoke-Ui $browser 'Nuova scheda'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
+            $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'new blank browser tab ready'
+    Set-Url $browser 'fixture navigation'
+    Submit-Address
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'query page committed in temporary tab'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 1/8') } 'query tab is closed'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'previous tab survives closing a query tab'
+    $reopen = [SavedSitesSmoke]::Child($browser,'BUTTON','↶')
+    if ($reopen -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Enabled($reopen)) {
+        throw 'Search query page must never populate the reopen command'
+    }
+    Mark 'QUERY_NOT_KEPT_AS_RECENTLY_CLOSED'
     Hit-Link 'Fixture outside result'
     $null = Wait-Until {
         [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero -or
@@ -199,6 +217,23 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text($edit) -ceq 'https://example.net/chapter' -and
             [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
     } 'same-site chapter committed'
+    $beforeReopen = @((Get-Content (Join-Path $Root 'fixture.log')) |
+        Where-Object { $_ -ceq 'APPROVED /chapter' }).Count
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))
+    } 'closing last tab returns to local Home and exposes reopen'
+    $afterClose = @((Get-Content (Join-Path $Root 'fixture.log')) |
+        Where-Object { $_ -ceq 'APPROVED /chapter' }).Count
+    if ($afterClose -ne $beforeReopen) { throw 'Closed tab was fetched without user action' }
+    Invoke-Ui $browser '↶'
+    Expect-Document 'https://example.net/chapter' 'explicit reopen restored the exact committed page'
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
+        throw 'Reopen must consume the single in-memory entry'
+    }
+    Mark 'LAST_TAB_REOPEN_EXACT_AND_EXPLICIT'
     Hit-Link 'Fixture ordinary handoff'
     $null = Wait-Until {
         [bool](@(Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'APPROVED /handoff')

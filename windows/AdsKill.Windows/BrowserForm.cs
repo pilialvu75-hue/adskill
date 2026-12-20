@@ -12,9 +12,15 @@ internal sealed class BrowserForm : Form
     private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
     private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
+    private readonly Button _reopen = new() {
+        Text = "↶", AccessibleName = "Riapri ultima scheda",
+        AccessibleDescription = "Riapre l\u0027ultima pagina HTTPS consentita (Ctrl+Maiusc+T)",
+        Width = 36, Enabled = false
+    };
     private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
+    private string? _recentClosedPage;
 
     internal BrowserForm(string? selectedPage = null)
     {
@@ -28,6 +34,7 @@ internal sealed class BrowserForm : Form
         actions.Controls.Add(_homeButton);
         actions.Controls.Add(_new);
         actions.Controls.Add(_close);
+        actions.Controls.Add(_reopen);
         actions.Controls.Add(_count);
         actions.Controls.Add(_settings);
         Controls.Add(_tabs);
@@ -35,6 +42,7 @@ internal sealed class BrowserForm : Form
         _homeButton.Click += (_, _) => ShowHome();
         _new.Click += (_, _) => AddTab();
         _close.Click += (_, _) => CloseTab();
+        _reopen.Click += (_, _) => ReopenTab();
         _settings.Click += (_, _) => OpenSettings();
         _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
         AddTab(selectedPage);
@@ -89,6 +97,8 @@ internal sealed class BrowserForm : Form
     private void CloseTab()
     {
         if (_tabs.SelectedTab is not { } page) return;
+        if (page.Controls.Count > 0 && page.Controls[0] is BrowserTab browser &&
+            browser.CanReopenPage is { } recent) _recentClosedPage = recent;
         var next = _tabs.SelectedIndex;
         _tabs.TabPages.Remove(page);
         page.Dispose();
@@ -97,12 +107,20 @@ internal sealed class BrowserForm : Form
         ActivateTab();
     }
 
+    private void ReopenTab()
+    {
+        if (_tabs.TabCount >= MaxTabs || _recentClosedPage is not { } page) return;
+        _recentClosedPage = null;
+        AddTab(page);
+    }
+
     private void ActivateTab()
     {
         _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
         _count.AccessibleName = _count.Text;
         _new.Enabled = _tabs.TabCount < MaxTabs;
         _close.Enabled = _tabs.TabCount != 0;
+        _reopen.Enabled = _tabs.TabCount < MaxTabs && _recentClosedPage is not null;
         if (_ready && _tabs.SelectedTab is { Controls.Count: > 0 } page && page.Controls[0] is BrowserTab browser) browser.Activate();
     }
 
@@ -116,6 +134,7 @@ internal sealed class BrowserForm : Form
         }
         if (keyData == (Keys.Control | Keys.T)) { AddTab(); return true; }
         if (keyData == (Keys.Control | Keys.W)) { CloseTab(); return true; }
+        if (keyData == (Keys.Control | Keys.Shift | Keys.T)) { ReopenTab(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 }
@@ -142,6 +161,9 @@ internal sealed class BrowserTab : UserControl
     private readonly Label _status = new() { Text = "Avvio browser…", Dock = DockStyle.Bottom, Height = 26 };
     private string? _approvedOrigin;
     private string? _selectedPage;
+    private string? _reopenCandidate;
+    private ulong? _lastTopLevelNavigation;
+    internal string? CanReopenPage => _reopenCandidate;
     private bool _started;
     internal event Action<string>? TitleChanged;
 
@@ -208,7 +230,11 @@ internal sealed class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
-            core.NavigationStarting += GuardNavigate;
+            core.NavigationStarting += (_, e) => {
+                _reopenCandidate = null;
+                _lastTopLevelNavigation = e.NavigationId;
+                GuardNavigate(core, e);
+            };
             core.FrameNavigationStarting += GuardNavigate;
             // NavigationStarting also controls display, but may be too late
             // to prevent transport of a follow-up document request.
@@ -230,6 +256,8 @@ internal sealed class BrowserTab : UserControl
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
+                    if (_lastTopLevelNavigation == e.NavigationId)
+                        _reopenCandidate = SavedSites.Page(core.Source);
                     UpdatePageTitle(core);
                 }
                 UpdateNavigationButtons(core);
@@ -315,6 +343,8 @@ internal sealed class BrowserTab : UserControl
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
+        _reopenCandidate = null;
+        _lastTopLevelNavigation = null;
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
