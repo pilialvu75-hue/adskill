@@ -47,6 +47,7 @@ public final class ProtectedBrowserActivity extends Activity {
         String address = "";
         String visiblePage;
         String dormantSite;
+        volatile boolean forcedHome;
         URI accessSource;
         String accessOffer;
         RedirectConsent.Offer redirectOffer;
@@ -77,6 +78,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private ImageButton backControl;
     private ImageButton forwardControl;
     private ImageButton reloadControl;
+    private ImageButton homeControl, siteControl;
     private Tab savedLinkTab;
     private static final int SAVE_FILE = 83;
     private static final java.util.concurrent.Executor FILE_IO = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -126,11 +128,21 @@ public final class ProtectedBrowserActivity extends Activity {
         addressTools = tools;
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        homeControl = BrowserAddressToolbar.icon(this, tools, R.drawable.browser_home,
+                chromeText("Home", "Accueil", "Home", "Inicio"), this::showLocalStart);
         address = BrowserAddressToolbar.attach(this, tools, this::submitAddress);
+        var field = (LinearLayout) address.getParent();
+        siteControl = BrowserAddressToolbar.icon(this, field, R.drawable.browser_site_information,
+                chromeText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"),
+                this::showSiteInformation);
+        field.removeView(siteControl);
+        field.addView(siteControl, 0, siteControl.getLayoutParams());
         addressClear = AddressClearControl.attach(tools, address, () -> {
             Tab tab = tabs.active();
             return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null;
         });
+        var menu = BrowserAddressToolbar.menu(this, tools, UiPrefs.text(this, "browser_menu"), () -> {});
+        menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
         loading = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setVisibility(android.view.View.GONE);
@@ -168,8 +180,6 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> reloadActivePage());
         newTabControl = navigationButton(navigation, R.drawable.browser_add, UiPrefs.text(this, "browser_new_tab"), ignored -> addTab());
         listTabs = toolbarButton(navigation, "1", "Schede", this::showTabPicker);
-        Button menu = toolbarButton(navigation, "⋮", UiPrefs.text(this, "browser_menu"), () -> {});
-        menu.setOnClickListener(this::showBrowserMenu);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
         setContentView(shell);
         BrowserStart.fit(this, shell);
@@ -261,7 +271,7 @@ public final class ProtectedBrowserActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (tab.guard.closed()) return true;
+                if (tab.guard.closed() || tab.forcedHome) return true;
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 if (!request.isForMainFrame()) return !tab.guard.allows(target) && target == null;
                 if (tab.guard.allows(target)) {
@@ -316,7 +326,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebView view, WebResourceRequest request) {
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 boolean mainFrame = request.isForMainFrame();
-                if (!BrowserGuard.isOnionHost(request.getUrl().getHost())
+                if (!tab.forcedHome && !BrowserGuard.isOnionHost(request.getUrl().getHost())
                         && !tab.guard.blocks(target, mainFrame)
                         && !tab.trackerShield.intercept(target, mainFrame, request.getMethod())) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
@@ -342,7 +352,7 @@ public final class ProtectedBrowserActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
-                if (tab.guard.closed()) return;
+                if (tab.guard.closed() || tab.forcedHome) return;
                 if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry)
                     recordVisit(tab, url);
 
@@ -351,7 +361,7 @@ public final class ProtectedBrowserActivity extends Activity {
             }
 
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (!tab.guard.closed()) {
+                if (!tab.guard.closed() && !tab.forcedHome) {
                     if (url.equals(view.getUrl()) && tab.guard.allows(BrowserGuard.https(url))) {
                         tab.visiblePage = url;
                         if (tab.privateEntry) {
@@ -375,7 +385,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 super.doUpdateVisitedHistory(view, url, reload);
-                if (tab.guard.closed()) return;
+                if (tab.guard.closed() || tab.forcedHome) return;
                 URI visited = BrowserGuard.https(url);
                 if (tab.guard.allows(visited)) {
                     // A blocked 30x may notify history for its still-current source page.
@@ -394,6 +404,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 if (findTab == tab) closeFindBar();
+                if (tab.forcedHome) { view.stopLoading(); return; }
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
                 tab.visiblePage = null;
@@ -453,7 +464,8 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private static boolean isHome(Tab tab) {
-        return tab != null && !tab.privateEntry && tab.dormantSite == null && tab.guard.origin() == null;
+        return tab != null && !tab.privateEntry && tab.dormantSite == null
+                && (tab.forcedHome || tab.guard.origin() == null);
     }
 
     private void renderHome(Tab tab) {
@@ -474,6 +486,73 @@ public final class ProtectedBrowserActivity extends Activity {
         enableShortcut(backControl, historyTarget(tab, -1) != null);
         enableShortcut(forwardControl, historyTarget(tab, 1) != null);
         enableShortcut(reloadControl, !tab.privateEntry && activeReaderPage(tab) != null);
+        enableShortcut(homeControl, canShowLocalStart(tab));
+        enableShortcut(siteControl, siteInformationOrigin(tab) != null);
+    }
+
+    private String chromeText(String it, String fr, String en, String es) {
+        return switch (BrowserStart.language(this)) {
+            case "it" -> it;
+            case "fr" -> fr;
+            case "es" -> es;
+            default -> en;
+        };
+    }
+
+    private boolean canShowLocalStart(Tab tab) {
+        return isActive(tab) && !isHome(tab) && !authSuspendsReader(tab)
+                && tab.redirectFlow == null && tab.guard.pending() == null;
+    }
+
+    private void showLocalStart() {
+        var tab = tabs.active();
+        if (!resumed || !canShowLocalStart(tab)) return;
+        closeFindBar();
+        tab.forcedHome = true;
+        tab.dormantSite = null;
+        tab.address = "";
+        tab.visiblePage = null;
+        tab.accessSource = null;
+        tab.readerNavigation++;
+        tab.picking = false;
+        tab.progress = 100;
+        tab.web.stopLoading();
+        tab.web.onPause();
+        address.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        address.setText("");
+        setStatus(tab, DEFAULT_STATUS);
+        renderProgress(tab);
+        renderApproval(tab);
+    }
+
+    private String siteInformationOrigin(Tab tab) {
+        if (!isActive(tab) || !resumed || isHome(tab) || tab.mainFrameFailed || authSuspendsReader(tab)
+                || tab.guard.pending() != null || tab.visiblePage == null
+                || !tab.visiblePage.equals(tab.web.getUrl())) return null;
+        URI page = activeReaderPage(tab);
+        return page == null ? null : "https://" + BrowserGuard.origin(page);
+    }
+
+    private void showSiteInformation() {
+        var tab = tabs.active();
+        var origin = siteInformationOrigin(tab);
+        if (origin == null) return;
+        var message = new StringBuilder(origin).append("\n\n")
+                .append(chromeText("Indirizzo HTTPS. Stato del certificato non mostrato.",
+                        "Adresse HTTPS. État du certificat non affiché.",
+                        "HTTPS address. Certificate status not shown.",
+                        "Dirección HTTPS. No se muestra el estado del certificado."));
+        if (!CookieManager.getInstance().acceptThirdPartyCookies(tab.web)) {
+            message.append("\n\n").append(chromeText("Cookie di terze parti bloccati",
+                    "Cookies tiers bloqués", "Third-party cookies blocked", "Cookies de terceros bloqueadas"));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(chromeText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"))
+                .setMessage(message.toString())
+                .setPositiveButton(chromeText("Chiudi", "Fermer", "Close", "Cerrar"), null)
+                .show();
     }
 
     private static void enableShortcut(View view, boolean enabled) {
@@ -507,7 +586,7 @@ public final class ProtectedBrowserActivity extends Activity {
         address.setText(tab.address);
         renderStatus(tab.status);
         tab.web.setVisibility(android.view.View.VISIBLE);
-        if (resumed) tab.web.onResume();
+        if (resumed && !tab.forcedHome) tab.web.onResume();
         renderProgress(tab);
         renderApproval(tab);
 
@@ -652,8 +731,9 @@ public final class ProtectedBrowserActivity extends Activity {
         resumed = true;
         Tab tab = tabs.active();
         if (tab != null) {
-            tab.web.onResume();
+            if (!tab.forcedHome) tab.web.onResume();
             tab.web.updateAutofillImportance();
+            renderNavigation(tab);
         }
     }
 
@@ -1312,7 +1392,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private URI historyTarget(Tab tab, int offset) {
-        if (tab == null || tab.guard.closed() || tab.privateEntry || tab.clearOnPublicCommit) return null;
+        if (tab == null || isHome(tab) || tab.guard.closed() || tab.privateEntry || tab.clearOnPublicCommit) return null;
         android.webkit.WebBackForwardList history = tab.web.copyBackForwardList();
         int index = history.getCurrentIndex() + offset;
         return index >= 0 && index < history.getSize()
@@ -1343,7 +1423,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private URI activeReaderPage(Tab tab) {
-        if (tab == null || tab.guard.closed()) return null;
+        if (tab == null || isHome(tab) || tab.guard.closed()) return null;
         URI page = BrowserGuard.https(tab.web.getUrl());
         return tab.guard.allows(page) ? page : null;
     }
@@ -1576,6 +1656,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void open(Tab tab, URI target) {
         if (!isActive(tab) || target == null) return;
+        boolean fromHome = tab.forcedHome;
         tab.dormantSite = null;
         tab.redirectFlow = null;
         tab.privateEntry = false;
@@ -1586,6 +1667,8 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.picking = false;
         tab.web.stopLoading();
         if (!authorizeTab(tab, target)) return;
+        tab.forcedHome = false;
+        if (fromHome && resumed) tab.web.onResume();
         rememberAccessSource(tab, target);
         renderApproval(tab);
         tab.address = target.toASCIIString();
