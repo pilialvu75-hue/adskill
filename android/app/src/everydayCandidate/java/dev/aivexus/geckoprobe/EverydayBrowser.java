@@ -24,6 +24,7 @@ public final class EverydayBrowser extends Activity {
         final String original, first;
         final boolean automatic;
         String committed, pending;
+        boolean pendingAuto;
         ReadingResume(long id, String original, String first) {
             this.id = id; this.original = original; this.first = first;
             this.automatic = dev.aivexus.adskill.FavoriteResume.supported(original);
@@ -484,7 +485,7 @@ public final class EverydayBrowser extends Activity {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
         var selectedTab = tabs.get(selected);
-        if (selectedTab != null && selectedTab.reading != null && !selectedTab.reading.automatic) {
+        if (selectedTab != null && selectedTab.reading != null) {
             var reading = selectedTab.reading;
             popup.item("✓", "Salva questo punto", true, () -> {
                 var store = new dev.aivexus.adskill.FavoriteResume(this);
@@ -979,8 +980,9 @@ public final class EverydayBrowser extends Activity {
                 && flow.committed.equals(req.triggerUri) && req.hasUserGesture
                 && !req.isRedirect && !req.isDirectNavigation
                 && (flow.automatic
-                    ? dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri)
+                    ? dev.aivexus.adskill.FavoriteResume.sameSeries(flow.original, req.uri)
                     : dev.aivexus.adskill.FavoriteResume.manualPoint(flow.original, req.uri))) {
+            flow.pendingAuto = flow.automatic && dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri);
             flow.pending = req.uri;
         } else tab.reading = null;
     }
@@ -995,10 +997,9 @@ public final class EverydayBrowser extends Activity {
             flow.pending = null;
         } else if (visible && actual.equals(flow.pending) && flow.committed != null) {
             var store = new dev.aivexus.adskill.FavoriteResume(this);
-            if (flow.automatic) {
-                store.advance(flow.id, flow.original, flow.committed, actual);
-                if (!actual.equals(store.destination(flow.id, flow.original))) { tab.reading = null; return; }
-            }
+            if (!store.enabled(flow.id, flow.original)) { tab.reading = null; return; }
+            if (flow.pendingAuto) store.advance(flow.id, flow.original, flow.committed, actual);
+            flow.pendingAuto = false;
             flow.committed = actual;
             flow.pending = null;
         } else tab.reading = null;
