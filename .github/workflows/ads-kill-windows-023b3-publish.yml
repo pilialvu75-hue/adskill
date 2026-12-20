@@ -21,9 +21,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       EXPECTED: ${{ inputs.expected_main_sha }}
-      TESTED: 3b25ca05d5dd97ec203934b2d0f6891cb8dd0a4c
-      SOURCE_RUN: '50636464236'
-      UI_RUN: '50636464294'
+      TESTED: 475b90cc332ea71199a5c21ebcb65bd84399cfe1
+      SOURCE_RUN: '50643165415'
+      UI_RUN: '50643165450'
       TAG: adskill-windows-v0.2.3-beta3
       ZIP: AdsKill-Windows-v0.2.3-beta3-win-x64.zip
       SETUP: AdsKill-Windows-v0.2.3-beta3-win-x64-Setup.exe
@@ -50,7 +50,7 @@ jobs:
                 .status == "completed" and .conclusion == "success" and .head_sha == $sha and .path == $path
                 and .head_repository.full_name == $repo and .event == "pull_request"' >/dev/null
           done
-          for pair in "17369254765:ADS-Kill-Windows-0.2.3-beta3" "17370257836:ADS-Kill-Windows-Setup-0.2.3-beta3"; do
+          for pair in "17372627318:ADS-Kill-Windows-0.2.3-beta3" "17373440985:ADS-Kill-Windows-Setup-0.2.3-beta3"; do
             id="${pair%%:*}"; name="${pair#*:}"
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
               jq -e --arg name "$name" --argjson run "$SOURCE_RUN" '
@@ -60,14 +60,14 @@ jobs:
         with:
           name: ADS-Kill-Windows-0.2.3-beta3
           repository: ${{ github.repository }}
-          run-id: '50636464236'
+          run-id: '50643165415'
           github-token: ${{ github.token }}
           path: candidate-portable
       - uses: actions/download-artifact@v4
         with:
           name: ADS-Kill-Windows-Setup-0.2.3-beta3
           repository: ${{ github.repository }}
-          run-id: '50636464236'
+          run-id: '50643165415'
           github-token: ${{ github.token }}
           path: candidate-setup
       - name: Validate artifacts and publish without overwriting a release
