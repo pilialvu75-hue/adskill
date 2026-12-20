@@ -127,7 +127,7 @@ public final class ProtectedBrowserTabsTest {
         }
     }
 
-    @Test public void commonActionsVisibleAndOverflowRetainsFourGroupsPlusSettings() {
+    @Test public void commonActionsVisibleAndOverflowRetainsFourGroupsSettingsAndQuickUpdate() {
         try (var controller = Robolectric.buildActivity(ProtectedBrowserActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
             var back = find(root, android.widget.ImageButton.class, "Indietro", true);
@@ -149,13 +149,20 @@ public final class ProtectedBrowserTabsTest {
             var popup = ShadowPopupMenu.getLatestPopupMenu();
             assertNotNull(popup);
             Menu groups = popup.getMenu();
-            assertEquals(5, groups.size());
+            assertEquals(6, groups.size());
             assertEquals(BrowserStart.settingsLabel(controller.get()), groups.getItem(4).getTitle());
+            assertEquals(BrowserStart.updateLabel(controller.get()), groups.getItem(5).getTitle());
             assertEquals("Schede", groups.getItem(0).getTitle());
             assertEquals("Pagina e zoom", groups.getItem(1).getTitle());
             assertEquals("Preferiti e cronologia", groups.getItem(2).getTitle());
             assertEquals("Protezione pagina", groups.getItem(3).getTitle());
             popup.dismiss();
+            tapMenu(root, BrowserStart.updateLabel(controller.get()));
+            var update = org.robolectric.Shadows.shadowOf(controller.get()).getNextStartedActivity();
+            assertNotNull(update);
+            assertEquals(QuickUpdateActivity.class.getName(), update.getComponent().getClassName());
+            assertNull(update.getData());
+            assertNull(update.getExtras());
             protection.performClick();
             assertEquals(4, ShadowPopupMenu.getLatestPopupMenu().getMenu().size());
             ShadowPopupMenu.getLatestPopupMenu().dismiss();
