@@ -48,7 +48,9 @@ class Proxy(socketserver.StreamRequestHandler):
             path = urlsplit(request[1].decode('ascii', errors='replace')).path
             routes = {'/pull-qa': 'REFRESH_PAGE', '/pull-blocked': 'BLOCKED_PAGE',
                       '/scrolled-away': 'SCROLLED_AWAY', '/refresh-ready': 'REFRESH_READY',
-                      '/blocked-ready': 'BLOCKED_READY'}
+                      '/blocked-ready': 'BLOCKED_READY', '/pull-short': 'SHORT_PAGE', '/short-ready': 'SHORT_READY',
+                      '/pull-short-blocked': 'SHORT_BLOCKED_PAGE', '/short-blocked-ready': 'SHORT_BLOCKED_READY',
+                      '/pull-nested': 'NESTED_PAGE', '/nested-ready': 'NESTED_READY', '/nested-scroll': 'NESTED_SCROLLED'}
             mark = routes.get(path)
             body = b''
             if mark:
@@ -76,6 +78,14 @@ class Proxy(socketserver.StreamRequestHandler):
                 blocked = path == '/pull-blocked'
                 body = PAGE.replace(b'TEST_CSS', b'overscroll-behavior-y:none' if blocked else b'')
                 body = body.replace(b'TEST_READY', b'blocked-ready' if blocked else b'refresh-ready')
+            if path in ('/pull-short', '/pull-short-blocked', '/pull-nested'):
+                css = b'overscroll-behavior-y:none' if path == '/pull-short-blocked' else b''
+                body = PAGE.replace(b'min-height:2900px', b'min-height:0').replace(b'TEST_CSS', css)
+                body = body.replace(b'TEST_READY', path[6:].encode() + b'-ready')
+                if path == '/pull-nested':
+                    body += b"""<section id="inner" style="overflow-y:auto; overscroll-behavior-y:contain; height:65vh; margin-top:10px">
+                    <div style="height:2500px">Nested scrolling fixture</div></section>
+                    <script>document.getElementById('inner').addEventListener('scroll', () => fetch('/nested-scroll'), {once:true});</script>"""
             conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n'
                          b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
                          + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
