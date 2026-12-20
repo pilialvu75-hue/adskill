@@ -183,11 +183,17 @@ Add-Type -TypeDefinition $native
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'Back restored the synthetic results'
     Mark 'ENTER_SEARCH_RESULT_AND_BACK'
     Invoke-Ui $browser 'Nuova scheda'
-    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) } 'new browser tab ready'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
+            $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'new blank browser tab ready'
     Set-Url $browser 'fixture navigation'
     Submit-Address
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'query page committed in temporary tab'
     Invoke-Ui $browser 'Chiudi scheda'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 1/8') } 'query tab is closed'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'previous tab survives closing a query tab'
     $reopen = [SavedSitesSmoke]::Child($browser,'BUTTON','↶')
     if ($reopen -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Enabled($reopen)) {
