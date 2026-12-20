@@ -91,3 +91,25 @@ open_favorite 'Dotted fixture' 'Riprendi da dove ero'
 wait_count BOOK_DOTTED_FAR 2
 test "$(count BOOK_DOTTED_FIRST)" = 1
 echo 'PASS: automatic 540.6 to 542 on deliberate link, query and redirect do not move progress; manual fallback for 545.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Reproduce the reported sequence on one opt-in favorite, with no manual save.
+open_favorite 'Dotted fixture' 'Azzera avanzamento'
+tap 'Dotted fixture'
+tap 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_FIRST 2
+sleep 2
+tap 'Read chapter 541'
+wait_count BOOK_DOTTED_WHOLE 1
+sleep 2
+tap 'Read chapter 541.6'
+wait_count BOOK_DOTTED_PART 1
+sleep 2
+tap 'Continue to chapter 542'
+wait_count BOOK_DOTTED_JUMP 5
+sleep 2
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 6
+test "$(count BOOK_DOTTED_FIRST)" = 2
+test "$(count BOOK_DOTTED_WHOLE)" = 1
+test "$(count BOOK_DOTTED_PART)" = 1
+echo 'PASS: 540.6 -> 541 -> 541.6 -> 542 reopens at 542 without saving manually.' | tee -a "$GITHUB_STEP_SUMMARY"

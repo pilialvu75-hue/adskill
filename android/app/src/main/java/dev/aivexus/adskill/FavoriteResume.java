@@ -21,12 +21,13 @@ public final class FavoriteResume {
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
-    /** Covers an explicitly selected full chapter after a split chapter, at most one skipped number. */
+    /** Bounded progress on deliberate same-series links, including entry into a split chapter. */
     public static boolean autoAdvance(String from, String to) {
         if (next(from, to)) return true;
         var a = parse(from); var b = parse(to);
         return a != null && b != null && a.series.equals(b.series)
-                && a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2;
+                && ((a.part == 0 && b.part > 0 && b.chapter == a.chapter)
+                    || (a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2));
     }
     public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
