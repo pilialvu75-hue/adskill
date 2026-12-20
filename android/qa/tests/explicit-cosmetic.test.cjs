@@ -38,17 +38,21 @@ function fake(vendorHost = 'publisher.example.test') {
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
     createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
-  const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div');
-  for(const node of [ad,consent,player,vendor]){
+  const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins');
+  for(const node of [ad,consent,player,vendor,slot]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
-    node.hasAttribute=()=>false;node.matches=selector=>node.tag === 'aside' ? selector.startsWith('aside') : selector.includes('div.pubadx-adcash-sticky');
+    node.hasAttribute=()=>false;node.matches=selector=>node.tag === 'aside' ? selector.startsWith('aside') :
+      node.tag === 'ins' ? selector.includes('ins.pubadx-slot[data-zoneid]') :
+      node.className === 'pubadx-adcash-sticky' ? selector.includes('div.pubadx-adcash-sticky') :
+      selector.includes('pax3wrap-');
     node.getBoundingClientRect=()=>({x:10,y:440,top:440,left:10,bottom:540,right:260,width:250,height:100});
   }
   ad.querySelector=()=>null;
   vendor.className='pubadx-adcash-sticky';vendor.querySelector=()=>null;
+  slot.querySelector=()=>null; slot.zone=''; slot.getAttribute=name=>name==='data-zoneid'?slot.zone:null;
   consent.textContent='Cookie choices'; consent.querySelector=()=>null;
   player.querySelector=()=>mk('video');
-  doc.querySelectorAll=()=>[ad,consent,player,vendor];
+  doc.querySelectorAll=()=>[ad,consent,player,vendor,slot];
   const w={}; w.top=w;
   const site={href:'https://'+vendorHost+'/article',hostname:vendorHost};
   const context=vm.createContext({window:w,document:doc,navigator:{language:'en'},location:site,
@@ -60,7 +64,7 @@ function fake(vendorHost = 'publisher.example.test') {
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,vendor,consent,player,run,site,buttons,events,doc};
+  return {ad,vendor,slot,consent,player,run,site,buttons,events,doc};
 }
 
 (async()=>{
@@ -97,5 +101,21 @@ function fake(vendorHost = 'publisher.example.test') {
   assert.equal(t.buttons().length,2,'iframe remains ineligible even on known host');
   t=fake('manhuaplus.com'); t.vendor.textContent='Cookie choices'; t.run();
   assert.equal(t.buttons().length,2,'consent remains ineligible even on known host');
+  t=fake('manhuaplus.com'); t.slot.zone='123456'; t.run();
+  assert.equal(t.buttons().length,4,'marked INS is selected only on this exact host');
+  t=fake(); t.slot.zone='123456'; t.run();
+  assert.equal(t.buttons().length,2,'marked INS is rejected on other hosts');
+  t=fake('manhuaplus.com'); t.vendor.className='pax3wrap-ab31';
+  t.vendor.classList=['pax3wrap-ab31']; t.run();
+  assert.equal(t.buttons().length,3,'exact Classic wrapper class is selected');
+  t.buttons()[1].click(); t.buttons()[0].click();
+  assert.equal(t.vendor.style.getPropertyValue('visibility'),'hidden');
+  t.buttons()[0].click(); assert.equal(t.vendor.style.getPropertyValue('visibility'),'');
+  t=fake('manhuaplus.com'); t.vendor.className='pax3wrap-invalid!';
+  t.vendor.classList=['pax3wrap-invalid!']; t.run();
+  assert.equal(t.buttons().length,2,'wrapper name must match whole token');
+  t=fake('manhuaplus.com'); t.vendor.className='pax3wrap-ab31';
+  t.vendor.classList=['pax3wrap-ab31']; t.vendor.querySelector=()=>({tag:'iframe'}); t.run();
+  assert.equal(t.buttons().length,2,'wrapper containing iframe is still rejected');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
