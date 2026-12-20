@@ -982,7 +982,7 @@ public final class EverydayBrowser extends Activity {
                 && (flow.automatic
                     ? dev.aivexus.adskill.FavoriteResume.sameSeries(flow.original, req.uri)
                     : dev.aivexus.adskill.FavoriteResume.manualPoint(flow.original, req.uri))) {
-            flow.pendingAuto = flow.automatic && dev.aivexus.adskill.FavoriteResume.next(flow.committed, req.uri);
+            flow.pendingAuto = flow.automatic && dev.aivexus.adskill.FavoriteResume.autoAdvance(flow.committed, req.uri);
             flow.pending = req.uri;
         } else tab.reading = null;
     }
