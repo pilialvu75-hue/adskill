@@ -17,6 +17,16 @@ wait_count BOOK_UNRELATED 1
 open_favorite 'Selected fixture' 'Riprendi da dove ero'
 wait_count BOOK_TRACKED_SECOND 2
 test "$(count BOOK_TRACKED_FIRST)" = 1
+sleep 1
+tap 'Other title fixture'
+wait_count BOOK_WRONG_TITLE 1
+tap 'Browser menu'
+adb -s "$serial" shell uiautomator dump /sdcard/resume-wrong-series.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/resume-wrong-series.xml > "$d/resume-wrong-series.xml"
+! grep -Fq 'Salva questo punto' "$d/resume-wrong-series.xml"
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+open_favorite 'Selected fixture' 'Riprendi da dove ero'
+wait_count BOOK_TRACKED_SECOND 3
 
 open_favorite 'Unchecked fixture' 'Open in protected browser'
 wait_count BOOK_UNCHECKED_FIRST 1
