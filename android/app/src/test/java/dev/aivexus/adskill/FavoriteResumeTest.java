@@ -75,6 +75,21 @@ public class FavoriteResumeTest {
         assertFalse(store.saveManual(91, dotted, target.replace("tales-of-demons-and-gods01", "different-series")));
     }
 
+    @Test public void recognizedIntegerReaderNeverUsesGeneralManualPathFallback() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        final String other = "https://manhuaplus.com/manga/another-reading-series/chapter-2/";
+        store.enableOrReset(99, FIRST);
+        assertFalse(store.saveManual(99, FIRST, other));
+        assertEquals(FIRST, store.destination(99, FIRST));
+        // A stale row produced by an older build must also fail the new reopen guard.
+        ctx.getSharedPreferences("selected_favorite_resume_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("resume_99", other).apply();
+        assertEquals(FIRST, new FavoriteResume(ctx).destination(99, FIRST));
+        assertTrue(store.saveManual(99, FIRST, SECOND));
+        assertEquals(SECOND, store.destination(99, FIRST));
+    }
+
     @Test public void onlyExactReaderAndImmediateForwardStepQualify() {
         assertTrue(FavoriteResume.next(FIRST, SECOND));
         assertTrue(FavoriteResume.next(SECOND, BASE + "chapter-531/"));
