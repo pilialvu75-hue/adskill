@@ -8,6 +8,9 @@ def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull 
 def beta26Seventh = providers.gradleProperty('adskillBeta26Seventh').orNull == 'true'
 def beta26Eighth = providers.gradleProperty('adskillBeta26Eighth').orNull == 'true'
 def beta26Ninth = providers.gradleProperty('adskillBeta26Ninth').orNull == 'true'
+def beta26Tenth = providers.gradleProperty('adskillBeta26Tenth').orNull == 'true'
+if (beta26Tenth && !beta26Ninth)
+    throw new GradleException('ADS Kill .26 beta10 requires the .26 beta9 release mode')
 if (beta26Ninth && !beta26Eighth)
     throw new GradleException('ADS Kill .26 beta9 requires the .26 beta8 release mode')
 if (beta26Eighth && !beta26Seventh)
@@ -135,8 +138,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
-                it.versionName.set(beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
+                it.versionCode.set(beta26Tenth ? 38 : beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
+                it.versionName.set(beta26Tenth ? '0.1.26-beta10' : beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
             }
         }
     }
