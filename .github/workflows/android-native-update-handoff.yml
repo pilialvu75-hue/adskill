@@ -1,0 +1,27 @@
+name: ADS Kill native Android updater handoff (offline)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-native-update-handoff.yml'
+      - 'android/qa/native-update-handoff.sh'
+      - 'android/app/src/main/java/dev/aivexus/adskill/MainActivity.java'
+      - 'android/app/src/main/java/dev/aivexus/adskill/UpdateClient.java'
+permissions:
+  contents: read
+jobs:
+  native-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Run real Android package installer with disposable fixture
+        run: bash android/qa/native-update-handoff.sh
