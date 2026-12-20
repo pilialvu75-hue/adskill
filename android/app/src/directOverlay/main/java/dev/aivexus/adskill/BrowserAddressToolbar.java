@@ -69,6 +69,39 @@ public final class BrowserAddressToolbar {
         });
         return address;
     }
+    /** Add a full-size, localized toolbar action without stealing URL weight. */
+    public static android.widget.ImageButton icon(Context context, LinearLayout row, int drawable,
+                                                  String label, Runnable action) {
+        var button = new android.widget.ImageButton(context);
+        button.setImageResource(drawable);
+        button.setImageTintList(android.content.res.ColorStateList.valueOf(UiPrefs.textColor(context)));
+        addAction(context, row, button, label, action);
+        return button;
+    }
+
+    public static android.widget.Button menu(Context context, LinearLayout row, String label, Runnable action) {
+        var button = new android.widget.Button(context, null, android.R.attr.borderlessButtonStyle);
+        button.setText("⋮");
+        button.setTextSize(22);
+        button.setTextColor(UiPrefs.textColor(context));
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(0, 0, 0, 0);
+        addAction(context, row, button, label, action);
+        return button;
+    }
+
+    private static void addAction(Context context, LinearLayout row, View button, String label, Runnable action) {
+        var ripple = new android.util.TypedValue();
+        if (context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
+            button.setBackgroundResource(ripple.resourceId);
+        button.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+        button.setOnClickListener(v -> action.run());
+        row.addView(button, new LinearLayout.LayoutParams(dp(context, 48), dp(context, 48)));
+    }
+
     private static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }

@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /** Only an explicitly supported public reader route. No generalized URL discovery. */
 public final class FavoriteResume {
     private static final Pattern CHAPTER = Pattern.compile(
-            "https://manhuaplus\\.com/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,2}))?/?");
+            "https://manhuaplus\\.com/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:[-.]([1-9][0-9]{0,2}))?/?");
     private record Page(String series, int chapter, int part) {}
     private static Page parse(String url) {
         if (url == null || url.length() > 280) return null;
@@ -21,7 +21,14 @@ public final class FavoriteResume {
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
-    static boolean sameSeries(String a, String b) {
+    /** Covers an explicitly selected full chapter after a split chapter, at most one skipped number. */
+    public static boolean autoAdvance(String from, String to) {
+        if (next(from, to)) return true;
+        var a = parse(from); var b = parse(to);
+        return a != null && b != null && a.series.equals(b.series)
+                && a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2;
+    }
+    public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
         return x != null && y != null && x.series.equals(y.series);
     }
@@ -71,21 +78,25 @@ public final class FavoriteResume {
     public boolean enabled(long id, String original) {
         return id > 0 && (prefs.getBoolean(opt(id), false) || supported(original) && sameSeries(original, prefs.getString(key(id), null)));
     }
+    private static boolean eligiblePoint(String original, String candidate) {
+        return supported(original) ? sameSeries(original, candidate) : manualPoint(original, candidate);
+    }
+
     public String destination(long id, String original) {
         String saved = prefs.getString(key(id), null);
-        return enabled(id, original) && (sameSeries(original, saved) || manualPoint(original, saved)) ? saved : original;
+        return enabled(id, original) && eligiblePoint(original, saved) ? saved : original;
     }
     public void enableOrReset(long id, String original) {
         if (id > 0) prefs.edit().putBoolean(opt(id), true).remove(key(id)).apply();
     }
     public void disable(long id) { prefs.edit().remove(opt(id)).remove(key(id)).apply(); }
     public boolean saveManual(long id, String original, String current) {
-        if (!enabled(id, original) || !manualPoint(original, current)) return false;
+        if (!enabled(id, original) || !eligiblePoint(original, current)) return false;
         prefs.edit().putString(key(id), current).apply();
         return true;
     }
     public void advance(long id, String original, String from, String to) {
-        if (enabled(id, original) && destination(id, original).equals(from) && next(from, to))
+        if (enabled(id, original) && destination(id, original).equals(from) && autoAdvance(from, to))
             prefs.edit().putString(key(id), to).apply();
     }
 }

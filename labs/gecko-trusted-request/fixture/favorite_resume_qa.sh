@@ -17,6 +17,16 @@ wait_count BOOK_UNRELATED 1
 open_favorite 'Selected fixture' 'Riprendi da dove ero'
 wait_count BOOK_TRACKED_SECOND 2
 test "$(count BOOK_TRACKED_FIRST)" = 1
+sleep 1
+tap 'Other title fixture'
+wait_count BOOK_WRONG_TITLE 1
+tap 'Browser menu'
+adb -s "$serial" shell uiautomator dump /sdcard/resume-wrong-series.xml >/dev/null
+adb -s "$serial" exec-out cat /sdcard/resume-wrong-series.xml > "$d/resume-wrong-series.xml"
+! grep -Fq 'Salva questo punto' "$d/resume-wrong-series.xml"
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+open_favorite 'Selected fixture' 'Riprendi da dove ero'
+wait_count BOOK_TRACKED_SECOND 3
 
 open_favorite 'Unchecked fixture' 'Open in protected browser'
 wait_count BOOK_UNCHECKED_FIRST 1
@@ -48,3 +58,36 @@ tap 'Ripresa attiva per questo preferito'
 tap 'Annulla'
 test "$(count BOOK_UNSAFE)" = 0
 echo 'Favorite check state, manual point, reset, and ineligible route stayed local; auto remains verified.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# The previous scenario ends in the still-open Bookmarks picker.
+tap 'Dotted fixture'
+tap 'Attiva ripresa per questo preferito'
+tap 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_FIRST 1
+sleep 2
+tap 'Jump to chapter 542'
+wait_count BOOK_DOTTED_JUMP 1
+sleep 2
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 2
+test "$(count BOOK_DOTTED_FIRST)" = 1
+
+tap 'Query chapter'
+wait_count BOOK_DOTTED_QUERY 1
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 3
+sleep 2
+tap 'Redirecting chapter'
+wait_count BOOK_DOTTED_REDIRECT 1
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_JUMP 4
+sleep 2
+tap 'Far chapter'
+wait_count BOOK_DOTTED_FAR 1
+sleep 2
+tap 'Browser menu'
+tap 'Salva questo punto'
+open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+wait_count BOOK_DOTTED_FAR 2
+test "$(count BOOK_DOTTED_FIRST)" = 1
+echo 'PASS: automatic 540.6 to 542 on deliberate link, query and redirect do not move progress; manual fallback for 545.' | tee -a "$GITHUB_STEP_SUMMARY"

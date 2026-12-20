@@ -62,15 +62,35 @@ class Proxy(socketserver.StreamRequestHandler):
                     '/read/synthetic-public-guide/': ('BOOK_MANUAL_FIRST', 'Initial manual page', 'Manual next fixture page', '/read/synthetic-public-guide/reading-next-part/'),
                     '/read/synthetic-public-guide/reading-next-part/': ('BOOK_MANUAL_SECOND', 'Next manual page', '', ''),
                     '/account/': ('BOOK_UNSAFE', 'Forbidden saved point', '', ''),
+                    '/manga/dotted-reading-fixture/chapter-540.6/': ('BOOK_DOTTED_FIRST', 'Initial dotted chapter', 'Jump to chapter 542', '/manga/dotted-reading-fixture/chapter-542/'),
+                    '/manga/dotted-reading-fixture/chapter-542/': ('BOOK_DOTTED_JUMP', 'Chapter 542', '', ''),
+                    '/manga/another-reading-series/chapter-2/': ('BOOK_WRONG_TITLE', 'Other fixture title', '', ''),
                     '/unrelated-fixture/': ('BOOK_UNRELATED', 'Unrelated test page', '', ''),
                     unchecked + '1/': ('BOOK_UNCHECKED_FIRST', 'Initial unchecked chapter', 'Unchecked next chapter', unchecked + '2/'),
                     unchecked + '2/': ('BOOK_UNCHECKED_SECOND', 'Next unchecked chapter', '', ''),
                 }
+                dotted = '/manga/dotted-reading-fixture/chapter-'
+                uri = urlsplit(request[1].decode('ascii', errors='replace'))
+                if path == dotted + '543/' and uri.query == 'qa=synthetic':
+                    print('BOOK_DOTTED_QUERY', flush=True)
+                elif path == dotted + '543/':
+                    conn.sendall(b'HTTP/1.1 302 Found\r\nLocation: /manga/dotted-reading-fixture/chapter-544/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                    return
+                elif path == dotted + '544/':
+                    print('BOOK_DOTTED_REDIRECT', flush=True)
+                elif path == dotted + '545/':
+                    print('BOOK_DOTTED_FAR', flush=True)
                 picked = pages.get(path)
                 if picked is not None:
                     marker, title, action, href = picked
                     print(marker, flush=True)
                     link = f'<a href="{href}">{action}</a>' if action else ''
+                    if path == testbase + '2/':
+                        link += '<p><a href="/manga/another-reading-series/chapter-2/">Other title fixture</a></p>'
+                    if path == dotted + '542/':
+                        link += (f'<p><a href="{dotted}543/?qa=synthetic">Query chapter</a></p>'
+                                 f'<p><a href="{dotted}543/">Redirecting chapter</a></p>'
+                                 f'<p><a href="{dotted}545/">Far chapter</a></p>')
                     body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
             if path in ('/pull-qa', '/pull-blocked'):
                 blocked = path == '/pull-blocked'

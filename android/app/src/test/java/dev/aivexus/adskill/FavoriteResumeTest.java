@@ -58,6 +58,38 @@ public class FavoriteResumeTest {
         assertFalse(store.enabled(81, unsafe));
     }
 
+    @Test public void dottedChapterCanAdvanceTwoToWholeChapterButNotBeyond() {
+        var store = new FavoriteResume(RuntimeEnvironment.getApplication());
+        String dotted = BASE + "chapter-540.6/", target = BASE + "chapter-542/";
+        assertTrue(FavoriteResume.supported(dotted));
+        assertFalse(FavoriteResume.next(dotted, target));
+        store.enableOrReset(91, dotted);
+        store.advance(91, dotted, dotted, target);
+        assertEquals(target, store.destination(91, dotted));
+        assertFalse(FavoriteResume.autoAdvance(dotted, BASE + "chapter-542-2/"));
+        assertFalse(FavoriteResume.autoAdvance(dotted, BASE + "chapter-543/"));
+        assertFalse(FavoriteResume.autoAdvance(dotted, target + "?synthetic=secret"));
+        assertTrue(store.saveManual(91, dotted, BASE + "chapter-545/"));
+        assertEquals(BASE + "chapter-545/", store.destination(91, dotted));
+        assertFalse(store.saveManual(91, dotted, target + "?token=synthetic"));
+        assertFalse(store.saveManual(91, dotted, target.replace("tales-of-demons-and-gods01", "different-series")));
+    }
+
+    @Test public void recognizedIntegerReaderNeverUsesGeneralManualPathFallback() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        final String other = "https://manhuaplus.com/manga/another-reading-series/chapter-2/";
+        store.enableOrReset(99, FIRST);
+        assertFalse(store.saveManual(99, FIRST, other));
+        assertEquals(FIRST, store.destination(99, FIRST));
+        // A stale row produced by an older build must also fail the new reopen guard.
+        ctx.getSharedPreferences("selected_favorite_resume_v1", android.content.Context.MODE_PRIVATE)
+            .edit().putString("resume_99", other).apply();
+        assertEquals(FIRST, new FavoriteResume(ctx).destination(99, FIRST));
+        assertTrue(store.saveManual(99, FIRST, SECOND));
+        assertEquals(SECOND, store.destination(99, FIRST));
+    }
+
     @Test public void onlyExactReaderAndImmediateForwardStepQualify() {
         assertTrue(FavoriteResume.next(FIRST, SECOND));
         assertTrue(FavoriteResume.next(SECOND, BASE + "chapter-531/"));
