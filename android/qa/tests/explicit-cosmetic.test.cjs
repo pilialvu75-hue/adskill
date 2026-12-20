@@ -20,7 +20,7 @@ vm.runInNewContext(source,{URL,browser:{
   scripting:{executeScript:async data=>injections.push(JSON.stringify(data))}
 }});
 
-function fake() {
+function fake(vendorHost = 'publisher.example.test') {
   const events = {};
   const mk = (tag) => {
     const styles = {}, handlers = {};
@@ -38,18 +38,19 @@ function fake() {
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
     createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
-  const ad=mk('aside'), consent=mk('aside'), player=mk('aside');
-  for(const node of [ad,consent,player]){
+  const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div');
+  for(const node of [ad,consent,player,vendor]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
-    node.hasAttribute=()=>false;node.matches=selector=>selector.startsWith('aside');
+    node.hasAttribute=()=>false;node.matches=selector=>node.tag === 'aside' ? selector.startsWith('aside') : selector.includes('div.pubadx-adcash-sticky');
     node.getBoundingClientRect=()=>({x:10,y:440,top:440,left:10,bottom:540,right:260,width:250,height:100});
   }
   ad.querySelector=()=>null;
+  vendor.className='pubadx-adcash-sticky';vendor.querySelector=()=>null;
   consent.textContent='Cookie choices'; consent.querySelector=()=>null;
   player.querySelector=()=>mk('video');
-  doc.querySelectorAll=()=>[ad,consent,player];
+  doc.querySelectorAll=()=>[ad,consent,player,vendor];
   const w={}; w.top=w;
-  const site={href:defaults.url};
+  const site={href:'https://'+vendorHost+'/article',hostname:vendorHost};
   const context=vm.createContext({window:w,document:doc,navigator:{language:'en'},location:site,
     innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:'block',position:'fixed',
       visibility:node.style.getPropertyValue('visibility')||'visible'}),
@@ -59,7 +60,7 @@ function fake() {
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,consent,player,run,site,buttons,events,doc};
+  return {ad,vendor,consent,player,run,site,buttons,events,doc};
 }
 
 (async()=>{
@@ -86,5 +87,15 @@ function fake() {
   assert.equal(t.ad.style.getPropertyValue('visibility'),'','stale URL');
   t=fake(); t.run();t.buttons()[0].click();t.buttons()[0].click();t.events.pagehide();
   assert.equal(t.ad.style.getPropertyValue('visibility'),'','pagehide restores before BFCache');
+  t=fake('www.manhuaplus.com'); t.run();
+  assert.equal(t.buttons().length,3,'exact legacy vendor panel appears on known host only');
+  t.buttons()[1].click(); t.buttons()[0].click();
+  assert.equal(t.vendor.style.getPropertyValue('visibility'),'hidden');
+  t.buttons()[0].click();
+  assert.equal(t.vendor.style.getPropertyValue('visibility'),'');
+  t=fake('manhuaplus.com'); t.vendor.querySelector=()=>({tag:'iframe'}); t.run();
+  assert.equal(t.buttons().length,2,'iframe remains ineligible even on known host');
+  t=fake('manhuaplus.com'); t.vendor.textContent='Cookie choices'; t.run();
+  assert.equal(t.buttons().length,2,'consent remains ineligible even on known host');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
