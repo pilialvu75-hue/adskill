@@ -56,12 +56,14 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
-    private Button pageTools;
+    private Button pageTools, hideTool;
+    private android.widget.ImageButton homeTool, siteTool;
     private boolean keepRecent;
     // The signed daily browser keeps its document/attachment proof without running the lab matcher.
     private boolean experimentalFilterBuild() { return getPackageName().endsWith(".dailyqa"); }
     private EverydayLocalHistory localHistory;
     private WebExtension extension;
+    private final EverydayCosmeticAction cosmetic = new EverydayCosmeticAction();
     private boolean visible, ready, on;
     private long generation;
     private EverydayAttachment downloads;
@@ -129,11 +131,24 @@ public final class EverydayBrowser extends Activity {
         root.addView(shield);
         var toolbar = new LinearLayout(this);
         toolbar.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        homeTool = dev.aivexus.adskill.BrowserAddressToolbar.icon(this, toolbar,
+                dev.aivexus.adskill.R.drawable.browser_home,
+                menuText("Home", "Accueil", "Home", "Inicio"), this::showLocalStart);
         address = dev.aivexus.adskill.BrowserAddressToolbar.attach(this, toolbar, this::submit);
+        var field = (LinearLayout) address.getParent();
+        siteTool = dev.aivexus.adskill.BrowserAddressToolbar.icon(this, field,
+                dev.aivexus.adskill.R.drawable.browser_site_information,
+                menuText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"),
+                this::showSiteInformation);
+        field.removeView(siteTool);
+        field.addView(siteTool, 0, siteTool.getLayoutParams());
         addressClear = dev.aivexus.adskill.AddressClearControl.attach(toolbar, address, () -> {
             var tab = tabs.get(session);
             return tab != null && !tab.access.active();
         });
+        pageTools = dev.aivexus.adskill.BrowserAddressToolbar.menu(this, toolbar,
+                menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
+                this::showPageTools);
         root.addView(toolbar);
         findBar = new EverydayFindBar(this, dev.aivexus.adskill.BrowserStart.language(this));
         root.addView(findBar.view());
@@ -157,11 +172,13 @@ public final class EverydayBrowser extends Activity {
         newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
                 () -> { if (tabs.size() < MAX_TABS) openTab(); });
         tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
-        pageTools = chromeButton(navigation, "⋮", menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
-                this::showPageTools);
+        hideTool = chromeButton(navigation, "◫", menuText("Nascondi un riquadro", "Masquer un encart",
+                "Hide a panel", "Ocultar un recuadro"), this::hidePanel);
+        updateHideButton();
         root.addView(navigation);
         downloads = new EverydayAttachment(this, runtime);
         openTab();
+        cosmetic.connect(runtime, () -> !isDestroyed(), this::updateHideButton);
         connectFilter(runtime);
         if (state == null) acceptInbound(getIntent(), false);
         // Do not retain an external address in the stored Activity intent.
@@ -264,6 +281,8 @@ public final class EverydayBrowser extends Activity {
         home.setVisibility(start ? android.view.View.VISIBLE : android.view.View.GONE);
         engine.setVisibility(start ? android.view.View.GONE : android.view.View.VISIBLE);
         if (start) home.refreshShortcuts();
+        if (homeTool != null) homeTool.setEnabled(!tab.access.active() && !start);
+        if (siteTool != null) siteTool.setEnabled(siteInformationOrigin() != null);
         if (tabsButton != null) {
             tabsButton.setText(Integer.toString(tabs.size()));
             newTabButton.setEnabled(tabs.size() < MAX_TABS);
@@ -284,9 +303,9 @@ public final class EverydayBrowser extends Activity {
             return;
         }
         titleView.setVisibility(android.view.View.GONE);
-        back.setEnabled(tab.back);
-        forward.setEnabled(tab.forward);
-        reload.setEnabled(!tab.address.isEmpty());
+        back.setEnabled(!start && tab.back);
+        forward.setEnabled(!start && tab.forward);
+        reload.setEnabled(!start && !tab.address.isEmpty());
     }
 
     private void openTab() { openTab(false); }
@@ -302,7 +321,7 @@ public final class EverydayBrowser extends Activity {
         candidate.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override public void onTitleChange(GeckoSession source, String title) {
                 if (source != candidate || !tabs.containsKey(candidate)) return;
-                if (tab.access.active()) return;
+                if (tab.access.active() || tab.localStart) return;
                 tab.title = safeTitle(title);
                 if (source == session) renderPosition();
             }
@@ -319,7 +338,7 @@ public final class EverydayBrowser extends Activity {
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
-                if (source != candidate || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
+                if (source != candidate || tab.localStart || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
                 if (tab.mozillaTracking && EverydayMozillaProtection.excluded(req.uri)) {
                     if (source == session && visible)
@@ -350,7 +369,7 @@ public final class EverydayBrowser extends Activity {
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
-                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return;
+                if (source != candidate || tab.localStart || tab.access.active() || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
                     tab.proof = null;
                 tab.verifiedForCopy = null;
@@ -480,6 +499,61 @@ public final class EverydayBrowser extends Activity {
                         dev.aivexus.adskill.SavedLinksActivity.GECKO_HOME_ONLY, true), PICK_SAVED);
     }
 
+    private void showLocalStart() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        if (!visible || tab == null || tab.localStart || tab.access.active()
+                || engine.getSession() != selected) return;
+        // The native home replaces the visible page but keeps this tab/session identity.
+        // Revoke document-scoped grants and never navigate Gecko to an unapproved local URI.
+        tab.localStart = true;
+        tab.reading = null;
+        tab.address = "";
+        tab.title = "";
+        tab.addressError = null;
+        current = "";
+        resetCommit();
+        selected.stop();
+        address.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        address.setText("");
+        renderPosition();
+    }
+
+    private String siteInformationOrigin() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        var proof = browserCommit;
+        if (!visible || selected == null || tab == null || tab.localStart || tab.access.active()
+                || selected.getSettings().getUsePrivateMode() || engine.getSession() != selected
+                || proof == null || proof != tab.proof || proof.session() != selected
+                || !proof.ordinary() || !current.equals(proof.document())) return null;
+        try {
+            var uri = java.net.URI.create(proof.document());
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getRawUserInfo() != null
+                    || uri.getHost() == null) return null;
+            return "https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + (uri.getPort() < 0 || uri.getPort() == 443 ? "" : ":" + uri.getPort());
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private void showSiteInformation() {
+        var origin = siteInformationOrigin();
+        if (origin == null) return;
+        var message = new StringBuilder(origin).append("\n\n")
+                .append(menuText("Indirizzo HTTPS. Stato del certificato non mostrato.",
+                        "Adresse HTTPS. État du certificat non affiché.",
+                        "HTTPS address. Certificate status not shown.",
+                        "Dirección HTTPS. No se muestra el estado del certificado."));
+        if (EverydayMozillaProtection.standard(runtime)) message.append("\n\n").append(mozillaStatus(session));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(menuText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"))
+                .setMessage(message.toString())
+                .setPositiveButton(menuText("Chiudi", "Fermer", "Close", "Cerrar"), null)
+                .show();
+    }
+
     private void showPageTools() {
         var popup = new EverydayMenuSheet(this);
         var selected = session;
@@ -572,6 +646,29 @@ public final class EverydayBrowser extends Activity {
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
         popup.show();
+    }
+
+    private boolean canHidePanel() {
+        var selected = session;
+        var tab = tabs.get(selected);
+        var proof = browserCommit;
+        return cosmetic.ready(selected) && canFindInPage(selected, tab, proof)
+                && tab.addressError == null && !EverydayMozillaProtection.excluded(current);
+    }
+
+    private void updateHideButton() {
+        if (hideTool == null) return;
+        boolean enabled = canHidePanel();
+        hideTool.setEnabled(enabled);
+        hideTool.setAlpha(enabled ? 1f : .45f);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            hideTool.setStateDescription(enabled ? null : menuText("Non disponibile su questa pagina",
+                    "Indisponible sur cette page", "Unavailable on this page", "No disponible en esta página"));
+        }
+    }
+
+    private void hidePanel() {
+        if (canHidePanel()) cosmetic.click(session);
     }
 
     private boolean canFindInPage(GeckoSession selected, Tab tab, PublicTrackerGrant.Commit proof) {
@@ -773,6 +870,8 @@ public final class EverydayBrowser extends Activity {
 
     private void renderShield() {
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
+        if (siteTool != null) siteTool.setEnabled(siteInformationOrigin() != null);
+        updateHideButton();
         if (!experimentalFilterBuild()) {
             var tab = tabs.get(session);
             boolean tracking = tab != null && !tab.localStart && !tab.access.active()
@@ -805,7 +904,7 @@ public final class EverydayBrowser extends Activity {
     private void bindContent(WebExtension installed, GeckoSession candidate) {
         candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
             @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
-                if (!"pixelproof".equals(app) || !tabs.containsKey(candidate) || tabs.get(candidate).access.active() || sender.session != candidate || candidate != session || !sender.isTopLevel()
+                if (!"pixelproof".equals(app) || !tabs.containsKey(candidate) || tabs.get(candidate).localStart || tabs.get(candidate).access.active() || sender.session != candidate || candidate != session || !sender.isTopLevel()
                         || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
                         || !(message instanceof org.json.JSONObject obj) || engine.getSession() != session
                         || !current.equals(sender.url) || !current.equals(obj.optString("url")))
@@ -1045,6 +1144,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cosmetic.dispose();
         if (findBar != null) findBar.close();
         invalidateDownloads(false);
         if (extension != null) {

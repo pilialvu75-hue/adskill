@@ -1,0 +1,7 @@
+# Explicit panel picker in the ordinary Gecko tab
+
+The combined candidate exposes “Hide a panel” only in the bottom toolbar; it is disabled when the current tab cannot host the selector. The menu in the address toolbar does not duplicate it. It never switches to Classic, touches Tor, lowers tracking protection, downloads scripts, or creates persistent rules.
+
+Only a native action on the current committed ordinary Gecko document enables the bundled extension. It requests activeTab and scripting, has no host permissions and only injects the bundled picker in the top frame. The user picks one eligible floating, marked advertisement or app promotion, sees its outline, and confirms separately. Restoring is available in the picker or through the same browser action. Hiding uses in-document visibility only; on pagehide it is restored. The picker offers no arbitrary element selector, no iframe editing, no paywall or consent bypass, and no subresource/media changes. A site may render its promotion in a form that is not eligible. It intentionally does not promise to hide BFM's banner or skip video ads.
+
+`node android/qa/tests/explicit-cosmetic.test.cjs` exercises the exact packaged source with a DOM/action fixture. It is not a GeckoView or Galaxy-physical test of this integrated patch. The earlier #177 disposable Android host proved GeckoView's action grant using the pinned Gecko dependency, not this picker or the product bottom-toolbar integration.
