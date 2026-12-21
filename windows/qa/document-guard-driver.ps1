@@ -207,7 +207,7 @@ Add-Type -TypeDefinition $native
     Mark 'QUERY_NOT_KEPT_AS_RECENTLY_CLOSED'
     Hit-Link 'Fixture outside result'
     $null = Wait-Until {
-        [SavedSitesSmoke]::Child($browser,'STATIC','Link bloccato: clic destro sul link o digita l’indirizzo HTTPS.') -ne [IntPtr]::Zero
+        [SavedSitesSmoke]::Child($browser,'STATIC',"Link bloccato: clic destro sul link o digita l’indirizzo HTTPS.") -ne [IntPtr]::Zero
     } 'ordinary search result outside the approved origin was stopped'
     if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'OUTWARD /address-entry') { throw 'Unapproved outside result reached the destination' }
     # Reopen the result document explicitly before testing the native command.
