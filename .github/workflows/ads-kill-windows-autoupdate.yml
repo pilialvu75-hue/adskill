@@ -211,6 +211,10 @@ jobs:
         shell: powershell
         timeout-minutes: 8
         run: ./windows/installer/smoke.ps1
+      - name: Verify interactive handoff from the installed public beta
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./windows/installer/handoff-smoke.ps1
       - name: Upload tested installer candidate
         uses: actions/upload-artifact@v4
         with:
