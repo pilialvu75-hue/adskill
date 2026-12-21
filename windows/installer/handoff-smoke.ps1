@@ -77,8 +77,10 @@ try {
   $exe = Join-Path $env:LOCALAPPDATA 'Programs\AIVEXUS\ADS Kill\AdsKill.Windows.exe'
   $bookmarks = Join-Path $env:LOCALAPPDATA 'AdsKill\saved-sites-v1.txt'
   if ((Test-Path $exe) -or (Test-Path $bookmarks)) { throw 'Synthetic profile is not pristine' }
-  $oldSetup = Start-Process (Join-Path $Root 'PreviousSetup.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
-  if (!$oldSetup.WaitForExit(60000) -or $oldSetup.ExitCode -ne 0) { throw 'Pinned predecessor Setup did not install' }
+  $predecessorLog = Join-Path $env:TEMP 'adskill-predecessor-setup.log'
+  $oldSetup = Start-Process (Join-Path $Root 'PreviousSetup.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $predecessorLog + '"') -PassThru
+  if (!$oldSetup.WaitForExit(60000)) { throw 'Pinned predecessor Setup timed out' }
+  if ($oldSetup.ExitCode -ne 0) { throw ("Pinned predecessor Setup did not install (exit " + $oldSetup.ExitCode + ")") }
   $expected = (Get-Content (Join-Path $Root 'expected.txt') -Raw).Trim()
   if ((Get-FileHash $exe -Algorithm SHA256).Hash -ceq $expected) { throw 'Need a distinct predecessor' }
   $null = New-Item (Split-Path $bookmarks) -ItemType Directory -Force
@@ -89,7 +91,8 @@ try {
   Mark 'OLD_INSTALLED_BROWSER_RUNNING'
 
   Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-  $wizard = Start-Process (Join-Path $Root 'CandidateSetup.exe') -ArgumentList '/LANG=english','/NORESTART' -PassThru
+  $candidateLog = Join-Path $env:TEMP 'adskill-candidate-setup.log'
+  $wizard = Start-Process (Join-Path $Root 'CandidateSetup.exe') -ArgumentList '/LANG=english','/NORESTART',('/LOG="' + $candidateLog + '"') -PassThru
   $tree = [System.Windows.Automation.TreeScope]
   $uia = [System.Windows.Automation.AutomationElement]
   $last = ''
@@ -131,6 +134,12 @@ try {
   Mark 'HANDOFF_PASS'
 } catch {
   Mark ("FAIL: " + $_.Exception.Message)
+  foreach ($log in @($predecessorLog,$candidateLog)) {
+    if ($log -and (Test-Path -LiteralPath $log -PathType Leaf)) {
+      Mark ("SETUP_LOG " + [IO.Path]::GetFileName($log))
+      Get-Content -LiteralPath $log -Tail 32 | ForEach-Object { Mark ("SETUP_LOG " + $_) }
+    }
+  }
   exit 1
 } finally {
   foreach ($process in @($newApp,$app,$wizard)) {
