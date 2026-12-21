@@ -145,12 +145,12 @@ public sealed class MainForm : Form
         _downloadUpdate = new Button { Text = "Scarica ZIP portatile",
             Width = 247, Height = 42, Enabled = false };
         updatesRow.Controls.Add(_checkUpdates);
-        updatesRow.Controls.Add(_downloadUpdate);
-        _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
-        _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
         var setup = new Button { Text = "Apri pagina del Setup", Width = 247, Height = 42 };
         setup.Click += (_, _) => OpenSetupReleasePage();
-        outer.Controls.Add(setup);
+        updatesRow.Controls.Add(setup);
+        outer.Controls.Add(_downloadUpdate);
+        _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
+        _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
         // Reopening settings never starts another update check. The elevated
         // standalone maintenance dashboard keeps its established behaviour.
         if (!fromBrowser) Shown += async (_, _) => await CheckUpdatesAsync();
