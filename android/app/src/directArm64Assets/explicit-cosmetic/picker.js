@@ -52,6 +52,11 @@
     fr:['Encarts publicitaires détectés','Aucun encart publicitaire admissible','Encart','Masquer cet encart','Annuler','Encart masqué sur cette page','Restaurer'],
     es:['Recuadros publicitarios detectados','No hay recuadros publicitarios aptos','Recuadro','Ocultar este recuadro','Cancelar','Recuadro oculto en esta página','Restaurar']
   })[lang] || ['Recognized advertising panels','No eligible advertising panels','Panel','Hide this panel','Cancel','Panel hidden on this page','Restore'];
+  const unavailable = ({
+    it:'Il riquadro è cambiato o non è più disponibile. Nessun riquadro è stato nascosto.',
+    fr:'L’encart a changé ou n’est plus disponible. Aucun encart n’a été masqué.',
+    es:'El recuadro cambió o ya no está disponible. No se ocultó ningún recuadro.'
+  })[lang] || 'The panel changed or is no longer available. No panel was hidden.';
   let changed = null, firstControl = null;
   const focusControl = () => firstControl?.focus({preventScroll:true});
   const close = () => {
@@ -87,13 +92,13 @@
   const render = (text) => { box.replaceChildren(info); firstControl = null; info.textContent = text; };
   const confirm = node => {
     const r = bounds(node);
-    if (!r) { close(); return; }
+    if (!r) { showCandidates(unavailable); return; }
     Object.assign(outline.style,{display:'block',top:r.top+'px',left:r.left+'px',width:r.width+'px',height:r.height+'px'});
     render(words[0]);
     button(words[3], () => {
       const now = bounds(node);
       if (!now || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
-        close(); return;
+        showCandidates(unavailable); return;
       }
       changed = {node,value:node.style.getPropertyValue('visibility'),
         priority:node.style.getPropertyPriority('visibility')};
@@ -105,14 +110,18 @@
     button(words[4],close);
     focusControl();
   };
-  const candidates = Array.from(document.querySelectorAll(marked)).slice(0,24).filter(bounds).slice(0,4);
-  render(candidates.length ? words[0] : words[1]);
-  candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
-  button(words[4],close);
+  const showCandidates = (status) => {
+    outline.style.display = 'none';
+    const candidates = Array.from(document.querySelectorAll(marked)).slice(0,24).filter(bounds).slice(0,4);
+    render(status || (candidates.length ? words[0] : words[1]));
+    candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
+    button(words[4],close);
+    focusControl();
+  };
   globalThis[stateKey] = close;
   window.addEventListener('pagehide',restore);
   document.addEventListener('visibilitychange',checkVisible);
   pane.append(outline,box);
   document.body.append(host);
-  focusControl();
+  showCandidates();
 })();
