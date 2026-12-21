@@ -329,3 +329,45 @@ adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-home-menu.xml"
 if grep -Fq 'Find in page' "$d/find-home-menu.xml"; then exit 1; fi
 test "$(count BLOCKED_PAGE)" = 4
 echo 'PASS: native Gecko find in page, match navigation, no match, dismiss/tab isolation, and no new requests.'
+
+# System Back should close the menu first, then traverse only the selected tab.
+wait_url() {
+  local url="$1" phase="$2"
+  for i in {1..15}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+    adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/back-address.xml"
+    if grep -Fq "text=\"https://www.mozilla.org/$url\"" "$d/back-address.xml"; then return; fi
+    sleep .4
+  done
+  echo "$phase did not show the expected fixture address: $url"
+  grep -oE 'text="https://www\.mozilla\.org/[^"]*"' "$d/back-address.xml" || true
+  return 1
+}
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+go 'pull-short?back=first'
+wait_count SHORT_READY 4
+wait_url 'pull-short?back=first' 'First fixture load'
+go 'pull-blocked?back=second'
+wait_count BLOCKED_READY 5
+wait_url 'pull-blocked?back=second' 'Second fixture load'
+tap 'Browser menu'
+# Do not send Back until the real dialog is visibly present and can receive it.
+wait_menu() {
+  for i in {1..15}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
+    if adb -s "$serial" exec-out cat /sdcard/burst.xml | grep -F 'text="History"' >/dev/null; then return; fi
+    sleep .4
+  done
+  echo 'Browser menu never appeared before Back'; return 1
+}
+wait_menu
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+wait_url 'pull-blocked?back=second' 'Back from the menu'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+wait_url 'pull-short?back=first' 'Back in tab history'
+tap 'Forward'
+wait_url 'pull-blocked?back=second' 'Forward in tab history'
+echo 'PASS: Android Back dismissed the modal, then navigated selected Gecko history. Forward returned to the next page.'

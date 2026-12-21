@@ -67,6 +67,7 @@ public final class EverydayBrowser extends Activity {
     private final EverydayCosmeticAction cosmetic = new EverydayCosmeticAction();
     private Button hidePanelTool;
     private boolean visible, ready, on;
+    private android.window.OnBackInvokedCallback browserSystemBack;
     private long generation;
     private EverydayAttachment downloads;
     private WebExtension.Port downloadProofPort;
@@ -162,9 +163,7 @@ public final class EverydayBrowser extends Activity {
         root.addView(canvas, new LinearLayout.LayoutParams(-1, 0, 1));
         var navigation = new LinearLayout(this);
         navigation.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
-        back = chromeButton(navigation, "‹", menuText("Indietro", "Précédent", "Back", "Atrás"), () -> {
-            if (session != null && tabs.get(session).back) { resetCommit(); session.goBack(); }
-        });
+        back = chromeButton(navigation, "‹", menuText("Indietro", "Précédent", "Back", "Atrás"), this::goBackInSelectedPage);
         forward = chromeButton(navigation, "›", menuText("Avanti", "Suivant", "Forward", "Adelante"), () -> {
             if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
         });
@@ -251,6 +250,38 @@ public final class EverydayBrowser extends Activity {
         return control;
     }
 
+    private boolean canGoBackInSelectedPage() {
+        var tab = tabs.get(session);
+        return visible && tab != null && !tab.localStart && !tab.access.active()
+                && tab.addressError == null && tab.back && engine.getSession() == session;
+    }
+
+    private boolean goBackInSelectedPage() {
+        if (!canGoBackInSelectedPage()) return false;
+        resetCommit();
+        session.goBack();
+        return true;
+    }
+
+    private void syncSystemBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        if (canGoBackInSelectedPage()) {
+            if (browserSystemBack == null) {
+                browserSystemBack = this::goBackInSelectedPage;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, browserSystemBack);
+            }
+        } else if (browserSystemBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(browserSystemBack);
+            browserSystemBack = null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")  // Kept for API 29–32.
+    @Override public void onBackPressed() {
+        if (!goBackInSelectedPage()) super.onBackPressed();
+    }
+
     private void reloadSelectedPage() {
         var tab = tabs.get(session);
         if (!visible || tab == null || tab.localStart || tab.access.active() || tab.addressError != null
@@ -277,6 +308,7 @@ public final class EverydayBrowser extends Activity {
 
     private void renderPosition() {
         if (addressClear != null) addressClear.refresh();
+        syncSystemBack();
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
         boolean start = tab.localStart && !tab.access.active();
@@ -305,7 +337,7 @@ public final class EverydayBrowser extends Activity {
             return;
         }
         titleView.setVisibility(android.view.View.GONE);
-        back.setEnabled(!start && tab.back);
+        back.setEnabled(canGoBackInSelectedPage());
         forward.setEnabled(!start && tab.forward);
         reload.setEnabled(!start && !tab.address.isEmpty());
     }
@@ -1001,6 +1033,7 @@ public final class EverydayBrowser extends Activity {
         super.onResume();
         if (engine != null) engine.setAutofillEnabled(dev.aivexus.adskill.BrowserStart.everydayAutofill(this));
         visible = true;
+        renderPosition();
         if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();
     }
@@ -1010,6 +1043,7 @@ public final class EverydayBrowser extends Activity {
         recentlyClosed.clear();
         for (Tab tab : tabs.values()) tab.reading = null;
         visible = false;
+        syncSystemBack();
         if (engine != null) engine.cancelRefreshGesture();
         invalidateDownloads(true);
         if (policy != null) {
