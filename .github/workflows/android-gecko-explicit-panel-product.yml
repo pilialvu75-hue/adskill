@@ -2,6 +2,7 @@ name: ADS Kill Gecko explicit panel picker product QA (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - android/app/src/directArm64Assets/explicit-cosmetic/**
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayCosmeticAction.java
       - android/qa/tests/explicit-cosmetic.test.cjs

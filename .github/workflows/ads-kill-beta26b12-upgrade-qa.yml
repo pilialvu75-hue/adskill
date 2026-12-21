@@ -1,0 +1,418 @@
+name: ADS Kill .26 beta11 to beta12 exact upgrade and French browser QA
+on:
+  pull_request:
+    paths: ['.github/workflows/ads-kill-beta26b12-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [classic, gecko]
+    env:
+      QA_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Install authentic source builds in sequence with a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          d="$RUNNER_TEMP/one-feed"
+          mkdir -p "$d"
+          # Pin the main source tree used for the earlier beta11 candidate.
+          git fetch --no-tags --depth=1 origin e53b745834c32004a091894991d054ea6156d004
+          git worktree add --detach "$d/input" e53b745834c32004a091894991d054ea6156d004
+          test "$(git -C "$d/input" rev-parse HEAD)" = "e53b745834c32004a091894991d054ea6156d004"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358" platform-tools emulator "$image"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          # For Gecko QA only, retain Gecko's x86_64 libraries on the emulator.
+          # The unmodified Classic leg still verifies stock packaging for both versions.
+          expected=ProtectedBrowserActivity
+          if [[ "$QA_BROWSER" == gecko ]]; then
+            expected=EverydayBrowser
+            python3 - "$d/input/android/app/build.gradle" android/app/build.gradle <<'PYG'
+          from pathlib import Path
+          import sys
+          original = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
+          for file in sys.argv[1:]:
+              p = Path(file)
+              source = p.read_text()
+              assert source.count(original) == 1, file
+              p.write_text(source.replace(original, "['armeabi-v7a', 'x86'].each { abi ->"))
+          PYG
+          fi
+          (cd "$d/input" && bash android/signing/build_classic_x86.sh)
+          gradle -p "$d/input/android" --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true
+          input="$d/input/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [[ "$QA_BROWSER" == classic ]]; then
+            (cd "$d/input" && bash android/signing/check_single_feed_beta2.sh "$input" 26-beta11)
+          fi
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true
+          candidate="$PWD/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [[ "$QA_BROWSER" == classic ]]; then
+            bash android/signing/check_single_feed_beta2.sh "$candidate" 26-beta12
+          else
+            for apk in "$input" "$candidate"; do
+              unzip -Z1 "$apk" > "$d/native-inventory"
+              grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+              grep -Fx lib/arm64-v8a/libxul.so "$d/native-inventory"
+            done
+          fi
+          "$bt/aapt" dump badging "$input" > "$d/old-id"
+          "$bt/aapt" dump badging "$candidate" > "$d/new-id"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='39' versionName='0.1.26-beta11'" "$d/old-id"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='40' versionName='0.1.26-beta12'" "$d/new-id"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$d/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/avdmanager" create avd -n singlefeed -k "$image" -p "$ANDROID_AVD_HOME/singlefeed.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
+            cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
+          fi
+          emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
+          "$bt/apksigner" verify --print-certs "$d/disposable.apk" > "$d/old-certs"
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/candidate.apk" "$candidate"
+          "$bt/apksigner" verify --print-certs "$d/candidate.apk" > "$d/new-certs"
+          grep -F 'certificate SHA-256 digest:' "$d/old-certs" > "$d/old-signer"
+          grep -F 'certificate SHA-256 digest:' "$d/new-certs" > "$d/new-signer"
+          cmp "$d/old-signer" "$d/new-signer"
+          for i in {1..100}; do
+            kill -0 "$pid"
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 install --no-incremental "$d/disposable.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/first"
+          grep -E 'versionCode=39( |$)' "$d/first"
+          boot_first="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/first" | head -n 1 | tr -d '\r')"
+          test -n "$boot_first"
+          # Seed only an isolated emulator using synthetic UI preferences, never user data.
+          adb -s emulator-5554 root
+          adb -s emulator-5554 wait-for-device
+          test "$(adb -s emulator-5554 shell id -u | tr -d '\r')" = 0
+          pkg=dev.aivexus.adskill.beta
+          app="/data/user/0/$pkg"
+          app_uid="$(adb -s emulator-5554 shell stat -c %u "$app" | tr -d '\r')"
+          [[ "$app_uid" =~ ^[0-9]+$ ]]
+          test "$app_uid" -gt 10000
+          adb -s emulator-5554 shell am force-stop "$pkg"
+          adb -s emulator-5554 shell mkdir -p "$app/shared_prefs"
+          printf '%s\n' '<map><string name="ui_language">fr</string><string name="ui_theme">dark</string><boolean name="auto_check" value="false" /></map>' > "$d/fixture.xml"
+          adb -s emulator-5554 push "$d/fixture.xml" /data/local/tmp/adskill-fixture.xml
+          adb -s emulator-5554 shell cp /data/local/tmp/adskill-fixture.xml "$app/shared_prefs/ads_kill.xml"
+          # Preserve two synthetic favorites across the same-package update.
+          python3 - "$d/test-bookmarks.db" <<'PYDB'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""PRAGMA user_version=2;
+                  CREATE TABLE bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE,
+                      title TEXT NOT NULL DEFAULT '', title_search TEXT NOT NULL DEFAULT '');
+                  CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL);""")
+              db.executemany("INSERT INTO bookmarks(url,title,title_search) VALUES(?,?,?)", [
+                  ("https://example.net/read/1", "Lecture QA", "lecture qa"),
+                  ("https://example.org/callback?token=synthetic", "Compte QA caché", "compte qa caché"),
+              ])
+          PYDB
+          adb -s emulator-5554 shell mkdir -p "$app/databases"
+          adb -s emulator-5554 push "$d/test-bookmarks.db" /data/local/tmp/adskill-bookmarks.db
+          adb -s emulator-5554 shell cp /data/local/tmp/adskill-bookmarks.db "$app/databases/saved_links.db"
+          adb -s emulator-5554 shell rm /data/local/tmp/adskill-bookmarks.db
+          adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/databases"
+          adb -s emulator-5554 shell chmod 660 "$app/databases/saved_links.db"
+          adb -s emulator-5554 shell restorecon -R "$app/databases"
+          adb -s emulator-5554 shell chown -R "$app_uid:$app_uid" "$app/shared_prefs"
+          adb -s emulator-5554 shell chmod 660 "$app/shared_prefs/ads_kill.xml"
+          adb -s emulator-5554 shell restorecon -R "$app/shared_prefs"
+          adb -s emulator-5554 shell rm /data/local/tmp/adskill-fixture.xml
+          sleep 2
+          adb -s emulator-5554 install --no-incremental -r "$d/candidate.apk"
+          adb -s emulator-5554 shell dumpsys package dev.aivexus.adskill.beta > "$d/next"
+          grep -E 'versionCode=40( |$)' "$d/next"
+          boot_next="$(sed -n 's/^[[:space:]]*firstInstallTime=//p' "$d/next" | head -n 1 | tr -d '\r')"
+          test "$boot_first" = "$boot_next"
+          test "$app_uid" = "$(adb -s emulator-5554 shell stat -c %u "$app" | tr -d '\r')"
+          adb -s emulator-5554 exec-out cat "$app/shared_prefs/ads_kill.xml" > "$d/preferences-after.xml"
+          cmp "$d/fixture.xml" "$d/preferences-after.xml"
+          if adb -s emulator-5554 install --no-incremental -r "$d/disposable.apk" > "$d/downgrade" 2>&1; then
+            echo "Unexpected downgrade succeeded"; exit 1
+          fi
+          grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE' "$d/downgrade"
+          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -E 'versionCode=40( |$)'
+          echo 'Upgrade retained app identity and data; Android rejected a return to the older version.'
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/dev.aivexus.adskill.MainActivity"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          adb -s emulator-5554 shell dumpsys package "$pkg" | grep -F 'primaryCpuAbi=x86_64'
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/french.xml"
+            if grep -Fq 'Tous les favoris' "$d/french.xml"; then break; fi
+          done
+          python3 - "$d/french.xml" "$QA_BROWSER" <<'PYCODE'
+          import sys, re, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          def unique(label):
+              matched=[n for n in nodes if n.get("content-desc")==label]
+              assert len(matched)==1,label
+              return matched[0]
+          address=unique("Rechercher ou saisir une adresse")
+          tabs=unique("Onglets (1/8)" if sys.argv[2] == "classic" else "Choisir un onglet")
+          rect=lambda n: list(map(int,re.findall(r"[0-9]+",n.get("bounds"))))
+          a,c=map(rect,(address,tabs))
+          assert c[1]>a[3],(a,c)
+          assert not any(n.get("content-desc")=="Ouvrir l’adresse" for n in nodes), "extra Go button"
+          assert any(n.get("text")=="Tous les favoris" for n in nodes), [n.get("text") for n in nodes if n.get("text")]
+          unique("Lecture QA")
+          assert not any(n.get("content-desc")=="Compte QA caché" for n in nodes)
+          PYCODE
+          tap_from() {
+            local xy x y
+            xy="$(python3 - "$1" "$2" "${3:-clickable}" <<'PY'
+          import sys, re, xml.etree.ElementTree as ET
+          n=next(n for n in ET.parse(sys.argv[1]).iter("node") if sys.argv[2] in (n.get("content-desc"),n.get("text")) and (sys.argv[3]=="row" or n.get("clickable")=="true"))
+          a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds")))
+          print((a+c)//2,(b+d)//2)
+          PY
+            )"
+            read -r x y <<<"$xy"
+            adb -s emulator-5554 shell input tap "$x" "$y"
+          }
+          echo 'Named shortcut and complete Favorites control verified.'
+          tap_from "$d/french.xml" 'Tous les favoris'
+          for i in {1..10}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/activities"
+            if grep -Eq 'topResumedActivity.*SavedLinksActivity' "$d/activities"; then break; fi
+            sleep 1
+          done
+          grep -E 'topResumedActivity.*SavedLinksActivity' "$d/activities" || { grep 'topResumedActivity' "$d/activities"; exit 1; }
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/favorites.xml"
+          grep -Fq 'Rechercher par nom ou adresse' "$d/favorites.xml"
+          ! grep -Fq 'Précédents' "$d/favorites.xml"
+          ! grep -Fq 'Suivants' "$d/favorites.xml"
+          echo 'French Favorites page has no inert paging shortcuts.'
+          # Reproduce opening a non-root HTTPS bookmark through the full list and
+          # its Open action, not merely through a home tile.
+          tap_from "$d/favorites.xml" 'Lecture QA' row
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/actions.xml"
+          tap_from "$d/actions.xml" 'Ouvrir en navigation protégée' row
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/list-opened.xml"
+            if grep -Fq 'https://example.net/read/1' "$d/list-opened.xml"; then break; fi
+          done
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          python3 - "$d/list-opened.xml" <<'PYLIST'
+          import sys, xml.etree.ElementTree as ET
+          assert any(n.get("content-desc") == "Rechercher ou saisir une adresse"
+                     and n.get("text") == "https://example.net/read/1"
+                     for n in ET.parse(sys.argv[1]).iter("node")), "Saved page not passed to the address field"
+          PYLIST
+          echo 'Opening from the full Favorites list submitted the exact saved HTTPS subpage.'
+          tap_from "$d/list-opened.xml" 'Nouvel onglet'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/back.xml"
+          tap_from "$d/back.xml" 'Rechercher ou saisir une adresse'
+          adb -s emulator-5554 shell input text 'https://example.org/'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/focused.xml"
+          grep -Fq 'Effacer l’adresse' "$d/focused.xml" || { echo 'Missing clear action'; exit 1; }
+          echo 'French clear action shown in the address field.'
+          adb -s emulator-5554 shell input keyevent KEYCODE_ENTER
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/navigated.xml"
+          grep -Fq 'https://example.org/' "$d/navigated.xml" || { echo 'Enter did not submit the exact HTTPS URL'; exit 1; }
+          echo 'Physical Enter submitted the address.'
+          tap_from "$d/navigated.xml" 'Nouvel onglet'
+          for try in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/shortcut.xml"
+            if grep -Fq 'content-desc="Lecture QA"' "$d/shortcut.xml"; then break; fi
+          done
+          tap_from "$d/shortcut.xml" 'Lecture QA'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
+          grep -Fq 'https://example.net/read/1' "$d/opened.xml"
+          # Open settings by the real browser menu and check the French report.
+          tap_from "$d/opened.xml" 'Menu du navigateur'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/browser-menu.xml"
+          tap_from "$d/browser-menu.xml" 'Paramètres' row
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings.xml"
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
+          python3 - "$d/settings.xml" <<'PYSET'
+          import sys, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          settings=[n for n in nodes if n.get("text") == "Paramètres"]
+          assert len(settings)==1 and settings[0].get("clickable")=="false", "Settings should be a heading only"
+          assert any(n.get("text")=="Navigateur par défaut" for n in nodes), "Settings content absent"
+          assert any(n.get("text")=="PROTECTION" and n.get("clickable")=="true" for n in nodes), "Protection navigation absent"
+          PYSET
+          tap_from "$d/settings.xml" 'PROTECTION'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/protection.xml"
+          tap_from "$d/protection.xml" 'Paramètres'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
+          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"
+          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
+          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          echo 'PASS: one Settings heading, direct browser options, and working Protection navigation.'
+          # Install a disposable, offline IME to exercise the editor action via the
+          # actual Android InputConnection. No key event or ADS Kill test build.
+          ime="$d/qa-ime"
+          mkdir -p "$ime/res/xml" "$ime/classes" "$ime/dex"
+          cat >"$ime/AndroidManifest.xml" <<'IME_MANIFEST'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.aivexus.adsqaime">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+            <application android:label="ADS Kill offline QA keyboard">
+              <service android:name=".QaIme" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+                <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+                <meta-data android:name="android.view.im" android:resource="@xml/ime"/>
+              </service>
+            </application>
+          </manifest>
+          IME_MANIFEST
+          cat >"$ime/res/xml/ime.xml" <<'IME_XML'
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android" />
+          IME_XML
+          cat >"$ime/QaIme.java" <<'IME_JAVA'
+          package dev.aivexus.adsqaime;
+          import android.inputmethodservice.InputMethodService;
+          import android.view.View;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputConnection;
+          import android.widget.Button;
+          public final class QaIme extends InputMethodService {
+              private Button go;
+              private void render() {
+                  if (go == null) return;
+                  EditorInfo editor = getCurrentInputEditorInfo();
+                  boolean eligible = editor != null && "dev.aivexus.adskill.beta".equals(editor.packageName)
+                          && (editor.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
+                  go.setEnabled(eligible);
+                  go.setText(eligible ? "QA IME Go" : "QA IME action unavailable");
+                  if (eligible) go.post(() -> {
+                      int[] origin = new int[2];
+                      go.getLocationOnScreen(origin);
+                      if (go.isShown() && go.getWidth() > 0 && go.getHeight() > 0)
+                          android.util.Log.i("AdsQaIme", "GO_BUTTON " + (origin[0] + go.getWidth()/2)
+                                  + " " + (origin[1] + go.getHeight()/2));
+                  });
+              }
+              @Override public View onCreateInputView() {
+                  go = new Button(this);
+                  go.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> render());
+                  go.setOnClickListener(v -> {
+                      InputConnection connection = getCurrentInputConnection();
+                      if (connection != null && go.isEnabled())
+                          android.util.Log.i("AdsQaIme", "GO_CLICK accepted="
+                                  + connection.performEditorAction(EditorInfo.IME_ACTION_GO));
+                  });
+                  render();
+                  return go;
+              }
+              @Override public void onStartInputView(EditorInfo info, boolean restarting) {
+                  super.onStartInputView(info, restarting);
+                  android.util.Log.i("AdsQaIme", "INPUT_VIEW package=" + info.packageName
+                          + " action=" + (info.imeOptions & EditorInfo.IME_MASK_ACTION));
+                  render();
+              }
+              @Override public void onWindowShown() {
+                  super.onWindowShown();
+                  render();
+                  if (go != null) go.postDelayed(this::render, 350);
+              }
+          }
+          IME_JAVA
+          platform="$ANDROID_HOME/platforms/android-37.2/android.jar"
+          "$bt/aapt2" compile --dir "$ime/res" -o "$ime/res.zip"
+          "$bt/aapt2" link -I "$platform" --manifest "$ime/AndroidManifest.xml" -o "$ime/resources.apk" "$ime/res.zip"
+          javac --release 11 -classpath "$platform" -d "$ime/classes" "$ime/QaIme.java"
+          "$bt/d8" --min-api 29 --lib "$platform" --output "$ime/dex" "$ime/classes/dev/aivexus/adsqaime/QaIme.class"
+          (cd "$ime/dex" && zip -q "$ime/resources.apk" classes.dex)
+          "$bt/zipalign" -f 4 "$ime/resources.apk" "$ime/aligned.apk"
+          "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$ime/signed.apk" "$ime/aligned.apk"
+          # Wait for the emulator's input-method service registry, not merely APK install.
+          adb -s emulator-5554 install --no-incremental "$ime/signed.apk"
+          ime_id=""
+          for attempt in {1..20}; do
+            adb -s emulator-5554 shell ime list -a -s | tr -d '\r' > "$d/ime-registered"
+            ime_id="$(grep -m1 -E '^dev\.aivexus\.adsqaime/(\.QaIme|dev\.aivexus\.adsqaime\.QaIme)$' "$d/ime-registered" || true)"
+            if [[ -n "$ime_id" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$ime_id" || { cat "$d/ime-registered"; exit 1; }
+          adb -s emulator-5554 shell ime enable "$ime_id"
+          adb -s emulator-5554 shell ime set "$ime_id"
+          adb -s emulator-5554 shell settings put secure show_ime_with_hard_keyboard 1
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-start.xml"
+          tap_from "$d/ime-start.xml" 'Nouvel onglet'
+          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-home.xml"
+          adb -s emulator-5554 logcat -c
+          tap_from "$d/ime-home.xml" 'Rechercher ou saisir une adresse'
+          adb -s emulator-5554 shell input text 'https://example.org/ime-go'
+          for attempt in {1..15}; do
+            adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
+            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+).*/\1/p' "$d/ime-log" | tail -n 1)"
+            if [[ -n "$point" ]]; then break; fi
+            sleep 1
+          done
+          if [[ -z "$point" ]]; then
+            echo "QA IME did not expose a visible Go button after focusing the browser address field"
+            adb -s emulator-5554 shell dumpsys input_method | grep -Ei 'inputshown|curmethodid|focusedwindow|imeoptions|InputMethodInfo|mShowRequested' || true
+            cat "$d/ime-log"
+            exit 1
+          fi
+          read -r x y <<<"$point"
+          adb -s emulator-5554 shell input tap "$x" "$y"
+          for attempt in {1..10}; do
+            adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
+            if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
+            sleep 1
+          done
+          grep -F 'GO_CLICK accepted=true' "$d/ime-log"
+          for attempt in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
+            if ! grep -Fq 'Tous les favoris' "$d/ime-submitted.xml"; then break; fi
+          done
+          python3 - "$d/ime-submitted.xml" <<'PYIME'
+          import sys, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          assert any(n.get("content-desc")=="Rechercher ou saisir une adresse"
+                     and n.get("text")=="https://example.org/ime-go" and n.get("focused")=="false"
+                     for n in nodes), "Go did not submit the exact HTTPS URL from the address field"
+          assert not any(n.get("text") in ("QA IME Go", "Tous les favoris") for n in nodes), "Go did not dismiss the keyboard and browser home"
+          PYIME
+          echo "PASS: $QA_BROWSER software IME Go submitted the exact URL through Android InputConnection." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "PASS: $QA_BROWSER Android 15 upgrade 39→40 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
