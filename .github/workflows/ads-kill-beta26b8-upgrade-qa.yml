@@ -279,11 +279,23 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/protection.xml"
           tap_from "$d/protection.xml" 'Paramètres'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
-          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"
+          for retry in {1..5}; do
+            adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
+            if grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"; then break; fi
+          done
+          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml" || { echo 'Protection return did not show French Settings'; exit 1; }
           adb -s emulator-5554 shell input keyevent KEYCODE_BACK
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          for retry in {1..10}; do
+            adb -s emulator-5554 shell dumpsys activity activities > "$d/settings-browser-activities"
+            if grep -Eq "topResumedActivity.*$expected" "$d/settings-browser-activities"; then break; fi
+            sleep 1
+          done
+          grep -E "topResumedActivity.*$expected" "$d/settings-browser-activities" || {
+            echo 'One Back action did not return from Settings to the expected browser'
+            grep 'topResumedActivity' "$d/settings-browser-activities" || true
+            exit 1
+          }
           echo 'PASS: one Settings heading, direct browser options, and working Protection navigation.'
           # Install a disposable, offline IME to exercise the editor action via the
           # actual Android InputConnection. No key event or ADS Kill test build.
