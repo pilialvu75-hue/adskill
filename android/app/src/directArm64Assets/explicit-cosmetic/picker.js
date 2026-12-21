@@ -15,7 +15,10 @@
       [...node.classList].some(token => /^pax3wrap-[a-z0-9]{2,30}$/.test(token)))
   );
   const standardPanel = 'aside[aria-label],aside[data-ad-slot],aside[data-app-promotion]';
-  const marked = legacyVendorHost ? standardPanel + ',' + vendorPanel : standardPanel;
+  // Publishing templates also use DIV/SECTION; require both an ad slot and an exact ad label.
+  const explicitAdContainer = 'div[data-ad-slot][aria-label],section[data-ad-slot][aria-label]';
+  const siteIndependentPanels = standardPanel + ',' + explicitAdContainer;
+  const marked = legacyVendorHost ? siteIndependentPanels + ',' + vendorPanel : siteIndependentPanels;
   const sensitive = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,video,audio,iframe,embed,object,input,textarea,select,article,main,[data-nosnippet]';
   const blocked = /paywall|subscribe|abonne|abbona|consent|cookie|captcha|privac|payment|checkout|sign.?in|log.?in/i;
   const label = /^(?:ad(?:vertisement)?|pub(?:licit[eé])?|annonce publicitaire|annuncio pubblicitario|pubblicit[aà]|publicidad|app promotion|promotion de l.application|promozione app)$/i;
@@ -23,9 +26,11 @@
     if (!node.isConnected || !node.matches(marked) || node.parentElement !== document.body
         || node.matches(sensitive) || node.querySelector(sensitive)
         || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
-    if (!node.matches(standardPanel) && !verifiedVendorMarker(node)) return null;
-    if (!verifiedVendorMarker(node) && !label.test((node.getAttribute('aria-label') || '').trim())
-        && !node.hasAttribute('data-ad-slot') && node.getAttribute('data-app-promotion') !== 'true') return null;
+    const vendor = verifiedVendorMarker(node);
+    const adLabel = label.test((node.getAttribute('aria-label') || '').trim());
+    if (!vendor && !(node.matches(standardPanel)
+        && (adLabel || node.hasAttribute('data-ad-slot') || node.getAttribute('data-app-promotion') === 'true'))
+        && !(node.matches(explicitAdContainer) && adLabel)) return null;
     const css = getComputedStyle(node), r = node.getBoundingClientRect();
     return css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
       && r.width >= 100 && r.height >= 35 && r.left >= 0 && r.top >= 0
@@ -112,7 +117,12 @@
   };
   const showCandidates = (status) => {
     outline.style.display = 'none';
-    const candidates = Array.from(document.querySelectorAll(marked)).slice(0,24).filter(bounds).slice(0,4);
+    // Bound the expensive eligibility tests separately from the visible choices.
+    const candidates = [];
+    const possible = document.querySelectorAll(marked);
+    for (let i = 0; i < Math.min(possible.length, 96) && candidates.length < 4; i++) {
+      if (bounds(possible[i])) candidates.push(possible[i]);
+    }
     render(status || (candidates.length ? words[0] : words[1]));
     candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
     button(words[4],close);

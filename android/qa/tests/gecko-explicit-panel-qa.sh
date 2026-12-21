@@ -25,10 +25,18 @@ fixture = '''
                 <title>Panel content QA</title><main style="height:1300px">
                 <h1>Panel content QA</h1><video id="qa-media" controls width="180" height="90"></video>
                 <p id="qa-consent" role="dialog">Cookie consent fixture</p></main>
-                <aside id="qa-ad" aria-label="Advertisement" style="position:fixed;bottom:15px;left:8px;
-                    width:190px;height:60px;background:#fff2b0;">Marked fixture ad</aside>
+                <div id="qa-ad" data-ad-slot="fixture" aria-label="Advertisement" style="position:fixed;bottom:15px;left:8px;
+                    width:190px;height:60px;background:#fff2b0;">Marked fixture ad</div>
                 <script>
                 const ad=document.querySelector('#qa-ad');
+                const earlier=document.createDocumentFragment();
+                for(let i=0;i<26;i++){
+                  const hidden=document.createElement('aside');
+                  hidden.setAttribute('aria-label','Advertisement');
+                  hidden.hidden=true;
+                  earlier.append(hidden);
+                }
+                ad.before(earlier);
                 const safe=()=>['#qa-media','#qa-consent'].every(s=>getComputedStyle(document.querySelector(s)).visibility==='visible');
                 const say=path=>fetch('/'+path,{cache:'no-store'});
                 let last=getComputedStyle(ad).visibility;

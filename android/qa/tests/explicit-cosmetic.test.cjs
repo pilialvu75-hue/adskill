@@ -38,7 +38,7 @@ function fake(vendorHost = 'publisher.example.test') {
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
     createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
-  const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins');
+  const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins'), generic=mk('div');
   for(const node of [ad,consent,player,vendor,slot]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
     node.hasAttribute=()=>false;node.matches=selector=>node.tag === 'aside' ? selector.startsWith('aside') :
@@ -47,6 +47,13 @@ function fake(vendorHost = 'publisher.example.test') {
       selector.includes('pax3wrap-');
     node.getBoundingClientRect=()=>({x:10,y:440,top:440,left:10,bottom:540,right:260,width:250,height:100});
   }
+  generic.parentElement=doc.body;
+  generic.adLabel='Advertisement'; generic.isMarked=true;
+  generic.getAttribute=name=>name==='aria-label'?generic.adLabel:null;
+  generic.hasAttribute=name=>name==='data-ad-slot' && generic.isMarked;
+  generic.matches=selector=>generic.isMarked && selector.includes(generic.tag+'[data-ad-slot][aria-label]');
+  generic.querySelector=()=>null;
+  generic.getBoundingClientRect=ad.getBoundingClientRect;
   ad.querySelector=()=>null;
   vendor.className='pubadx-adcash-sticky';vendor.querySelector=()=>null;
   slot.querySelector=()=>null; slot.zone=''; slot.getAttribute=name=>name==='data-zoneid'?slot.zone:null;
@@ -64,7 +71,7 @@ function fake(vendorHost = 'publisher.example.test') {
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,vendor,slot,consent,player,run,site,buttons,events,doc};
+  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,doc};
 }
 
 (async()=>{
@@ -133,5 +140,29 @@ function fake(vendorHost = 'publisher.example.test') {
   t=fake('manhuaplus.com'); t.vendor.className='pax3wrap-ab31';
   t.vendor.classList=['pax3wrap-ab31']; t.vendor.querySelector=()=>({tag:'iframe'}); t.run();
   assert.equal(t.buttons().length,2,'wrapper containing iframe is still rejected');
+  for (const [tag, site] of [['div', 'one.example.test'], ['section', 'two.example.test']]) {
+    t=fake(site); t.generic.tag=tag; t.doc.querySelectorAll=()=>[t.generic]; t.run();
+    assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel'],tag+' with exact ad evidence');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'hidden');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'');
+  }
+  for (const conflict of [
+      n=>{n.isMarked=false;},
+      n=>{n.adLabel='Article tools';},
+      n=>{n.textContent='Cookie choices';},
+      n=>{n.querySelector=()=>({tag:'iframe'});},
+      n=>{n.querySelector=()=>({tag:'form'});},
+      n=>{n.parentElement={tag:'main'};}
+  ]) {
+    t=fake(); conflict(t.generic); t.doc.querySelectorAll=()=>[t.generic]; t.run();
+    assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'missing evidence or sensitive container');
+  }
+  t=fake(); t.doc.querySelectorAll=()=>Array(26).fill(t.consent).concat(t.ad); t.run();
+  assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel'],'invalid early matches do not consume result budget');
+  t=fake(); t.doc.querySelectorAll=()=>Array(96).fill(t.consent).concat(t.ad); t.run();
+  assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'scan budget is bounded');
+  t=fake(); t.doc.querySelectorAll=()=>Array(12).fill(t.ad); t.run();
+  assert.equal(t.buttons().length,5,'four visible choices and Cancel');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
