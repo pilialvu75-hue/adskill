@@ -11,8 +11,19 @@ finish() {
     timeout 6 adb devices -l || true
     test ! -f "$tmp/ui.xml" || cat "$tmp/ui.xml"
   fi
-  if [[ -n "${emulator_pid:-}" ]]; then kill "$emulator_pid" 2>/dev/null || true; fi
-  rm -rf "$tmp"
+  if [[ -n "${emulator_pid:-}" ]]; then
+    kill "$emulator_pid" 2>/dev/null || true
+    for ((attempt=0; attempt<30; attempt++)); do
+      kill -0 "$emulator_pid" 2>/dev/null || break
+      sleep 1
+    done
+    if kill -0 "$emulator_pid" 2>/dev/null; then
+      kill -KILL "$emulator_pid" 2>/dev/null || true
+    fi
+    wait "$emulator_pid" 2>/dev/null || true
+  fi
+  if ! rm -rf "$tmp" && (( status == 0 )); then status=1; fi
+  exit "$status"
 }
 trap finish EXIT
 sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
