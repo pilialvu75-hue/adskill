@@ -5,6 +5,8 @@ on:
       - labs/gecko-trusted-request/fixture/refresh_*
       - android/app/build.gradle
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/RecentlyClosedTab.java
+      - android/tests/RefreshReleaseDecisionTest.java
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/RefreshReleaseDecision.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayRefreshView.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
       - .github/workflows/android-pull-to-refresh-ui.yml
@@ -29,13 +31,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - name: Verify the reopen guard in this same checkout
+      - name: Verify release timing and reopen guard in this same checkout
         run: |
           set -euo pipefail
           cd "$(git rev-parse --show-toplevel)"
           d=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
           javac -d "$RUNNER_TEMP/closed-tab-jvm" "$d"/{HttpsNavigation,EverydayAddress,CommittedPublicDocument,RecentlyClosedTab}.java android/tests/RecentlyClosedTabTest.java
           java -cp "$RUNNER_TEMP/closed-tab-jvm" dev.aivexus.geckoprobe.RecentlyClosedTabTest
+          javac -d "$RUNNER_TEMP/refresh-jvm" "$d/RefreshReleaseDecision.java" android/tests/RefreshReleaseDecisionTest.java
+          java -cp "$RUNNER_TEMP/refresh-jvm" dev.aivexus.geckoprobe.RefreshReleaseDecisionTest
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail

@@ -12,7 +12,6 @@ import org.mozilla.geckoview.PanZoomController;
 /** Observes the gesture without intercepting page touches or dispatching any event twice. */
 final class EverydayRefreshView extends GeckoView {
     private static final long MAX_GESTURE_MS = 1_600;
-    private static final long APZ_RELEASE_GRACE_MS = 120;
     private static final float VERTICAL_BIAS = 1.65f;
     private final Supplier<Runnable> candidate;
     private final float threshold;
@@ -23,8 +22,7 @@ final class EverydayRefreshView extends GeckoView {
     private static final class Pending {
         final float left, top;
         final Runnable refresh;
-        boolean engineAllows;
-        long releasedAt = -1;
+        final RefreshReleaseDecision result = new RefreshReleaseDecision();
         Pending(float left, float top, Runnable refresh) {
             this.left = left;
             this.top = top;
@@ -49,19 +47,17 @@ final class EverydayRefreshView extends GeckoView {
         super.onWindowFocusChanged(hasWindowFocus);
     }
 
-    private void refreshIfAllowed(Pending start) {
-        if (pending != start || start.releasedAt < 0 || !start.engineAllows) return;
-        // The affirmative answer must belong to this gesture and arrive promptly.
-        if (SystemClock.uptimeMillis() - start.releasedAt > APZ_RELEASE_GRACE_MS) {
+    private void applyDecision(Pending start, RefreshReleaseDecision.Action action) {
+        if (action == RefreshReleaseDecision.Action.CANCEL) {
             cancelRefreshGesture();
-            return;
+        } else if (action == RefreshReleaseDecision.Action.RELOAD) {
+            // Reload after Gecko has received ACTION_UP, never after another gesture.
+            post(() -> {
+                if (pending != start) return;
+                cancelRefreshGesture();
+                start.refresh.run();
+            });
         }
-        // Reload only after Gecko has received ACTION_UP, and never after a new gesture.
-        post(() -> {
-            if (pending != start) return;
-            cancelRefreshGesture();
-            start.refresh.run();
-        });
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -88,13 +84,12 @@ final class EverydayRefreshView extends GeckoView {
                     // directions and an affirmative vertical overscroll flag.
                     // Content-handled/ignored, CSS vetoes and nested scroll keep
                     // the default behavior; all document/gesture guards still apply.
-                    start.engineAllows = verticalOverscroll
+                    boolean engineAllows = verticalOverscroll
                             && ((kind == PanZoomController.INPUT_RESULT_HANDLED
                                     && (directions & PanZoomController.SCROLLABLE_FLAG_TOP) == 0)
                                 || (kind == PanZoomController.INPUT_RESULT_UNHANDLED
                                     && directions == PanZoomController.SCROLLABLE_FLAG_NONE));
-                    if (start.engineAllows) refreshIfAllowed(start);
-                    else cancelRefreshGesture();
+                    applyDecision(start, start.result.answer(engineAllows, SystemClock.uptimeMillis()));
                 }
             }, failure -> {
                 if (pending == start) cancelRefreshGesture();
@@ -118,18 +113,12 @@ final class EverydayRefreshView extends GeckoView {
             if (!deliberate) cancelRefreshGesture();
             boolean handled = super.onTouchEvent(event);
             if (deliberate && pending == start) {
-                start.releasedAt = event.getEventTime();
-                if (start.engineAllows) {
-                    // Preserve already-established eligibility even after a busy UI frame.
-                    post(() -> {
-                        if (pending != start) return;
-                        cancelRefreshGesture();
-                        start.refresh.run();
-                    });
-                } else {
+                var decision = start.result.release(event.getEventTime());
+                applyDecision(start, decision);
+                if (decision == RefreshReleaseDecision.Action.WAIT) {
                     postDelayed(() -> {
-                        if (pending == start && !start.engineAllows) cancelRefreshGesture();
-                    }, APZ_RELEASE_GRACE_MS);
+                        if (pending == start && start.result.waiting()) cancelRefreshGesture();
+                    }, RefreshReleaseDecision.GRACE_MS);
                 }
             }
             return handled;
