@@ -48,10 +48,15 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
-    public static bool Pointer(IntPtr expected,int x,int y) {
+    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+    public static bool Choose(IntPtr dialog,int id) {
+        if (GetForegroundWindow()!=dialog || GetDlgItem(dialog,id)==IntPtr.Zero) return false;
+        return Post(dialog,0x0111,(IntPtr)id,GetDlgItem(dialog,id));
+    }
+    public static bool Pointer(IntPtr expected,int x,int y,bool right) {
         if (GetForegroundWindow()!=expected || !SetCursorPos(x,y)) return false;
-        mouse_event(2u,0,0,0,UIntPtr.Zero);
-        mouse_event(4u,0,0,0,UIntPtr.Zero);
+        mouse_event(right ? 8u : 2u,0,0,0,UIntPtr.Zero);
+        mouse_event(right ? 16u : 4u,0,0,0,UIntPtr.Zero);
         return true;
     }
     private delegate bool EnumFn(IntPtr h, IntPtr context);
@@ -129,7 +134,7 @@ Add-Type -TypeDefinition $native
         $input = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'address box'
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
     }
-    function Hit-Link([string]$caption) {
+    function Hit-Link([string]$caption,[bool]$right=$false) {
         $rootNode = [Windows.Automation.AutomationElement]::FromHandle($browser)
         $name = [Windows.Automation.PropertyCondition]::new(
             [Windows.Automation.AutomationElement]::NameProperty, $caption)
@@ -138,7 +143,7 @@ Add-Type -TypeDefinition $native
             if (!$link -or $link.Current.IsOffscreen) { return $false }
             $rect = $link.Current.BoundingRectangle
             if ($rect.IsEmpty) { return $false }
-            [SavedSitesSmoke]::Pointer($browser,[int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))
+            [SavedSitesSmoke]::Pointer($browser,[int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2),$right)
         } $caption
     }
     function Submit-Address {
@@ -202,10 +207,56 @@ Add-Type -TypeDefinition $native
     Mark 'QUERY_NOT_KEPT_AS_RECENTLY_CLOSED'
     Hit-Link 'Fixture outside result'
     $null = Wait-Until {
-        [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero -or
-        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
+        [SavedSitesSmoke]::Child($browser,'STATIC','Link bloccato: clic destro sul link o digita l’indirizzo HTTPS.') -ne [IntPtr]::Zero
     } 'ordinary search result outside the approved origin was stopped'
     if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'OUTWARD /address-entry') { throw 'Unapproved outside result reached the destination' }
+    # Reopen the result document explicitly before testing the native command.
+    Set-Url $browser 'fixture navigation'
+    Submit-Address
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'fresh tests for native link menu'
+    function Open-ConfirmedLinkMenu {
+        Hit-Link 'Fixture confirmable result' $true
+        $name = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, 'Apri link in nuova scheda')
+        $process = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$p.Id)
+        $condition = [Windows.Automation.AndCondition]::new($name,$process)
+        $null = Wait-Until {
+            $item = [Windows.Automation.AutomationElement]::RootElement.FindFirst(
+                [Windows.Automation.TreeScope]::Descendants,$condition)
+            if (!$item -or $item.Current.IsOffscreen) { return $false }
+            $pattern = $null
+            if (!$item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+                return $false
+            }
+            $pattern.Invoke()
+            return $true
+        } 'native Open link in new tab command'
+        return Wait-Until {
+            [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito')
+        } 'native confirmation'
+    }
+    function Confirmed-Count {
+        return @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count
+    }
+    $dialog = Open-ConfirmedLinkMenu
+    if ((Confirmed-Count) -ne 0) { throw 'Target fetched before confirmation' }
+    if (![SavedSitesSmoke]::Choose($dialog,7)) { throw 'Decline was not delivered' }
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero
+    } 'decline dismissed confirmation'
+    if ((Confirmed-Count) -ne 0) { throw 'Declined target fetched' }
+    $dialog = Open-ConfirmedLinkMenu
+    if ((Confirmed-Count) -ne 0) { throw 'Target fetched while second confirmation was open' }
+    if (![SavedSitesSmoke]::Choose($dialog,6)) { throw 'Approval was not delivered' }
+    Expect-Document 'https://example.org/confirmed-entry' 'approved exact destination in new tab'
+    if ((Confirmed-Count) -ne 1 -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -eq [IntPtr]::Zero) {
+        throw 'Expected one destination request and an additional tab'
+    }
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'original source when closing destination tab'
+    Mark 'CONFIRMED_LINK_ZERO_BEFORE_ONE_AFTER_AND_SOURCE_KEPT'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
     Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
