@@ -1,6 +1,7 @@
 package dev.aivexus.geckoprobe;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityManager;
@@ -11,6 +12,7 @@ import org.mozilla.geckoview.PanZoomController;
 /** Observes the gesture without intercepting page touches or dispatching any event twice. */
 final class EverydayRefreshView extends GeckoView {
     private static final long MAX_GESTURE_MS = 1_600;
+    private static final long APZ_RELEASE_GRACE_MS = 120;
     private static final float VERTICAL_BIAS = 1.65f;
     private final Supplier<Runnable> candidate;
     private final float threshold;
@@ -22,6 +24,7 @@ final class EverydayRefreshView extends GeckoView {
         final float left, top;
         final Runnable refresh;
         boolean engineAllows;
+        long releasedAt = -1;
         Pending(float left, float top, Runnable refresh) {
             this.left = left;
             this.top = top;
@@ -46,6 +49,21 @@ final class EverydayRefreshView extends GeckoView {
         super.onWindowFocusChanged(hasWindowFocus);
     }
 
+    private void refreshIfAllowed(Pending start) {
+        if (pending != start || start.releasedAt < 0 || !start.engineAllows) return;
+        // The affirmative answer must belong to this gesture and arrive promptly.
+        if (SystemClock.uptimeMillis() - start.releasedAt > APZ_RELEASE_GRACE_MS) {
+            cancelRefreshGesture();
+            return;
+        }
+        // Reload only after Gecko has received ACTION_UP, and never after a new gesture.
+        post(() -> {
+            if (pending != start) return;
+            cancelRefreshGesture();
+            start.refresh.run();
+        });
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -58,7 +76,7 @@ final class EverydayRefreshView extends GeckoView {
             Pending start = new Pending(event.getX(), event.getY(), refresh);
             pending = start;
             // Gecko resolves the touch block asynchronously (including content/CSS effects).
-            // If Gecko doesn't establish eligibility before release, do not reload.
+            // A prompt result just after release is still for this same touch block.
             super.onTouchEventForDetailResult(event).accept(result -> {
                 if (pending == start && result != null) {
                     final int kind = result.handledResult();
@@ -75,6 +93,8 @@ final class EverydayRefreshView extends GeckoView {
                                     && (directions & PanZoomController.SCROLLABLE_FLAG_TOP) == 0)
                                 || (kind == PanZoomController.INPUT_RESULT_UNHANDLED
                                     && directions == PanZoomController.SCROLLABLE_FLAG_NONE));
+                    if (start.engineAllows) refreshIfAllowed(start);
+                    else cancelRefreshGesture();
                 }
             }, failure -> {
                 if (pending == start) cancelRefreshGesture();
@@ -94,10 +114,24 @@ final class EverydayRefreshView extends GeckoView {
             return super.onTouchEvent(event);
         }
         if (action == MotionEvent.ACTION_UP) {
-            boolean refresh = start.engineAllows && dy >= threshold && dy >= VERTICAL_BIAS * dx;
-            cancelRefreshGesture();
+            boolean deliberate = dy >= threshold && dy >= VERTICAL_BIAS * dx;
+            if (!deliberate) cancelRefreshGesture();
             boolean handled = super.onTouchEvent(event);
-            if (refresh) post(start.refresh);
+            if (deliberate && pending == start) {
+                start.releasedAt = event.getEventTime();
+                if (start.engineAllows) {
+                    // Preserve already-established eligibility even after a busy UI frame.
+                    post(() -> {
+                        if (pending != start) return;
+                        cancelRefreshGesture();
+                        start.refresh.run();
+                    });
+                } else {
+                    postDelayed(() -> {
+                        if (pending == start && !start.engineAllows) cancelRefreshGesture();
+                    }, APZ_RELEASE_GRACE_MS);
+                }
+            }
             return handled;
         }
         return super.onTouchEvent(event);
