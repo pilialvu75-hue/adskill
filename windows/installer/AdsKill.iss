@@ -34,3 +34,18 @@ Source: "..\..\dist\AdsKill.Windows.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{userprograms}\ADS Kill"; Filename: "{app}\AdsKill.Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\AdsKill.Windows.exe"
 Name: "{userdesktop}\ADS Kill"; Filename: "{app}\AdsKill.Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\AdsKill.Windows.exe"
+
+[CustomMessages]
+english.LaunchAdsKill=Open ADS Kill
+italian.LaunchAdsKill=Apri ADS Kill
+french.LaunchAdsKill=Ouvrir ADS Kill
+
+[Run]
+Filename: "{app}\AdsKill.Windows.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchAdsKill}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanLaunchInstalledAdsKill
+
+[Code]
+function CanLaunchInstalledAdsKill: Boolean;
+begin
+  { runasoriginaluser cannot lower privileges if Setup started already elevated. }
+  Result := not IsAdmin;
+end;
