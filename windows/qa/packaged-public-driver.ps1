@@ -171,12 +171,12 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') } 'local Home title'
     Mark 'BROWSER_FIRST_BLANK_SINGLE_SETTINGS'
     Set-Url $browser $target
-    $home = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','Home') } 'native Home toolbar button'
+    $homeButtonHwnd = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','Home') } 'native Home toolbar button'
     $null = Wait-Until {
         try {
-            [Windows.Automation.AutomationElement]::FromHandle($home).SetFocus()
+            [Windows.Automation.AutomationElement]::FromHandle($homeButtonHwnd).SetFocus()
             $focused = [Windows.Automation.AutomationElement]::FocusedElement
-            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $home)
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $homeButtonHwnd)
         } catch [Windows.Automation.ElementNotAvailableException] { return $false }
     } 'confirmed focus away from the address before Ctrl+L'
     [System.Windows.Forms.SendKeys]::SendWait('^l')
