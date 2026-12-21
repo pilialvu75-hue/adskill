@@ -60,6 +60,7 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+    public static bool Close(IntPtr h) { return Post(h,0x0010,IntPtr.Zero,IntPtr.Zero); }
     public static bool Enabled(IntPtr h) { return h != IntPtr.Zero && IsWindowEnabled(h); }
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
@@ -165,8 +166,40 @@ Add-Type -TypeDefinition $native
         Invoke-Ui $browser 'Apri'
         $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') } 'closed trusted TLS navigation'
     }
+    function No-Star([string]$stage) {
+        if ([SavedSitesSmoke]::Child($browser,'BUTTON','☆') -ne [IntPtr]::Zero -or
+            [SavedSitesSmoke]::Child($browser,'BUTTON','★') -ne [IntPtr]::Zero) {
+            throw ('Unexpected favorite control: ' + $stage)
+        }
+    }
+    No-Star 'initial home'
+    Set-Url $browser 'https://example.net/landing'
+    No-Star 'address typed before loading'
     Open-Source
+    Invoke-Ui $browser '☆'
+    $favoriteDialog = Window 'Siti salvati'
+    Invoke-Ui $favoriteDialog 'Salva sito'
+    $favoritesFile = Join-Path $data 'saved-sites-v1.txt'
+    $null = Wait-Until { [bool]((Test-Path $favoritesFile) -and
+        (Get-Content $favoritesFile) -ceq 'https://example.net/landing') } 'exact favorite saved'
+    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing save dialog failed' }
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'favorite now appears filled'
+    Invoke-Ui $browser '★'
+    $favoriteDialog = Window 'Siti salvati'
+    Invoke-Ui $favoriteDialog 'Salva sito'
+    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing management dialog failed' }
+    if (@(Get-Content $favoritesFile).Count -ne 1) { throw 'Favorite was duplicated' }
+    Invoke-Ui $browser 'Nuova scheda'
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') -ne [IntPtr]::Zero
+    } 'new tab home is foreground'
+    No-Star 'new blank tab'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'saved page remains marked when reselected'
     Set-Url $browser 'fixture navigation'
+    No-Star 'unsent address on an existing favorite'
+    Mark 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK'
     if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'SEARCH /?q=fixture%20navigation') { throw 'Implicit search before submit' }
     Submit-Address
     function Expect-Document([string]$url, [string]$stage) {
@@ -177,6 +210,7 @@ Add-Type -TypeDefinition $native
         } $stage
     }
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'synthetic search results committed'
+    No-Star 'search query results'
     Hit-Link 'Fixture search result'
     Expect-Document 'https://duckduckgo.com/local-result' 'same-origin synthetic result committed'
     Invoke-Ui $browser '‹'
