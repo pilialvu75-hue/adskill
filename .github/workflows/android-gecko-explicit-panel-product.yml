@@ -60,3 +60,11 @@ jobs:
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
       - name: Verify native touches through the product bottom toolbar
         run: bash "$(git rev-parse --show-toplevel)/android/qa/tests/gecko-explicit-panel-qa.sh"
+      - name: Save closed fixture screenshots if the native test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gecko-cosmetic-fixture-failure
+          path: ${{ runner.temp }}/cosmetic-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 3
