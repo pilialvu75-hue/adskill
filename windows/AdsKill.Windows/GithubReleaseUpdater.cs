@@ -16,6 +16,14 @@ public static class GithubReleaseUpdater
         @"^adskill-windows-v(?<v>\d+\.\d+\.\d+)(?:-beta(?<beta>\d+))?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    public static Uri? GetSetupReleasePage(string? tag = null)
+    {
+        tag ??= CurrentTag;
+        if (tag != tag.Trim() || Parse(tag) is null) return null;
+        return new Uri("https://github.com/pilialvu75-hue/adskill/releases/tag/"
+            + Uri.EscapeDataString(tag));
+    }
+
     private static (Version v, int beta)? Parse(string tag)
     {
         var match = TagSyntax.Match(tag);
