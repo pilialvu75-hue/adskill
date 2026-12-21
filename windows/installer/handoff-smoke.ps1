@@ -170,6 +170,7 @@ public static class AdsSetupQaUi {
   $last = ''
   $observations = @{}
   $seenFinish = $false
+  $installStarted = $false
   $deadline = [DateTime]::UtcNow.AddSeconds(65)
   while (!$wizard.HasExited -and [DateTime]::UtcNow -lt $deadline) {
     $pids = @($wizard.Id) + @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $wizard.Id) | ForEach-Object ProcessId)
@@ -184,6 +185,8 @@ public static class AdsSetupQaUi {
       foreach ($button in [AdsSetupQaUi]::Buttons($window)) {
         $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()
         if ($name -notin @('Next >','Next','Install','Finish')) { continue }
+        # Inno reuses the Next HWND while installing; wait for its Finish state.
+        if ($installStarted -and $name -cne 'Finish') { continue }
         $stamp = $name + ':' + $button.ToInt64()
         if ($stamp -ceq $last -and $name -notin @('Next >','Next')) { continue }
         if ($name -ceq 'Finish') {
@@ -194,6 +197,7 @@ public static class AdsSetupQaUi {
         }
         Mark ('WIZARD_ACTION '+$name)
         if (![AdsSetupQaUi]::Click($window,$button)) { throw ('Native wizard control did not respond: '+$name) }
+        if ($name -ceq 'Install') { $installStarted = $true }
         $last = $stamp
         Start-Sleep -Milliseconds 1100
         break
