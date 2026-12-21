@@ -1,6 +1,7 @@
 package dev.aivexus.geckoprobe;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityManager;
@@ -21,7 +22,7 @@ final class EverydayRefreshView extends GeckoView {
     private static final class Pending {
         final float left, top;
         final Runnable refresh;
-        boolean engineAllows;
+        final RefreshReleaseDecision result = new RefreshReleaseDecision();
         Pending(float left, float top, Runnable refresh) {
             this.left = left;
             this.top = top;
@@ -46,6 +47,19 @@ final class EverydayRefreshView extends GeckoView {
         super.onWindowFocusChanged(hasWindowFocus);
     }
 
+    private void applyDecision(Pending start, RefreshReleaseDecision.Action action) {
+        if (action == RefreshReleaseDecision.Action.CANCEL) {
+            cancelRefreshGesture();
+        } else if (action == RefreshReleaseDecision.Action.RELOAD) {
+            // Reload after Gecko has received ACTION_UP, never after another gesture.
+            post(() -> {
+                if (pending != start) return;
+                cancelRefreshGesture();
+                start.refresh.run();
+            });
+        }
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -58,7 +72,7 @@ final class EverydayRefreshView extends GeckoView {
             Pending start = new Pending(event.getX(), event.getY(), refresh);
             pending = start;
             // Gecko resolves the touch block asynchronously (including content/CSS effects).
-            // If Gecko doesn't establish eligibility before release, do not reload.
+            // A prompt result just after release is still for this same touch block.
             super.onTouchEventForDetailResult(event).accept(result -> {
                 if (pending == start && result != null) {
                     final int kind = result.handledResult();
@@ -70,11 +84,12 @@ final class EverydayRefreshView extends GeckoView {
                     // directions and an affirmative vertical overscroll flag.
                     // Content-handled/ignored, CSS vetoes and nested scroll keep
                     // the default behavior; all document/gesture guards still apply.
-                    start.engineAllows = verticalOverscroll
+                    boolean engineAllows = verticalOverscroll
                             && ((kind == PanZoomController.INPUT_RESULT_HANDLED
                                     && (directions & PanZoomController.SCROLLABLE_FLAG_TOP) == 0)
                                 || (kind == PanZoomController.INPUT_RESULT_UNHANDLED
                                     && directions == PanZoomController.SCROLLABLE_FLAG_NONE));
+                    applyDecision(start, start.result.answer(engineAllows, SystemClock.uptimeMillis()));
                 }
             }, failure -> {
                 if (pending == start) cancelRefreshGesture();
@@ -94,10 +109,18 @@ final class EverydayRefreshView extends GeckoView {
             return super.onTouchEvent(event);
         }
         if (action == MotionEvent.ACTION_UP) {
-            boolean refresh = start.engineAllows && dy >= threshold && dy >= VERTICAL_BIAS * dx;
-            cancelRefreshGesture();
+            boolean deliberate = dy >= threshold && dy >= VERTICAL_BIAS * dx;
+            if (!deliberate) cancelRefreshGesture();
             boolean handled = super.onTouchEvent(event);
-            if (refresh) post(start.refresh);
+            if (deliberate && pending == start) {
+                var decision = start.result.release(event.getEventTime());
+                applyDecision(start, decision);
+                if (decision == RefreshReleaseDecision.Action.WAIT) {
+                    postDelayed(() -> {
+                        if (pending == start && start.result.waiting()) cancelRefreshGesture();
+                    }, RefreshReleaseDecision.GRACE_MS);
+                }
+            }
             return handled;
         }
         return super.onTouchEvent(event);
