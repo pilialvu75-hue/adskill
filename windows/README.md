@@ -5,7 +5,7 @@ preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
 riaprire l'ultima pagina HTTPS idonea chiusa tramite ↶ o Ctrl+Maiusc+T.
 Il ripristino tiene un solo indirizzo in memoria: non conserva query di ricerca,
 accessi o la cronologia della scheda e non avvia richieste prima del clic.
-Aggiorna offre **Scarica ZIP portatile** per lo ZIP verificato e **Apri pagina del Setup** per scaricare manualmente l’installer dalla pagina GitHub della versione Windows. Se il controllo non trova un aggiornamento, il pulsante Setup apre la pagina della versione installata. Non esegue il Setup automaticamente.
+Quando è disponibile un Setup verificabile, Aggiorna offre **Scarica Setup**, poi **Installa e riapri ADS Kill**. Il download controlla dimensione e SHA-256; l’app li ricontrolla alla conferma, preserva il contrassegno Internet di Windows e lascia a Windows la decisione di eseguire il file. Non viene eseguito automaticamente. **Scarica ZIP portatile** resta separato. Se non c’è un aggiornamento verificabile, puoi comunque usare **Apri pagina del Setup**.
 La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
