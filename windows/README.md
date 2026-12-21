@@ -5,7 +5,7 @@ preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
 riaprire l'ultima pagina HTTPS idonea chiusa tramite ↶ o Ctrl+Maiusc+T.
 Il ripristino tiene un solo indirizzo in memoria: non conserva query di ricerca,
 accessi o la cronologia della scheda e non avvia richieste prima del clic.
-Il canale Aggiorna cerca lo ZIP verificato e non esegue il Setup automaticamente.
+Aggiorna offre **Scarica ZIP portatile** per lo ZIP verificato e **Apri pagina del Setup** per scaricare manualmente l’installer dalla pagina GitHub della versione Windows. Se il controllo non trova un aggiornamento, il pulsante Setup apre la pagina della versione installata. Non esegue il Setup automaticamente.
 La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
@@ -35,7 +35,7 @@ L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarl
 
 
 - At application launch, check **public GitHub releases under pilialvu75-hue/adskill** automatically for a newer Windows release.
-- Buttons **Controlla aggiornamenti** and **Scarica nuova beta**. A download happens *only* after the user confirms it.
+- Buttons **Controlla aggiornamenti** and **Scarica ZIP portatile**. A download happens *only* after the user confirms it.
 - Only accept a correctly named `adskill-windows-vX.Y.Z[-betaN]` release and matching `AdsKill-Windows-vX.Y.Z[-betaN]-win-x64.zip` asset from the expected GitHub repository.
 - Require SHA-256 `digest` advertised in GitHub's release asset API; verify the downloaded archive before finalizing it under `%LOCALAPPDATA%\AdsKill\updates`. On a failed checksum, delete the partial file.
 - Open the download folder. **The beta does not automatically install or execute downloaded unsigned EXE files**. You must close Ads Kill, extract the ZIP, replace the portable app folder and reopen it.
