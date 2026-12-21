@@ -1,0 +1,142 @@
+param([string]$Root)
+$ErrorActionPreference = 'Stop'
+if (!$Root) {
+  if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+    throw 'Only run in disposable hosted Actions'
+  }
+  $id = [guid]::NewGuid().ToString('N').Substring(0,8)
+  $user = 'AKSetupQA' + $id
+  $Root = Join-Path ([Environment]::GetFolderPath('CommonDocuments')) ('AdsKillSetupQA' + $id)
+  $account = $child = $null
+  try {
+    $password = ConvertTo-SecureString ('aB#3' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))) -AsPlainText -Force
+    $account = New-LocalUser -Name $user -Password $password -Description 'Disposable hosted ADS Kill Setup handoff test'
+    $null = New-Item -ItemType Directory -Path $Root
+    $sid = $account.SID.Value
+    & icacls $Root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' ("*"+$sid+":(OI)(CI)RX") | Out-Null
+    if ($LASTEXITCODE) { throw 'Set QA folder ACL failed' }
+    $result = Join-Path $Root 'result.txt'
+    $null = New-Item $result -ItemType File
+    & icacls $result /grant:r ("*"+$sid+":(M)") | Out-Null
+    if ($LASTEXITCODE) { throw 'Set QA result ACL failed' }
+    $previous = Join-Path $Root 'PreviousSetup.exe'
+    $url = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta4/AdsKill-Windows-v0.2.3-beta4-win-x64-Setup.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $previous -TimeoutSec 90
+    if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'fe6bb165ad0270b759971be484c967c0fbe112739b28617282324cd8a3fea3fa') {
+      throw 'Published beta4 Setup digest did not match'
+    }
+    Copy-Item 'installer-dist/AdsKill-Windows-v0.2.3-beta4-win-x64-Setup.exe' (Join-Path $Root 'CandidateSetup.exe')
+    (Get-FileHash 'dist/AdsKill.Windows.exe' -Algorithm SHA256).Hash | Set-Content (Join-Path $Root 'expected.txt') -Encoding ASCII
+    Copy-Item $PSCommandPath (Join-Path $Root 'handoff.ps1')
+    $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
+    $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',('"' + (Join-Path $Root 'handoff.ps1') + '"'),'-Root',('"' + $Root + '"') -WorkingDirectory $Root -Credential $credential -LoadUserProfile -PassThru
+    $finished = $child.WaitForExit(170000)
+    Get-Content $result | Write-Host
+    if (!$finished -or $child.ExitCode -ne 0 -or (Get-Content $result) -cnotcontains 'HANDOFF_PASS') { throw 'Interactive Setup handoff failed' }
+  } finally {
+    if ($child -and !$child.HasExited) { Stop-Process -Id $child.Id -ErrorAction Continue }
+    if ($account) {
+      Get-CimInstance Win32_UserProfile -Filter ("SID='" + $account.SID.Value + "'") | Remove-CimInstance -ErrorAction Continue
+      Remove-LocalUser -SID $account.SID -ErrorAction Continue
+    }
+    if (Test-Path $Root) { Remove-Item $Root -Recurse -Force -ErrorAction Continue }
+  }
+  return
+}
+
+if ($Root -notmatch '^C:\\Users\\Public\\Documents\\AdsKillSetupQA[a-f0-9]{8}$') { throw 'Unexpected disposable test path' }
+$result = Join-Path $Root 'result.txt'
+function Mark([string]$line) { Add-Content -LiteralPath $result -Value $line }
+function Wait-Probe([scriptblock]$probe,[string]$stage) {
+  for ($i=0; $i -lt 100; $i++) {
+    $value = & $probe
+    if ($value) { return $value }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "Did not reach: $stage"
+}
+$app = $newApp = $wizard = $null
+try {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+      !$identity.Name.Split('\')[-1].StartsWith('AKSetupQA')) { throw 'Expected a synthetic standard account' }
+  $profile = [Environment]::GetFolderPath('UserProfile','DoNotVerify')
+  if (!(Test-Path $profile -PathType Container) -or [IO.Path]::GetFileName($profile) -cne $identity.Name.Split('\')[-1]) { throw 'Synthetic profile not active' }
+  $env:LOCALAPPDATA = Join-Path $profile 'AppData\Local'
+  $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+  $env:TMP = $env:TEMP
+  $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:LOCALAPPDATA 'AdskillBundleQA'
+  $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:LOCALAPPDATA 'AdskillWebViewQA'
+  $env:HTTPS_PROXY = 'http://127.0.0.1:1'
+  $env:HTTP_PROXY = $env:HTTPS_PROXY
+  $env:ALL_PROXY = $env:HTTPS_PROXY
+  $env:NO_PROXY = ''
+  $null = New-Item $env:TEMP,$env:DOTNET_BUNDLE_EXTRACT_BASE_DIR,$env:WEBVIEW2_USER_DATA_FOLDER -ItemType Directory -Force
+  $exe = Join-Path $env:LOCALAPPDATA 'Programs\AIVEXUS\ADS Kill\AdsKill.Windows.exe'
+  $bookmarks = Join-Path $env:LOCALAPPDATA 'AdsKill\saved-sites-v1.txt'
+  if ((Test-Path $exe) -or (Test-Path $bookmarks)) { throw 'Synthetic profile is not pristine' }
+  $oldSetup = Start-Process (Join-Path $Root 'PreviousSetup.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+  if (!$oldSetup.WaitForExit(60000) -or $oldSetup.ExitCode -ne 0) { throw 'Pinned predecessor Setup did not install' }
+  $expected = (Get-Content (Join-Path $Root 'expected.txt') -Raw).Trim()
+  if ((Get-FileHash $exe -Algorithm SHA256).Hash -ceq $expected) { throw 'Need a distinct predecessor' }
+  $null = New-Item (Split-Path $bookmarks) -ItemType Directory -Force
+  'https://example.net/favorites/handoff-fixture' | Set-Content -LiteralPath $bookmarks -Encoding ASCII
+  $digest = (Get-FileHash $bookmarks -Algorithm SHA256).Hash
+  $app = Start-Process $exe -PassThru
+  $null = Wait-Probe { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'old installed browser running'
+  Mark 'OLD_INSTALLED_BROWSER_RUNNING'
+
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  $wizard = Start-Process (Join-Path $Root 'CandidateSetup.exe') -ArgumentList '/LANG=english','/NORESTART' -PassThru
+  $tree = [System.Windows.Automation.TreeScope]
+  $uia = [System.Windows.Automation.AutomationElement]
+  $last = ''
+  $seenFinish = $false
+  $deadline = [DateTime]::UtcNow.AddSeconds(65)
+  while (!$wizard.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+    $pids = @($wizard.Id) + @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $wizard.Id) | ForEach-Object ProcessId)
+    $windows = $uia::RootElement.FindAll($tree::Children,[System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($window in $windows) {
+      if ($window.Current.Name -cne 'Setup - ADS Kill' -or $pids -notcontains $window.Current.ProcessId) { continue }
+      $type = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+      foreach ($button in $window.FindAll($tree::Descendants,$type)) {
+        $state = $button.Current
+        $name = $state.Name.Replace('&','')
+        if (!$state.IsEnabled -or $state.IsOffscreen -or $name -notin @('Next >','Install','Finish')) { continue }
+        $stamp = $name + ':' + $state.NativeWindowHandle
+        if ($stamp -ceq $last -and $name -cne 'Next >') { continue }
+        if ($name -ceq 'Finish') {
+          $seenFinish = $true
+          if (!$app.WaitForExit(4000) -or $app.ExitCode -ne 0) { throw 'Old app did not exit normally before successful installation' }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -cne $expected) { throw 'Wrong EXE at Finish' }
+          Mark 'OLD_BROWSER_CLOSED_AND_REPLACED_AT_FINISH'
+        }
+        $pat = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $pat.Invoke()
+        $last = $stamp
+        Start-Sleep -Milliseconds 1100
+        break
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  if (!$wizard.HasExited -or $wizard.ExitCode -ne 0 -or !$seenFinish) { throw 'Interactive Setup did not finish normally' }
+  $newApp = Wait-Probe {
+    Get-Process -Name AdsKill.Windows -ErrorAction SilentlyContinue |
+      Where-Object { $_.Id -ne $app.Id -and $_.Path -ieq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  } 'new installed browser launched by Finish'
+  if ((Get-FileHash $bookmarks -Algorithm SHA256).Hash -cne $digest) { throw 'Favorites changed on handoff' }
+  Mark 'HANDOFF_PASS'
+} catch {
+  Mark ("FAIL: " + $_.Exception.Message)
+  exit 1
+} finally {
+  foreach ($process in @($newApp,$app,$wizard)) {
+    if ($process -and !$process.HasExited) {
+      $null = $process.CloseMainWindow()
+      if (!$process.WaitForExit(4000)) { Stop-Process -Id $process.Id -ErrorAction Continue }
+    }
+  }
+}
