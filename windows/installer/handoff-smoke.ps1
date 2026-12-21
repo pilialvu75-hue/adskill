@@ -159,6 +159,15 @@ public static class AdsSetupQaUi {
         },IntPtr.Zero);
         return list.ToArray();
     }
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool PostMessage(IntPtr hwnd,uint message,UIntPtr wparam,IntPtr lparam);
+    public static bool IsChecked(IntPtr button) {
+        UIntPtr value;
+        return SendMessageTimeout(button,0xF0,UIntPtr.Zero,IntPtr.Zero,2,1000,out value)!=IntPtr.Zero && value.ToUInt64()==1;
+    }
+    public static bool ContinueCloseApplications(IntPtr window,IntPtr button) {
+        SetForegroundWindow(window);
+        return IsWindowVisible(button) && IsWindowEnabled(button) && PostMessage(button,0xF5,UIntPtr.Zero,IntPtr.Zero);
+    }
     public static bool Click(IntPtr window, IntPtr button) {
         SetForegroundWindow(window); UIntPtr value;
         return SendMessageTimeout(button,0xF5,UIntPtr.Zero,IntPtr.Zero,2,3500,out value)!=IntPtr.Zero;
@@ -171,6 +180,7 @@ public static class AdsSetupQaUi {
   $observations = @{}
   $seenFinish = $false
   $installStarted = $false
+  $confirmedCloseApplications = $false
   $deadline = [DateTime]::UtcNow.AddSeconds(65)
   while (!$wizard.HasExited -and [DateTime]::UtcNow -lt $deadline) {
     $pids = @($wizard.Id) + @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $wizard.Id) | ForEach-Object ProcessId)
@@ -182,10 +192,25 @@ public static class AdsSetupQaUi {
         Mark ('WIZARD_WINDOW '+$class+' '+$title)
       }
       if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta4)?$' -or $class -ne 'TWizardForm') { continue }
-      foreach ($button in [AdsSetupQaUi]::Buttons($window)) {
+      $buttons = [AdsSetupQaUi]::Buttons($window)
+      foreach ($button in $buttons) {
         $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()
         if ($name -notin @('Next >','Next','Install','Finish')) { continue }
-        # Inno reuses the Next HWND while installing; wait for its Finish state.
+        # On the synthetic Preparing page only, confirm the normal close option.
+        # Post this click: Inno can handle installation synchronously on that event.
+        if ($installStarted -and $name -in @('Next >','Next')) {
+          if ($confirmedCloseApplications) { continue }
+          $closeOption = $buttons | Where-Object { [AdsSetupQaUi]::Text($_).Replace('&','').Trim() -ceq 'Automatically close the applications' } | Select-Object -First 1
+          if (!$closeOption) { continue }
+          if (![AdsSetupQaUi]::IsChecked($closeOption)) {
+            if (![AdsSetupQaUi]::Click($window,$closeOption)) { throw 'Close applications option did not respond' }
+            if (![AdsSetupQaUi]::IsChecked($closeOption)) { throw 'Close applications option did not stay selected' }
+          }
+          if (![AdsSetupQaUi]::ContinueCloseApplications($window,$button)) { throw 'Could not confirm the close applications page' }
+          $confirmedCloseApplications = $true
+          Mark 'WIZARD_NORMAL_CLOSE_CONFIRMED'
+          break
+        }
         if ($installStarted -and $name -cne 'Finish') { continue }
         $stamp = $name + ':' + $button.ToInt64()
         if ($stamp -ceq $last -and $name -notin @('Next >','Next')) { continue }
