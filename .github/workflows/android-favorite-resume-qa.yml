@@ -2,6 +2,7 @@ name: ADS Kill Android favorite resume (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - .github/workflows/ads-kill-beta26b11-generic-sign.yml
       - android/app/src/main/java/dev/aivexus/adskill/FavoriteResume.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
