@@ -156,3 +156,27 @@ foreach (var entry in new[] { "https://", "http://example.com", "//example.com",
     "http: sito", "query /path", "   " })
     Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
 Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");
+
+
+const string searchOrigin = "https://duckduckgo.com";
+const string searchPage = "https://duckduckgo.com/?q=fixture%20navigation";
+const string targetLink = "https://example.net/read/1";
+Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, true, targetLink, searchOrigin) == targetLink,
+    "direct cross-origin link can be offered from a native main-frame search result");
+Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, false, targetLink, searchOrigin) is null
+    && BrowserAddress.CrossSiteLink(searchPage, "https://duckduckgo.com/frame", true, targetLink, searchOrigin) is null
+    && BrowserAddress.CrossSiteLink(searchPage, searchPage, true, targetLink, "https://example.org") is null,
+    "a child frame or unapproved document cannot offer a cross-origin link");
+foreach (var blocked in new[] {
+    "https://example.net/out", "https://example.net/redirect/path", "https://example.net/%72edirect",
+    "https://example.net/read?token=sample", "https://example.net/read#part", "https://example.net/account/read",
+    "https://name:password@example.net/", "https://@example.net", "https://auth.example.net/",
+    "https://example.net:81/", "https://127.0.0.1/", "https://example.test/", "http://example.net/",
+    "https://duckduckgo.com/read" })
+    Verify(BrowserAddress.CrossSiteLink(searchPage, searchPage, true, blocked, searchOrigin) is null,
+        "do not offer an unsafe, ambiguous, or same-origin URL");
+foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://access.example.org/",
+    "https://example.org/read?token=sample", "https://duckduckgo.com/?q=test&token=sample" })
+    Verify(BrowserAddress.CrossSiteLink(unavailable, unavailable, true, targetLink,
+        new Uri(unavailable).GetLeftPart(UriPartial.Authority)) is null,
+        "do not offer a link from an authentication-like or ambiguous document");
