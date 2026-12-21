@@ -25,10 +25,18 @@ fixture = '''
                 <title>Panel content QA</title><main style="height:1300px">
                 <h1>Panel content QA</h1><video id="qa-media" controls width="180" height="90"></video>
                 <p id="qa-consent" role="dialog">Cookie consent fixture</p></main>
-                <aside id="qa-ad" aria-label="Advertisement" style="position:fixed;bottom:15px;left:8px;
-                    width:190px;height:60px;background:#fff2b0;">Marked fixture ad</aside>
+                <div id="qa-ad" data-ad-slot="fixture" aria-label="Advertisement" style="position:fixed;bottom:15px;left:8px;
+                    width:190px;height:60px;background:#fff2b0;">Marked fixture ad</div>
                 <script>
                 const ad=document.querySelector('#qa-ad');
+                const earlier=document.createDocumentFragment();
+                for(let i=0;i<26;i++){
+                  const hidden=document.createElement('aside');
+                  hidden.setAttribute('aria-label','Advertisement');
+                  hidden.hidden=true;
+                  earlier.append(hidden);
+                }
+                ad.before(earlier);
                 const safe=()=>['#qa-media','#qa-consent'].every(s=>getComputedStyle(document.querySelector(s)).visibility==='visible');
                 const say=path=>fetch('/'+path,{cache:'no-store'});
                 let last=getComputedStyle(ad).visibility;
@@ -39,8 +47,19 @@ fixture = '''
                   say(!safe()?'cosmetic-regression':next==='hidden'?'cosmetic-hidden':'cosmetic-restored');
                 });
                 observer.observe(ad,{attributes:true,attributeFilter:['style']});
-                addEventListener('load',()=>say('cosmetic-ready'));
+                addEventListener('load',()=>{
+                  const r=ad.getBoundingClientRect();
+                  const c=getComputedStyle(ad);
+                  const slots=document.querySelectorAll('aside[aria-label],div[data-ad-slot][aria-label]');
+                  const at=Array.from(slots).indexOf(ad);
+                  const dims=[r.width,r.height,r.left,r.top,r.right,r.bottom,innerWidth,innerHeight].map(x=>Math.round(x)).join('-');
+                  const state=(ad.parentElement===document.body?'body':'nested')+'-'+c.position+'-'+c.display+'-'+c.visibility;
+                  say('cosmetic-state/'+at+'/'+state+'/'+dims);
+                  say('cosmetic-ready');
+                });
                 </script>"""
+            elif path.startswith('/cosmetic-state/'):
+                print('COSMETIC_FIXTURE_STATE '+path, flush=True)
             elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
                 print(path[1:].upper().replace('-','_'), flush=True)
 '''
@@ -52,6 +71,11 @@ source ./harness.sh
 go cosmetic-qa
 wait_count COSMETIC_PAGE 1
 wait_marker COSMETIC_READY
+mkdir -p "$RUNNER_TEMP/cosmetic-diagnostics"
+snapshot() {
+    adb -s "$serial" exec-out screencap -p > "$RUNNER_TEMP/cosmetic-diagnostics/$1.png" || true
+}
+snapshot before-toolbar
 # A disabled native control is a separate failure from the extension or target scan.
 for i in {1..12}; do
     adb -s "$serial" shell uiautomator dump /sdcard/cosmetic-action.xml >/dev/null
@@ -75,14 +99,17 @@ first_control() { adb -s "$serial" shell input tap 75 250; sleep 1; }
 cancel_control() { adb -s "$serial" shell input tap 168 250; sleep 1; }
 tap 'Hide a panel'
 sleep 1
+snapshot after-toolbar
 cancel_control
 test "$(count COSMETIC_HIDDEN)" = 0
 test "$(count COSMETIC_RESTORED)" = 0
 tap 'Hide a panel'
 sleep 1
 first_control  # Selects the visible panel and draws its outline only.
+snapshot after-panel-choice
 test "$(count COSMETIC_HIDDEN)" = 0
 first_control  # Trusted tap confirms hide on the first action in the dialog.
+snapshot after-confirmation
 
 wait_count COSMETIC_HIDDEN 1
 test "$(count COSMETIC_REGRESSION)" = 0
