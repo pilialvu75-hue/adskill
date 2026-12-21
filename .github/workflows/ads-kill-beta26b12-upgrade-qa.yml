@@ -312,6 +312,7 @@ jobs:
           import android.widget.Button;
           public final class QaIme extends InputMethodService {
               private Button go;
+              private boolean windowShown;
               private void render() {
                   if (go == null) return;
                   EditorInfo editor = getCurrentInputEditorInfo();
@@ -319,17 +320,34 @@ jobs:
                           && (editor.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
                   go.setEnabled(eligible);
                   go.setText(eligible ? "QA IME Go" : "QA IME action unavailable");
-                  if (eligible) go.post(() -> {
-                      int[] origin = new int[2];
-                      go.getLocationOnScreen(origin);
-                      if (go.isShown() && go.getWidth() > 0 && go.getHeight() > 0)
-                          android.util.Log.i("AdsQaIme", "GO_BUTTON " + (origin[0] + go.getWidth()/2)
-                                  + " " + (origin[1] + go.getHeight()/2));
-                  });
+                  if (eligible && windowShown) {
+                      Button expected = go;
+                      expected.post(() -> {
+                          int[] first = new int[2];
+                          expected.getLocationOnScreen(first);
+                          int width = expected.getWidth(), height = expected.getHeight();
+                          expected.postDelayed(() -> {
+                              if (go != expected || !windowShown || !expected.isShown()
+                                      || !expected.isEnabled() || expected.getWidth() <= 0
+                                      || expected.getHeight() <= 0) return;
+                              int[] latest = new int[2];
+                              expected.getLocationOnScreen(latest);
+                              if (first[0] == latest[0] && first[1] == latest[1]
+                                      && width == expected.getWidth() && height == expected.getHeight())
+                                  android.util.Log.i("AdsQaIme", "GO_BUTTON " + (latest[0] + expected.getWidth()/2)
+                                          + " " + (latest[1] + expected.getHeight()/2));
+                          }, 150);
+                      });
+                  }
               }
               @Override public View onCreateInputView() {
                   go = new Button(this);
                   go.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> render());
+                  go.setOnTouchListener((v, event) -> {
+                      if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
+                          android.util.Log.i("AdsQaIme", "GO_TOUCH_DOWN");
+                      return false;
+                  });
                   go.setOnClickListener(v -> {
                       InputConnection connection = getCurrentInputConnection();
                       if (connection != null && go.isEnabled())
@@ -347,8 +365,13 @@ jobs:
               }
               @Override public void onWindowShown() {
                   super.onWindowShown();
+                  windowShown = true;
                   render();
                   if (go != null) go.postDelayed(this::render, 350);
+              }
+              @Override public void onWindowHidden() {
+                  windowShown = false;
+                  super.onWindowHidden();
               }
           }
           IME_JAVA
@@ -400,7 +423,11 @@ jobs:
             if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
             sleep 1
           done
-          grep -F 'GO_CLICK accepted=true' "$d/ime-log"
+          if ! grep -F 'GO_CLICK accepted=true' "$d/ime-log"; then
+            echo "QA IME action not accepted after one tap at the stable button midpoint: $x $y"
+            grep -E 'AdsQaIme.*(INPUT_VIEW|GO_BUTTON|GO_TOUCH_DOWN|GO_CLICK)' "$d/ime-log" | tail -n 20 || true
+            exit 1
+          fi
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
