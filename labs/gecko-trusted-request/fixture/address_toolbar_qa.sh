@@ -5,7 +5,7 @@ toolbar_xml() {
   adb -s "$serial" exec-out cat /sdcard/toolbar.xml > "$d/toolbar.xml"
 }
 assert_toolbar() {
-  toolbar_xml
+  if [[ "${2:-}" != ready ]]; then toolbar_xml; fi
   python3 - "$d/toolbar.xml" "$1" <<'PY_UI'
 import re, sys, xml.etree.ElementTree as ET
 nodes=list(ET.parse(sys.argv[1]).iter("node"))
@@ -26,7 +26,25 @@ assert home.attrib["enabled"]==sys.argv[2]
 assert info.attrib["enabled"]==sys.argv[2]
 PY_UI
 }
-assert_toolbar false
+# wm size triggers a configuration change. ActivityManager can report the browser
+# resumed before its new accessibility window is ready. Wait for the address
+# control, but check Home and all geometry exactly once on the ready layout.
+wait_compact_browser() {
+  local elapsed
+  for elapsed in {1..12}; do
+    toolbar_xml || continue
+    if grep -Fq 'content-desc="Search or enter an address"' "$d/toolbar.xml" &&
+       grep -Eq 'bounds="\[0,[0-9]+\]\[540,[0-9]+\]"' "$d/toolbar.xml"; then
+      return 0
+    fi
+    sleep .5
+  done
+  echo 'Browser accessibility window did not settle after changing the display size.'
+  grep -oE 'package="[^"]+"' "$d/toolbar.xml" | sort -u || true
+  return 1
+}
+wait_compact_browser
+assert_toolbar false ready
 go pull-qa
 wait_count REFRESH_PAGE 1
 wait_marker REFRESH_READY
