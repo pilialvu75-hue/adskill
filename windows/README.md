@@ -1,18 +1,18 @@
-# ADS Kill Windows 0.2.3 Beta 3 (candidate)
+# ADS Kill Windows 0.2.3 Beta 5 (candidate)
 
 Per Windows x64, la candidata mantiene lo stesso Setup per utente, gli stessi
 preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
 riaprire l'ultima pagina HTTPS idonea chiusa tramite ↶ o Ctrl+Maiusc+T.
 Il ripristino tiene un solo indirizzo in memoria: non conserva query di ricerca,
 accessi o la cronologia della scheda e non avvia richieste prima del clic.
-Il canale Aggiorna cerca lo ZIP verificato e non esegue il Setup automaticamente.
+Quando è disponibile un Setup verificabile, Aggiorna offre **Scarica Setup**, poi **Installa e riapri ADS Kill**. Il download controlla dimensione e SHA-256; l’app li ricontrolla alla conferma, preserva il contrassegno Internet di Windows e lascia a Windows la decisione di eseguire il file. Non viene eseguito automaticamente. **Scarica ZIP portatile** resta separato. Se non c’è un aggiornamento verificabile, puoi comunque usare **Apri pagina del Setup**.
 La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
 ## Installazione su Windows 11 x64
 
-Il file `AdsKill-Windows-v0.2.3-beta1-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Chiudi ADS Kill prima di eseguirlo. Gli aggiornamenti tramite Setup usano la stessa cartella; la vecchia cartella estratta dallo ZIP non viene eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
+Il file `AdsKill-Windows-v0.2.3-beta5-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
 
 L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarla usa `python windows/installer/make-brand-icon.py` con CairoSVG.
 
@@ -35,7 +35,7 @@ L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarl
 
 
 - At application launch, check **public GitHub releases under pilialvu75-hue/adskill** automatically for a newer Windows release.
-- Buttons **Controlla aggiornamenti** and **Scarica nuova beta**. A download happens *only* after the user confirms it.
+- Buttons **Controlla aggiornamenti** and **Scarica ZIP portatile**. A download happens *only* after the user confirms it.
 - Only accept a correctly named `adskill-windows-vX.Y.Z[-betaN]` release and matching `AdsKill-Windows-vX.Y.Z[-betaN]-win-x64.zip` asset from the expected GitHub repository.
 - Require SHA-256 `digest` advertised in GitHub's release asset API; verify the downloaded archive before finalizing it under `%LOCALAPPDATA%\AdsKill\updates`. On a failed checksum, delete the partial file.
 - Open the download folder. **The beta does not automatically install or execute downloaded unsigned EXE files**. You must close Ads Kill, extract the ZIP, replace the portable app folder and reopen it.

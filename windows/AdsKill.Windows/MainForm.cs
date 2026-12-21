@@ -16,6 +16,8 @@ public sealed class MainForm : Form
     private readonly Label _updateStatus;
     private readonly Button _checkUpdates;
     private readonly Button _downloadUpdate;
+    private readonly Button _setupUpdate;
+    private string? _downloadedSetup;
     private GithubReleaseUpdater.ReleaseInfo? _newRelease;
     private readonly CancellationTokenSource _updateCancel = new();
     private readonly System.Windows.Forms.Timer _timer;
@@ -25,7 +27,7 @@ public sealed class MainForm : Form
 
     public MainForm(bool fromBrowser = false)
     {
-        Text = "Ads Kill — Windows 0.2.3 beta 2";
+        Text = "Ads Kill — Windows 0.2.3 beta 5";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Width = 635;
         Height = 835;
@@ -60,7 +62,7 @@ public sealed class MainForm : Form
         }
 
         AddLabel("Ads Kill", 25, true, 49);
-        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.3-2", 11, false, 34);
+        AddLabel("Filtro HOSTS (30 domini) • Windows 11 x64 • beta 0.2.3-5", 11, false, 34);
         _status = AddLabel("Verifica protezione...", 17, true, 39);
         _rules = AddLabel("Regole: " + HostsSections.Domains.Length + " domini", 11, false, 32);
 
@@ -142,10 +144,13 @@ public sealed class MainForm : Form
         outer.Controls.Add(updatesRow);
         _checkUpdates = new Button { Text = "Controlla aggiornamenti",
             Width = 247, Height = 42 };
-        _downloadUpdate = new Button { Text = "Scarica nuova beta",
+        _downloadUpdate = new Button { Text = "Scarica ZIP portatile",
             Width = 247, Height = 42, Enabled = false };
         updatesRow.Controls.Add(_checkUpdates);
-        updatesRow.Controls.Add(_downloadUpdate);
+        _setupUpdate = new Button { Text = "Apri pagina del Setup", Width = 247, Height = 42 };
+        _setupUpdate.Click += async (_, _) => await PrepareOrInstallSetupAsync();
+        updatesRow.Controls.Add(_setupUpdate);
+        outer.Controls.Add(_downloadUpdate);
         _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
         _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
         // Reopening settings never starts another update check. The elevated
@@ -153,8 +158,9 @@ public sealed class MainForm : Form
         if (!fromBrowser) Shown += async (_, _) => await CheckUpdatesAsync();
         AddLabel((fromBrowser ? "Controllo delle versioni su richiesta; scaricamento su conferma "
             : "Controllo delle versioni all'avvio; scaricamento su conferma ")
-            + "con verifica SHA-256. L'installazione resta manuale fino "
-            + "all'introduzione di una firma digitale permanente.",
+            + "e verifica SHA-256. Preferisci il Setup per aggiornare la versione installata. "
+            + "Lo ZIP è per la copia portatile. Il Setup si avvia solo su conferma; "
+            + "non disattivare le protezioni di Windows.",
             10, false, 80);
         AddLabel("Nessuna VPN, driver, estensione browser o account richiesti.", 10, false, 37);
         AddLabel("Il filtro usa 0.0.0.0 e :: per domini pubblicitari espliciti. "
@@ -199,6 +205,9 @@ public sealed class MainForm : Form
     {
         _checkUpdates.Enabled = false;
         _downloadUpdate.Enabled = false;
+        _newRelease = null;
+        _downloadedSetup = null;
+        _setupUpdate.Enabled = false;
         _updateStatus.Text = "Controllo GitHub in corso...";
         try
         {
@@ -208,12 +217,93 @@ public sealed class MainForm : Form
             else
             {
                 _updateStatus.Text = "Disponibile: " + _newRelease.Tag;
-                _downloadUpdate.Enabled = true;
+                _downloadUpdate.Enabled = _newRelease.Url is not null;
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _updateStatus.Text = "Controllo non riuscito: " + e.Message; }
-        finally { if (!IsDisposed && !Disposing) _checkUpdates.Enabled = true; }
+        finally {
+            if (!IsDisposed && !Disposing) {
+                _checkUpdates.Enabled = true;
+                _setupUpdate.Enabled = true;
+                UpdateSetupCaption();
+            }
+        }
+    }
+
+    private void UpdateSetupCaption() =>
+        _setupUpdate.Text = _downloadedSetup is not null ? "Installa e riapri ADS Kill"
+            : _newRelease?.Setup is not null ? "Scarica Setup" : "Apri pagina del Setup";
+
+    private async Task PrepareOrInstallSetupAsync()
+    {
+        if (HostsElevation.IsElevated()) {
+            MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+            return;
+        }
+        if (_newRelease?.Setup is not { } setup) {
+            OpenSetupReleasePage();
+            return;
+        }
+        if (_downloadedSetup is not null && MessageBox.Show(this,
+                "Avviare il Setup verificato? Può chiederti di chiudere la versione installata. "
+                    + "A installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine».",
+                "Installa ADS Kill", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+        _checkUpdates.Enabled = _downloadUpdate.Enabled = _setupUpdate.Enabled = false;
+        try {
+            if (_downloadedSetup is null) {
+                _updateStatus.Text = "Scaricamento e verifica del Setup...";
+                _downloadedSetup = await GithubReleaseUpdater.DownloadSetupAsync(setup, _updateCancel.Token);
+                _updateStatus.Text = "Setup verificato. Scegli «Installa e riapri ADS Kill».";
+            } else {
+                await GithubReleaseUpdater.LaunchVerifiedSetupAsync(setup, _downloadedSetup, _updateCancel.Token);
+                _updateStatus.Text = "Prosegui nella finestra del Setup di Windows.";
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) {
+            _downloadedSetup = null;
+            _updateStatus.Text = "Setup non avviato: " + e.Message;
+            // Keep the manual official installer page available if verified
+            // in-app download/execution failed or Windows blocked the file.
+            if (!IsDisposed && !Disposing &&
+                MessageBox.Show(this, "Aprire la pagina ufficiale del Setup nel browser? "
+                    + "Non disattivare le protezioni di Windows.", "ADS Kill",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                OpenSetupReleasePage();
+        }
+        finally {
+            if (!IsDisposed && !Disposing) {
+                _checkUpdates.Enabled = _setupUpdate.Enabled = true;
+                _downloadUpdate.Enabled = _newRelease?.Url is not null;
+                UpdateSetupCaption();
+            }
+        }
+    }
+
+    private void OpenSetupReleasePage()
+    {
+        // Never start the external browser from the elevated HOSTS dashboard.
+        if (HostsElevation.IsElevated()) {
+            MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+            return;
+        }
+        var page = GithubReleaseUpdater.GetSetupReleasePage(_newRelease?.Tag);
+        if (page is null) {
+            _updateStatus.Text = "Pagina del Setup non verificabile.";
+            return;
+        }
+        try {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                FileName = page.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch (System.ComponentModel.Win32Exception) {
+            _updateStatus.Text = "Impossibile aprire la pagina del Setup nel browser.";
+        }
     }
 
     private async Task DownloadUpdateAsync()
@@ -227,6 +317,7 @@ public sealed class MainForm : Form
             MessageBoxIcon.Question) != DialogResult.Yes) return;
         _downloadUpdate.Enabled = false;
         _checkUpdates.Enabled = false;
+        _setupUpdate.Enabled = false;
         try
         {
             _updateStatus.Text = "Scaricamento e verifica SHA-256...";
@@ -249,6 +340,7 @@ public sealed class MainForm : Form
             if (!IsDisposed && !Disposing) {
                 _checkUpdates.Enabled = true;
                 _downloadUpdate.Enabled = true;
+                _setupUpdate.Enabled = true;
             }
         }
     }

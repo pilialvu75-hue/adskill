@@ -55,7 +55,9 @@ Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta4"), "ignore current beta4");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta5"), "ignore current beta5");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta4"), "never downgrade to beta4");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta5", "adskill-windows-v0.2.3-beta4"), "installed beta4 discovers candidate beta5");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta3"), "never downgrade to beta3");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta4", "adskill-windows-v0.2.3-beta3"), "installed beta3 discovers candidate beta4");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta2"), "never downgrade to beta2");
@@ -64,6 +66,48 @@ Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta2", "adskill-win
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete");
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
+Verify(GithubReleaseUpdater.GetSetupReleasePage()?.AbsoluteUri ==
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta5",
+    "Setup opens the official release for the installed version even without an update");
+Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta6")?.AbsoluteUri ==
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta6",
+    "Setup uses the official release page for a detected update");
+foreach (var invalidSetupTag in new[] { "https://example.net", "adskill-windows-v0.2.3-beta6/../x",
+    "adskill-windows-v0.2.3-beta4\n", "adskill-windows-v0.2.3-beta6?x=y", "adskill-windows-v0.2.3-beta0" })
+    Verify(GithubReleaseUpdater.GetSetupReleasePage(invalidSetupTag) is null, "reject malformed Setup tag");
+
+const string setupTag = "adskill-windows-v0.2.3-beta6";
+const string setupFilename = "AdsKill-Windows-v0.2.3-beta6-win-x64-Setup.exe";
+const string setupUrl = "https://github.com/pilialvu75-hue/adskill/releases/download/" + setupTag + "/" + setupFilename;
+byte[] setupBytes = [10, 20, 30, 40];
+string setupDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setupBytes)).ToLowerInvariant();
+string SetupFeed(string name, string url, string digest, long size, bool draft = false) =>
+    System.Text.Json.JsonSerializer.Serialize(new[] {
+        new { draft, tag_name = setupTag,
+            assets = new[] { new { name, browser_download_url = url, digest = "sha256:" + digest, size } } }
+    });
+GithubReleaseUpdater.ReleaseInfo? PickSetup(string name, string url, string digest, long size, bool draft = false) {
+    using var feed = System.Text.Json.JsonDocument.Parse(SetupFeed(name, url, digest, size, draft));
+    return GithubReleaseUpdater.SelectUpdate(feed.RootElement);
+}
+var setupOnly = PickSetup(setupFilename, setupUrl, setupDigest, setupBytes.Length);
+var setupCandidate = setupOnly?.Setup ?? throw new Exception("Verified Setup not selected");
+Verify(setupOnly?.Url is null && setupCandidate.Url == setupUrl, "Setup does not require the portable ZIP");
+Verify(PickSetup("unexpected.exe", setupUrl, setupDigest, setupBytes.Length) is null, "reject unexpected Setup filename");
+Verify(PickSetup(setupFilename, setupUrl + "?any=1", setupDigest, setupBytes.Length) is null, "reject non-exact Setup path");
+Verify(PickSetup(setupFilename, setupUrl.Replace("github.com", "example.net"), setupDigest, setupBytes.Length) is null, "reject other Setup origin");
+Verify(PickSetup(setupFilename, setupUrl, "missing", setupBytes.Length) is null, "reject unverified Setup digest");
+Verify(PickSetup(setupFilename, setupUrl, setupDigest, 0) is null, "reject missing Setup size");
+Verify(PickSetup(setupFilename, setupUrl, setupDigest, long.MaxValue) is null, "reject oversized Setup asset");
+Verify(PickSetup(setupFilename, setupUrl, setupDigest, setupBytes.Length, draft: true) is null, "ignore draft Setup");
+await GithubReleaseUpdater.VerifySetupContentAsync(new MemoryStream(setupBytes), setupCandidate, CancellationToken.None);
+Verify(true, "accept exact Setup bytes");
+foreach (byte[] badSetup in new byte[][] { [10, 20, 30], [10, 20, 30, 41] }) {
+    bool rejected = false;
+    try { await GithubReleaseUpdater.VerifySetupContentAsync(new MemoryStream(badSetup), setupCandidate, CancellationToken.None); }
+    catch (InvalidDataException) { rejected = true; }
+    Verify(rejected, "reject truncated or tampered Setup bytes");
+}
 
 var testPath = Path.Combine(Path.GetTempPath(), "adskill-" + Guid.NewGuid(), "sites.txt");
 try {
