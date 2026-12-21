@@ -64,7 +64,33 @@ try {
       !$identity.Name.Split('\')[-1].StartsWith('AKSetupQA')) { throw 'Expected a synthetic standard account' }
   $profile = [Environment]::GetFolderPath('UserProfile','DoNotVerify')
   if (!(Test-Path $profile -PathType Container) -or [IO.Path]::GetFileName($profile) -cne $identity.Name.Split('\')[-1]) { throw 'Synthetic profile not active' }
+  # Inno uses real Windows shell folders, not the process's LOCALAPPDATA override.
+  # Initialize only the pristine disposable QA account; never change a real profile.
+  if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+    throw 'Expected a disposable hosted QA account'
+  }
+  $env:USERPROFILE = $profile
+  $env:HOMEDRIVE = [IO.Path]::GetPathRoot($profile).TrimEnd('\')
+  $env:HOMEPATH = $profile.Substring($env:HOMEDRIVE.Length)
   $env:LOCALAPPDATA = Join-Path $profile 'AppData\Local'
+  $env:APPDATA = Join-Path $profile 'AppData\Roaming'
+  $qaDesktop = Join-Path $profile 'Desktop'
+  $qaPrograms = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+  $null = New-Item $env:LOCALAPPDATA,$env:APPDATA,$qaDesktop,$qaPrograms -ItemType Directory -Force
+  $knownFolders = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+  $null = New-Item -Path $knownFolders -Force
+  foreach ($entry in @(
+    @{ Value='Local AppData'; Folder='LocalApplicationData'; Path=$env:LOCALAPPDATA },
+    @{ Value='AppData'; Folder='ApplicationData'; Path=$env:APPDATA },
+    @{ Value='Desktop'; Folder='DesktopDirectory'; Path=$qaDesktop },
+    @{ Value='Programs'; Folder='Programs'; Path=$qaPrograms }
+  )) {
+    $observed = [Environment]::GetFolderPath($entry.Folder)
+    if ($observed -ine $entry.Path) {
+      $null = New-ItemProperty -Path $knownFolders -Name $entry.Value -PropertyType ExpandString -Value $entry.Path -Force
+    }
+  }
+  Mark 'SYNTHETIC_KNOWN_FOLDERS_INITIALIZED'
   $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
   $env:TMP = $env:TEMP
   $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:LOCALAPPDATA 'AdskillBundleQA'
