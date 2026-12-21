@@ -142,19 +142,23 @@ public sealed class MainForm : Form
         outer.Controls.Add(updatesRow);
         _checkUpdates = new Button { Text = "Controlla aggiornamenti",
             Width = 247, Height = 42 };
-        _downloadUpdate = new Button { Text = "Scarica nuova beta",
+        _downloadUpdate = new Button { Text = "Scarica ZIP portatile",
             Width = 247, Height = 42, Enabled = false };
         updatesRow.Controls.Add(_checkUpdates);
         updatesRow.Controls.Add(_downloadUpdate);
         _checkUpdates.Click += async (_, _) => await CheckUpdatesAsync();
         _downloadUpdate.Click += async (_, _) => await DownloadUpdateAsync();
+        var setup = new Button { Text = "Apri pagina del Setup", Width = 247, Height = 42 };
+        setup.Click += (_, _) => OpenSetupReleasePage();
+        outer.Controls.Add(setup);
         // Reopening settings never starts another update check. The elevated
         // standalone maintenance dashboard keeps its established behaviour.
         if (!fromBrowser) Shown += async (_, _) => await CheckUpdatesAsync();
         AddLabel((fromBrowser ? "Controllo delle versioni su richiesta; scaricamento su conferma "
             : "Controllo delle versioni all'avvio; scaricamento su conferma ")
-            + "con verifica SHA-256. L'installazione resta manuale fino "
-            + "all'introduzione di una firma digitale permanente.",
+            + "con verifica SHA-256 per lo ZIP portatile. Il pulsante Setup apre la pagina "
+            + "GitHub nel browser. Il file Setup.exe si scarica e si avvia manualmente; "
+            + "non disattivare le protezioni di Windows.",
             10, false, 80);
         AddLabel("Nessuna VPN, driver, estensione browser o account richiesti.", 10, false, 37);
         AddLabel("Il filtro usa 0.0.0.0 e :: per domini pubblicitari espliciti. "
@@ -199,6 +203,7 @@ public sealed class MainForm : Form
     {
         _checkUpdates.Enabled = false;
         _downloadUpdate.Enabled = false;
+        _newRelease = null;
         _updateStatus.Text = "Controllo GitHub in corso...";
         try
         {
@@ -214,6 +219,29 @@ public sealed class MainForm : Form
         catch (OperationCanceledException) { }
         catch (Exception e) { _updateStatus.Text = "Controllo non riuscito: " + e.Message; }
         finally { if (!IsDisposed && !Disposing) _checkUpdates.Enabled = true; }
+    }
+
+    private void OpenSetupReleasePage()
+    {
+        // Never start the external browser from the elevated HOSTS dashboard.
+        if (HostsElevation.IsElevated()) {
+            MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+            return;
+        }
+        var page = GithubReleaseUpdater.GetSetupReleasePage(_newRelease?.Tag);
+        if (page is null) {
+            _updateStatus.Text = "Pagina del Setup non verificabile.";
+            return;
+        }
+        try {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                FileName = page.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch (System.ComponentModel.Win32Exception) {
+            _updateStatus.Text = "Impossibile aprire la pagina del Setup nel browser.";
+        }
     }
 
     private async Task DownloadUpdateAsync()
