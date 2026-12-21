@@ -124,34 +124,76 @@ try {
   $null = Wait-Probe { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'old installed browser running'
   Mark 'OLD_INSTALLED_BROWSER_RUNNING'
 
-  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+  # Inno's VCL wizard can omit its buttons from the UI Automation tree.
+  # Use native controls from the exact Setup process family in this disposable user session.
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AdsSetupQaUi {
+    private delegate bool EnumFn(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumFn callback, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumFn callback, IntPtr param);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, UIntPtr wparam, IntPtr lparam, uint flags, uint timeout, out UIntPtr result);
+    public static string Text(IntPtr hwnd) { var s = new StringBuilder(240); GetWindowText(hwnd,s,s.Capacity); return s.ToString(); }
+    public static string ClassName(IntPtr hwnd) { var s = new StringBuilder(128); GetClassName(hwnd,s,s.Capacity); return s.ToString(); }
+    public static IntPtr[] Windows(int[] pids) {
+        var list = new List<IntPtr>();
+        EnumWindows((h,p) => { uint id; GetWindowThreadProcessId(h,out id);
+            if (IsWindowVisible(h) && Array.IndexOf(pids,(int)id)>=0) list.Add(h); return true; },IntPtr.Zero);
+        return list.ToArray();
+    }
+    public static IntPtr[] Buttons(IntPtr window) {
+        var list = new List<IntPtr>();
+        EnumChildWindows(window,(h,p) => {
+            if (IsWindowVisible(h) && IsWindowEnabled(h) &&
+                ClassName(h).IndexOf("Button",StringComparison.OrdinalIgnoreCase)>=0) list.Add(h);
+            return true;
+        },IntPtr.Zero);
+        return list.ToArray();
+    }
+    public static bool Click(IntPtr window, IntPtr button) {
+        SetForegroundWindow(window); UIntPtr value;
+        return SendMessageTimeout(button,0xF5,UIntPtr.Zero,IntPtr.Zero,2,3500,out value)!=IntPtr.Zero;
+    }
+}
+'@
   $candidateLog = Join-Path $env:TEMP 'adskill-candidate-setup.log'
   $wizard = Start-Process (Join-Path $Root 'CandidateSetup.exe') -ArgumentList '/LANG=english','/NORESTART',('/LOG="' + $candidateLog + '"') -PassThru
-  $tree = [System.Windows.Automation.TreeScope]
-  $uia = [System.Windows.Automation.AutomationElement]
   $last = ''
+  $observations = @{}
   $seenFinish = $false
   $deadline = [DateTime]::UtcNow.AddSeconds(65)
   while (!$wizard.HasExited -and [DateTime]::UtcNow -lt $deadline) {
     $pids = @($wizard.Id) + @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $wizard.Id) | ForEach-Object ProcessId)
-    $windows = $uia::RootElement.FindAll($tree::Children,[System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($window in $windows) {
-      if ($window.Current.Name -cne 'Setup - ADS Kill' -or $pids -notcontains $window.Current.ProcessId) { continue }
-      $type = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
-      foreach ($button in $window.FindAll($tree::Descendants,$type)) {
-        $state = $button.Current
-        $name = $state.Name.Replace('&','')
-        if (!$state.IsEnabled -or $state.IsOffscreen -or $name -notin @('Next >','Install','Finish')) { continue }
-        $stamp = $name + ':' + $state.NativeWindowHandle
-        if ($stamp -ceq $last -and $name -cne 'Next >') { continue }
+    foreach ($window in [AdsSetupQaUi]::Windows([int[]]$pids)) {
+      $title = [AdsSetupQaUi]::Text($window)
+      $class = [AdsSetupQaUi]::ClassName($window)
+      if ($observations.Count -lt 12 -and !$observations.ContainsKey($title+'|'+$class)) {
+        $observations[$title+'|'+$class] = $true
+        Mark ('WIZARD_WINDOW '+$class+' '+$title)
+      }
+      if ($title -notmatch '^Setup\s*-\s*ADS Kill$' -or $class -ne 'TWizardForm') { continue }
+      foreach ($button in [AdsSetupQaUi]::Buttons($window)) {
+        $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()
+        if ($name -notin @('Next >','Next','Install','Finish')) { continue }
+        $stamp = $name + ':' + $button.ToInt64()
+        if ($stamp -ceq $last -and $name -notin @('Next >','Next')) { continue }
         if ($name -ceq 'Finish') {
           $seenFinish = $true
           if (!$app.WaitForExit(4000) -or $app.ExitCode -ne 0) { throw 'Old app did not exit normally before successful installation' }
           if ((Get-QaHash $exe) -cne $expected) { throw 'Wrong EXE at Finish' }
           Mark 'OLD_BROWSER_CLOSED_AND_REPLACED_AT_FINISH'
         }
-        $pat = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-        $pat.Invoke()
+        Mark ('WIZARD_ACTION '+$name)
+        if (![AdsSetupQaUi]::Click($window,$button)) { throw ('Native wizard control did not respond: '+$name) }
         $last = $stamp
         Start-Sleep -Milliseconds 1100
         break
