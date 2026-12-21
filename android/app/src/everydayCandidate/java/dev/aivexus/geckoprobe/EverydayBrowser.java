@@ -40,7 +40,7 @@ public final class EverydayBrowser extends Activity {
         boolean localStart = true;
         boolean mozillaTracking;
         int zoomLevel = 100;
-        String verifiedForCopy;
+        String verifiedForCopy, favoriteLoading, favoriteLoaded;
         PublicTrackerGrant.Commit proof;
         final AivexusAccessTab access = new AivexusAccessTab();
         final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
@@ -68,7 +68,7 @@ public final class EverydayBrowser extends Activity {
     private Button hidePanelTool;
     private boolean visible, ready, on;
     private android.window.OnBackInvokedCallback browserSystemBack;
-    private long generation;
+    private long generation, favoriteMenuEpoch;
     private EverydayAttachment downloads;
     private WebExtension.Port downloadProofPort;
     private final android.os.Handler downloadUi = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -370,6 +370,18 @@ public final class EverydayBrowser extends Activity {
                 downloads.offer(lease, element.linkUri);
             }
         });
+        candidate.setProgressDelegate(new GeckoSession.ProgressDelegate() {
+            @Override public void onPageStart(GeckoSession source, String url) {
+                if (source != candidate) return;
+                tab.favoriteLoaded = null;
+                tab.favoriteLoading = url;
+            }
+            @Override public void onPageStop(GeckoSession source, boolean success) {
+                if (source != candidate) return;
+                tab.favoriteLoaded = success ? tab.favoriteLoading : null;
+                tab.favoriteLoading = null;
+            }
+        });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
                 if (source != candidate || tab.localStart || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
@@ -397,6 +409,7 @@ public final class EverydayBrowser extends Activity {
             @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
                 if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
                 tab.reading = null;
+                tab.favoriteLoading = tab.favoriteLoaded = null;
                 var explanation = EverydayLoadError.explain(error);
                 // No URL, certificate data, origin exception, outbound fallback or copied secrets.
                 return explanation == null ? null : GeckoResult.fromValue(explanation.html());
@@ -588,8 +601,48 @@ public final class EverydayBrowser extends Activity {
                 .show();
     }
 
+    private String currentFavoriteTarget() {
+        var tab = tabs.get(session);
+        if (!visible || session == null || tab == null || tab.localStart || tab.access.active()
+                || session.getSettings().getUsePrivateMode() || engine.getSession() != session
+                || !current.equals(tab.favoriteLoaded)
+                || dev.aivexus.adskill.SavedHomeShortcut.page(current) == null) return null;
+        return currentSavableOrigin();
+    }
+
     private void showPageTools() {
+        long request = ++favoriteMenuEpoch;
+        String target = currentFavoriteTarget();
+        if (target == null) { renderPageTools(null, null); return; }
+        var proof = browserCommit;
+        var active = session;
+        long selection = selectionEpoch;
+        dev.aivexus.adskill.SavedLinksActivity.favoriteState(this, target, saved -> {
+            if (!visible || request != favoriteMenuEpoch || active != session || selection != selectionEpoch
+                    || isFinishing() || isDestroyed()) return;
+            if (browserCommit != proof || !target.equals(currentFavoriteTarget())) renderPageTools(null, null);
+            else renderPageTools(target, saved);
+        });
+    }
+
+    private void renderPageTools(String favorite, Boolean savedFavorite) {
         var popup = new EverydayMenuSheet(this);
+        if (favorite != null && savedFavorite != null) {
+            var proof = browserCommit;
+            long selection = selectionEpoch;
+            java.util.function.BooleanSupplier stillSelected = () -> visible && browserCommit == proof
+                    && selection == selectionEpoch && favorite.equals(currentFavoriteTarget());
+            popup.item(savedFavorite ? "★" : "☆", savedFavorite
+                    ? menuText("Sito nei preferiti · Modifica", "Site dans les favoris · Modifier",
+                            "Site bookmarked · Edit", "Sitio en favoritos · Editar")
+                    : menuText("Aggiungi sito ai preferiti", "Ajouter le site aux favoris",
+                            "Bookmark this site", "Añadir sitio a favoritos"), true, () -> {
+                        if (!stillSelected.getAsBoolean()) return;
+                        if (savedFavorite) dev.aivexus.adskill.SavedLinksActivity.editFavorite(
+                                this, favorite, stillSelected);
+                        else dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, favorite);
+                    });
+        }
         var selected = session;
         var selectedTab = tabs.get(selected);
         if (selectedTab != null && selectedTab.reading != null) {

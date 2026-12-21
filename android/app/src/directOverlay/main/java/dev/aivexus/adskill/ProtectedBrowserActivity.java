@@ -45,7 +45,7 @@ public final class ProtectedBrowserActivity extends Activity {
         final BrowserTabGuard guard = new BrowserTabGuard();
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
-        String visiblePage;
+        String visiblePage, favoriteFinishedPage;
         String dormantSite;
         volatile boolean forcedHome;
         URI accessSource;
@@ -85,7 +85,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private java.io.File pendingFile;
     private boolean savingFile;
     private boolean resumed;
-    private long selectionEpoch;
+    private long selectionEpoch, favoriteMenuEpoch;
     private EditText address;
     private AddressClearControl addressClear;
     private TextView status;
@@ -353,8 +353,10 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (tab.guard.closed() || tab.forcedHome) return;
-                if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry)
+                if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry) {
+                    tab.favoriteFinishedPage = url;
                     recordVisit(tab, url);
+                }
 
                 applyReader(tab, view, url);
                 renderNavigation(tab);
@@ -408,6 +410,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
                 tab.visiblePage = null;
+                tab.favoriteFinishedPage = null;
                 tab.picking = false;
                 tab.guard.clearPending();
                 URI target = BrowserGuard.https(url);
@@ -1087,11 +1090,51 @@ public final class ProtectedBrowserActivity extends Activity {
         findBar.setVisibility(View.GONE);
     }
 
+    private String currentFavoriteTarget(Tab tab) {
+        if (tab == null || !resumed || !isActive(tab) || tab.progress < 100
+                || tab.guard.pending() != null || tab.visiblePage == null
+                || !tab.visiblePage.equals(tab.favoriteFinishedPage) || !tab.visiblePage.equals(tab.web.getUrl()))
+            return null;
+        URI page = overlayPage(tab);
+        if (page == null) return null;
+        String url = page.toASCIIString();
+        return SavedHomeShortcut.page(url) != null ? url : null;
+    }
+
     private void showBrowserMenu(View anchor) {
+        Tab tab = tabs.active();
+        long request = ++favoriteMenuEpoch;
+        String target = currentFavoriteTarget(tab);
+        if (target == null) { renderBrowserMenu(anchor, null, null); return; }
+        long navigation = tab.readerNavigation, selection = selectionEpoch;
+        SavedLinksActivity.favoriteState(this, target, saved -> {
+            if (!resumed || request != favoriteMenuEpoch || !isActive(tab) || selection != selectionEpoch
+                    || !anchor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
+            if (navigation != tab.readerNavigation || !target.equals(currentFavoriteTarget(tab)))
+                renderBrowserMenu(anchor, null, null);
+            else renderBrowserMenu(anchor, target, saved);
+        });
+    }
+
+    private void renderBrowserMenu(View anchor, String favorite, Boolean savedFavorite) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
         Menu menu = popup.getMenu();
+        if (favorite != null && savedFavorite != null && tab != null) {
+            long navigation = tab.readerNavigation, selection = selectionEpoch;
+            java.util.function.BooleanSupplier stillSelected = () -> navigation == tab.readerNavigation
+                    && selection == selectionEpoch && favorite.equals(currentFavoriteTarget(tab));
+            menuAction(menu, savedFavorite
+                    ? chromeText("★ Pagina nei preferiti · Modifica", "★ Page dans les favoris · Modifier",
+                            "★ Page bookmarked · Edit", "★ Página en favoritos · Editar")
+                    : chromeText("☆ Aggiungi pagina ai preferiti", "☆ Ajouter la page aux favoris",
+                            "☆ Bookmark this page", "☆ Añadir página a favoritos"), true, () -> {
+                        if (!stillSelected.getAsBoolean()) return;
+                        if (savedFavorite) SavedLinksActivity.editFavorite(this, favorite, stillSelected);
+                        else saveCurrentPage();
+                    });
+        }
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
         menuAction(tabMenu, "Chiudi scheda", tab != null, this::closeActiveTab);
