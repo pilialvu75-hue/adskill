@@ -25,7 +25,7 @@ if (!$Root) {
     if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine 'fe6bb165ad0270b759971be484c967c0fbe112739b28617282324cd8a3fea3fa') {
       throw 'Published beta4 Setup digest did not match'
     }
-    Copy-Item 'installer-dist/AdsKill-Windows-v0.2.3-beta4-win-x64-Setup.exe' (Join-Path $Root 'CandidateSetup.exe')
+    Copy-Item 'installer-dist/AdsKill-Windows-v0.2.3-beta5-win-x64-Setup.exe' (Join-Path $Root 'CandidateSetup.exe')
     (Get-FileHash 'dist/AdsKill.Windows.exe' -Algorithm SHA256).Hash | Set-Content (Join-Path $Root 'expected.txt') -Encoding ASCII
     Copy-Item $PSCommandPath (Join-Path $Root 'handoff.ps1')
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
@@ -191,7 +191,7 @@ public static class AdsSetupQaUi {
         $observations[$title+'|'+$class] = $true
         Mark ('WIZARD_WINDOW '+$class+' '+$title)
       }
-      if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta4)?$' -or $class -ne 'TWizardForm') { continue }
+      if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta5)?$' -or $class -ne 'TWizardForm') { continue }
       $buttons = [AdsSetupQaUi]::Buttons($window)
       foreach ($button in $buttons) {
         $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()

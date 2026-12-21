@@ -43,15 +43,15 @@ jobs:
           Copy-Item $exe -Destination $folder
           Copy-Item windows/README.md -Destination (Join-Path $folder 'README.md')
           $version = (Get-Item $exe).VersionInfo.ProductVersion
-          if ($version -notmatch '^0\.2\.3-beta4([+]|$)') { throw "Unexpected binary version: $version" }
+          if ($version -notmatch '^0\.2\.3-beta5([+]|$)') { throw "Unexpected binary version: $version" }
           Write-Host ("Authenticode status: " + (Get-AuthenticodeSignature $exe).Status)
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "$hash  AdsKill.Windows.exe" | Set-Content (Join-Path $folder 'SHA256SUMS.txt') -Encoding utf8
-          Compress-Archive -Path "$folder/*" -DestinationPath 'AdsKill-Windows-v0.2.3-beta4-win-x64.zip' -Force
+          Compress-Archive -Path "$folder/*" -DestinationPath 'AdsKill-Windows-v0.2.3-beta5-win-x64.zip' -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: ADS-Kill-Windows-0.2.3-beta4
-          path: AdsKill-Windows-v0.2.3-beta4-win-x64.zip
+          name: ADS-Kill-Windows-0.2.3-beta5
+          path: AdsKill-Windows-v0.2.3-beta5-win-x64.zip
           retention-days: 30
       - name: Verify the portable ZIP and exercise the Saved Sites dialog
         shell: powershell
@@ -59,14 +59,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $unpack = Join-Path $env:RUNNER_TEMP ("adskill-portable-" + [guid]::NewGuid().ToString("N"))
-          Expand-Archive -LiteralPath 'AdsKill-Windows-v0.2.3-beta4-win-x64.zip' -DestinationPath $unpack
+          Expand-Archive -LiteralPath 'AdsKill-Windows-v0.2.3-beta5-win-x64.zip' -DestinationPath $unpack
           $names = @(Get-ChildItem -LiteralPath $unpack -Force | ForEach-Object Name | Sort-Object)
           if (($names -join ',') -cne 'AdsKill.Windows.exe,README.md,SHA256SUMS.txt') { throw "Unexpected ZIP contents" }
           $exe = Join-Path $unpack 'AdsKill.Windows.exe'
           $digest = (Get-Content -LiteralPath (Join-Path $unpack 'SHA256SUMS.txt') -Raw).Trim()
           if ($digest -cnotmatch '^([A-F0-9]{64})  AdsKill\.Windows\.exe$') { throw "Malformed checksum receipt" }
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $Matches[1]) { throw "Wrong packaged binary digest" }
-          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta4([+]|$)') { throw "Wrong packaged product version" }
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta5([+]|$)') { throw "Wrong packaged product version" }
           $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter 'mt.exe' -Recurse -File |
             Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $mt) { throw "Windows SDK manifest tool not found" }
@@ -218,9 +218,9 @@ jobs:
       - name: Upload tested installer candidate
         uses: actions/upload-artifact@v4
         with:
-          name: ADS-Kill-Windows-Setup-0.2.3-beta4
+          name: ADS-Kill-Windows-Setup-0.2.3-beta5
           path: |
-            installer-dist/AdsKill-Windows-v0.2.3-beta4-win-x64-Setup.exe
+            installer-dist/AdsKill-Windows-v0.2.3-beta5-win-x64-Setup.exe
             installer-dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
