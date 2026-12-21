@@ -14,7 +14,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             html = """<!doctype html><title>Synthetic search results</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <a href="/local-result">Fixture search result</a>
-<a href="https://example.org/address-entry">Fixture outside result</a>"""
+<a href="https://example.org/address-entry">Fixture outside result</a>
+<a href="https://example.org/confirmed-entry">Fixture confirmable result</a>"""
         elif host == "duckduckgo.com" and self.path == "/local-result":
             print("RESULT " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic published result</title><p>Fixture local result</p>"
@@ -33,7 +34,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         elif host == "example.org":
-            print("OUTWARD " + self.path if self.path == "/address-entry" else "DEST " + self.path, flush=True)
+            print("OUTWARD " + self.path if self.path in {"/address-entry", "/confirmed-entry"} else "DEST " + self.path, flush=True)
             html = "<!doctype html><title>Closed Origin Two</title><p>Unapproved document</p>"
         else:
             print("UNAPPROVED_REQUEST", flush=True)

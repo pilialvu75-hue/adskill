@@ -59,9 +59,17 @@ internal sealed class BrowserForm : Form
         ActivateTab();
     }
 
-    private static void MountTab(TabPage page, string? savedPage = null)
+    private void MountTab(TabPage page, string? savedPage = null)
     {
         var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
+        browser.OpenConfirmedPage += target => {
+            if (_tabs.SelectedTab != page || IsDisposed || Disposing) return;
+            if (_tabs.TabCount >= MaxTabs) {
+                MessageBox.Show(this, "Chiudi una scheda per aprire il link.");
+                return;
+            }
+            AddTab(target);
+        };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
                 page.Text = value;
@@ -166,9 +174,15 @@ internal sealed class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
+    private ulong? _blockedTopLevelNavigation;
+    private string? _completedDocument;
+    private long _navigationStamp;
+    private bool _confirmingLink;
+    private ContextMenuStrip? _linkMenu;
     internal string? CanReopenPage => _reopenCandidate;
     private bool _started;
     internal event Action<string>? TitleChanged;
+    internal event Action<string>? OpenConfirmedPage;
 
     internal BrowserTab(string? selectedPage)
     {
@@ -243,8 +257,13 @@ internal sealed class BrowserTab : UserControl
             core.NavigationStarting += (_, e) => {
                 _reopenCandidate = null;
                 _lastTopLevelNavigation = e.NavigationId;
+                _navigationStamp++;
                 GuardNavigate(core, e);
+                _blockedTopLevelNavigation = e.Cancel ? e.NavigationId : null;
+                if (!e.Cancel) _completedDocument = null;
             };
+            core.SourceChanged += (_, _) => { _navigationStamp++; };
+            core.ContextMenuRequested += (_, e) => OfferCrossSite(core, e);
             core.FrameNavigationStarting += GuardNavigate;
             // NavigationStarting also controls display, but may be too late
             // to prevent transport of a follow-up document request.
@@ -256,18 +275,29 @@ internal sealed class BrowserTab : UserControl
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
                     "Content-Type: text/plain\r\nCache-Control: no-store\r\n");
             };
-            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.NewWindowRequested += (_, e) => {
+                e.Handled = true;
+                // A gesture hint may inform the chrome, but never changes permission.
+                if (e.IsUserInitiated) _status.Text = BlockedLinkHint;
+            };
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
+                if (_blockedTopLevelNavigation == e.NavigationId) {
+                    _status.Text = BlockedLinkHint;
+                    UpdateNavigationButtons(core);
+                    return;
+                }
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
-                    if (_lastTopLevelNavigation == e.NavigationId)
+                    if (_lastTopLevelNavigation == e.NavigationId) {
+                        _completedDocument = core.Source;
                         _reopenCandidate = SavedSites.Page(core.Source);
+                    }
                     UpdatePageTitle(core);
                 }
                 UpdateNavigationButtons(core);
@@ -341,13 +371,61 @@ internal sealed class BrowserTab : UserControl
         _reload.Enabled = approved;
     }
 
+    private const string BlockedLinkHint = "Link bloccato: clic destro sul link o digita l’indirizzo HTTPS.";
+
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
             e.Cancel = true;
-            _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+            _status.Text = BlockedLinkHint;
         }
     }
+    private bool IsOriginalDocument(CoreWebView2 core, string source, long stamp) =>
+        !IsDisposed && !Disposing && Visible && _navigationStamp == stamp &&
+        string.Equals(source, core.Source, StringComparison.Ordinal) &&
+        string.Equals(source, _completedDocument, StringComparison.Ordinal) &&
+        HasApprovedDocument(core);
+
+    private void OfferCrossSite(CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs e)
+    {
+        var menuTarget = e.ContextMenuTarget;
+        var source = core.Source;
+        var stamp = _navigationStamp;
+        if (_confirmingLink || _linkMenu is not null || !IsOriginalDocument(core, source, stamp) ||
+            !menuTarget.HasLinkUri || !string.Equals(menuTarget.PageUri, source, StringComparison.Ordinal)) return;
+        var target = BrowserAddress.CrossSiteLink(menuTarget.PageUri, menuTarget.FrameUri,
+            menuTarget.IsRequestedForMainFrame, menuTarget.LinkUri, _approvedOrigin);
+        if (target is null) return;
+
+        // This is the native WebView context gesture, not a document event.
+        // Own the menu and defer it until WebView has finished the callback.
+        e.Handled = true;
+        var point = e.Location;
+        BeginInvoke((Action)(() => {
+            if (_linkMenu is not null || !IsOriginalDocument(core, source, stamp)) return;
+            var menu = new ContextMenuStrip();
+            _linkMenu = menu;
+            var open = new ToolStripMenuItem("Apri link in nuova scheda");
+            menu.Items.Add(open);
+            open.Click += (_, _) => BeginInvoke((Action)(() => {
+                if (_confirmingLink || !IsOriginalDocument(core, source, stamp) ||
+                    FindForm() is not { } owner) return;
+                _confirmingLink = true;
+                try {
+                    var choice = MessageBox.Show(owner,
+                        "Aprire questo indirizzo HTTPS in una nuova scheda?\n\n" + target,
+                        "Apri link verso un altro sito", MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                    if (choice == DialogResult.Yes && IsOriginalDocument(core, source, stamp) &&
+                        BrowserAddress.CrossSiteLink(source, source, true, target, _approvedOrigin) == target)
+                        OpenConfirmedPage?.Invoke(target);
+                } finally { _confirmingLink = false; }
+            }));
+            menu.Closed += (_, _) => { _linkMenu = null; menu.Dispose(); };
+            menu.Show(_view, point);
+        }));
+    }
+
     private void OpenAddress()
     {
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
@@ -355,6 +433,9 @@ internal sealed class BrowserTab : UserControl
         }
         _reopenCandidate = null;
         _lastTopLevelNavigation = null;
+        _blockedTopLevelNavigation = null;
+        _completedDocument = null;
+        _navigationStamp++;
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
