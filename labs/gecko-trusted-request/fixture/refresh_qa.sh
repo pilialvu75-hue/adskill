@@ -329,3 +329,34 @@ adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/find-home-menu.xml"
 if grep -Fq 'Find in page' "$d/find-home-menu.xml"; then exit 1; fi
 test "$(count BLOCKED_PAGE)" = 4
 echo 'PASS: native Gecko find in page, match navigation, no match, dismiss/tab isolation, and no new requests.'
+
+# System Back should close the menu first, then traverse only the selected tab.
+wait_url() {
+  local url="$1"
+  for i in {1..15}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null
+    adb -s "$serial" exec-out cat /sdcard/burst.xml > "$d/back-address.xml"
+    if grep -Fq "text=\"https://www.mozilla.org/$url\"" "$d/back-address.xml"; then return; fi
+    sleep .4
+  done
+  echo "Android Back did not show the expected fixture address: $url"
+  return 1
+}
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+go 'pull-short?back=first'
+wait_count SHORT_READY 4
+wait_url 'pull-short?back=first'
+go 'pull-blocked?back=second'
+wait_count BLOCKED_READY 5
+wait_url 'pull-blocked?back=second'
+tap 'Browser menu'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+wait_url 'pull-blocked?back=second'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+wait_activity EverydayBrowser
+wait_url 'pull-short?back=first'
+tap 'Forward'
+wait_url 'pull-blocked?back=second'
+echo 'PASS: Android Back dismissed the modal, then navigated selected Gecko history. Forward returned to the next page.'
