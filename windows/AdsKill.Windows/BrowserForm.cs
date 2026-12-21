@@ -132,6 +132,9 @@ internal sealed class BrowserForm : Form
             _tabs.SelectedIndex = (_tabs.SelectedIndex + step + _tabs.TabCount) % _tabs.TabCount;
             return true;
         }
+        if (keyData == (Keys.Control | Keys.L) && _ready &&
+            _tabs.SelectedTab is { Controls.Count: > 0 } selected &&
+            selected.Controls[0] is BrowserTab browser && browser.FocusAddress()) return true;
         if (keyData == (Keys.Control | Keys.T)) { AddTab(); return true; }
         if (keyData == (Keys.Control | Keys.W)) { CloseTab(); return true; }
         if (keyData == (Keys.Control | Keys.Shift | Keys.T)) { ReopenTab(); return true; }
@@ -201,6 +204,13 @@ internal sealed class BrowserTab : UserControl
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
+    }
+
+    internal bool FocusAddress()
+    {
+        if (!_address.Focus()) return false;
+        _address.SelectAll();
+        return true;
     }
 
     internal void Activate()
