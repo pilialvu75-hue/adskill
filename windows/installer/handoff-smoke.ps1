@@ -48,6 +48,14 @@ if (!$Root) {
 if ($Root -notmatch '^C:\\Users\\Public\\Documents\\AdsKillSetupQA[a-f0-9]{8}$') { throw 'Unexpected disposable test path' }
 $result = Join-Path $Root 'result.txt'
 function Mark([string]$line) { Add-Content -LiteralPath $result -Value $line }
+function Get-QaHash([string]$path) {
+  $handle = [IO.File]::OpenRead($path)
+  try {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($handle)).Replace('-','') }
+    finally { $sha.Dispose() }
+  } finally { $handle.Dispose() }
+}
 function Wait-Probe([scriptblock]$probe,[string]$stage) {
   for ($i=0; $i -lt 100; $i++) {
     $value = & $probe
@@ -108,10 +116,10 @@ try {
   if (!$oldSetup.WaitForExit(60000)) { throw 'Pinned predecessor Setup timed out' }
   if ($oldSetup.ExitCode -ne 0) { throw ("Pinned predecessor Setup did not install (exit " + $oldSetup.ExitCode + ")") }
   $expected = (Get-Content (Join-Path $Root 'expected.txt') -Raw).Trim()
-  if ((Get-FileHash $exe -Algorithm SHA256).Hash -ceq $expected) { throw 'Need a distinct predecessor' }
+  if ((Get-QaHash $exe) -ceq $expected) { throw 'Need a distinct predecessor' }
   $null = New-Item (Split-Path $bookmarks) -ItemType Directory -Force
   'https://example.net/favorites/handoff-fixture' | Set-Content -LiteralPath $bookmarks -Encoding ASCII
-  $digest = (Get-FileHash $bookmarks -Algorithm SHA256).Hash
+  $digest = (Get-QaHash $bookmarks)
   $app = Start-Process $exe -PassThru
   $null = Wait-Probe { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'old installed browser running'
   Mark 'OLD_INSTALLED_BROWSER_RUNNING'
@@ -139,7 +147,7 @@ try {
         if ($name -ceq 'Finish') {
           $seenFinish = $true
           if (!$app.WaitForExit(4000) -or $app.ExitCode -ne 0) { throw 'Old app did not exit normally before successful installation' }
-          if ((Get-FileHash $exe -Algorithm SHA256).Hash -cne $expected) { throw 'Wrong EXE at Finish' }
+          if ((Get-QaHash $exe) -cne $expected) { throw 'Wrong EXE at Finish' }
           Mark 'OLD_BROWSER_CLOSED_AND_REPLACED_AT_FINISH'
         }
         $pat = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
@@ -156,7 +164,7 @@ try {
     Get-Process -Name AdsKill.Windows -ErrorAction SilentlyContinue |
       Where-Object { $_.Id -ne $app.Id -and $_.Path -ieq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
   } 'new installed browser launched by Finish'
-  if ((Get-FileHash $bookmarks -Algorithm SHA256).Hash -cne $digest) { throw 'Favorites changed on handoff' }
+  if ((Get-QaHash $bookmarks) -cne $digest) { throw 'Favorites changed on handoff' }
   Mark 'HANDOFF_PASS'
 } catch {
   Mark ("FAIL: " + $_.Exception.Message)
