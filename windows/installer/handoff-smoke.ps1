@@ -180,7 +180,7 @@ public static class AdsSetupQaUi {
         $observations[$title+'|'+$class] = $true
         Mark ('WIZARD_WINDOW '+$class+' '+$title)
       }
-      if ($title -notmatch '^Setup\s*-\s*ADS Kill$' -or $class -ne 'TWizardForm') { continue }
+      if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta4)?$' -or $class -ne 'TWizardForm') { continue }
       foreach ($button in [AdsSetupQaUi]::Buttons($window)) {
         $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()
         if ($name -notin @('Next >','Next','Install','Finish')) { continue }
