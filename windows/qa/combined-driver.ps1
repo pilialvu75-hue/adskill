@@ -121,6 +121,11 @@ Add-Type -TypeDefinition $native
         $browser = Window 'ADS Kill — Navigazione HTTPS'
         Invoke-Ui $browser 'Impostazioni e protezione'
         $main = Window 'Ads Kill — Windows'
+        $null = Wait-Until { [SavedSitesSmoke]::Child($main,'BUTTON','Scarica ZIP portatile') } 'explicit portable ZIP choice'
+        $null = Wait-Until {
+            $setup = [SavedSitesSmoke]::Child($main,'BUTTON','Apri pagina del Setup')
+            [SavedSitesSmoke]::Enabled($setup)
+        } 'available Setup release page without a network check'
         Invoke-Ui $main 'Siti salvati'
         return Window 'Siti salvati'
     }
