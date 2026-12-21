@@ -2,6 +2,7 @@ name: "ADS Kill Gecko: Mozilla per-tab status and media (closed TLS)"
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b14-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b13-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - .github/workflows/ads-kill-beta26b11-generic-sign.yml
