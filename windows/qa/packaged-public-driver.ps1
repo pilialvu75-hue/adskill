@@ -171,6 +171,23 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') } 'local Home title'
     Mark 'BROWSER_FIRST_BLANK_SINGLE_SETTINGS'
     Set-Url $browser $target
+    $home = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','Home') } 'native Home toolbar button'
+    $null = Wait-Until {
+        try {
+            [Windows.Automation.AutomationElement]::FromHandle($home).SetFocus()
+            $focused = [Windows.Automation.AutomationElement]::FocusedElement
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $home)
+        } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+    } 'confirmed focus away from the address before Ctrl+L'
+    [System.Windows.Forms.SendKeys]::SendWait('^l')
+    $null = Wait-Until {
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $address)
+    } 'Ctrl+L focused the native address'
+    [System.Windows.Forms.SendKeys]::SendWait('x')
+    $null = Wait-Until { [SavedSitesSmoke]::Text($address) -ceq 'x' } 'typing replaced the entire selected address'
+    Mark 'CTRL_L_FOCUSED_AND_SELECTED_ADDRESS'
+    Set-Url $browser $target
     Invoke-Ui $browser '×'
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
