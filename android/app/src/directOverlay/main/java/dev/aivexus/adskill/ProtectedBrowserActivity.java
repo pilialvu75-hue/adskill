@@ -46,6 +46,7 @@ public final class ProtectedBrowserActivity extends Activity {
         volatile BrowserTrackerShield trackerShield = new BrowserTrackerShield(null, false);
         String address = "";
         String visiblePage, favoriteFinishedPage;
+        FavoriteResume.ReadingSession reading;
         String dormantSite;
         volatile boolean forcedHome;
         URI accessSource;
@@ -88,6 +89,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private long selectionEpoch, favoriteMenuEpoch;
     private EditText address;
     private AddressClearControl addressClear;
+    private FavoriteToolbarControl favoriteTool;
     private TextView status;
     private Button approve;
     private android.widget.ProgressBar loading;
@@ -139,8 +141,11 @@ public final class ProtectedBrowserActivity extends Activity {
         field.addView(siteControl, 0, siteControl.getLayoutParams());
         addressClear = AddressClearControl.attach(tools, address, () -> {
             Tab tab = tabs.active();
-            return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null;
+            return tab != null && !tab.privateEntry && tab.redirectOffer == null && tab.accessOffer == null
+                    && (favoriteTool == null || !favoriteTool.visible());
         });
+        favoriteTool = new FavoriteToolbarControl(this, field, address,
+                () -> currentFavoriteTarget(tabs.active()), () -> null, this::refreshAddressClear);
         var menu = BrowserAddressToolbar.menu(this, tools, UiPrefs.text(this, "browser_menu"), () -> {});
         menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
@@ -158,10 +163,7 @@ public final class ProtectedBrowserActivity extends Activity {
         shell.addView(approve);
         createFindBar(shell);
         pages = new FrameLayout(this);
-        localHome = new EverydayHomeView(this, this::openBookmarks, SavedHomeShortcut::page, link -> {
-            Tab tab = tabs.active();
-            if (resumed && isHome(tab)) open(tab, BrowserGuard.https(SavedHomeShortcut.page(link)));
-        });
+        localHome = new EverydayHomeView(this, this::openBookmarks, SavedHomeShortcut::page, this::openHomeFavorite);
         pages.addView(localHome, new FrameLayout.LayoutParams(-1, -1));
         shell.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(this);
@@ -261,6 +263,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.guard.closed()) return;
                 tab.progress = progress;
                 renderProgress(tab);
+                if (progress == 100 && isActive(tab)) refreshFavoriteToolbar();
             }
 
             @Override public boolean onCreateWindow(WebView view, boolean dialog,
@@ -274,6 +277,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.guard.closed() || tab.forcedHome) return true;
                 URI target = BrowserGuard.https(request.getUrl().toString());
                 if (!request.isForMainFrame()) return !tab.guard.allows(target) && target == null;
+                observeReadingRequest(tab, view, request, target);
                 if (tab.guard.allows(target)) {
                     if (tab.redirectFlow == null && tab.privateEntry && isActive(tab) && resumed
                             && "GET".equals(request.getMethod()) && request.hasGesture() && !request.isRedirect()) {
@@ -337,6 +341,8 @@ public final class ProtectedBrowserActivity extends Activity {
                     android.webkit.WebResourceError error) {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
+                    tab.reading = null;
+                    if (isActive(tab)) refreshFavoriteToolbar();
                     tab.web.updateAutofillImportance();
                     persistNormalTabs();
                 }
@@ -346,6 +352,8 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebResourceResponse error) {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
+                    tab.reading = null;
+                    if (isActive(tab)) refreshFavoriteToolbar();
                     tab.web.updateAutofillImportance();
                     persistNormalTabs();
                 }
@@ -355,6 +363,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.guard.closed() || tab.forcedHome) return;
                 if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry) {
                     tab.favoriteFinishedPage = url;
+                    commitReading(tab, view, url);
                     recordVisit(tab, url);
                 }
 
@@ -379,6 +388,7 @@ public final class ProtectedBrowserActivity extends Activity {
                             }
                         }
                     }
+                    commitReading(tab, view, url);
                     applyReader(tab, view, url);
                     renderNavigation(tab);
                     persistNormalTabs();
@@ -389,6 +399,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 super.doUpdateVisitedHistory(view, url, reload);
                 if (tab.guard.closed() || tab.forcedHome) return;
                 URI visited = BrowserGuard.https(url);
+                if (tab.reading != null && !tab.reading.expects(url)) tab.reading = null;
                 if (tab.guard.allows(visited)) {
                     // A blocked 30x may notify history for its still-current source page.
                     // Keep the offer only for that very source; any new entry invalidates it.
@@ -409,12 +420,14 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.forcedHome) { view.stopLoading(); return; }
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
+                if (tab.reading != null && !tab.reading.acceptsStart(url)) tab.reading = null;
                 tab.visiblePage = null;
                 tab.favoriteFinishedPage = null;
                 tab.picking = false;
                 tab.guard.clearPending();
                 URI target = BrowserGuard.https(url);
                 if (!tab.guard.allows(target)) {
+                    tab.reading = null;
                     view.stopLoading();
                     blockedNavigation(tab, target, false);
                     return;
@@ -482,8 +495,14 @@ public final class ProtectedBrowserActivity extends Activity {
         }
     }
 
+    private void refreshAddressClear() { if (addressClear != null) addressClear.refresh(); }
+    private void refreshFavoriteToolbar() { if (favoriteTool != null) favoriteTool.refresh(); }
+    private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
+
     private void renderNavigation(Tab tab) {
         if (!isActive(tab)) return;
+        refreshFavoriteToolbar();
+        refreshAddressClear();
         renderHome(tab);
         tab.web.updateAutofillImportance();
         enableShortcut(backControl, historyTarget(tab, -1) != null);
@@ -512,6 +531,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!resumed || !canShowLocalStart(tab)) return;
         closeFindBar();
         tab.forcedHome = true;
+        tab.reading = null;
         tab.dormantSite = null;
         tab.address = "";
         tab.visiblePage = null;
@@ -567,6 +587,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (findTab == tab) closeFindBar();
         if (tab == null) return;
         tab.address = address.getText().toString();
+        tab.reading = null;
         tab.accessOffer = null;
         tab.redirectOffer = null;
         tab.guard.clearPending();
@@ -587,6 +608,7 @@ public final class ProtectedBrowserActivity extends Activity {
             .hideSoftInputFromWindow(address.getWindowToken(), 0);
         address.clearFocus();
         address.setText(tab.address);
+        if (favoriteTool != null) favoriteTool.endEditing();
         renderStatus(tab.status);
         tab.web.setVisibility(android.view.View.VISIBLE);
         if (resumed && !tab.forcedHome) tab.web.onResume();
@@ -732,10 +754,12 @@ public final class ProtectedBrowserActivity extends Activity {
         super.onResume();
         autofillEnabled = autofillPreference(this);
         resumed = true;
+        reloadFavoriteToolbar();
         Tab tab = tabs.active();
         if (tab != null) {
             if (!tab.forcedHome) tab.web.onResume();
             tab.web.updateAutofillImportance();
+            if (tab.web.getUrl() != null) commitReading(tab, tab.web, tab.web.getUrl());
             renderNavigation(tab);
         }
     }
@@ -743,8 +767,10 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override protected void onPause() {
         closeFindBar();
         resumed = false;
+        refreshFavoriteToolbar();
         Tab tab = tabs.active();
         if (tab != null) {
+            tab.reading = null;
             tab.guard.clearPending();
             tab.redirectOffer = null;
             tab.accessOffer = null;
@@ -883,7 +909,10 @@ public final class ProtectedBrowserActivity extends Activity {
             }
             final String feedback = result;
             runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) setStatus(tab, feedback);
+                if (!isFinishing() && !isDestroyed()) {
+                    setStatus(tab, feedback);
+                    reloadFavoriteToolbar();
+                }
             });
         });
     }
@@ -985,6 +1014,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = tabs.active();
         URI page = activeReaderPage(tab);
         if (page == null || tab.privateEntry) return;
+        tab.reading = null;
         rememberAccessSource(tab, page);
         tab.guard.clearPending();
         renderApproval(tab);
@@ -1107,7 +1137,7 @@ public final class ProtectedBrowserActivity extends Activity {
         String target = currentFavoriteTarget(tab);
         if (target == null) { renderBrowserMenu(anchor, null, null); return; }
         long navigation = tab.readerNavigation, selection = selectionEpoch;
-        SavedLinksActivity.favoriteState(this, target, saved -> {
+        SavedLinksActivity.favoriteState(this, target, null, saved -> {
             if (!resumed || request != favoriteMenuEpoch || !isActive(tab) || selection != selectionEpoch
                     || !anchor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
             if (navigation != tab.readerNavigation || !target.equals(currentFavoriteTarget(tab)))
@@ -1116,7 +1146,7 @@ public final class ProtectedBrowserActivity extends Activity {
         });
     }
 
-    private void renderBrowserMenu(View anchor, String favorite, Boolean savedFavorite) {
+    private void renderBrowserMenu(View anchor, String favorite, SavedLinksActivity.FavoritePageState savedFavorite) {
         Tab tab = tabs.active();
         boolean pageOpen = activeReaderPage(tab) != null;
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1125,15 +1155,24 @@ public final class ProtectedBrowserActivity extends Activity {
             long navigation = tab.readerNavigation, selection = selectionEpoch;
             java.util.function.BooleanSupplier stillSelected = () -> navigation == tab.readerNavigation
                     && selection == selectionEpoch && favorite.equals(currentFavoriteTarget(tab));
-            menuAction(menu, savedFavorite
+            menuAction(menu, savedFavorite.saved()
                     ? chromeText("★ Pagina nei preferiti · Modifica", "★ Page dans les favoris · Modifier",
                             "★ Page bookmarked · Edit", "★ Página en favoritos · Editar")
                     : chromeText("☆ Aggiungi pagina ai preferiti", "☆ Ajouter la page aux favoris",
                             "☆ Bookmark this page", "☆ Añadir página a favoritos"), true, () -> {
                         if (!stillSelected.getAsBoolean()) return;
-                        if (savedFavorite) SavedLinksActivity.editFavorite(this, favorite, stillSelected);
+                        if (savedFavorite.saved()) SavedLinksActivity.editFavorite(this, savedFavorite.savedUrl(), stillSelected);
                         else saveCurrentPage();
                     });
+        }
+        if (tab != null && tab.reading != null && currentFavoriteTarget(tab) != null) {
+            var reading = tab.reading;
+            menuAction(menu, "Salva questo punto", true, () -> {
+                String current = currentFavoriteTarget(tab);
+                boolean saved = current != null && tab.reading == reading
+                        && reading.save(new FavoriteResume(this), current);
+                setStatus(tab, saved ? "Punto salvato" : "Questa pagina non è idonea per una ripresa sicura");
+            });
         }
         Menu tabMenu = menu.addSubMenu("Schede");
         menuAction(tabMenu, "Nuova scheda", tabs.canAdd(), () -> addTab());
@@ -1447,6 +1486,7 @@ public final class ProtectedBrowserActivity extends Activity {
         URI target = historyTarget(tab, offset);
         if (target == null) return;
         tab.web.stopLoading();
+        tab.reading = null;
         tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
@@ -1459,10 +1499,56 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.web.goBackOrForward(offset);
     }
 
+    private void openHomeFavorite(String link) {
+        Tab tab = tabs.active();
+        if (!resumed || !isHome(tab)) return;
+        long selection = selectionEpoch;
+        SavedLinksActivity.resolveShortcut(this, link, favorite -> {
+            if (resumed && isActive(tab) && isHome(tab) && selection == selectionEpoch)
+                openFavorite(tab, favorite);
+        });
+    }
+
     private void openSavedLink(Tab tab, Intent data) {
-        if (tab == null || data == null) return;
-        URI target = BrowserGuard.https(data.getStringExtra(SavedLinksActivity.LINK));
-        if (target != null) open(tab, target);
+        if (tab != null && data != null) openFavorite(tab, SavedLinksActivity.FavoriteOpen.from(data));
+    }
+
+    private void openFavorite(Tab tab, SavedLinksActivity.FavoriteOpen favorite) {
+        URI target = BrowserGuard.https(favorite.destination());
+        if (!isActive(tab) || target == null) return;
+        var reading = favorite.reading(this);
+        if (favorite.id() > 0 && (reading == null || !favorite.destination().equals(SavedHomeShortcut.page(favorite.destination())))) {
+            setStatus(tab, "Ripresa modificata: riapri il preferito.");
+            return;
+        }
+        open(tab, target, reading);
+    }
+
+    private void observeReadingRequest(Tab tab, WebView view, WebResourceRequest request, URI target) {
+        var flow = tab.reading;
+        if (flow == null) return;
+        String next = request.getUrl().toString();
+        boolean ordinaryGet = isActive(tab) && !authSuspendsReader(tab) && tab.guard.allows(target)
+                && "GET".equals(request.getMethod()) && !request.isRedirect();
+        if (ordinaryGet && flow.initialRequest(next, true)) return;
+        String previous = tab.visiblePage;
+        if (ordinaryGet && resumed && !tab.mainFrameFailed && previous != null
+                && previous.equals(view.getUrl()) && flow.current(previous)
+                && flow.nextRequest(previous, next, request.hasGesture())) return;
+        tab.reading = null;
+    }
+
+    private void commitReading(Tab tab, WebView view, String url) {
+        var flow = tab.reading;
+        if (flow == null) return;
+        if (authSuspendsReader(tab) || tab.mainFrameFailed || tab.guard.pending() != null) {
+            tab.reading = null; return;
+        }
+        // Both normal callbacks must agree, regardless of their ordering. Never
+        // persist a point while this tab is inactive or its Activity is paused.
+        if (!resumed || !isActive(tab) || !url.equals(tab.favoriteFinishedPage)
+                || !url.equals(tab.visiblePage) || !url.equals(view.getUrl())) return;
+        if (!flow.commit(new FavoriteResume(this), url)) tab.reading = null;
     }
 
     private URI activeReaderPage(Tab tab) {
@@ -1697,8 +1783,11 @@ public final class ProtectedBrowserActivity extends Activity {
         refreshTabUi();
     }
 
-    private void open(Tab tab, URI target) {
+    private void open(Tab tab, URI target) { open(tab, target, null); }
+
+    private void open(Tab tab, URI target, FavoriteResume.ReadingSession reading) {
         if (!isActive(tab) || target == null) return;
+        tab.reading = null;
         boolean fromHome = tab.forcedHome;
         tab.dormantSite = null;
         tab.redirectFlow = null;
@@ -1710,12 +1799,14 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.picking = false;
         tab.web.stopLoading();
         if (!authorizeTab(tab, target)) return;
+        tab.reading = reading;
         tab.forcedHome = false;
         if (fromHome && resumed) tab.web.onResume();
         rememberAccessSource(tab, target);
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
+        if (favoriteTool != null) favoriteTool.endEditing();
         setStatus(tab, "Browser protetto · " + tab.guard.origin());
         tab.web.loadUrl(tab.address);
     }

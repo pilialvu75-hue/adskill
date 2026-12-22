@@ -2,6 +2,7 @@ name: ADS Kill Android favorite resume (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b16-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b15-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b14-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b13-generic-sign.yml'
@@ -12,13 +13,18 @@ on:
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/SavedLinksActivity.java
-      - labs/gecko-trusted-request/fixture/favorite_resume_qa.sh
+      - labs/gecko-trusted-request/fixture/favorite_resume_*.sh
+      - android/app/src/directOverlay/main/java/dev/aivexus/adskill/FavoriteToolbarControl.java
       - labs/gecko-trusted-request/fixture/refresh_*
       - .github/workflows/android-favorite-resume-qa.yml
 permissions:
   contents: read
 jobs:
-  emulated-gecko:
+  emulated-browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [gecko, classic]
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     defaults:
@@ -62,7 +68,8 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
-      - name: Verify Favorites, chapter links and resume in the real Everyday Gecko UI
+      - name: Verify Favorites, native star, chapter links and resume in the real browser UI
         env:
           QA_FAVORITE_RESUME: '1'
+          QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: bash refresh_qa.sh

@@ -5,8 +5,30 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
-# Retain the Gecko binary for this x86_64 emulator only. Every other
-# launcher, ID, signing mode, build flag and application source is left normal.
+# The Classic Favorites leg uses the packaged fallback, with fixture-only HTTPS trust
+# in its disposable checkout. All other tests retain Gecko's x86_64 binary.
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  python3 - "$root/android/app/src/directOverlay/main/AndroidManifest.xml" "$root/android/app/src/main/res" "$d/ca.pem" <<'PY_CLASSIC'
+from pathlib import Path
+import sys
+manifest, res, ca = map(Path, sys.argv[1:])
+src = manifest.read_text()
+needle = 'android:usesCleartextTraffic="false"'
+assert src.count(needle) == 1 and 'android:networkSecurityConfig' not in src
+manifest.write_text(src.replace(needle, needle + '\n        android:networkSecurityConfig="@xml/qa_favorite_network"'))
+(res / "xml").mkdir(exist_ok=True)
+(res / "raw").mkdir(exist_ok=True)
+(res / "raw" / "qa_favorite_ca.pem").write_bytes(ca.read_bytes())
+(res / "xml" / "qa_favorite_network.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config>
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="false">manhuaplus.com</domain>
+    <trust-anchors><certificates src="@raw/qa_favorite_ca"/></trust-anchors>
+  </domain-config>
+</network-security-config>""")
+PY_CLASSIC
+else
 python3 - "$root/android/app/build.gradle" <<'PY'
 from pathlib import Path
 import sys
@@ -16,6 +38,7 @@ key = "['armeabi-v7a', 'x86_64', 'x86'].each { abi ->"
 assert s.count(key) == 1
 p.write_text(s.replace(key, "['armeabi-v7a', 'x86'].each { abi ->"))
 PY
+fi
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
@@ -23,7 +46,11 @@ gradle -p "$root/android" --no-daemon :app:assembleRelease \
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
-grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  ! grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+else
+  grep -Fx lib/x86_64/libxul.so "$d/native-inventory"
+fi
 grep -Fx lib/arm64-v8a/libxul.so "$d/native-inventory"
 grep -Fx lib/arm64-v8a/libtor.so "$d/native-inventory"
 bt="$ANDROID_HOME/build-tools/36.0.0"
@@ -54,7 +81,11 @@ for i in {1..90}; do
   sleep 3
 done
 test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
-adb -s "$serial" shell wm size 720x1280
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  adb -s "$serial" shell wm size 540x1280 # 360dp, same fixture density
+else
+  adb -s "$serial" shell wm size 720x1280
+fi
 adb -s "$serial" shell wm density 240
 adb -s "$serial" shell input keyevent 82
 adb -s "$serial" shell cmd connectivity airplane-mode enable
@@ -64,6 +95,10 @@ adb -s "$serial" root
 adb -s "$serial" wait-for-device
 test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
 adb -s "$serial" reverse tcp:18445 tcp:18445
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  adb -s "$serial" shell settings put global http_proxy 127.0.0.1:18445
+  test "$(adb -s "$serial" shell settings get global http_proxy | tr -d '\r')" = "127.0.0.1:18445"
+fi
 adb -s "$serial" install "$apk"
 app=dev.aivexus.adskill.beta
 dir="/data/user/0/$app"
@@ -111,7 +146,11 @@ PYDB
   adb -s "$serial" shell restorecon -R "$dir/databases"
 fi
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
-adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
+else
+  adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*EverydayBrowser'
+fi
 tap() {
   local coords
   for i in {1..15}; do
@@ -172,7 +211,11 @@ wait_activity() {
 }
 
 if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
-  source ./favorite_resume_qa.sh
+  if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+    source ./favorite_resume_classic_qa.sh
+  else
+    source ./favorite_resume_qa.sh
+  fi
   exit 0
 fi
 

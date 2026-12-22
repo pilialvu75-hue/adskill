@@ -108,6 +108,41 @@ public class SavedLinksTest {
         }
     }
 
+
+    @Test public void oldChapterFavoriteIsExactAndUniqueOptInSeriesWithoutOriginAlias() {
+        Context app = RuntimeEnvironment.getApplication();
+        app.deleteDatabase("saved_links.db");
+        var prefs = app.getSharedPreferences("protected_browser", Context.MODE_PRIVATE);
+        String root = "https://manhuaplus.com/";
+        String base = root + "manga/legacy-reading-series/chapter-";
+        String original = base + "540.6/", current = base + "541.6/";
+        prefs.edit().putString("saved_links", original + "\n" + root).commit();
+        try (SavedLinkDatabase db = new SavedLinkDatabase(app)) {
+            var resume = new FavoriteResume(app);
+            var migrated = db.exact(original);
+            assertNotNull(migrated);
+            assertEquals(original, db.forPage(original, root, resume).url);
+            assertNull(db.forPage(current, root, resume)); // root is not the selected series
+            resume.enableOrReset(migrated.id, original);
+            assertEquals(migrated.id, db.forPage(current, root, resume).id);
+            assertEquals(original, db.exact(original).url);
+            assertNull(db.forPage(current + "?token=synthetic", root, resume));
+            assertNull(db.forPage(current.replace("legacy-reading-series", "other-reading-series"), root, resume));
+            assertNull(db.forPage(current.replace("manhuaplus.com", "unrelated.example.org"), root, resume));
+            assertEquals(SavedLinkDatabase.SaveResult.SAVED, db.save(base + "539/"));
+            var second = db.exact(base + "539/");
+            resume.enableOrReset(second.id, second.url);
+            assertNull(db.forPage(current, root, resume)); // never choose between two enabled favorites
+            assertEquals(migrated.id, db.forPage(original, root, resume).id); // exact still wins
+            resume.disable(second.id);
+            assertEquals(migrated.id, db.forPage(current, root, resume).id);
+            resume.disable(migrated.id);
+            assertNull(db.forPage(current, root, resume));
+            assertEquals(root, db.forPage(root + "public-news/", root, resume).url);
+            assertFalse(prefs.contains("saved_links"));
+        }
+    }
+
     @Test public void readerCopyMenuSearchExplicitOpenAndDelete() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         app.deleteDatabase("saved_links.db");

@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -232,26 +233,25 @@ public final class SavedLinksActivity extends Activity {
 
     private void actions(SavedLinkDatabase.Entry entry) {
         boolean manage = getIntent().getBooleanExtra(MANAGE_ONLY, false);
-        boolean everyday = getCallingActivity() != null
-                && "dev.aivexus.geckoprobe.EverydayBrowser".equals(getCallingActivity().getClassName());
         var labels = new java.util.ArrayList<String>();
         var callbacks = new java.util.ArrayList<Runnable>();
-        if (!manage) { labels.add(t("favorites_open")); callbacks.add(() -> open(entry.url)); }
-        labels.add(t("favorites_rename")); callbacks.add(() -> rename(entry));
-        labels.add(t("favorites_delete")); callbacks.add(() -> confirmDelete(entry));
-        labels.add(t("favorites_address")); callbacks.add(() -> showAddress(entry));
         var resume = new FavoriteResume(this);
         boolean enabled = resume.enabled(entry.id, entry.url);
         boolean automatic = FavoriteResume.supported(entry.url);
         boolean manual = FavoriteResume.safeManualOrigin(entry.url);
+        boolean canResume = enabled && (automatic || manual);
+        // Normal opening respects the explicit per-favorite switch. The original remains available.
+        if (!manage) { labels.add(t("favorites_open")); callbacks.add(() -> openEntry(entry, true)); }
+        labels.add(t("favorites_rename")); callbacks.add(() -> rename(entry));
+        labels.add(t("favorites_delete")); callbacks.add(() -> confirmDelete(entry));
+        labels.add(t("favorites_address")); callbacks.add(() -> showAddress(entry));
         if (enabled) {
-            if (everyday && !manage && (automatic || manual)) {
+            if (!manage && canResume) {
                 labels.add("Riprendi da dove ero");
-                callbacks.add(() -> {
-                    setResult(RESULT_OK, new Intent().putExtra(LINK, resume.destination(entry.id, entry.url))
-                            .putExtra(RESUME_FAVORITE, entry.id).putExtra(RESUME_ORIGINAL, entry.url));
-                    finish();
-                });
+                callbacks.add(() -> openEntry(entry, true));
+                labels.add(favoriteText(this, true, "Apri indirizzo originale", "Ouvrir l’adresse d’origine",
+                        "Open original address", "Abrir dirección original"));
+                callbacks.add(() -> openEntry(entry, false));
             }
             labels.add("Azzera avanzamento");
             callbacks.add(() -> { resume.enableOrReset(entry.id, entry.url); refresh(); });
@@ -298,9 +298,55 @@ public final class SavedLinksActivity extends Activity {
         }, () -> true, false);
     }
 
-    /** Resolve menu state locally, off the UI thread, without writing a favorite. */
-    public static void favoriteState(Activity activity, String url, Consumer<Boolean> result) {
-        readFavorite(activity, url, entry -> result.accept(entry != null), () -> result.accept(null));
+    /** The actual saved row, rather than a guessed site origin. Null result is a read error. */
+    public record FavoritePageState(String savedUrl) {
+        public boolean saved() { return savedUrl != null; }
+    }
+
+    /** Resolve menu state locally, off the UI thread, without writing or merging favorites. */
+    public static void favoriteState(Activity activity, String page, String legacyOrigin,
+            Consumer<FavoritePageState> result) {
+        SavedLinkDatabase.IO.execute(() -> {
+            try {
+                var entry = SavedLinkDatabase.get(activity).forPage(page, legacyOrigin, new FavoriteResume(activity));
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed())
+                        result.accept(new FavoritePageState(entry == null ? null : entry.url));
+                });
+            } catch (RuntimeException error) {
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) result.accept(null);
+                });
+            }
+        });
+    }
+
+    public record FavoriteOpen(long id, String original, String destination) {
+        public FavoriteResume.ReadingSession reading(Context context) {
+            var store = new FavoriteResume(context);
+            if (id <= 0 || original == null || destination == null || !store.enabled(id, original)
+                    || !java.util.Objects.equals(store.destination(id, original), destination)
+                    || !(FavoriteResume.supported(original) || FavoriteResume.safeManualOrigin(original))) return null;
+            return new FavoriteResume.ReadingSession(id, original, destination);
+        }
+        public static FavoriteOpen from(Intent intent) {
+            return new FavoriteOpen(intent.getLongExtra(RESUME_FAVORITE, -1),
+                    intent.getStringExtra(RESUME_ORIGINAL), intent.getStringExtra(LINK));
+        }
+    }
+
+    private static FavoriteOpen selection(Context context, SavedLinkDatabase.Entry entry, boolean resumeRequested) {
+        var resume = new FavoriteResume(context);
+        boolean eligible = resumeRequested && resume.enabled(entry.id, entry.url)
+                && (FavoriteResume.supported(entry.url) || FavoriteResume.safeManualOrigin(entry.url));
+        return eligible ? new FavoriteOpen(entry.id, entry.url, resume.destination(entry.id, entry.url))
+                : new FavoriteOpen(-1, null, entry.url);
+    }
+
+    /** A home shortcut is an explicit opening of a specific saved row, never a site scan. */
+    public static void resolveShortcut(Activity activity, String link, Consumer<FavoriteOpen> result) {
+        readFavorite(activity, link, entry -> result.accept(entry == null
+                ? new FavoriteOpen(-1, null, link) : selection(activity, entry, true)), () -> {});
     }
 
     /** Edit an existing saved link; a missing row is never added or replaced here. */
@@ -378,14 +424,19 @@ public final class SavedLinksActivity extends Activity {
             }).show();
     }
 
-    private void open(String url) {
+    private void openEntry(SavedLinkDatabase.Entry entry, boolean resumeRequested) {
         if (getIntent().getBooleanExtra(MANAGE_ONLY, false)) return;
-        if (BrowserGuard.https(url) == null) return;
+        var selected = selection(this, entry, resumeRequested);
+        if (BrowserGuard.https(selected.destination()) == null) return;
+        Intent launch = new Intent().putExtra(LINK, selected.destination());
+        if (selected.id() > 0) launch.putExtra(RESUME_FAVORITE, selected.id())
+                .putExtra(RESUME_ORIGINAL, selected.original());
         if (getCallingActivity() != null) {
-            setResult(RESULT_OK, new Intent().putExtra(LINK, url));
+            setResult(RESULT_OK, launch);
             finish();
         } else {
-            startActivity(new Intent(this, ProtectedBrowserActivity.class).putExtra(LINK, url));
+            launch.setClass(this, ProtectedBrowserActivity.class);
+            startActivity(launch);
         }
     }
 
@@ -409,8 +460,36 @@ public final class SavedLinksActivity extends Activity {
             })).show();
     }
 
+    /** Save the current explicitly chosen eligible reader chapter, not a guessed site origin. */
+    public static void savePublicPage(Activity activity, String page) {
+        savePublicPage(activity, page, () -> {});
+    }
+    public static void savePublicPage(Activity activity, String page, Runnable changed) {
+        if (page == null || !page.equals(SavedHomeShortcut.page(page))) return;
+        SavedLinkDatabase.IO.execute(() -> {
+            String message;
+            try {
+                message = switch (SavedLinkDatabase.get(activity).save(page)) {
+                    case SAVED -> "Pagina salvata nei preferiti";
+                    case DUPLICATE -> "Pagina già salvata";
+                    default -> "Pagina non salvata";
+                };
+            } catch (RuntimeException error) { message = "Salvataggio non riuscito"; }
+            String result = message;
+            activity.runOnUiThread(() -> {
+                if (!activity.isFinishing() && !activity.isDestroyed()) {
+                    android.widget.Toast.makeText(activity, result, android.widget.Toast.LENGTH_SHORT).show();
+                    changed.run();
+                }
+            });
+        });
+    }
+
     /** Submit an explicitly selected HTTPS origin without touching session or credential storage. */
     public static void savePublicOrigin(Activity activity, String origin) {
+        savePublicOrigin(activity, origin, () -> {});
+    }
+    public static void savePublicOrigin(Activity activity, String origin, Runnable changed) {
         try {
             java.net.URI parsed = java.net.URI.create(origin);
             if (!"https".equals(parsed.getScheme()) || parsed.getHost() == null
@@ -428,8 +507,10 @@ public final class SavedLinksActivity extends Activity {
             } catch (RuntimeException error) { message = "Salvataggio non riuscito"; }
             String result = message;
             activity.runOnUiThread(() -> {
-                if (!activity.isFinishing() && !activity.isDestroyed())
+                if (!activity.isFinishing() && !activity.isDestroyed()) {
                     android.widget.Toast.makeText(activity, result, android.widget.Toast.LENGTH_SHORT).show();
+                    changed.run();
+                }
             });
         });
     }

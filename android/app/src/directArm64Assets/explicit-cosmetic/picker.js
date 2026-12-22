@@ -22,8 +22,23 @@
   const sensitive = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,video,audio,iframe,embed,object,input,textarea,select,article,main,[data-nosnippet]';
   const blocked = /paywall|subscribe|abonne|abbona|consent|cookie|captcha|privac|payment|checkout|sign.?in|log.?in/i;
   const label = /^(?:ad(?:vertisement)?|pub(?:licit[eé])?|annonce publicitaire|annuncio pubblicitario|pubblicit[aà]|publicidad|app promotion|promotion de l.application|promozione app)$/i;
+  // A single, neutral portal wrapper is common on publisher templates. Permit
+  // only the doubly marked fixed DIV/SECTION itself, never the wrapper or its siblings.
+  const allowedPlacement = node => {
+    const parent = node.parentElement;
+    if (parent === document.body) return true;
+    return parent?.tagName === 'DIV' && parent.parentElement === document.body
+      && node.matches(explicitAdContainer)
+      && label.test((node.getAttribute('aria-label') || '').trim())
+      && !parent.matches(sensitive)
+      && !['role','aria-label','aria-labelledby','aria-modal','aria-hidden','tabindex','contenteditable',
+        'hidden','inert'].some(name => parent.hasAttribute(name))
+      && !blocked.test(parent.id + ' ' + parent.className)
+      && !node.matches('[role],[contenteditable],[tabindex]')
+      && !node.querySelector('nav,header,footer,[role=main],[role=navigation],[contenteditable]');
+  };
   const bounds = node => {
-    if (!node.isConnected || !node.matches(marked) || node.parentElement !== document.body
+    if (!node.isConnected || !node.matches(marked) || !allowedPlacement(node)
         || node.matches(sensitive) || node.querySelector(sensitive)
         || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
     const vendor = verifiedVendorMarker(node);
