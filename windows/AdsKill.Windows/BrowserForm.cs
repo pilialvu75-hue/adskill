@@ -147,6 +147,11 @@ internal sealed class BrowserTab : UserControl
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
+    private readonly Button _favorite = new() {
+        Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
+        AutoSize = true, MinimumSize = new(32, 0)
+    };
+    private string? _favoriteDocument;
     private readonly Button _clear = new() {
         Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
     };
@@ -173,15 +178,16 @@ internal sealed class BrowserTab : UserControl
     internal BrowserTab(string? selectedPage)
     {
         _selectedPage = SavedSites.Page(selectedPage);
-        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 6, RowCount = 1 };
-        for (int i = 0; i < 6; i++)
+        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 7, RowCount = 1 };
+        for (int i = 0; i < 7; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
         bar.Controls.Add(_reload, 2, 0);
         bar.Controls.Add(_address, 3, 0);
         bar.Controls.Add(_clear, 4, 0);
-        bar.Controls.Add(_open, 5, 0);
+        bar.Controls.Add(_favorite, 5, 0);
+        bar.Controls.Add(_open, 6, 0);
         var content = new Panel { Dock = DockStyle.Fill };
         var headline = new Label { Text = "ADS Kill", AutoSize = true, Margin = new(3, 3, 3, 4) };
         headline.Font = new Font(Font.FontFamily, 21, FontStyle.Bold);
@@ -199,7 +205,11 @@ internal sealed class BrowserTab : UserControl
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
-        _address.TextChanged += (_, _) => _clear.Enabled = _address.TextLength != 0;
+        _address.TextChanged += (_, _) => {
+            _clear.Enabled = _address.TextLength != 0;
+            RefreshFavorite();
+        };
+        _favorite.Click += (_, _) => OpenFavorite();
         _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
@@ -217,6 +227,7 @@ internal sealed class BrowserTab : UserControl
     {
         if (IsDisposed || Disposing) return;
         RefreshHome();
+        RefreshFavorite();
         if (!_started) {
             _started = true;
             _ = InitializeAsync();
@@ -242,6 +253,8 @@ internal sealed class BrowserTab : UserControl
             core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += (_, e) => {
                 _reopenCandidate = null;
+                _favoriteDocument = null;
+                RefreshFavorite();
                 _lastTopLevelNavigation = e.NavigationId;
                 GuardNavigate(core, e);
             };
@@ -260,16 +273,25 @@ internal sealed class BrowserTab : UserControl
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
+            core.SourceChanged += (_, _) => {
+                if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
+                    _favoriteDocument = null;
+                RefreshFavorite();
+            };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
-                    if (_lastTopLevelNavigation == e.NavigationId)
+                    if (_lastTopLevelNavigation == e.NavigationId) {
                         _reopenCandidate = SavedSites.Page(core.Source);
+                        if (e.HttpStatusCode is >= 200 and < 300 && _reopenCandidate is not null)
+                            _favoriteDocument = core.Source;
+                    }
                     UpdatePageTitle(core);
                 }
+                RefreshFavorite();
                 UpdateNavigationButtons(core);
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
@@ -281,6 +303,40 @@ internal sealed class BrowserTab : UserControl
         } catch (Exception) {
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
         }
+    }
+
+    private string? FavoriteCandidate() =>
+        !_isBlank && _favoriteDocument is { } document
+        && string.Equals(document, _address.Text, StringComparison.Ordinal)
+        && _view.CoreWebView2 is { } core && HasApprovedDocument(core)
+        && string.Equals(document, core.Source, StringComparison.Ordinal)
+            ? SavedSites.Page(document) : null;
+
+    private void RefreshFavorite()
+    {
+        if (IsDisposed || Disposing) return;
+        var page = FavoriteCandidate();
+        bool available = false;
+        if (page is not null) {
+            try {
+                var store = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt"));
+                bool saved = store.Read().Contains(page, StringComparer.Ordinal);
+                _favorite.Text = saved ? "★" : "☆";
+                _favorite.AccessibleName = saved ? "Gestisci pagina nei preferiti" : "Salva nei preferiti";
+                available = true;
+            } catch (IOException) {
+                // Storage unavailable: never imply the page is or is not saved.
+            } catch (UnauthorizedAccessException) { }
+        }
+        _favorite.TabStop = _favorite.Visible = available;
+    }
+
+    private void OpenFavorite()
+    {
+        if (!Visible || !_favorite.Visible || FavoriteCandidate() is not { } page) return;
+        using var dialog = new SavedSitesDialog(page);
+        dialog.ShowDialog(this);
+        RefreshFavorite();
     }
 
     private void RefreshHome()
@@ -354,6 +410,8 @@ internal sealed class BrowserTab : UserControl
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
         _reopenCandidate = null;
+        _favoriteDocument = null;
+        RefreshFavorite();
         _lastTopLevelNavigation = null;
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;

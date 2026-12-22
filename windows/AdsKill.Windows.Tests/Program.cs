@@ -55,7 +55,8 @@ Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta5"), "ignore current beta5");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta6"), "ignore current beta6");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta6", "adskill-windows-v0.2.3-beta5"), "installed beta5 discovers candidate beta6");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta4"), "never downgrade to beta4");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta5", "adskill-windows-v0.2.3-beta4"), "installed beta4 discovers candidate beta5");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta3"), "never downgrade to beta3");
@@ -67,7 +68,7 @@ Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
 Verify(GithubReleaseUpdater.GetSetupReleasePage()?.AbsoluteUri ==
-    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta5",
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta6",
     "Setup opens the official release for the installed version even without an update");
 Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta6")?.AbsoluteUri ==
     "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta6",

@@ -49,6 +49,7 @@ try {
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
 
     if ($lines -cnotcontains 'NON_ELEVATED_SYNTHETIC_ENTRY' -or
+        $lines -cnotcontains 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK' -or
         $lines -cnotcontains 'ENTER_SEARCH_RESULT_AND_BACK' -or
         $lines -cnotcontains 'OUTSIDE_RESULT_DENIED_DIRECT_ADDRESS_ALLOWED' -or
         $lines -cnotcontains 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP') { throw 'Missing document guard gates' }
