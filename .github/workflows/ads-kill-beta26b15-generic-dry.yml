@@ -1,0 +1,33 @@
+name: ADS Kill .26 beta15 generic unsigned qualification
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/ads-kill-beta26b15-generic-dry.yml']
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare Android SDK without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Inspect exact release identity without keys, no artifact delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true
+          bash android/signing/check_single_feed_beta2.sh android/app/build/outputs/apk/release/app-release-unsigned.apk 26-beta15
