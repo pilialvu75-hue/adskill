@@ -97,7 +97,14 @@ else
   adb -s "$serial" shell wm size 720x1280
 fi
 adb -s "$serial" shell wm density 240
+# This is an isolated CI guest, not a production device. Do not let a
+# dimmed/off emulator consume the first intended user gesture just to wake up.
+adb -s "$serial" shell svc power stayon true
+adb -s "$serial" shell settings put system screen_off_timeout 2147483647
+test "$(adb -s "$serial" shell settings get system screen_off_timeout | tr -d '\r')" = 2147483647
+adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 adb -s "$serial" shell input keyevent 82
+adb -s "$serial" shell dumpsys power | grep -Eq 'mWakefulness=Awake'
 adb -s "$serial" shell cmd connectivity airplane-mode enable
 # The stock build is non-debuggable. Prepare only the disposable guest's
 # app-private fixture via its existing root bridge; never modify production trust.
@@ -156,6 +163,7 @@ PYDB
   adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
   adb -s "$serial" shell restorecon -R "$dir/databases"
 fi
+adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
@@ -197,9 +205,36 @@ wait_marker() {
   return 1
 }
 count() { grep -Fxc "$1" "$d/pixels.log" || test "$?" -eq 1; }
+fixture_readiness() {
+  adb -s "$serial" shell dumpsys power |
+    grep -E 'mWakefulness=|mIsPowered=|mStayOn=|mUserActivitySummary=|mScreenBrightnessOverrideFromWindowManager=|mDisplayPowerRequest=|mScreenOn=' || true
+  adb -s "$serial" shell dumpsys window |
+    grep -E 'mCurrentFocus=|mFocusedApp=|mObscuringWindow=|mShowingLockscreen=|mDisplayFrozen=|mInputMethodWindow=' || true
+  adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
+}
 go() {
-  local path="$1"
+  local path="$1" focused=0
+  adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
   tap 'Search or enter an address'
+  # The first touch must actually focus the native address input before the
+  # physical keyboard sequence. An accessibility label alone isn't proof.
+  for i in {1..12}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst-edit.xml >/dev/null || continue
+    adb -s "$serial" exec-out cat /sdcard/burst-edit.xml > "$d/edit.xml"
+    if python3 - "$d/edit.xml" <<'PY_EDIT'
+import sys,xml.etree.ElementTree as ET
+nodes=[n for n in ET.parse(sys.argv[1]).iter('node')
+       if n.get('content-desc')=='Search or enter an address' and n.get('focused')=='true']
+sys.exit(0 if len(nodes)==1 else 1)
+PY_EDIT
+    then focused=1; break; fi
+    sleep .5
+  done
+  if [[ "$focused" != 1 ]]; then
+    echo 'Native address did not acquire editing focus before keyboard input'
+    fixture_readiness
+    return 1
+  fi
   adb -s "$serial" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
   adb -s "$serial" shell input keyevent KEYCODE_DEL
   adb -s "$serial" shell input text "https://www.mozilla.org/$path"
