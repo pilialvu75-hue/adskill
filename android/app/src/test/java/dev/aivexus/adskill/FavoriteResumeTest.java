@@ -119,4 +119,49 @@ public class FavoriteResumeTest {
                 BASE + "invite/opaque", BASE + "cdn-cgi/access/"} )
             assertFalse(invalid, FavoriteResume.next(FIRST, invalid));
     }
+
+    @Test public void stableReaderRouteIsHostAndSeriesExactButNotHardcodedToOneHost() {
+        String base = "https://reader.example.org/manga/independent-reading-series/chapter-";
+        assertTrue(FavoriteResume.supported(base + "1/"));
+        assertTrue(FavoriteResume.autoAdvance(base + "1/", base + "2/"));
+        assertFalse(FavoriteResume.sameSeries(base + "1/", base.replace("reader.", "www.reader.") + "2/"));
+        assertFalse(FavoriteResume.sameSeries(base + "1/", base.replace("independent-reading-series", "other-reading-series") + "2/"));
+        assertFalse(FavoriteResume.supported(base + "2/?token=synthetic"));
+        assertFalse(FavoriteResume.supported(base.replace("reader.example.org", "login.example.org") + "2/"));
+        assertFalse(FavoriteResume.supported(base.replace("reader.example.org", "aivexus.pages.dev") + "2/"));
+    }
+
+    @Test public void bothEngineReadingLeasesPersistOnlyACommittedDeliberateChapter() {
+        var store = new FavoriteResume(RuntimeEnvironment.getApplication());
+        String first = BASE + "chapter-540.6/", whole = BASE + "chapter-541/";
+        String part = BASE + "chapter-541.6/", last = BASE + "chapter-542/";
+        for (long id : new long[]{201, 202}) {
+            store.enableOrReset(id, first);
+            // Gecko initial navigation event versus WebView loadUrl callback elision.
+            var flow = new FavoriteResume.ReadingSession(id, first, first);
+            if (id == 201) assertTrue(flow.initialRequest(first, true));
+            else assertTrue(flow.acceptsStart(first));
+            assertTrue(flow.commit(store, first));
+            assertFalse(flow.nextRequest(first, whole, false)); // redirect or unsolicited request
+            assertFalse(flow.nextRequest(first, whole + "?token=synthetic", true));
+            assertFalse(flow.nextRequest(first, whole.replace("manhuaplus.com", "elsewhere.example.org"), true));
+            assertTrue(flow.nextRequest(first, whole, true));
+            assertEquals(first, store.destination(id, first)); // request alone never writes
+            assertTrue(flow.acceptsStart(whole));
+            assertTrue(flow.commit(store, whole));
+            assertTrue(flow.nextRequest(whole, part, true));
+            assertTrue(flow.commit(store, part));
+            assertTrue(flow.nextRequest(part, last, true));
+            assertTrue(flow.commit(store, last));
+            assertEquals(last, store.destination(id, first));
+            assertTrue(flow.commit(store, last)); // duplicate renderer callback
+            assertFalse(flow.nextRequest(last, BASE + "chapter-543/?opaque=secret", true));
+            var reopened = new FavoriteResume.ReadingSession(id, first, store.destination(id, first));
+            assertTrue(reopened.acceptsStart(last));
+            assertTrue(reopened.commit(store, last));
+            store.disable(id);
+            assertFalse(reopened.commit(store, last));
+            assertEquals(first, store.destination(id, first));
+        }
+    }
 }

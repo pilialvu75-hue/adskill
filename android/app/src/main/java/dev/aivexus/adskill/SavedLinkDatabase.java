@@ -116,6 +116,39 @@ final class SavedLinkDatabase extends SQLiteOpenHelper {
         }
     }
 
+    /** Exact page first; only one explicitly enabled same-series bookmark may match another chapter.
+     * Do not conflate origins, other series or multiple opted-in favorites.
+     */
+    Entry forPage(String current, String legacyOrigin, FavoriteResume resume) {
+        if (SavedHomeShortcut.page(current) == null) return null;
+        Entry exactPage = exact(current);
+        if (exactPage != null) return exactPage;
+        String prefix = FavoriteResume.seriesPrefix(current);
+        if (prefix == null) {
+            var a = BrowserGuard.https(current);
+            var b = BrowserGuard.https(legacyOrigin);
+            return a != null && b != null && "/".equals(b.getRawPath())
+                    && legacyOrigin.equals(SavedHomeShortcut.page(legacyOrigin))
+                    && BrowserGuard.origin(a).equals(BrowserGuard.origin(b)) ? exact(legacyOrigin) : null;
+        }
+        Entry match = null;
+        int scanned = 0;
+        try (Cursor rows = migrated().rawQuery(
+                "SELECT id, url, title FROM bookmarks WHERE url GLOB ? LIMIT 65",
+                new String[] {prefix + "*"})) {
+            while (rows.moveToNext()) {
+                if (++scanned > 64) return null; // Bound lookup and fail closed on ambiguity.
+                Entry candidate = new Entry(rows.getLong(0), rows.getString(1), rows.getString(2));
+                if (!FavoriteResume.sameSeries(current, candidate.url)
+                        || !resume.enabled(candidate.id, candidate.url)) continue;
+                if (match != null) return null;
+                match = candidate;
+            }
+        }
+        // On understood reading routes, an origin bookmark is not the selected series.
+        return match;
+    }
+
     Page page(String query, long before) {
         SQLiteDatabase db = migrated();
         List<Entry> entries = new ArrayList<>(PAGE_SIZE);

@@ -6,18 +6,35 @@ import java.util.regex.Pattern;
 /** Only an explicitly supported public reader route. No generalized URL discovery. */
 public final class FavoriteResume {
     private static final Pattern CHAPTER = Pattern.compile(
-            "https://manhuaplus\\.com/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:[-.]([1-9][0-9]{0,2}))?/?");
-    private record Page(String series, int chapter, int part) {}
+            "/manga/([a-z][a-z0-9]{0,30}(?:-[a-z0-9]{1,30}){1,8})/chapter-([1-9][0-9]{0,4})(?:[-.]([1-9][0-9]{0,2}))?/?");
+    private record Page(String host, String series, int chapter, int part) {}
     private static Page parse(String url) {
-        if (url == null || url.length() > 280) return null;
-        var match = CHAPTER.matcher(url);
-        return match.matches() ? new Page(match.group(1), Integer.parseInt(match.group(2)),
-                match.group(3) == null ? 0 : Integer.parseInt(match.group(3))) : null;
+        if (url == null || url.length() > 350 || !url.equals(SavedHomeShortcut.page(url))) return null;
+        try {
+            var uri = java.net.URI.create(url);
+            String host = uri.getHost();
+            if (host == null || !host.matches("[a-z][a-z0-9.-]*\\.[a-z]{2,}")
+                    || host.matches(".*\\.(onion|local|localhost|test|invalid|internal|lan|arpa)")
+                    || host.equals("aivexus.pages.dev") || host.equals("cloudflareaccess.com") || host.endsWith(".cloudflareaccess.com")
+                    || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                    || uri.getPort() != -1) return null;
+            var match = CHAPTER.matcher(uri.getRawPath());
+            return match.matches() ? new Page(host, match.group(1), Integer.parseInt(match.group(2)),
+                    match.group(3) == null ? 0 : Integer.parseInt(match.group(3))) : null;
+        } catch (IllegalArgumentException ex) { return null; }
+    }
+    private static boolean same(Page a, Page b) {
+        return a != null && b != null && a.host.equals(b.host) && a.series.equals(b.series);
+    }
+    /** Exact public host and series prefix for bounded indexed local bookmark lookup. */
+    static String seriesPrefix(String url) {
+        var p = parse(url);
+        return p == null ? null : "https://" + p.host + "/manga/" + p.series + "/chapter-";
     }
     public static boolean supported(String original) { return parse(original) != null; }
     public static boolean next(String from, String to) {
         var a = parse(from); var b = parse(to);
-        return a != null && b != null && a.series.equals(b.series)
+        return same(a, b)
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
@@ -25,13 +42,68 @@ public final class FavoriteResume {
     public static boolean autoAdvance(String from, String to) {
         if (next(from, to)) return true;
         var a = parse(from); var b = parse(to);
-        return a != null && b != null && a.series.equals(b.series)
+        return same(a, b)
                 && ((a.part == 0 && b.part > 0 && b.chapter == a.chapter)
                     || (a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2));
     }
     public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
-        return x != null && y != null && x.series.equals(y.series);
+        return same(x, y);
+    }
+
+    /**
+     * Per-tab lease, created only by explicitly opening an enabled saved item.
+     * Renderer owns proof of foreground user gesture, committed document and navigation.
+     * This state never discovers a favorite, writes cross-origin, or tracks a new tab.
+     */
+    public static final class ReadingSession {
+        public final long id;
+        public final String original, first;
+        private final boolean automatic;
+        private String committed, pending;
+        private boolean pendingAuto;
+        public ReadingSession(long id, String original, String first) {
+            this.id = id; this.original = original; this.first = first;
+            this.automatic = supported(original);
+        }
+        public boolean initialRequest(String to, boolean direct) {
+            if (direct && committed == null && first.equals(to) && (pending == null || pending.equals(to))) {
+                pending = to; return true;
+            }
+            return false;
+        }
+        public boolean nextRequest(String from, String to, boolean deliberate) {
+            if (!deliberate || pending != null || committed == null || !committed.equals(from)
+                    || !(automatic ? sameSeries(original, to) : manualPoint(original, to))) return false;
+            pendingAuto = automatic && autoAdvance(committed, to);
+            pending = to;
+            return true;
+        }
+        /** WebView sometimes omits the initial shouldOverride callback for loadUrl. */
+        public boolean acceptsStart(String actual) {
+            return initialRequest(actual, true) || actual != null && actual.equals(pending);
+        }
+        public boolean expects(String actual) {
+            return actual != null && (actual.equals(committed) || actual.equals(pending)
+                    || committed == null && actual.equals(first));
+        }
+        public boolean current(String actual) {
+            return actual != null && pending == null && actual.equals(committed);
+        }
+        public boolean commit(FavoriteResume store, String actual) {
+            if (!store.enabled(id, original)) return false;
+            if (committed == null && first.equals(actual) && (pending == null || actual.equals(pending))) {
+                committed = actual; pending = null; return true;
+            }
+            if (pending == null && actual != null && actual.equals(committed)) return true;
+            if (pending == null || !pending.equals(actual) || committed == null) return false;
+            if (pendingAuto) store.advance(id, original, committed, actual);
+            pendingAuto = false; committed = actual; pending = null;
+            return true;
+        }
+        public boolean save(FavoriteResume store, String actual) {
+            return current(actual) && store.saveManual(id, original, actual);
+        }
     }
 
     private final android.content.SharedPreferences prefs;

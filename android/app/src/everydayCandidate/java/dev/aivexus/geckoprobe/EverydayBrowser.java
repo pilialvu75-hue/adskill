@@ -19,20 +19,8 @@ public final class EverydayBrowser extends Activity {
     private static final int MAX_TABS = 4;
     private int serial;
     private final RecentlyClosedTab recentlyClosed = new RecentlyClosedTab();
-    private static final class ReadingResume {
-        final long id;
-        final String original, first;
-        final boolean automatic;
-        String committed, pending;
-        boolean pendingAuto;
-        ReadingResume(long id, String original, String first) {
-            this.id = id; this.original = original; this.first = first;
-            this.automatic = dev.aivexus.adskill.FavoriteResume.supported(original);
-        }
-    }
-
     private static final class Tab {
-        ReadingResume reading;
+        dev.aivexus.adskill.FavoriteResume.ReadingSession reading;
         final int label;
         String address = "", title = "";
         String addressError;
@@ -50,6 +38,7 @@ public final class EverydayBrowser extends Activity {
     private dev.aivexus.adskill.EverydayHomeView home;
     private EditText address;
     private dev.aivexus.adskill.AddressClearControl addressClear;
+    private dev.aivexus.adskill.FavoriteToolbarControl favoriteTool;
     private String current = "";
     private Button shield;
     private TextView status;
@@ -147,8 +136,10 @@ public final class EverydayBrowser extends Activity {
         field.addView(siteTool, 0, siteTool.getLayoutParams());
         addressClear = dev.aivexus.adskill.AddressClearControl.attach(toolbar, address, () -> {
             var tab = tabs.get(session);
-            return tab != null && !tab.access.active();
+            return tab != null && !tab.access.active() && (favoriteTool == null || !favoriteTool.visible());
         });
+        favoriteTool = new dev.aivexus.adskill.FavoriteToolbarControl(this, field, address,
+                this::currentFavoriteTarget, this::currentSavableOrigin, this::refreshAddressClear);
         pageTools = dev.aivexus.adskill.BrowserAddressToolbar.menu(this, toolbar,
                 menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
                 this::showPageTools);
@@ -306,8 +297,13 @@ public final class EverydayBrowser extends Activity {
         };
     }
 
+    private void refreshAddressClear() { if (addressClear != null) addressClear.refresh(); }
+    private void refreshFavoriteToolbar() { if (favoriteTool != null) favoriteTool.refresh(); }
+    private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
+
     private void renderPosition() {
-        if (addressClear != null) addressClear.refresh();
+        refreshFavoriteToolbar();
+        refreshAddressClear();
         syncSystemBack();
         var tab = tabs.get(session);
         if (tab == null || titleView == null) return;
@@ -375,11 +371,13 @@ public final class EverydayBrowser extends Activity {
                 if (source != candidate) return;
                 tab.favoriteLoaded = null;
                 tab.favoriteLoading = url;
+                if (source == session) refreshFavoriteToolbar();
             }
             @Override public void onPageStop(GeckoSession source, boolean success) {
                 if (source != candidate) return;
                 tab.favoriteLoaded = success ? tab.favoriteLoading : null;
                 tab.favoriteLoading = null;
+                if (source == session) refreshFavoriteToolbar();
             }
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
@@ -607,7 +605,7 @@ public final class EverydayBrowser extends Activity {
                 || session.getSettings().getUsePrivateMode() || engine.getSession() != session
                 || !current.equals(tab.favoriteLoaded)
                 || dev.aivexus.adskill.SavedHomeShortcut.page(current) == null) return null;
-        return currentSavableOrigin();
+        return currentSavableOrigin() == null ? null : current;
     }
 
     private void showPageTools() {
@@ -617,7 +615,7 @@ public final class EverydayBrowser extends Activity {
         var proof = browserCommit;
         var active = session;
         long selection = selectionEpoch;
-        dev.aivexus.adskill.SavedLinksActivity.favoriteState(this, target, saved -> {
+        dev.aivexus.adskill.SavedLinksActivity.favoriteState(this, target, currentSavableOrigin(), saved -> {
             if (!visible || request != favoriteMenuEpoch || active != session || selection != selectionEpoch
                     || isFinishing() || isDestroyed()) return;
             if (browserCommit != proof || !target.equals(currentFavoriteTarget())) renderPageTools(null, null);
@@ -625,23 +623,34 @@ public final class EverydayBrowser extends Activity {
         });
     }
 
-    private void renderPageTools(String favorite, Boolean savedFavorite) {
+    private void renderPageTools(String favorite, dev.aivexus.adskill.SavedLinksActivity.FavoritePageState savedFavorite) {
         var popup = new EverydayMenuSheet(this);
         if (favorite != null && savedFavorite != null) {
             var proof = browserCommit;
             long selection = selectionEpoch;
+            boolean readingPage = dev.aivexus.adskill.FavoriteResume.supported(favorite);
+            boolean pageBookmark = readingPage || savedFavorite.saved()
+                    && !savedFavorite.savedUrl().equals(currentSavableOrigin());
             java.util.function.BooleanSupplier stillSelected = () -> visible && browserCommit == proof
                     && selection == selectionEpoch && favorite.equals(currentFavoriteTarget());
-            popup.item(savedFavorite ? "★" : "☆", savedFavorite
-                    ? menuText("Sito nei preferiti · Modifica", "Site dans les favoris · Modifier",
-                            "Site bookmarked · Edit", "Sitio en favoritos · Editar")
-                    : menuText("Aggiungi sito ai preferiti", "Ajouter le site aux favoris",
-                            "Bookmark this site", "Añadir sitio a favoritos"), true, () -> {
-                        if (!stillSelected.getAsBoolean()) return;
-                        if (savedFavorite) dev.aivexus.adskill.SavedLinksActivity.editFavorite(
-                                this, favorite, stillSelected);
-                        else dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, favorite);
-                    });
+            String label = savedFavorite.saved()
+                    ? pageBookmark
+                        ? menuText("Pagina nei preferiti · Modifica", "Page dans les favoris · Modifier",
+                                "Page bookmarked · Edit", "Página en favoritos · Editar")
+                        : menuText("Sito nei preferiti · Modifica", "Site dans les favoris · Modifier",
+                                "Site bookmarked · Edit", "Sitio en favoritos · Editar")
+                    : readingPage
+                        ? menuText("Aggiungi pagina ai preferiti", "Ajouter la page aux favoris",
+                                "Bookmark this page", "Añadir página a favoritos")
+                        : menuText("Aggiungi sito ai preferiti", "Ajouter le site aux favoris",
+                                "Bookmark this site", "Añadir sitio a favoritos");
+            popup.item(savedFavorite.saved() ? "★" : "☆", label, true, () -> {
+                if (!stillSelected.getAsBoolean()) return;
+                if (savedFavorite.saved()) dev.aivexus.adskill.SavedLinksActivity.editFavorite(
+                        this, savedFavorite.savedUrl(), stillSelected);
+                else if (readingPage) dev.aivexus.adskill.SavedLinksActivity.savePublicPage(this, favorite, this::reloadFavoriteToolbar);
+                else dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, currentSavableOrigin(), this::reloadFavoriteToolbar);
+            });
         }
         var selected = session;
         var selectedTab = tabs.get(selected);
@@ -652,10 +661,9 @@ public final class EverydayBrowser extends Activity {
                 var proof = browserCommit;
                 boolean saved = visible && selected == session && engine.getSession() == selected
                         && !selected.getSettings().getUsePrivateMode() && !selectedTab.access.active()
-                        && selectedTab.reading == reading && reading.pending == null
+                        && selectedTab.reading == reading
                         && proof != null && proof.ordinary() && proof == selectedTab.proof
-                        && current.equals(proof.document()) && current.equals(reading.committed)
-                        && store.saveManual(reading.id, reading.original, current);
+                        && current.equals(proof.document()) && reading.save(store, current);
                 android.widget.Toast.makeText(this, saved ? "Punto salvato" :
                         "Questa pagina non è idonea per una ripresa sicura", android.widget.Toast.LENGTH_SHORT).show();
             });
@@ -671,7 +679,7 @@ public final class EverydayBrowser extends Activity {
             popup.item("+", menuText("Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
                     currentSavableOrigin() != null, () -> {
                         String origin = currentSavableOrigin();
-                        if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin);
+                        if (origin != null) dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, origin, this::reloadFavoriteToolbar);
                     });
             if (EverydayMozillaProtection.standard(runtime)) {
                 popup.heading(mozillaStatus(selected));
@@ -870,11 +878,38 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void openHomeShortcut(String link) {
+        var selected = session;
+        var tab = tabs.get(selected);
+        String page = savedHomePage(link);
+        if (!visible || tab == null || !tab.localStart || tab.access.active() || page == null) return;
+        long selection = selectionEpoch;
+        dev.aivexus.adskill.SavedLinksActivity.resolveShortcut(this, link, favorite -> {
+            if (!visible || selected != session || tab != tabs.get(session) || selection != selectionEpoch
+                    || !tab.localStart || tab.access.active()) return;
+            openFavorite(favorite);
+        });
+    }
+
+    private void openFavorite(dev.aivexus.adskill.SavedLinksActivity.FavoriteOpen favorite) {
         var tab = tabs.get(session);
-        String origin = savedHomePage(link);
-        if (!visible || tab == null || !tab.localStart || tab.access.active() || origin == null) return;
-        address.setText(origin);
-        submit();
+        String link = favorite.destination();
+        String page = savedHomePage(link);
+        if (tab == null || tab.access.active() || page == null || !EverydayAddress.allowed(page)) {
+            android.widget.Toast.makeText(this, "Questo preferito non si può aprire qui: serve un indirizzo HTTPS pubblico senza dati di accesso.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        var flow = favorite.reading(this);
+        if (favorite.id() > 0 && (flow == null || !page.equals(link))) {
+            android.widget.Toast.makeText(this, "Ripresa modificata: riapri il preferito.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (flow != null && session.getSettings().getUsePrivateMode()) return;
+        address.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        loadAddress(page, flow);
     }
 
     private String currentSavableOrigin() {
@@ -913,7 +948,9 @@ public final class EverydayBrowser extends Activity {
                 && !EverydayMozillaProtection.excluded(current);
     }
 
-    private void loadAddress(String url) {
+    private void loadAddress(String url) { loadAddress(url, null); }
+
+    private void loadAddress(String url, dev.aivexus.adskill.FavoriteResume.ReadingSession reading) {
         var tab = tabs.get(session);
         if (tab == null) return;
         if (tab.mozillaTracking && EverydayMozillaProtection.excluded(url)) {
@@ -924,7 +961,9 @@ public final class EverydayBrowser extends Activity {
             openTab(); // A new GeckoSession, never grant inheritance or a dynamic downgrade.
             tab = tabs.get(session);
             if (tab == null) return;
+            reading = null; // No reading lease crosses into a newly opened session.
         }
+        tab.reading = reading;
         resetCommit();
         tab.localStart = false;
         tab.addressError = null;
@@ -949,6 +988,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void renderShield() {
+        refreshFavoriteToolbar();
         refreshCosmeticAction();
         if (pageTools != null) pageTools.setEnabled(visible && session != null);
         if (siteTool != null) siteTool.setEnabled(siteInformationOrigin() != null);
@@ -1086,6 +1126,9 @@ public final class EverydayBrowser extends Activity {
         super.onResume();
         if (engine != null) engine.setAutofillEnabled(dev.aivexus.adskill.BrowserStart.everydayAutofill(this));
         visible = true;
+        var selected = tabs.get(session);
+        if (selected != null && browserCommit != null) commitReading(selected, current);
+        reloadFavoriteToolbar();
         renderPosition();
         if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();
@@ -1148,78 +1191,28 @@ public final class EverydayBrowser extends Activity {
     private void observeReadingRequest(Tab tab, GeckoSession source, GeckoSession.NavigationDelegate.LoadRequest req) {
         var flow = tab.reading;
         if (flow == null) return;
-        // The initial exact direct request was explicitly chosen in Favorites.
-        if (source == session && flow.committed == null && !req.isRedirect
-                && req.isDirectNavigation && flow.pending == null && flow.first.equals(req.uri)) {
-            flow.pending = req.uri;
-            return;
-        }
-        // Only a deliberate link on the last verified reading page can move the bookmark.
-        if (visible && source == session && flow.pending == null && flow.committed != null
-                && browserCommit != null && flow.committed.equals(browserCommit.document())
-                && flow.committed.equals(req.triggerUri) && req.hasUserGesture
-                && !req.isRedirect && !req.isDirectNavigation
-                && (flow.automatic
-                    ? dev.aivexus.adskill.FavoriteResume.sameSeries(flow.original, req.uri)
-                    : dev.aivexus.adskill.FavoriteResume.manualPoint(flow.original, req.uri))) {
-            flow.pendingAuto = flow.automatic && dev.aivexus.adskill.FavoriteResume.autoAdvance(flow.committed, req.uri);
-            flow.pending = req.uri;
-        } else tab.reading = null;
+        if (source == session && flow.initialRequest(req.uri, !req.isRedirect && req.isDirectNavigation)) return;
+        // Only a deliberate link on the last verified reading page can move the selected bookmark.
+        if (visible && source == session && browserCommit != null && browserCommit.ordinary()
+                && flow.current(browserCommit.document())
+                && flow.nextRequest(req.triggerUri, req.uri, req.hasUserGesture && !req.isRedirect && !req.isDirectNavigation)) return;
+        tab.reading = null;
     }
 
     private void commitReading(Tab tab, String actual) {
         var flow = tab.reading;
-        if (flow == null) return;
-        // Direct load callbacks can be elided by some Gecko versions; require exact proof.
-        if (visible && flow.committed == null && flow.first.equals(actual)
-                && (flow.pending == null || actual.equals(flow.pending))) {
-            flow.committed = actual;
-            flow.pending = null;
-        } else if (visible && actual.equals(flow.pending) && flow.committed != null) {
-            var store = new dev.aivexus.adskill.FavoriteResume(this);
-            if (!store.enabled(flow.id, flow.original)) { tab.reading = null; return; }
-            if (flow.pendingAuto) store.advance(flow.id, flow.original, flow.committed, actual);
-            flow.pendingAuto = false;
-            flow.committed = actual;
-            flow.pending = null;
-        } else tab.reading = null;
+        if (!visible) return; // An explicit Favorites result may have arrived just before onResume.
+        if (flow != null && (browserCommit == null || !browserCommit.ordinary()
+                || !actual.equals(browserCommit.document())
+                || !flow.commit(new dev.aivexus.adskill.FavoriteResume(this), actual)))
+            tab.reading = null;
     }
 
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PICK_SAVED) {
-            if (request != PICK_SAVED || result != RESULT_OK || data == null || session == null) return;
-            String link = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.LINK);
-            long resumeId = data.getLongExtra(dev.aivexus.adskill.SavedLinksActivity.RESUME_FAVORITE, -1);
-            String original = data.getStringExtra(dev.aivexus.adskill.SavedLinksActivity.RESUME_ORIGINAL);
-            var resume = new dev.aivexus.adskill.FavoriteResume(this);
-            if (resume.enabled(resumeId, original) && resume.destination(resumeId, original).equals(link)
-                    && EverydayAddress.allowed(link)
-                    && (dev.aivexus.adskill.FavoriteResume.supported(original)
-                        || dev.aivexus.adskill.FavoriteResume.safeManualOrigin(original))
-                    && !session.getSettings().getUsePrivateMode()) {
-                var tab = tabs.get(session);
-                if (tab == null || tab.access.active()) return;
-                tab.reading = new ReadingResume(resumeId, original, link);
-                loadAddress(link);
-                return;
-            }
-            if (resumeId < 0 && dev.aivexus.adskill.FavoriteResume.supported(link)
-                    && EverydayAddress.allowed(link)) {
-                var tab = tabs.get(session);
-                if (tab == null || tab.access.active()) return;
-                tab.reading = null;
-                loadAddress(link); // Ordinary opening never opts in or advances progress.
-                return;
-            }
-            String origin = savedHomePage(link);
-            if (origin == null) {
-                android.widget.Toast.makeText(this, "Questo preferito non si può aprire qui: serve un indirizzo HTTPS pubblico senza dati di accesso.",
-                        android.widget.Toast.LENGTH_LONG).show();
-                return;
-            }
-            address.setText(origin);
-            submit();
+            if (result != RESULT_OK || data == null || session == null) return;
+            openFavorite(dev.aivexus.adskill.SavedLinksActivity.FavoriteOpen.from(data));
             return;
         }
         if (downloads != null) downloads.onActivityResult(request, result, data);

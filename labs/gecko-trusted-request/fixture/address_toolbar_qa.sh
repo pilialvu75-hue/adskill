@@ -24,6 +24,15 @@ for left,top,right,bottom in (a,b,d):
 assert tabs.attrib["text"]=="1", tabs.attrib
 assert home.attrib["enabled"]==sys.argv[2]
 assert info.attrib["enabled"]==sys.argv[2]
+stars=[n for n in nodes if n.get("content-desc") in ("Add to favorites", "Edit favorite")]
+if sys.argv[2]=="true":
+    assert len(stars)==1, "loaded ordinary page needs one address-bar star"
+    r=rect(stars[0])
+    assert c[2]<=r[0] and r[2]<=d[0] and r[2]-r[0]>=72 and r[3]-r[1]>=72, (rects,r)
+    assert c[2]-c[0]>=144, "URL field too narrow at 360dp"
+    assert not any(n.get("content-desc")=="Clear address" for n in nodes), "star and editing X should not compete"
+else:
+    assert not stars, "no star on Home"
 PY_UI
 }
 # wm size triggers a configuration change. ActivityManager can report the browser
@@ -54,7 +63,17 @@ grep -Fq 'https://www.mozilla.org' "$d/toolbar.xml"
 grep -Fq 'Certificate status not shown' "$d/toolbar.xml"
 ! grep -Fq 'https://www.mozilla.org/pull-qa</' "$d/toolbar.xml"
 tap 'Close'
+for i in {1..15}; do
+  toolbar_xml
+  if grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/toolbar.xml"; then break; fi
+  sleep .5
+done
 assert_toolbar true
+tap 'Search or enter an address'
+toolbar_xml
+grep -Fq 'content-desc="Clear address"' "$d/toolbar.xml"
+! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/toolbar.xml"
+adb -s "$serial" shell input keyevent KEYCODE_BACK
 tap 'Home'
 assert_toolbar false
 test "$(count REFRESH_PAGE)" = 1
@@ -65,4 +84,4 @@ adb -s "$serial" shell input keyevent KEYCODE_BACK
 wait_activity EverydayBrowser
 go pull-qa
 wait_count REFRESH_PAGE 2
-echo 'PASS: 360dp native Home/site/address/overflow layout; one tab, no request on Home; existing Settings and Enter still work.' | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'PASS: 360dp native Home/site/address/star/overflow layout, X only while editing an ordinary loaded page; one tab, no request on Home; existing Settings and Enter still work.' | tee -a "$GITHUB_STEP_SUMMARY"

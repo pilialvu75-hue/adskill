@@ -4,30 +4,35 @@ favorite_star_xml() {
   adb -s "$serial" shell uiautomator dump /sdcard/favorite-star.xml >/dev/null
   adb -s "$serial" exec-out cat /sdcard/favorite-star.xml > "$d/favorite-star.xml"
 }
+no_bar_star() {
+  favorite_star_xml
+  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-star.xml"
+}
 no_favorite_star() {
   favorite_star_xml
   grep -Fq 'text="Bookmarks"' "$d/favorite-star.xml"
-  ! grep -Eq 'Bookmark this site|Site bookmarked' "$d/favorite-star.xml"
+  ! grep -Eq 'Bookmark this site|Site bookmarked|Bookmark this page|Page bookmarked|Add to favorites|Edit favorite' "$d/favorite-star.xml"
 }
+no_bar_star
 tap 'Browser menu'
 no_favorite_star
 adb -s "$serial" shell input keyevent KEYCODE_BACK
 go pull-short
 wait_count SHORT_READY 1
-tap 'Browser menu'
-tap 'Bookmark this site'
-tap 'Browser menu'
-tap 'Site bookmarked · Edit'
+tap 'Add to favorites'
+tap 'Edit favorite'
 tap 'Cancel'
 tap 'Browser menu'
 tap 'Site bookmarked · Edit'
 tap 'Cancel'
 go 'pull-short?qa=synthetic'
 wait_count SHORT_READY 2
+no_bar_star
 tap 'Browser menu'
 no_favorite_star
 adb -s "$serial" shell input keyevent KEYCODE_BACK
 tap 'Home'
+no_bar_star
 tap 'Browser menu'
 no_favorite_star
 adb -s "$serial" shell input keyevent KEYCODE_BACK
@@ -128,21 +133,37 @@ echo 'PASS: automatic 540.6 to 542 on deliberate link, query and redirect do not
 # Reproduce the reported sequence on one opt-in favorite, with no manual save.
 open_favorite 'Dotted fixture' 'Azzera avanzamento'
 tap 'Dotted fixture'
-tap 'Riprendi da dove ero'
+tap 'Open in protected browser'
 wait_count BOOK_DOTTED_FIRST 2
 sleep 2
+# The address-bar star resolves the old exact chapter rather than the site's root.
+tap 'Edit favorite'
+favorite_star_xml
+grep -Fq 'Dotted fixture' "$d/favorite-star.xml"
+tap 'Cancel'
 tap 'Read chapter 541'
 wait_count BOOK_DOTTED_WHOLE 1
 sleep 2
 tap 'Read chapter 541.6'
 wait_count BOOK_DOTTED_PART 1
 sleep 2
+# Current chapter differs, but the only opted-in same-series item is still the star target.
+tap 'Edit favorite'
+favorite_star_xml
+grep -Fq 'Dotted fixture' "$d/favorite-star.xml"
+tap 'Cancel'
 tap 'Continue to chapter 542'
 wait_count BOOK_DOTTED_JUMP 5
 sleep 2
-open_favorite 'Dotted fixture' 'Riprendi da dove ero'
+open_favorite 'Dotted fixture' 'Open in protected browser'
 wait_count BOOK_DOTTED_JUMP 6
 test "$(count BOOK_DOTTED_FIRST)" = 2
 test "$(count BOOK_DOTTED_WHOLE)" = 1
 test "$(count BOOK_DOTTED_PART)" = 1
 echo 'PASS: 540.6 -> 541 -> 541.6 -> 542 reopens at 542 without saving manually.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+tap 'Home'
+tap 'Dotted fixture'
+wait_count BOOK_DOTTED_JUMP 7
+test "$(count BOOK_DOTTED_FIRST)" = 2
+echo 'PASS: address-bar star uses the old exact saved item and unique enabled series; ordinary open and Home shortcut both resume latest chapter.' | tee -a "$GITHUB_STEP_SUMMARY"
