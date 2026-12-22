@@ -179,7 +179,8 @@ sleep 2
 # Closing the tab must not discard the persisted progress.
 tap 'Choose tab'
 tap 'Chiudi scheda 1'
-adb -s "$serial" shell input keyevent KEYCODE_BACK
+# Wait for the replacement overview before dismissing it. A blind Back can exit the app.
+tap 'Torna al browser'
 wait_activity EverydayBrowser
 open_favorite 'Whole fixture' 'Open in protected browser'
 wait_count BOOK_WHOLE_JUMP 2
