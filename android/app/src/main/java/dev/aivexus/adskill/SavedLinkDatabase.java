@@ -107,6 +107,15 @@ final class SavedLinkDatabase extends SQLiteOpenHelper {
         return insert(migrated(), url) ? SaveResult.SAVED : SaveResult.DUPLICATE;
     }
 
+    Entry exact(String input) {
+        String url = BrowserBookmarks.validated(input);
+        if (url == null) return null;
+        try (Cursor rows = migrated().rawQuery("SELECT id, url, title FROM bookmarks WHERE url = ?",
+                new String[] {url})) {
+            return rows.moveToFirst() ? new Entry(rows.getLong(0), rows.getString(1), rows.getString(2)) : null;
+        }
+    }
+
     Page page(String query, long before) {
         SQLiteDatabase db = migrated();
         List<Entry> entries = new ArrayList<>(PAGE_SIZE);

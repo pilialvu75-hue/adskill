@@ -7,6 +7,8 @@ on:
       - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - .github/workflows/ads-kill-beta26b11-generic-sign.yml
       - android/app/src/main/java/dev/aivexus/adskill/FavoriteResume.java
+      - android/app/src/main/java/dev/aivexus/adskill/SavedLinkDatabase.java
+      - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/SavedLinksActivity.java
       - labs/gecko-trusted-request/fixture/favorite_resume_qa.sh
