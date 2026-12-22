@@ -168,6 +168,9 @@ wait_visual() {
         sleep 1
     done
     echo "Expected composited $state before native touch ($name)"
+    fixture_readiness
+    adb -s "$serial" shell uiautomator dump /sdcard/cosmetic-failure.xml >/dev/null || true
+    adb -s "$serial" exec-out cat /sdcard/cosmetic-failure.xml > "$RUNNER_TEMP/cosmetic-diagnostics/failure-ui.xml" || true
     return 1
 }
 wait_visual ordinary before-toolbar
