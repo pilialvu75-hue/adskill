@@ -55,7 +55,9 @@ class Proxy(socketserver.StreamRequestHandler):
                       '/pull-touch-js': 'TOUCH_JS_PAGE', '/touch-js-ready': 'TOUCH_JS_READY',
                       '/touch-cancelled': 'TOUCH_CANCELLED',
                       '/pull-nested': 'NESTED_PAGE', '/nested-ready': 'NESTED_READY',
-                      '/nested-scroll': 'NESTED_SCROLLED'}
+                      '/nested-scroll': 'NESTED_SCROLLED',
+                      '/pull-input': 'INPUT_PAGE', '/input-ready': 'INPUT_READY',
+                      '/pull-selection': 'SELECTION_PAGE', '/selection-ready': 'SELECTION_READY'}
             mark = routes.get(path)
             body = b''
             if mark:
@@ -63,7 +65,10 @@ class Proxy(socketserver.StreamRequestHandler):
             if line[1] == b'manhuaplus.com:443':
                 testbase = '/manga/synthetic-reading-series/chapter-'
                 unchecked = '/manga/unchecked-reading-series/chapter-'
+                whole = '/manga/whole-reading-fixture/chapter-'
                 pages = {
+                    whole + '540/': ('BOOK_WHOLE_FIRST', 'Whole chapter 540', 'Jump whole to chapter 542', whole + '542/'),
+                    whole + '542/': ('BOOK_WHOLE_JUMP', 'Whole chapter 542', '', ''),
                     testbase + '1/': ('BOOK_TRACKED_FIRST', 'Initial selected chapter', 'Next fixture chapter', testbase + '2/'),
                     testbase + '2/': ('BOOK_TRACKED_SECOND', 'Next selected chapter', 'Unrelated fixture page', '/unrelated-fixture/'),
                     '/read/synthetic-public-guide/': ('BOOK_MANUAL_FIRST', 'Initial manual page', 'Manual next fixture page', '/read/synthetic-public-guide/reading-next-part/'),
@@ -126,6 +131,14 @@ class Proxy(socketserver.StreamRequestHandler):
                         }
                     }, {passive:false});
                     </script>"""
+            if path in ('/pull-input', '/pull-selection'):
+                name = path[6:].encode()
+                body = PAGE.replace(b'min-height:2900px', b'min-height:75vh').replace(b'TEST_CSS', b'')
+                body = body.replace(b'TEST_READY', name + b'-ready')
+                if path == '/pull-input':
+                    body += b'<textarea aria-label="Synthetic editable field" style="position:fixed;top:80px;left:8px;width:90vw;height:66vh">Editable fixture</textarea>'
+                else:
+                    body += b'<p id="sel" style="position:fixed;top:80px;left:8px;width:90vw;height:66vh">Selected fixture text</p><script>window.getSelection().selectAllChildren(document.getElementById("sel"));</script>'
             conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n'
                          b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
                          + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)

@@ -86,3 +86,29 @@ wait_count BOOK_UNCHECKED_SECOND 1
 open_classic_favorite 'Unchecked fixture' 'Open in protected browser'
 wait_count BOOK_UNCHECKED_FIRST 2
 echo 'PASS: Classic at 360dp native address-bar star, old exact and same-series bookmark, focus exchanges star for X; normal list and Home openings resume 542, query/redirect ignored, non-opt-in remains original.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Same direct jump on the genuine Classic browser, followed by closure and restart.
+open_classic_favorite 'Whole fixture' 'Attiva ripresa per questo preferito'
+tap 'Open in protected browser'
+wait_count BOOK_WHOLE_FIRST 1
+sleep 2
+tap 'Jump whole to chapter 542'
+wait_count BOOK_WHOLE_JUMP 1
+sleep 2
+# Closing the tab must not discard the persisted progress.
+tap 'Browser menu'
+tap 'Schede'
+tap 'Chiudi scheda'
+wait_activity ProtectedBrowserActivity
+open_classic_favorite 'Whole fixture' 'Open in protected browser'
+wait_count BOOK_WHOLE_JUMP 2
+test "$(count BOOK_WHOLE_FIRST)" = 1
+sleep 2
+# A fresh process must restore the exact favorite; no manual save and no history.
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+wait_activity ProtectedBrowserActivity
+open_classic_favorite 'Whole fixture' 'Open in protected browser'
+wait_count BOOK_WHOLE_JUMP 3
+test "$(count BOOK_WHOLE_FIRST)" = 1
+echo 'PASS: deliberate whole chapter 540 -> 542 persists through tab closure and cold app restart.' | tee -a "$GITHUB_STEP_SUMMARY"

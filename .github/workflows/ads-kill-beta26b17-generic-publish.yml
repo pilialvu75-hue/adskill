@@ -1,0 +1,126 @@
+name: ADS Kill .26 beta17 generic publication
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        required: true
+        type: string
+      verified_sign_run:
+        description: Successful .26 beta 17 generic signing run ID on the same reviewed main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: adskill-android-026-beta17-publication
+  cancel-in-progress: false
+jobs:
+  signed-source:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED: ${{ inputs.expected_main_sha }}
+      RUN_ID: ${{ inputs.verified_sign_run }}
+    steps:
+      - name: Require completed protected signing on exact current reviewed main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" == "$GITHUB_SHA" && "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED" '
+            .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+              and .conclusion == "success" and .path == ".github/workflows/ads-kill-beta26b17-generic-sign.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -e --arg sha "$EXPECTED" '.object.sha == $sha'
+  publication:
+    needs: signed-source
+    if: github.ref == 'refs/heads/main' && needs.signed-source.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: android-beta-publication
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v4
+        with:
+          name: adskill-026-beta17-generic-signed
+          path: ${{ runner.temp }}/signed
+          run-id: ${{ inputs.verified_sign_run }}
+          github-token: ${{ github.token }}
+      - name: Validate signed artifact and publish exactly one legacy asset + receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/signed"
+          test "$(cat "$d/source-commit.txt")" = "$GITHUB_SHA"
+          tag=adskill-android-beta-v0.1.26-beta17
+          apk=AdsKill-Android-Beta-v0.1.26-beta17-signed.apk
+          receipt=ads-kill-ota-receipt.json
+          cert=9829fc7063c41fd108a2c908e40e783c4675cff91141cfd0cc80f81a7b43759b
+          old="$RUNNER_TEMP/signed-26-beta16"
+          gh release download adskill-android-beta-v0.1.26-beta16 --repo "$GITHUB_REPOSITORY" -p "$receipt" -D "$old"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          bash android/signing/check_single_feed_beta2.sh "$d/$apk" 26-beta17
+          python3 android/signing/verify_apk.py --apk "$d/$apk" --version-code 45 --previous-code 44 \
+            --receipt "$RUNNER_TEMP/rechecked.json" --aapt "$bt/aapt" --apksigner "$bt/apksigner" \
+            --package-id dev.aivexus.adskill.beta --certificate "$cert"
+          python3 android/signing/beta_ota.py verify "$d/$receipt" "$d/$apk" 45 "$cert" "$old/$receipt"
+          cmp "$d/$receipt" "$RUNNER_TEMP/rechecked.json"
+          main_is_reviewed() {
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" | jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha'
+          }
+          main_is_reviewed
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp |
+            jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+          existing_tag="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [[ -n "$existing_tag" ]]; then
+            echo "Target release or tag already exists; refusing overwrite"
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "ADS Kill Android Beta 0.1.26-beta17" \
+            --notes "Ricarica con gesto presente anche nel motore Classic sulle pagine ordinarie. Ripresa del preferito migliorata nei passaggi espliciti da capitolo intero 540 a 542. Stelle, preferiti, applicazione unica, protezioni, certificato e Aggiorna invariati; Windows invariato. Collaudi con emulatore, test Galaxy ancora da fare." \
+            "$d/$apk" "$d/$receipt"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p "$apk" -p "$receipt" -D "$RUNNER_TEMP/draft"
+          cmp "$d/$receipt" "$RUNNER_TEMP/draft/$receipt"
+          python3 android/signing/beta_ota.py verify "$d/$receipt" "$RUNNER_TEMP/draft/$apk" 45 "$cert" "$old/$receipt"
+          main_is_reviewed
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          curl -fsSL --retry 4 --proto '=https' --proto-redir '=https' "$url/$apk" -o "$RUNNER_TEMP/public.apk"
+          curl -fsSL --retry 4 --proto '=https' --proto-redir '=https' "$url/$receipt" -o "$RUNNER_TEMP/public-receipt.json"
+          cmp "$d/$receipt" "$RUNNER_TEMP/public-receipt.json"
+          python3 android/signing/beta_ota.py verify "$d/$receipt" "$RUNNER_TEMP/public.apk" 45 "$cert" "$old/$receipt"
+          apk_hash="$(sha256sum "$RUNNER_TEMP/public.apk" | cut -d' ' -f1)"
+          receipt_hash="$(sha256sum "$RUNNER_TEMP/public-receipt.json" | cut -d' ' -f1)"
+          found=false
+          for retry in {1..8}; do
+            if curl -fsS --max-time 12 --proto '=https' -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | jq -e \
+                --arg tag "$tag" --arg apk "$apk" --arg receipt "$receipt" --arg url "$url" \
+                --arg apk_hash "sha256:$apk_hash" --arg receipt_hash "sha256:$receipt_hash" '
+                any(.[]; .tag_name == $tag and (.draft == false) and (.prerelease == true)
+                  and (.assets | length == 2)
+                  and any(.assets[]; .name == $apk and .digest == $apk_hash and .browser_download_url == ($url + "/" + $apk))
+                  and any(.assets[]; .name == $receipt and .digest == $receipt_hash and .browser_download_url == ($url + "/" + $receipt)))' >/dev/null; then
+              found=true
+              break
+            fi
+            if [[ "$retry" -lt 8 ]]; then sleep 12; fi
+          done
+          if [[ "$found" != true ]]; then
+            echo "Published assets match, but public feed did not confirm both; inspect manually without re-publishing."
+            exit 1
+          fi
+          echo "Verified public generic APK: $url/$apk" | tee -a "$GITHUB_STEP_SUMMARY"

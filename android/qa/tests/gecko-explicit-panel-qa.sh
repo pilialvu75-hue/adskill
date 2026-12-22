@@ -81,7 +81,106 @@ mkdir -p "$RUNNER_TEMP/cosmetic-diagnostics"
 snapshot() {
     adb -s "$serial" exec-out screencap -p > "$RUNNER_TEMP/cosmetic-diagnostics/$1.png" || true
 }
-snapshot before-toolbar
+# A network load marker does not guarantee Gecko's compositor has painted.
+# Use the fixed synthetic fixture colors and the existing diagnostic dimensions
+# before touching coordinates; no DOM injection or product bypass.
+cat > "$work/painted.py" <<'PY_PAINT'
+import struct, sys, zlib
+from pathlib import Path
+
+def read_pixels(data, max_y):
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('not PNG')
+    off, blocks, header = 8, [], None
+    while off < len(data):
+        size = struct.unpack_from('>I', data, off)[0]
+        kind, payload = data[off+4:off+8], data[off+8:off+8+size]
+        off += size + 12
+        if kind == b'IHDR':
+            header = struct.unpack('>IIBBBBB', payload)
+        elif kind == b'IDAT':
+            blocks.append(payload)
+        elif kind == b'IEND':
+            break
+    if header is None:
+        raise ValueError('missing PNG dimensions')
+    w, h, depth, typ, compression, filtering, interlace = header
+    if (w, h) != (720, 1280) or depth != 8 or typ not in (2, 6) or any((compression, filtering, interlace)):
+        raise ValueError('unexpected fixture PNG format')
+    channels = 3 if typ == 2 else 4
+    stride = w * channels
+    raw = zlib.decompress(b''.join(blocks))
+    if len(raw) != h * (stride+1):
+        raise ValueError('unexpected fixture PNG scanline length')
+    rows = []
+    prev = bytearray(stride)
+    for y in range(max_y+1):
+        start = y * (stride+1)
+        mode = raw[start]
+        row = bytearray(raw[start+1:start+1+stride])
+        if mode not in (0, 1, 2, 3, 4):
+            raise ValueError('unexpected PNG filter')
+        if mode:
+            for i, v in enumerate(row):
+                a = row[i-channels] if i >= channels else 0
+                b = prev[i]
+                c = prev[i-channels] if i >= channels else 0
+                if mode == 1: q = a
+                elif mode == 2: q = b
+                elif mode == 3: q = (a+b)//2
+                else:
+                    p = a+b-c
+                    pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+                    q = a if pa <= pb and pa <= pc else b if pb <= pc else c
+                row[i] = (v+q)&255
+        rows.append(row)
+        prev = row
+    def rgb(x, y):
+        return tuple(rows[y][x*channels:x*channels+3])
+    return rgb
+
+def painted(data, mode):
+    rgb = read_pixels(data, 400 if mode == 'picker' else 1130)
+    # This synthetic fixture deliberately uses a yellow ad, white document,
+    # and blue picker outline. Wait for composited pixels, not network readiness.
+    # Android emulator screenshots can have a uniform neutral compositor
+    # scale (observed RGB 224/224/224 with Awake, StayOn and foreground
+    # browser). Check the fixture-relative colors, not display brightness.
+    bg = rgb(350,400)
+    if min(bg) < 215 or max(bg)-min(bg)>4:
+        return False
+    scale = sum(bg)/(3*255)
+    def near(p, c, delta=6):
+        return all(abs(a-round(b*scale))<=delta for a,b in zip(p,c))
+    border = sum(near(rgb(x,y),(38,75,146),8) for y in range(125,155)
+                 for x in range(250,470))
+    button = sum(near(rgb(x,y),(243,245,250),8) for y in range(235,266)
+                 for x in range(42,112))
+    if mode == 'picker':
+        return border >= 350 and button >= 80
+    if mode == 'ordinary':
+        return border == 0 and near(rgb(100,1100),(255,242,176)) and near(rgb(100,1130),(255,242,176)) and near(rgb(350,400),(255,255,255))
+    raise ValueError('unknown stage')
+
+if __name__ == '__main__':
+    sys.exit(0 if painted(Path(sys.argv[1]).read_bytes(),sys.argv[2]) else 1)
+PY_PAINT
+wait_visual() {
+    local state="$1" name="$2" attempt
+    for attempt in {1..12}; do
+        snapshot "$name"
+        if python3 "$work/painted.py" "$RUNNER_TEMP/cosmetic-diagnostics/$name.png" "$state"; then
+            return
+        fi
+        sleep 1
+    done
+    echo "Expected composited $state before native touch ($name)"
+    fixture_readiness
+    adb -s "$serial" shell uiautomator dump /sdcard/cosmetic-failure.xml >/dev/null || true
+    adb -s "$serial" exec-out cat /sdcard/cosmetic-failure.xml > "$RUNNER_TEMP/cosmetic-diagnostics/failure-ui.xml" || true
+    return 1
+}
+wait_visual ordinary before-toolbar
 # A disabled native control is a separate failure from the extension or target scan.
 for i in {1..12}; do
     adb -s "$serial" shell uiautomator dump /sdcard/cosmetic-action.xml >/dev/null
@@ -104,23 +203,25 @@ test "${ready:-0}" = 1 || { echo "Native cosmetic action not enabled"; cat "$d/c
 first_control() { adb -s "$serial" shell input tap 75 250; sleep 1; }
 cancel_control() { adb -s "$serial" shell input tap 168 250; sleep 1; }
 tap 'Hide a panel'
-sleep 1
-snapshot after-toolbar
+wait_visual picker after-toolbar
 cancel_control
+wait_visual ordinary after-cancel
 test "$(count COSMETIC_HIDDEN)" = 0
 test "$(count COSMETIC_RESTORED)" = 0
 tap 'Hide a panel'
-sleep 1
+wait_visual picker before-panel-choice
 first_control  # Selects the visible panel and draws its outline only.
-snapshot after-panel-choice
+wait_visual picker after-panel-choice
 test "$(count COSMETIC_HIDDEN)" = 0
 first_control  # Trusted tap confirms hide on the first action in the dialog.
 snapshot after-confirmation
 
 wait_count COSMETIC_HIDDEN 1
+wait_visual picker after-confirmation
 test "$(count COSMETIC_REGRESSION)" = 0
 first_control  # Trusted tap restores inline visibility without a reload.
 wait_count COSMETIC_RESTORED 1
+wait_visual ordinary after-restore
 test "$(count COSMETIC_PAGE)" = 1  # Undo is in-place; no reload.
 test "$(count COSMETIC_REGRESSION)" = 0
 echo 'PASS: installed Gecko bottom toolbar, native taps for preview, Cancel, Hide and Restore, no reload; consent/video element untouched on a closed local fixture.'
@@ -135,17 +236,19 @@ for i in {1..15}; do
   sleep 1
 done
 grep -Eq 'COSMETIC_FIXTURE_STATE .*/26/nested-fixed-block-visible/' "$d/pixels.log"
+wait_visual ordinary nested-before-toolbar
 tap 'Hide a panel'
-sleep 1
+wait_visual picker nested-picker
 first_control
-snapshot nested-preview
+wait_visual picker nested-preview
 test "$(count COSMETIC_HIDDEN)" = 1
 first_control
 wait_count COSMETIC_HIDDEN 2
 test "$(count COSMETIC_REGRESSION)" = 0
-snapshot nested-hidden
+wait_visual picker nested-hidden
 first_control
 wait_count COSMETIC_RESTORED 2
+wait_visual ordinary nested-restored
 test "$(count COSMETIC_PAGE)" = 2
 test "$(count COSMETIC_REGRESSION)" = 0
 echo 'PASS: nested explicitly marked ad under one neutral portal, native confirmation and restore; sibling, consent and media remain visible.' | tee -a "$GITHUB_STEP_SUMMARY"

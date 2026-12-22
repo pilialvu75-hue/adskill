@@ -24,6 +24,7 @@ manifest.write_text(src.replace(needle, needle + '\n        android:networkSecur
   <base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config>
   <domain-config cleartextTrafficPermitted="false">
     <domain includeSubdomains="false">manhuaplus.com</domain>
+    <domain includeSubdomains="false">www.mozilla.org</domain>
     <trust-anchors><certificates src="@raw/qa_favorite_ca"/></trust-anchors>
   </domain-config>
 </network-security-config>""")
@@ -40,9 +41,14 @@ p.write_text(s.replace(key, "['armeabi-v7a', 'x86'].each { abi ->"))
 PY
 fi
 (cd "$root" && bash android/signing/build_classic_x86.sh)
+classic_refresh_flags=()
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  classic_refresh_flags=(-PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true)
+fi
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true \
+  "${classic_refresh_flags[@]}"
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -62,7 +68,11 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  grep -F "package: name='dev.aivexus.adskill.beta' versionCode='45' versionName='0.1.26-beta17'" "$d/badging"
+else
+  grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"
+fi
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -87,7 +97,14 @@ else
   adb -s "$serial" shell wm size 720x1280
 fi
 adb -s "$serial" shell wm density 240
+# This is an isolated CI guest, not a production device. Do not let a
+# dimmed/off emulator consume the first intended user gesture just to wake up.
+adb -s "$serial" shell svc power stayon true
+adb -s "$serial" shell settings put system screen_off_timeout 2147483647
+test "$(adb -s "$serial" shell settings get system screen_off_timeout | tr -d '\r')" = 2147483647
+adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 adb -s "$serial" shell input keyevent 82
+adb -s "$serial" shell dumpsys power | grep -Eq 'mWakefulness=Awake'
 adb -s "$serial" shell cmd connectivity airplane-mode enable
 # The stock build is non-debuggable. Prepare only the disposable guest's
 # app-private fixture via its existing root bridge; never modify production trust.
@@ -137,7 +154,8 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture'),
         ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
         ('https://manhuaplus.com/account/?token=synthetic', 'Ineligible fixture', 'ineligible fixture'),
-        ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture');
+        ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture'),
+        ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
@@ -145,6 +163,7 @@ PYDB
   adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
   adb -s "$serial" shell restorecon -R "$dir/databases"
 fi
+adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'
@@ -186,9 +205,36 @@ wait_marker() {
   return 1
 }
 count() { grep -Fxc "$1" "$d/pixels.log" || test "$?" -eq 1; }
+fixture_readiness() {
+  adb -s "$serial" shell dumpsys power |
+    grep -E 'mWakefulness=|mIsPowered=|mStayOn=|mUserActivitySummary=|mScreenBrightnessOverrideFromWindowManager=|mDisplayPowerRequest=|mScreenOn=' || true
+  adb -s "$serial" shell dumpsys window |
+    grep -E 'mCurrentFocus=|mFocusedApp=|mObscuringWindow=|mShowingLockscreen=|mDisplayFrozen=|mInputMethodWindow=' || true
+  adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
+}
 go() {
-  local path="$1"
+  local path="$1" focused=0
+  adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
   tap 'Search or enter an address'
+  # The first touch must actually focus the native address input before the
+  # physical keyboard sequence. An accessibility label alone isn't proof.
+  for i in {1..12}; do
+    adb -s "$serial" shell uiautomator dump /sdcard/burst-edit.xml >/dev/null || continue
+    adb -s "$serial" exec-out cat /sdcard/burst-edit.xml > "$d/edit.xml"
+    if python3 - "$d/edit.xml" <<'PY_EDIT'
+import sys,xml.etree.ElementTree as ET
+nodes=[n for n in ET.parse(sys.argv[1]).iter('node')
+       if n.get('content-desc')=='Search or enter an address' and n.get('focused')=='true']
+sys.exit(0 if len(nodes)==1 else 1)
+PY_EDIT
+    then focused=1; break; fi
+    sleep .5
+  done
+  if [[ "$focused" != 1 ]]; then
+    echo 'Native address did not acquire editing focus before keyboard input'
+    fixture_readiness
+    return 1
+  fi
   adb -s "$serial" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
   adb -s "$serial" shell input keyevent KEYCODE_DEL
   adb -s "$serial" shell input text "https://www.mozilla.org/$path"
@@ -210,6 +256,10 @@ wait_activity() {
   echo "Timed out waiting for $cls"; grep -F 'topResumedActivity' <<<"$state" || true; return 1
 }
 
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 ]]; then
+  source ./classic_refresh_qa.sh
+  exit 0
+fi
 if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
   if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
     source ./favorite_resume_classic_qa.sh
