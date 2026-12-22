@@ -608,6 +608,7 @@ public final class ProtectedBrowserActivity extends Activity {
             .hideSoftInputFromWindow(address.getWindowToken(), 0);
         address.clearFocus();
         address.setText(tab.address);
+        if (favoriteTool != null) favoriteTool.endEditing();
         renderStatus(tab.status);
         tab.web.setVisibility(android.view.View.VISIBLE);
         if (resumed && !tab.forcedHome) tab.web.onResume();
@@ -1805,6 +1806,7 @@ public final class ProtectedBrowserActivity extends Activity {
         renderApproval(tab);
         tab.address = target.toASCIIString();
         address.setText(tab.address);
+        if (favoriteTool != null) favoriteTool.endEditing();
         setStatus(tab, "Browser protetto · " + tab.guard.origin());
         tab.web.loadUrl(tab.address);
     }

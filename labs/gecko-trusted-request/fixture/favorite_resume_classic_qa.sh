@@ -49,6 +49,7 @@ classic_xml
 grep -Fq 'content-desc="Clear address"' "$d/classic-favorite.xml"
 ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/classic-favorite.xml"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
+check_star
 tap 'Read chapter 541'
 wait_count BOOK_DOTTED_WHOLE 1
 sleep 2

@@ -462,6 +462,7 @@ public final class EverydayBrowser extends Activity {
         engine.setSession(next);
         current = tab.address;
         address.setText(current);
+        if (favoriteTool != null) favoriteTool.endEditing();
         renderPosition();
         renderShield();
     }
@@ -965,6 +966,7 @@ public final class EverydayBrowser extends Activity {
         }
         tab.reading = reading;
         resetCommit();
+        if (favoriteTool != null) favoriteTool.endEditing();
         tab.localStart = false;
         tab.addressError = null;
         renderPosition();

@@ -74,6 +74,12 @@ toolbar_xml
 grep -Fq 'content-desc="Clear address"' "$d/toolbar.xml"
 ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/toolbar.xml"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
+for i in {1..15}; do
+  toolbar_xml
+  if grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/toolbar.xml"; then break; fi
+  sleep .5
+done
+assert_toolbar true
 tap 'Home'
 assert_toolbar false
 test "$(count REFRESH_PAGE)" = 1
