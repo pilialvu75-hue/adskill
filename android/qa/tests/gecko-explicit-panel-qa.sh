@@ -140,11 +140,18 @@ def read_pixels(data, max_y):
     return rgb
 
 def painted(data, mode):
-    rgb = read_pixels(data, 266 if mode == 'picker' else 1130)
+    rgb = read_pixels(data, 400 if mode == 'picker' else 1130)
     # This synthetic fixture deliberately uses a yellow ad, white document,
     # and blue picker outline. Wait for composited pixels, not network readiness.
+    # Android emulator screenshots can have a uniform neutral compositor
+    # scale (observed RGB 224/224/224 with Awake, StayOn and foreground
+    # browser). Check the fixture-relative colors, not display brightness.
+    bg = rgb(350,400)
+    if min(bg) < 215 or max(bg)-min(bg)>4:
+        return False
+    scale = sum(bg)/(3*255)
     def near(p, c, delta=6):
-        return all(abs(a-b)<=delta for a,b in zip(p,c))
+        return all(abs(a-round(b*scale))<=delta for a,b in zip(p,c))
     border = sum(near(rgb(x,y),(38,75,146),8) for y in range(125,155)
                  for x in range(250,470))
     button = sum(near(rgb(x,y),(243,245,250),8) for y in range(235,266)
