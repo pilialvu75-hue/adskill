@@ -164,5 +164,51 @@ function fake(vendorHost = 'publisher.example.test') {
   assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'scan budget is bounded');
   t=fake(); t.doc.querySelectorAll=()=>Array(12).fill(t.ad); t.run();
   assert.equal(t.buttons().length,5,'four visible choices and Cancel');
+  // Reproduce the generic false negative without a live website: a marked fixed
+  // banner mounted inside a single neutral body-child portal.
+  function portal(t, attrs = {}) {
+    return {tagName:'DIV', parentElement:t.doc.body, id:'advert-portal', className:'',
+      matches:()=>false, hasAttribute:name=>Object.hasOwn(attrs,name)};
+  }
+  for (const [site,tag] of [['one.example.test','div'],['two.example.test','section']]) {
+    t=fake(site); t.generic.tag=tag; const wrapper=portal(t);
+    t.generic.parentElement=wrapper; t.doc.querySelectorAll=()=>[t.generic]; t.run();
+    assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel'],
+      'doubly marked fixed panel in a single neutral portal');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'','preview only');
+    t.buttons()[0].click(false); assert.equal(t.generic.style.getPropertyValue('visibility'),'','untrusted confirmation denied');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'hidden');
+    assert.equal(t.player.style.getPropertyValue('visibility'),'','other page element unchanged');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'','restore');
+  }
+  // Deny deeper containers, semantic or editable wrappers, sensitive ancestors
+  // and descendants, and missing evidence. These are not new hide rules.
+  for (const conflict of [
+    (node,p)=>{p.tagName='MAIN';},
+    (node,p)=>{p.parentElement={tagName:'DIV'};},
+    (node,p)=>{p.matches=()=>true;},
+    (node,p)=>{p.hasAttribute=name=>name==='role';},
+    (node,p)=>{p.hasAttribute=name=>name==='aria-label';},
+    (node,p)=>{p.hasAttribute=name=>name==='contenteditable';},
+    (node,p)=>{p.hasAttribute=name=>name==='aria-modal';},
+    (node,p)=>{p.hasAttribute=name=>name==='hidden';},
+    (node,p)=>{p.id='checkout-portal';},
+    (node,p)=>{node.adLabel='Article tools';},
+    (node,p)=>{node.isMarked=false;},
+    (node,p)=>{node.querySelector=()=>({tag:'iframe'});},
+    (node,p)=>{node.querySelector=selector=>selector.includes('nav,header')?({tag:'nav'}):null;},
+    (node,p)=>{const match=node.matches;node.matches=selector=>selector==='[role],[contenteditable],[tabindex]'||match(selector);}
+  ]) {
+    t=fake(); const wrapper=portal(t); t.generic.parentElement=wrapper;
+    conflict(t.generic,wrapper); t.doc.querySelectorAll=()=>[t.generic]; t.run();
+    assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'nested sensitive or weak evidence denied');
+  }
+  t=fake();const neutral=portal(t);t.ad.parentElement=neutral;t.doc.querySelectorAll=()=>[t.ad];t.run();
+  assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'nested aside with only one marker remains denied');
+  t=fake();t.generic.parentElement=portal(t);t.doc.querySelectorAll=()=>[t.generic];t.run();
+  t.buttons()[0].click();t.generic.parentElement.hasAttribute=name=>name==='role';t.buttons()[0].click();
+  assert.equal(t.generic.style.getPropertyValue('visibility'),'','portal revalidated before hide');
+  assert.match(feedback(t),/No panel was hidden/);
+  console.log('PASS: neutral single portal on two unrelated hosts, 15 rejected nested weak/sensitive cases, stale portal, trusted confirmation and undo.');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

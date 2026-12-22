@@ -19,7 +19,7 @@ proxy = Path("refresh_proxy.py").read_text()
 anchor = "            conn.sendall(b\'HTTP/1.1 200 OK"
 assert proxy.count(anchor) == 1
 fixture = '''
-            if path == '/cosmetic-qa':
+            if path in ('/cosmetic-qa', '/cosmetic-nested-qa'):
                 print('COSMETIC_PAGE', flush=True)
                 body = b"""<!doctype html><meta name=viewport content="width=device-width, initial-scale=1">
                 <title>Panel content QA</title><main style="height:1300px">
@@ -37,7 +37,8 @@ fixture = '''
                   earlier.append(hidden);
                 }
                 ad.before(earlier);
-                const safe=()=>['#qa-media','#qa-consent'].every(s=>getComputedStyle(document.querySelector(s)).visibility==='visible');
+                const safe=()=>['#qa-media','#qa-consent','#qa-neighbor'].filter(s=>document.querySelector(s))
+                    .every(s=>getComputedStyle(document.querySelector(s)).visibility==='visible');
                 const say=path=>fetch('/'+path,{cache:'no-store'});
                 let last=getComputedStyle(ad).visibility;
                 const observer=new MutationObserver(()=>{
@@ -58,6 +59,11 @@ fixture = '''
                   say('cosmetic-ready');
                 });
                 </script>"""
+                if path == '/cosmetic-nested-qa':
+                    assert body.count(b'<div id="qa-ad"') == 1
+                    assert body.count(b'Marked fixture ad</div>') == 1
+                    body = body.replace(b'<div id="qa-ad"', b'<div id="qa-portal"><div id="qa-neighbor">Unrelated sibling</div><div id="qa-ad"')
+                    body = body.replace(b'Marked fixture ad</div>', b'Marked fixture ad</div></div>')
             elif path.startswith('/cosmetic-state/'):
                 print('COSMETIC_FIXTURE_STATE '+path, flush=True)
             elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
@@ -118,3 +124,28 @@ wait_count COSMETIC_RESTORED 1
 test "$(count COSMETIC_PAGE)" = 1  # Undo is in-place; no reload.
 test "$(count COSMETIC_REGRESSION)" = 0
 echo 'PASS: installed Gecko bottom toolbar, native taps for preview, Cancel, Hide and Restore, no reload; consent/video element untouched on a closed local fixture.'
+
+# Same native action on a separate document with one neutral portal wrapper.
+# The direct-body path above remains mandatory.
+go cosmetic-nested-qa
+wait_count COSMETIC_PAGE 2
+wait_count COSMETIC_READY 2
+for i in {1..15}; do
+  if grep -Eq 'COSMETIC_FIXTURE_STATE .*/26/nested-fixed-block-visible/' "$d/pixels.log"; then break; fi
+  sleep 1
+done
+grep -Eq 'COSMETIC_FIXTURE_STATE .*/26/nested-fixed-block-visible/' "$d/pixels.log"
+tap 'Hide a panel'
+sleep 1
+first_control
+snapshot nested-preview
+test "$(count COSMETIC_HIDDEN)" = 1
+first_control
+wait_count COSMETIC_HIDDEN 2
+test "$(count COSMETIC_REGRESSION)" = 0
+snapshot nested-hidden
+first_control
+wait_count COSMETIC_RESTORED 2
+test "$(count COSMETIC_PAGE)" = 2
+test "$(count COSMETIC_REGRESSION)" = 0
+echo 'PASS: nested explicitly marked ad under one neutral portal, native confirmation and restore; sibling, consent and media remain visible.' | tee -a "$GITHUB_STEP_SUMMARY"
