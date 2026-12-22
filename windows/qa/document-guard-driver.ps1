@@ -48,6 +48,23 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+    public static bool Choose(IntPtr dialog,int id) {
+        if (GetForegroundWindow()!=dialog || GetDlgItem(dialog,id)==IntPtr.Zero) return false;
+        return Post(dialog,0x0111,(IntPtr)id,GetDlgItem(dialog,id));
+    }
+    public static bool ShowsDestination(IntPtr dialog,string target) {
+        bool found=false;
+        EnumChildWindows(dialog,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if (cls.ToString().IndexOf("STATIC",StringComparison.OrdinalIgnoreCase)<0 ||
+                !Caption(h).TrimEnd().EndsWith(target,StringComparison.Ordinal)) return true;
+            found=true; return false;
+        },IntPtr.Zero);
+        return found;
+    }
     public static bool Pointer(IntPtr expected,int x,int y) {
         if (GetForegroundWindow()!=expected || !SetCursorPos(x,y)) return false;
         mouse_event(2u,0,0,0,UIntPtr.Zero);
@@ -234,12 +251,53 @@ Add-Type -TypeDefinition $native
         throw 'Search query page must never populate the reopen command'
     }
     Mark 'QUERY_NOT_KEPT_AS_RECENTLY_CLOSED'
-    Hit-Link 'Fixture outside result'
+    function Outside-Count([string]$path) {
+        return @((Get-Content (Join-Path $Root 'fixture.log')) |
+            Where-Object { $_ -ceq "OUTWARD $path" }).Count
+    }
+    function Click-ProposedLink([string]$caption,[string]$target) {
+        # The same physical LEFT click used for ordinary navigation, no context menu.
+        Hit-Link $caption
+        $dialog = Window 'Apri link verso un altro sito'
+        if (![SavedSitesSmoke]::ShowsDestination($dialog,$target)) {
+            throw 'Native modal did not show the exact proposed destination'
+        }
+        return $dialog
+    }
+    $dialog = Click-ProposedLink 'Fixture outside result' 'https://example.org/address-entry'
+    if ((Outside-Count '/address-entry') -ne 0) { throw 'Destination fetched before consent' }
+    if (![SavedSitesSmoke]::Choose($dialog,7)) { throw 'Decline was not delivered' }
     $null = Wait-Until {
-        [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero -or
-        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
-    } 'ordinary search result outside the approved origin was stopped'
-    if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'OUTWARD /address-entry') { throw 'Unapproved outside result reached the destination' }
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero
+    } 'decline dismissed confirmation'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'decline retained the search document'
+    if ((Outside-Count '/address-entry') -ne 0) { throw 'Declined target fetched' }
+    Start-Sleep -Milliseconds 1000
+    $dialog = Click-ProposedLink 'Fixture confirmable result' 'https://example.org/confirmed-entry'
+    if ((Outside-Count '/confirmed-entry') -ne 0) { throw 'Destination fetched before separate confirmation' }
+    if (![SavedSitesSmoke]::Choose($dialog,6)) { throw 'Approval was not delivered' }
+    Expect-Document 'https://example.org/confirmed-entry' 'ordinary click and exact native approval opened destination'
+    if ((Outside-Count '/confirmed-entry') -ne 1 -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -eq [IntPtr]::Zero) {
+        throw 'Expected exactly one confirmed request and new tab'
+    }
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Text($edit) -ceq 'https://duckduckgo.com/?q=fixture%20navigation'
+    } 'original search document remains available in source tab'
+    Mark 'ORDINARY_LEFT_CLICK_ZERO_BEFORE_ONE_AFTER_AND_SOURCE_KEPT'
+    Hit-Link 'Fixture script guard'
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://duckduckgo.com/script-guard'
+    } 'same-origin script test committed'
+    Start-Sleep -Seconds 8
+    if ([SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 1/8') -eq [IntPtr]::Zero -or
+        @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
+        throw 'Timer, popup, or embedded frame escaped its guard'
+    }
+    Mark 'SCRIPT_POPUP_FRAME_DENIED_WITHOUT_PROMPT'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
     Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
@@ -275,7 +333,10 @@ Add-Type -TypeDefinition $native
     Start-Sleep -Seconds 2
     $hits = @(Get-Content (Join-Path $Root 'fixture.log'))
     if ($hits -cnotcontains 'APPROVED /landing' -or $hits -cnotcontains 'APPROVED /chapter' -or
-        @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) { throw 'Document boundary receipt failed' }
+        @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0 -or
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero) {
+        throw 'Document or origin-changing redirect boundary receipt failed'
+    }
     $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
     if ([SavedSitesSmoke]::Text($edit) -ceq 'https://example.org/document') { throw 'Unapproved document entered browser chrome' }
     Mark 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP'

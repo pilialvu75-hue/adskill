@@ -52,9 +52,13 @@ try {
         $lines -cnotcontains 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK' -or
         $lines -cnotcontains 'ENTER_SEARCH_RESULT_AND_BACK' -or
         $lines -cnotcontains 'OUTSIDE_RESULT_DENIED_DIRECT_ADDRESS_ALLOWED' -or
+        $lines -cnotcontains 'ORDINARY_LEFT_CLICK_ZERO_BEFORE_ONE_AFTER_AND_SOURCE_KEPT' -or
+        $lines -cnotcontains 'SCRIPT_POPUP_FRAME_DENIED_WITHOUT_PROMPT' -or
         $lines -cnotcontains 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
+        $hits -cnotcontains 'SCRIPT /script-guard' -or
         $hits -cnotcontains 'APPROVED /landing' -or $hits -cnotcontains 'APPROVED /chapter' -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'

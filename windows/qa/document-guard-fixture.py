@@ -14,10 +14,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             html = """<!doctype html><title>Synthetic search results</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <a href="/local-result">Fixture search result</a>
-<a href="https://example.org/address-entry">Fixture outside result</a>"""
+<a href="https://example.org/address-entry">Fixture outside result</a>
+<a href="https://example.org/confirmed-entry">Fixture confirmable result</a>
+<a href="/script-guard">Fixture script guard</a>"""
         elif host == "duckduckgo.com" and self.path == "/local-result":
             print("RESULT " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic published result</title><p>Fixture local result</p>"
+        elif host == "duckduckgo.com" and self.path == "/script-guard":
+            print("SCRIPT " + self.path, flush=True)
+            html = """<!doctype html><title>Synthetic script guard</title>
+<p>Synthetic background scripts and frame remain blocked.</p>
+<iframe src="https://example.org/frame-target"></iframe>
+<script>
+setTimeout(() => window.open('https://example.org/popup-target'), 6200);
+setTimeout(() => location.href = 'https://example.org/script-target', 6500);
+</script>"""
         elif host == "example.net" and self.path == "/landing":
             html = """<!doctype html><title>Fixture landing</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
@@ -33,7 +44,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         elif host == "example.org":
-            print("OUTWARD " + self.path if self.path == "/address-entry" else "DEST " + self.path, flush=True)
+            print("OUTWARD " + self.path if self.path in {"/address-entry", "/confirmed-entry"} else "DEST " + self.path, flush=True)
             html = "<!doctype html><title>Closed Origin Two</title><p>Unapproved document</p>"
         else:
             print("UNAPPROVED_REQUEST", flush=True)

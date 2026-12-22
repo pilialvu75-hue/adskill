@@ -59,9 +59,17 @@ internal sealed class BrowserForm : Form
         ActivateTab();
     }
 
-    private static void MountTab(TabPage page, string? savedPage = null)
+    private void MountTab(TabPage page, string? savedPage = null)
     {
         var browser = new BrowserTab(savedPage) { Dock = DockStyle.Fill };
+        browser.OpenConfirmedPage += target => {
+            if (_tabs.SelectedTab != page || page.IsDisposed || IsDisposed || Disposing) return;
+            if (_tabs.TabCount >= MaxTabs) {
+                MessageBox.Show(this, "Chiudi una scheda per aprire il link.");
+                return;
+            }
+            AddTab(target);
+        };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
                 page.Text = value;
@@ -171,9 +179,15 @@ internal sealed class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
+    private sealed record ExternalOffer(string Source, string Destination, ulong NavigationId);
+    private string? _completedDocument;
+    private ExternalOffer? _externalOffer;
+    private bool _confirmingExternal;
+    private long _nextExternalPrompt;
     internal string? CanReopenPage => _reopenCandidate;
     private bool _started;
     internal event Action<string>? TitleChanged;
+    internal event Action<string>? OpenConfirmedPage;
 
     internal BrowserTab(string? selectedPage)
     {
@@ -207,8 +221,12 @@ internal sealed class BrowserTab : UserControl
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
             _clear.Enabled = _address.TextLength != 0;
+            if (_externalOffer is { } offer &&
+                !string.Equals(offer.Source, _address.Text, StringComparison.Ordinal))
+                _externalOffer = null;
             RefreshFavorite();
         };
+        VisibleChanged += (_, _) => { if (!Visible) _externalOffer = null; };
         _favorite.Click += (_, _) => OpenFavorite();
         _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
@@ -252,11 +270,30 @@ internal sealed class BrowserTab : UserControl
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += (_, e) => {
+                // Keep the existing origin guard and the independent document
+                // request filter authoritative. A gesture only suggests UI.
+                GuardNavigate(core, e);
+                if (e.Cancel) {
+                    if (!_isBlank && Visible && !_confirmingExternal && _externalOffer is null &&
+                        Environment.TickCount64 >= _nextExternalPrompt &&
+                        _completedDocument is { } page && HasApprovedDocument(core) &&
+                        string.Equals(page, core.Source, StringComparison.Ordinal) &&
+                        string.Equals(page, _address.Text, StringComparison.Ordinal) &&
+                        BrowserAddress.DirectLinkProposal(page, e.Uri, _approvedOrigin,
+                            e.IsUserInitiated, e.IsRedirected,
+                            e.NavigationKind == CoreWebView2NavigationKind.NewDocument) is { } target) {
+                        _externalOffer = new(page, target, e.NavigationId);
+                    }
+                    return;
+                }
+                // An actual permitted navigation invalidates the source, not a
+                // denied attempt that leaves the previous document visible.
+                _completedDocument = null;
+                _externalOffer = null;
                 _reopenCandidate = null;
                 _favoriteDocument = null;
                 RefreshFavorite();
                 _lastTopLevelNavigation = e.NavigationId;
-                GuardNavigate(core, e);
             };
             core.FrameNavigationStarting += GuardNavigate;
             // NavigationStarting also controls display, but may be too late
@@ -274,6 +311,10 @@ internal sealed class BrowserTab : UserControl
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, _) => {
+                if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
+                    _completedDocument = null;
+                    _externalOffer = null;
+                }
                 if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
                     _favoriteDocument = null;
                 RefreshFavorite();
@@ -281,13 +322,26 @@ internal sealed class BrowserTab : UserControl
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
+                if (_externalOffer is { } offer && offer.NavigationId == e.NavigationId) {
+                    if (!e.IsSuccess && e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled &&
+                        IsCurrentOffer(core, offer)) {
+                        _status.Text = "Link esterno bloccato; verifica la destinazione.";
+                        // Native dialogs must run after WebView's event callback
+                        // has returned. Never change approval from this event.
+                        BeginInvoke((Action)(() => ConfirmExternalLink(core, offer)));
+                    } else _externalOffer = null;
+                    UpdateNavigationButtons(core);
+                    return;
+                }
                 _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
                     if (_lastTopLevelNavigation == e.NavigationId) {
                         _reopenCandidate = SavedSites.Page(core.Source);
-                        if (e.HttpStatusCode is >= 200 and < 300 && _reopenCandidate is not null)
-                            _favoriteDocument = core.Source;
+                        if (e.HttpStatusCode is >= 200 and < 300) {
+                            _completedDocument = core.Source;
+                            if (_reopenCandidate is not null) _favoriteDocument = core.Source;
+                        }
                     }
                     UpdatePageTitle(core);
                 }
@@ -404,11 +458,54 @@ internal sealed class BrowserTab : UserControl
             _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
         }
     }
+    private bool IsCurrentOffer(CoreWebView2 core, ExternalOffer offer) =>
+        !IsDisposed && !Disposing && Visible && ReferenceEquals(_externalOffer, offer) &&
+        string.Equals(offer.Source, _completedDocument, StringComparison.Ordinal) &&
+        string.Equals(offer.Source, core.Source, StringComparison.Ordinal) &&
+        string.Equals(offer.Source, _address.Text, StringComparison.Ordinal) &&
+        HasApprovedDocument(core);
+
+    private void ConfirmExternalLink(CoreWebView2 core, ExternalOffer offer)
+    {
+        if (_confirmingExternal) return;
+        if (!IsCurrentOffer(core, offer) || FindForm() is not { } owner ||
+            owner.IsDisposed || owner.Disposing || Form.ActiveForm != owner) {
+            if (ReferenceEquals(_externalOffer, offer)) _externalOffer = null;
+            return;
+        }
+        _confirmingExternal = true;
+        try {
+            // The navigation may have been initiated by page script during a
+            // gesture. Never claim this proves the selected anchor's identity.
+            var choice = MessageBox.Show(owner,
+                "La pagina propone questo indirizzo HTTPS. Aprirlo in una nuova scheda?\n\n" +
+                    offer.Destination,
+                "Apri link verso un altro sito", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (choice == DialogResult.Yes && IsCurrentOffer(core, offer) &&
+                BrowserAddress.DirectLinkProposal(offer.Source, offer.Destination,
+                    _approvedOrigin, true, false, true) == offer.Destination) {
+                // A new isolated navigation, without passing a popup window,
+                // renderer referrer, or broad approval to the existing tab.
+                OpenConfirmedPage?.Invoke(offer.Destination);
+            } else if (IsCurrentOffer(core, offer)) {
+                _status.Text = "Pagina HTTPS";
+            }
+        } finally {
+            if (ReferenceEquals(_externalOffer, offer)) _externalOffer = null;
+            _confirmingExternal = false;
+            // Do not display back-to-back renderer-triggered prompts.
+            _nextExternalPrompt = Environment.TickCount64 + 750;
+        }
+    }
+
     private void OpenAddress()
     {
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
+        _completedDocument = null;
+        _externalOffer = null;
         _reopenCandidate = null;
         _favoriteDocument = null;
         RefreshFavorite();
