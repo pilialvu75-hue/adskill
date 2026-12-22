@@ -292,37 +292,87 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void rename(SavedLinkDatabase.Entry entry) {
-        LinearLayout form = new LinearLayout(this);
+        renameSavedLink(this, entry, message -> {
+            feedback = message;
+            refresh();
+        }, () -> true, false);
+    }
+
+    /** Resolve menu state locally, off the UI thread, without writing a favorite. */
+    public static void favoriteState(Activity activity, String url, Consumer<Boolean> result) {
+        readFavorite(activity, url, entry -> result.accept(entry != null), () -> result.accept(null));
+    }
+
+    /** Edit an existing saved link; a missing row is never added or replaced here. */
+    public static void editFavorite(Activity activity, String url,
+            java.util.function.BooleanSupplier stillSelected) {
+        readFavorite(activity, url, entry -> {
+            if (entry == null || !stillSelected.getAsBoolean()) return;
+            renameSavedLink(activity, entry, message -> android.widget.Toast.makeText(activity,
+                    message, android.widget.Toast.LENGTH_SHORT).show(), stillSelected, true);
+        }, () -> {});
+    }
+
+    private static void readFavorite(Activity activity, String url,
+            Consumer<SavedLinkDatabase.Entry> success, Runnable failure) {
+        SavedLinkDatabase.IO.execute(() -> {
+            try {
+                var entry = SavedLinkDatabase.get(activity).exact(url);
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) success.accept(entry);
+                });
+            } catch (RuntimeException error) {
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) failure.run();
+                });
+            }
+        });
+    }
+
+    private static String favoriteText(Activity activity, boolean translated,
+            String it, String fr, String en, String es) {
+        if (!translated) return it; // Keep existing Favorites-list wording unchanged.
+        return switch (BrowserStart.language(activity)) {
+            case "it" -> it;
+            case "fr" -> fr;
+            case "es" -> es;
+            default -> en;
+        };
+    }
+
+    private static void renameSavedLink(Activity activity, SavedLinkDatabase.Entry entry,
+            Consumer<String> result, java.util.function.BooleanSupplier stillSelected, boolean translated) {
+        LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
         form.setPadding(padding, 0, padding, 0);
-        EditText name = new EditText(this);
+        EditText name = new EditText(activity);
         name.setSingleLine(true);
-        name.setHint("Nome del link");
-        name.setContentDescription("Nome del link");
+        name.setHint(favoriteText(activity, translated, "Nome del link", "Nom du lien", "Link name", "Nombre del enlace"));
+        name.setContentDescription(favoriteText(activity, translated, "Nome del link", "Nom du lien", "Link name", "Nombre del enlace"));
         name.setFilters(new InputFilter[] { new InputFilter.LengthFilter(SavedLinkDatabase.TITLE_LIMIT) });
         name.setText(entry.title);
         name.setSelection(name.length());
         form.addView(name);
-        TextView note = new TextView(this);
-        note.setText("Lascia vuoto per mostrare di nuovo l’indirizzo.");
+        TextView note = new TextView(activity);
+        note.setText(favoriteText(activity, translated, "Lascia vuoto per mostrare di nuovo l’indirizzo.", "Laissez vide pour afficher de nouveau l’adresse.", "Leave blank to show the address again.", "Déjalo vacío para volver a mostrar la dirección."));
         form.addView(note);
-        new AlertDialog.Builder(this).setTitle("Rinomina link salvato").setView(form)
-            .setNegativeButton("Annulla", null)
-            .setPositiveButton("Salva", (dialog, which) -> {
+        new AlertDialog.Builder(activity).setTitle(favoriteText(activity, translated, "Rinomina link salvato", "Renommer le lien enregistré", "Rename saved link", "Cambiar nombre del enlace guardado")).setView(form)
+            .setNegativeButton(favoriteText(activity, translated, "Annulla", "Annuler", "Cancel", "Cancelar"), null)
+            .setPositiveButton(favoriteText(activity, translated, "Salva", "Enregistrer", "Save", "Guardar"), (dialog, which) -> {
+                if (!stillSelected.getAsBoolean()) return;
                 String title = name.getText().toString();
                 SavedLinkDatabase.IO.execute(() -> {
-                    String result;
+                    String outcome;
                     try {
-                        result = store.rename(entry.id, title) ? "Nome aggiornato" : "Link già rimosso";
+                        outcome = SavedLinkDatabase.get(activity).rename(entry.id, title) ? favoriteText(activity, translated, "Nome aggiornato", "Nom modifié", "Name updated", "Nombre actualizado") : favoriteText(activity, translated, "Link già rimosso", "Lien déjà supprimé", "Link already removed", "Enlace ya eliminado");
                     } catch (RuntimeException error) {
-                        result = "Modifica del nome non riuscita";
+                        outcome = favoriteText(activity, translated, "Modifica del nome non riuscita", "Impossible de modifier le nom", "Could not update the name", "No se pudo cambiar el nombre");
                     }
-                    String message = result;
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        feedback = message;
-                        refresh();
+                    String message = outcome;
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        result.accept(message);
                     });
                 });
             }).show();

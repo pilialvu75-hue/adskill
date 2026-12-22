@@ -1,4 +1,37 @@
 # Sourced only by the disposable closed-TLS Android emulator harness.
+# Exercise the new star using the real menu before opening existing favorite fixtures.
+favorite_star_xml() {
+  adb -s "$serial" shell uiautomator dump /sdcard/favorite-star.xml >/dev/null
+  adb -s "$serial" exec-out cat /sdcard/favorite-star.xml > "$d/favorite-star.xml"
+}
+no_favorite_star() {
+  favorite_star_xml
+  grep -Fq 'text="Bookmarks"' "$d/favorite-star.xml"
+  ! grep -Eq 'Bookmark this site|Site bookmarked' "$d/favorite-star.xml"
+}
+tap 'Browser menu'
+no_favorite_star
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+go pull-short
+wait_count SHORT_READY 1
+tap 'Browser menu'
+tap 'Bookmark this site'
+tap 'Browser menu'
+tap 'Site bookmarked · Edit'
+tap 'Cancel'
+tap 'Browser menu'
+tap 'Site bookmarked · Edit'
+tap 'Cancel'
+go 'pull-short?qa=synthetic'
+wait_count SHORT_READY 2
+tap 'Browser menu'
+no_favorite_star
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+tap 'Home'
+tap 'Browser menu'
+no_favorite_star
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+
 open_favorite() {
   tap 'Browser menu'
   tap 'Bookmarks'
