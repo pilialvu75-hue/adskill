@@ -61,6 +61,7 @@ public final class ProtectedBrowserActivity extends Activity {
         int progress = 100;
         boolean mainFrameFailed;
         boolean picking;
+        ClassicPullRefresh pullRefresh;
         long readerNavigation;
         Tab(ProtectedAutofillWebView web) { this.web = web; }
     }
@@ -233,8 +234,15 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = new Tab(web);
         web.setAutofillEligibility(() -> isAutofillPageEligible(tab));
         web.setDownloadListener((url, agent, disposition, mime, size) -> offerFile(tab, url));
+        tab.pullRefresh = new ClassicPullRefresh(web, () -> pullRefreshProof(tab), () -> {
+            if (pullRefreshProof(tab) != null) reloadActivePage();
+        });
         web.setOnTouchListener((v, event) -> {
-            if (!isActive(tab) || !tab.picking) return false;
+            if (!isActive(tab) || !tab.picking) {
+                tab.pullRefresh.observe(event);
+                return false;
+            }
+            tab.pullRefresh.cancel();
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) tab.picking = false;
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 tab.picking = false;
@@ -263,7 +271,10 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.guard.closed()) return;
                 tab.progress = progress;
                 renderProgress(tab);
-                if (progress == 100 && isActive(tab)) refreshFavoriteToolbar();
+                if (progress == 100 && isActive(tab)) {
+                    refreshFavoriteToolbar();
+                    tab.pullRefresh.prepare(pullRefreshProof(tab));
+                }
             }
 
             @Override public boolean onCreateWindow(WebView view, boolean dialog,
@@ -420,6 +431,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (tab.forcedHome) { view.stopLoading(); return; }
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
+                tab.pullRefresh.documentChanged();
                 if (tab.reading != null && !tab.reading.acceptsStart(url)) tab.reading = null;
                 tab.visiblePage = null;
                 tab.favoriteFinishedPage = null;
@@ -503,6 +515,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!isActive(tab)) return;
         refreshFavoriteToolbar();
         refreshAddressClear();
+        tab.pullRefresh.prepare(pullRefreshProof(tab));
         renderHome(tab);
         tab.web.updateAutofillImportance();
         enableShortcut(backControl, historyTarget(tab, -1) != null);
@@ -764,6 +777,14 @@ public final class ProtectedBrowserActivity extends Activity {
         }
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        Tab tab = tabs.active();
+        if (tab == null || tab.pullRefresh == null) return;
+        if (!focused) tab.pullRefresh.cancel();
+        else tab.pullRefresh.prepare(pullRefreshProof(tab));
+    }
+
     @Override protected void onPause() {
         closeFindBar();
         resumed = false;
@@ -775,6 +796,7 @@ public final class ProtectedBrowserActivity extends Activity {
             tab.redirectOffer = null;
             tab.accessOffer = null;
             tab.picking = false;
+            tab.pullRefresh.cancel();
             selectionEpoch++;
             renderApproval(tab);
             tab.web.onPause();
@@ -1118,6 +1140,12 @@ public final class ProtectedBrowserActivity extends Activity {
         }
         findTerm.setText("");
         findBar.setVisibility(View.GONE);
+    }
+
+    private ClassicPullRefresh.Proof pullRefreshProof(Tab tab) {
+        String page = currentFavoriteTarget(tab);
+        if (page == null || tab.picking || findTab == tab || !hasWindowFocus()) return null;
+        return new ClassicPullRefresh.Proof(page, tab.readerNavigation, selectionEpoch);
     }
 
     private String currentFavoriteTarget(Tab tab) {

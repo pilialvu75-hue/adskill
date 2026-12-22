@@ -5,6 +5,7 @@ on:
       - android/app/build.gradle
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ClassicPullRefresh.java
+      - android/qa/tests/classic-pull-sensor.test.cjs
       - labs/gecko-trusted-request/fixture/classic_refresh_qa.sh
       - labs/gecko-trusted-request/fixture/refresh_*
       - .github/workflows/android-classic-pull-to-refresh-ui.yml
@@ -30,6 +31,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Verify the actual passive sensor source
+        run: |
+          cd "$(git rev-parse --show-toplevel)"
+          node android/qa/tests/classic-pull-sensor.test.cjs
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail
