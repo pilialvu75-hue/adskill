@@ -400,7 +400,16 @@ jobs:
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
-            if ! grep -Fq 'Tous les favoris' "$d/ime-submitted.xml"; then break; fi
+            if python3 - "$d/ime-submitted.xml" <<'PYSETTLED'
+          import sys, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          exact=any(n.get("content-desc")=="Rechercher ou saisir une adresse"
+                    and n.get("text")=="https://example.org/ime-go" and n.get("focused")=="false"
+                    for n in nodes)
+          absent=not any(n.get("text") in ("QA IME Go", "Tous les favoris") for n in nodes)
+          sys.exit(0 if exact and absent else 1)
+          PYSETTLED
+            then break; fi
           done
           python3 - "$d/ime-submitted.xml" <<'PYIME'
           import sys, xml.etree.ElementTree as ET

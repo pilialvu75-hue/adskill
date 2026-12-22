@@ -37,6 +37,7 @@ public final class EverydayBrowser extends Activity {
     private EverydayRefreshView engine;
     private dev.aivexus.adskill.EverydayHomeView home;
     private EditText address;
+    private LinearLayout browserRoot;
     private dev.aivexus.adskill.AddressClearControl addressClear;
     private dev.aivexus.adskill.FavoriteToolbarControl favoriteTool;
     private String current = "";
@@ -73,6 +74,7 @@ public final class EverydayBrowser extends Activity {
         super.onCreate(state);
         localHistory = new EverydayLocalHistory(this);
         var root = new LinearLayout(this);
+        browserRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -560,9 +562,7 @@ public final class EverydayBrowser extends Activity {
         current = "";
         resetCommit();
         selected.stop();
-        address.clearFocus();
-        getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        dismissAddressEditor();
         address.setText("");
         renderPosition();
     }
@@ -907,9 +907,7 @@ public final class EverydayBrowser extends Activity {
             return;
         }
         if (flow != null && session.getSettings().getUsePrivateMode()) return;
-        address.clearFocus();
-        getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        dismissAddressEditor();
         loadAddress(page, flow);
     }
 
@@ -919,6 +917,17 @@ public final class EverydayBrowser extends Activity {
                 || !tabs.containsKey(session) || tabs.get(session).proof != proof) return null;
         String shown = tabs.get(session).address;
         return proof.session() == session && proof.document().equals(shown) ? publicOrigin(shown) : null;
+    }
+
+    /** A validated browser action transfers native focus, not merely the IME. */
+    private void dismissAddressEditor() {
+        // With no focusable destination, Android can immediately re-focus its
+        // first EditText after clearFocus(). Give the browser a neutral target.
+        browserRoot.setFocusableInTouchMode(true);
+        browserRoot.requestFocus();
+        address.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(address.getWindowToken(), 0);
     }
 
     private void submit() {
@@ -935,9 +944,7 @@ public final class EverydayBrowser extends Activity {
             renderPosition();
             return;
         }
-        address.clearFocus();
-        getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(address.getWindowToken(), 0);
+        dismissAddressEditor();
         loadAddress(destination.url());
     }
 
