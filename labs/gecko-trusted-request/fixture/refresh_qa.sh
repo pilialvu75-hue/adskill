@@ -24,6 +24,7 @@ manifest.write_text(src.replace(needle, needle + '\n        android:networkSecur
   <base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config>
   <domain-config cleartextTrafficPermitted="false">
     <domain includeSubdomains="false">manhuaplus.com</domain>
+    <domain includeSubdomains="false">www.mozilla.org</domain>
     <trust-anchors><certificates src="@raw/qa_favorite_ca"/></trust-anchors>
   </domain-config>
 </network-security-config>""")
@@ -40,9 +41,14 @@ p.write_text(s.replace(key, "['armeabi-v7a', 'x86'].each { abi ->"))
 PY
 fi
 (cd "$root" && bash android/signing/build_classic_x86.sh)
+classic_refresh_flags=()
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  classic_refresh_flags=(-PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true)
+fi
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
-  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true
+  -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true \
+  "${classic_refresh_flags[@]}"
 unsigned="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 test -s "$unsigned"
 unzip -Z1 "$unsigned" > "$d/native-inventory"
@@ -62,7 +68,11 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+  grep -F "package: name='dev.aivexus.adskill.beta' versionCode='45' versionName='0.1.26-beta17'" "$d/badging"
+else
+  grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"
+fi
 ! grep -F 'application-debuggable' "$d/badging"
 fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
@@ -137,7 +147,8 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture'),
         ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
         ('https://manhuaplus.com/account/?token=synthetic', 'Ineligible fixture', 'ineligible fixture'),
-        ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture');
+        ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture'),
+        ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
@@ -210,6 +221,10 @@ wait_activity() {
   echo "Timed out waiting for $cls"; grep -F 'topResumedActivity' <<<"$state" || true; return 1
 }
 
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 ]]; then
+  source ./classic_refresh_qa.sh
+  exit 0
+fi
 if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
   if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
     source ./favorite_resume_classic_qa.sh
