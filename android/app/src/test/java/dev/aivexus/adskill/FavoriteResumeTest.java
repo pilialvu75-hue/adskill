@@ -103,6 +103,48 @@ public class FavoriteResumeTest {
         }
     }
 
+    @Test public void genericFavoriteOnlyTracksAfterExplicitSavedChapterAnchor() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        long id = 501;
+        String root = "https://manhuaplus.com/", first = BASE + "chapter-540/";
+        String second = BASE + "chapter-541/", other = second.replace("tales-of-demons-and-gods01", "different-series");
+        store.enableOrReset(id, root);
+        assertNull(FavoriteResume.readingAnchor(root, root));
+        var unanchored = new FavoriteResume.ReadingSession(id, root, root);
+        assertTrue(unanchored.initialRequest(root, true));
+        assertTrue(unanchored.commit(store, root));
+        assertTrue(unanchored.nextRequest(root, first, true));
+        assertTrue(unanchored.commit(store, first));
+        assertTrue(unanchored.nextRequest(first, second, true));
+        assertTrue(unanchored.commit(store, second));
+        assertEquals(root, store.destination(id, root));
+        assertTrue(unanchored.save(store, second)); // explicit action, not an observed link
+        assertEquals(second, store.destination(id, root));
+        String last = BASE + "chapter-542/";
+        assertEquals(second, FavoriteResume.readingAnchor(root, second));
+        var anchored = new FavoriteResume.ReadingSession(id, root, store.destination(id, root));
+        assertTrue(anchored.acceptsStart(second));
+        assertTrue(anchored.commit(store, second));
+        assertFalse(anchored.nextRequest(second, last, false));
+        assertFalse(anchored.nextRequest(second, last + "?qa=synthetic", true));
+        assertTrue(anchored.nextRequest(second, last, true));
+        assertTrue(anchored.commit(store, last));
+        assertEquals(last, new FavoriteResume(ctx).destination(id, root));
+        assertTrue(anchored.nextRequest(last, other, true));
+        assertTrue(anchored.commit(store, other));
+        String otherNext = other.replace("chapter-541", "chapter-542");
+        assertTrue(anchored.nextRequest(other, otherNext, true));
+        assertTrue(anchored.commit(store, otherNext));
+        assertEquals(last, store.destination(id, root)); // never follows a different series automatically
+        assertEquals(root, store.destination(id + 1, root));
+        store.disable(id);
+        assertFalse(anchored.commit(store, otherNext));
+        assertEquals(root, store.destination(id, root));
+        assertNull(FavoriteResume.readingAnchor(root, first + "?qa=synthetic"));
+        assertNull(FavoriteResume.readingAnchor(root, first.replace("manhuaplus.com", "elsewhere.example.org")));
+    }
+
     @Test public void wholeChapterToSplitThenFollowingWholeKeepsContiguousProgress() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);

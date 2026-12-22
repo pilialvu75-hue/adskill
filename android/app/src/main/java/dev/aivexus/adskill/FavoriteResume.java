@@ -32,6 +32,12 @@ public final class FavoriteResume {
         return p == null ? null : "https://" + p.host + "/manga/" + p.series + "/chapter-";
     }
     public static boolean supported(String original) { return parse(original) != null; }
+    /** Existing valid saved chapter is a series anchor only after explicit manual saving.
+     * Merely opening a generic favorite or following a link must never acquire a series. */
+    public static String readingAnchor(String original, String first) {
+        if (supported(original)) return original;
+        return supported(first) && manualPoint(original, first) ? first : null;
+    }
     public static boolean next(String from, String to) {
         var a = parse(from); var b = parse(to);
         return same(a, b)
@@ -60,11 +66,13 @@ public final class FavoriteResume {
         public final long id;
         public final String original, first;
         private final boolean automatic;
+        private final String automaticAnchor;
         private String committed, pending;
         private boolean pendingAuto;
         public ReadingSession(long id, String original, String first) {
             this.id = id; this.original = original; this.first = first;
             this.automatic = supported(original);
+            this.automaticAnchor = readingAnchor(original, first);
         }
         public boolean initialRequest(String to, boolean direct) {
             if (direct && committed == null && first.equals(to) && (pending == null || pending.equals(to))) {
@@ -75,7 +83,8 @@ public final class FavoriteResume {
         public boolean nextRequest(String from, String to, boolean deliberate) {
             if (!deliberate || pending != null || committed == null || !committed.equals(from)
                     || !(automatic ? sameSeries(original, to) : manualPoint(original, to))) return false;
-            pendingAuto = automatic && autoAdvance(committed, to);
+            pendingAuto = automaticAnchor != null && sameSeries(automaticAnchor, to)
+                    && autoAdvance(committed, to);
             pending = to;
             return true;
         }
@@ -169,7 +178,8 @@ public final class FavoriteResume {
         return true;
     }
     public void advance(long id, String original, String from, String to) {
-        if (enabled(id, original) && destination(id, original).equals(from) && autoAdvance(from, to))
+        if (enabled(id, original) && destination(id, original).equals(from)
+                && eligiblePoint(original, to) && autoAdvance(from, to))
             prefs.edit().putString(key(id), to).apply();
     }
 }
