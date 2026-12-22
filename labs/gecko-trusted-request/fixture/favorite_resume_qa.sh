@@ -167,3 +167,30 @@ tap 'Dotted fixture'
 wait_count BOOK_DOTTED_JUMP 7
 test "$(count BOOK_DOTTED_FIRST)" = 2
 echo 'PASS: address-bar star uses the old exact saved item and unique enabled series; ordinary open and Home shortcut both resume latest chapter.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Whole chapter direct jump was not covered by the dotted route above.
+open_favorite 'Whole fixture' 'Attiva ripresa per questo preferito'
+tap 'Open in protected browser'
+wait_count BOOK_WHOLE_FIRST 1
+sleep 2
+tap 'Jump whole to chapter 542'
+wait_count BOOK_WHOLE_JUMP 1
+sleep 2
+# Closing the tab must not discard the persisted progress.
+tap 'Choose tab'
+tap 'Chiudi scheda 1'
+# Wait for the replacement overview before dismissing it. A blind Back can exit the app.
+tap 'Torna al browser'
+wait_activity EverydayBrowser
+open_favorite 'Whole fixture' 'Open in protected browser'
+wait_count BOOK_WHOLE_JUMP 2
+test "$(count BOOK_WHOLE_FIRST)" = 1
+sleep 2
+# A fresh process must restore the exact favorite; no manual save and no history.
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+wait_activity EverydayBrowser
+open_favorite 'Whole fixture' 'Open in protected browser'
+wait_count BOOK_WHOLE_JUMP 3
+test "$(count BOOK_WHOLE_FIRST)" = 1
+echo 'PASS: deliberate whole chapter 540 -> 542 persists through tab closure and cold app restart.' | tee -a "$GITHUB_STEP_SUMMARY"

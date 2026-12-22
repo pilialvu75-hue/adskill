@@ -75,6 +75,34 @@ public class FavoriteResumeTest {
         assertFalse(store.saveManual(91, dotted, target.replace("tales-of-demons-and-gods01", "different-series")));
     }
 
+    @Test public void wholeChapterJumpPersistsOnlyAfterDeliberateCommittedNavigation() {
+        var ctx = RuntimeEnvironment.getApplication();
+        String first = BASE + "chapter-540/", last = BASE + "chapter-542/";
+        assertFalse(FavoriteResume.next(first, last));
+        assertTrue(FavoriteResume.autoAdvance(first, last));
+        assertFalse(FavoriteResume.autoAdvance(first, BASE + "chapter-542-2/"));
+        assertFalse(FavoriteResume.autoAdvance(first, BASE + "chapter-543/"));
+        assertFalse(FavoriteResume.autoAdvance(first, last + "?qa=synthetic"));
+        assertFalse(FavoriteResume.autoAdvance(first, last.replace("tales-of-demons-and-gods01", "different-series")));
+        for (long id : new long[]{301, 302}) {
+            var store = new FavoriteResume(ctx);
+            store.enableOrReset(id, first);
+            var flow = new FavoriteResume.ReadingSession(id, first, first);
+            assertTrue(id == 301 ? flow.initialRequest(first, true) : flow.acceptsStart(first));
+            assertTrue(flow.commit(store, first));
+            assertFalse(flow.nextRequest(first, last, false));
+            assertEquals(first, store.destination(id, first));
+            assertTrue(flow.nextRequest(first, last, true));
+            assertEquals(first, store.destination(id, first));
+            assertTrue(flow.acceptsStart(last));
+            assertTrue(flow.commit(store, last));
+            assertEquals(last, new FavoriteResume(ctx).destination(id, first));
+            assertEquals(first, store.destination(id + 100, first));
+            assertFalse(flow.nextRequest(last, BASE + "chapter-544/?qa=synthetic", true));
+            assertFalse(flow.nextRequest(last, BASE + "chapter-544/", false));
+        }
+    }
+
     @Test public void wholeChapterToSplitThenFollowingWholeKeepsContiguousProgress() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);

@@ -44,7 +44,7 @@ public final class FavoriteResume {
         var a = parse(from); var b = parse(to);
         return same(a, b)
                 && ((a.part == 0 && b.part > 0 && b.chapter == a.chapter)
-                    || (a.part > 0 && b.part == 0 && b.chapter == a.chapter + 2));
+                    || (b.part == 0 && b.chapter == a.chapter + 2));
     }
     public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);
