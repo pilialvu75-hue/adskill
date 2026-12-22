@@ -63,7 +63,10 @@ class Proxy(socketserver.StreamRequestHandler):
             if line[1] == b'manhuaplus.com:443':
                 testbase = '/manga/synthetic-reading-series/chapter-'
                 unchecked = '/manga/unchecked-reading-series/chapter-'
+                whole = '/manga/whole-reading-fixture/chapter-'
                 pages = {
+                    whole + '540/': ('BOOK_WHOLE_FIRST', 'Whole chapter 540', 'Jump whole to chapter 542', whole + '542/'),
+                    whole + '542/': ('BOOK_WHOLE_JUMP', 'Whole chapter 542', '', ''),
                     testbase + '1/': ('BOOK_TRACKED_FIRST', 'Initial selected chapter', 'Next fixture chapter', testbase + '2/'),
                     testbase + '2/': ('BOOK_TRACKED_SECOND', 'Next selected chapter', 'Unrelated fixture page', '/unrelated-fixture/'),
                     '/read/synthetic-public-guide/': ('BOOK_MANUAL_FIRST', 'Initial manual page', 'Manual next fixture page', '/read/synthetic-public-guide/reading-next-part/'),
