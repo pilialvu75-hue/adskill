@@ -1,4 +1,4 @@
-# ADS Kill Windows 0.2.3 Beta 5 (candidate)
+# ADS Kill Windows 0.2.3 Beta 6 (candidate)
 
 Per Windows x64, la candidata mantiene lo stesso Setup per utente, gli stessi
 preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
@@ -12,7 +12,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 
 ## Installazione su Windows 11 x64
 
-Il file `AdsKill-Windows-v0.2.3-beta5-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
+Il file `AdsKill-Windows-v0.2.3-beta6-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
 
 L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarla usa `python windows/installer/make-brand-icon.py` con CairoSVG.
 

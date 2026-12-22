@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true') { throw 'Disposable CI only' }
-$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta5-win-x64-Setup.exe).Path
+$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta6-win-x64-Setup.exe).Path
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\AIVEXUS\ADS Kill'
 $exe = Join-Path $dir 'AdsKill.Windows.exe'
 $uninstall = Join-Path $dir 'unins000.exe'
@@ -80,7 +80,7 @@ try {
   if ((Get-FileHash -LiteralPath $profileFile -Algorithm SHA256).Hash -cne $initialDigest) { throw 'Uninstall changed Favorites' }
   (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash + '  ' + (Split-Path -Leaf $setup) |
     Set-Content -LiteralPath 'installer-dist/SHA256SUMS.txt' -Encoding ASCII
-  Write-Host "PASS: verified published beta4 to beta5 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
+  Write-Host "PASS: verified published beta4 to beta6 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
   Write-Host ("ADS Kill Setup Authenticode status: " + (Get-AuthenticodeSignature $setup).Status)
 } finally {
   if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
