@@ -40,7 +40,7 @@ try {
     $hits | Write-Host
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','HOME_TILE_EXPLICIT_EXACT_SAVED_URL','SAVED_PAGE_EXACT_RELAUNCH_OPEN','UNTRUSTED_LOOPBACK_REJECTED')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','NATIVE_NEXUS_ENTRY_NO_ACCOUNT_LINK','HOME_TILE_EXPLICIT_EXACT_SAVED_URL','SAVED_PAGE_EXACT_RELAUNCH_OPEN','UNTRUSTED_LOOPBACK_REJECTED')) {
         if ($lines -cnotcontains $marker) { throw "Missing $marker" }
     }
     if (@($hits | Where-Object { $_ -clike 'FIXTURE /read/*' -or $_ -ceq 'UNAPPROVED_REQUEST' }).Count -ne 0) { throw 'Untrusted fixture received an application-level request' }

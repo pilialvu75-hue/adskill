@@ -136,6 +136,15 @@ Add-Type -TypeDefinition $native
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
     $first = 'https://example.net/read/1'
     $p = Start-Process -FilePath $exe -PassThru
+    # Observe the actual native Nexus entry, not a WebView or test-only hook.
+    $browser = Window 'ADS Kill — Navigazione HTTPS'
+    Invoke-Ui $browser 'Nexus'
+    $nexus = Window 'AIVEXUS Nexus'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'BUTTON','Applica gruppo') } 'native group selection'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'BUTTON','Inoltra con anteprima') } 'native preview action'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Chat locale · account non collegati. Le etichette sono scelte da te, non identità verificate.') } 'unverified identity notice'
+    Invoke-Ui $nexus 'Chiudi'
+    Mark 'NATIVE_NEXUS_ENTRY_NO_ACCOUNT_LINK'
     $dialog = Open-Saved
     Set-Url $dialog $first
     Invoke-Ui $dialog 'Salva sito'

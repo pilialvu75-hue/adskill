@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify native model and existing unit contracts
+        shell: pwsh
+        run: dotnet run --project windows/AdsKill.Windows.Tests/AdsKill.Windows.Tests.csproj -c Release
       - name: Build normal package with no test observer or test switches
         shell: pwsh
         run: |
