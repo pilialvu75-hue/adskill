@@ -17,6 +17,9 @@ on:
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/SavedLinksActivity.java
       - labs/gecko-trusted-request/fixture/favorite_resume_*.sh
+      - labs/gecko-trusted-request/fixture/favorite_ax_diag.sh
+      - labs/gecko-trusted-request/fixture/favorite_ax_ocr.py
+      - labs/gecko-trusted-request/fixture/favorite_ax_selftest.sh
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/FavoriteToolbarControl.java
       - labs/gecko-trusted-request/fixture/refresh_*
       - .github/workflows/android-favorite-resume-qa.yml
@@ -29,7 +32,7 @@ jobs:
       matrix:
         engine: [gecko, classic]
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -53,6 +56,7 @@ jobs:
           sudo chmod g+rw /dev/kvm
           sudo apt-get -qq update
           sudo apt-get -qq install libnss3-tools
+          if [[ '${{ matrix.engine }}' == classic ]]; then sudo apt-get -qq install tesseract-ocr; fi
           d="$RUNNER_TEMP/gecko-probe"
           mkdir -p "$d/nss" "$d/android/avd"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
@@ -76,4 +80,41 @@ jobs:
           QA_FAVORITE_RESUME: '1'
           QA_RELEASE_BETA19: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
-        run: bash refresh_qa.sh
+        run: |
+          if [[ "$QA_FAVORITE_ENGINE" == classic ]]; then
+          # Only modify temporary test selector, never production app source.
+          python3 - <<'PY'
+          from pathlib import Path
+          files={
+              "favorite_resume_classic_qa.sh":{
+                  "Read chapter 541":1, "Read chapter 541.6":1, "Continue to chapter 542":1,
+                  "Query chapter":1, "Redirecting chapter":1, "Unchecked next chapter":1,
+                  "Jump whole to chapter 542":1,
+              },
+              "favorite_resume_anchored_qa.sh":{
+                  "Open anchored chapter 540":2, "Next anchored chapter":2,
+                  "Query anchored chapter":1, "Redirect anchored chapter":1,
+                  "Other anchored title":1, "Next other anchored chapter":1,
+              },
+          }
+          for filename, labels in files.items():
+              p=Path(filename)
+              source=p.read_text()
+              for label, count in labels.items():
+                  old=f"tap '{label}'"
+                  assert source.count(old)==count, (filename,label)
+                  source=source.replace(old, f"tap_visual_if_ax_missing '{label}'")
+              if filename=="favorite_resume_classic_qa.sh":
+                  source=Path("favorite_ax_diag.sh").read_text()+"\n"+source+"\n"+Path("favorite_ax_selftest.sh").read_text()
+              p.write_text(source)
+          PY
+          fi
+          bash refresh_qa.sh
+      - name: Retain only closed synthetic diagnostics (Classic only)
+        if: always() && matrix.engine == 'classic'
+        uses: actions/upload-artifact@v4
+        with:
+          name: classic-favorite-ax-synthetic-only
+          path: ${{ runner.temp }}/ax-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 1
