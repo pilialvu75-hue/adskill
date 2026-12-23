@@ -21,11 +21,12 @@ public final class FavoriteSiteFallbackTest {
         for (String input : new String[] {
                 null, "", "http://gemini.google.com/app", "https://user:pass@gemini.google.com/app",
                 "https://gemini.google.com:8443/app", "https://127.0.0.1/app", "https://x.internal/app",
-                "https://abc.onion/app", "https://localhost/app", "https://example.com/app",
+                "https://abc.onion/app", "https://localhost/app", "https://example.com/app", "https://home.arpa/app",
                 "https://accounts.google.com/app", gemini + "login", gemini + "oauth/callback",
                 gemini + "account/?qa=synthetic", gemini + "app%2Fcallback",
                 gemini + "app?access_token=synthetic", gemini + "app?authCode=synthetic",
                 gemini + "app?%63ode=synthetic", gemini + "app?code=synthetic",
+                gemini + "app?code_verifier=synthetic", gemini + "app?qa=one;token=synthetic",
                 gemini + "app#access_token=synthetic", gemini + "app#login",
                 "https://gemini.google.com./app", gemini + "app?qa=1&&hl=it"
         }) denied(input);
