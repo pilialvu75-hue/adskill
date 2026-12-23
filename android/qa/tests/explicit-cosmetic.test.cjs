@@ -20,7 +20,7 @@ vm.runInNewContext(source,{URL,browser:{
   scripting:{executeScript:async data=>injections.push(JSON.stringify(data))}
 }});
 
-function fake(vendorHost = 'publisher.example.test') {
+function fake(vendorHost = 'publisher.example.test', language = 'en') {
   const events = {};
   const mk = (tag) => {
     const styles = {}, handlers = {};
@@ -62,7 +62,7 @@ function fake(vendorHost = 'publisher.example.test') {
   doc.querySelectorAll=()=>[ad,consent,player,vendor,slot];
   const w={}; w.top=w;
   const site={href:'https://'+vendorHost+'/article',hostname:vendorHost};
-  const context=vm.createContext({window:w,document:doc,navigator:{language:'en'},location:site,
+  const context=vm.createContext({window:w,document:doc,navigator:{language},location:site,
     innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:'block',position:'fixed',
       visibility:node.style.getPropertyValue('visibility')||'visible'}),
     console
@@ -209,6 +209,43 @@ function fake(vendorHost = 'publisher.example.test') {
   t.buttons()[0].click();t.generic.parentElement.hasAttribute=name=>name==='role';t.buttons()[0].click();
   assert.equal(t.generic.style.getPropertyValue('visibility'),'','portal revalidated before hide');
   assert.match(feedback(t),/No panel was hidden/);
+  // Explicit local no-candidate feedback: count only guard outcomes already
+  // inspected, never raw page text, identifiers, URL or unbounded DOM.
+  t=fake(); t.doc.querySelectorAll=()=>[]; t.run();
+  assert.match(feedback(t),/No recognizable advertising markers/);
+  assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel']);
+  for (const [modify,reason] of [
+    [n=>{n.parentElement={tagName:'MAIN'};},'ineligible placement'],
+    [n=>{n.textContent='Cookie choices PRIVATE_FIXTURE_TOKEN';},'protected content'],
+    [n=>{n.adLabel='Article tools';},'insufficient markers'],
+    [n=>{n.getBoundingClientRect=()=>({x:0,y:0,top:0,left:0,width:20,height:10,right:20,bottom:10});},'size or visibility'],
+    [n=>{n.isConnected=false;},'changed candidates']
+  ]) {
+    t=fake(); modify(t.generic); t.doc.querySelectorAll=()=>[t.generic]; t.run();
+    assert.ok(feedback(t).includes('Candidates checked: 1.'));
+    assert.ok(feedback(t).includes(reason+': 1'));
+    assert.ok(!feedback(t).includes('PRIVATE_FIXTURE_TOKEN'));
+    assert.ok(!feedback(t).includes(t.site.href));
+    assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel']);
+    assert.equal(t.generic.style.getPropertyValue('visibility'),'');
+  }
+  t=fake(); t.doc.querySelectorAll=()=>Array(96).fill(t.consent).concat(t.ad); t.run();
+  assert.match(feedback(t),/Candidates checked: 96/);
+  assert.match(feedback(t),/protected content: 96/);
+  assert.match(feedback(t),/96-candidate limit reached/);
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'');
+  t=fake(); t.doc.querySelectorAll=()=>[t.ad]; t.run();
+  assert.equal(feedback(t),'Recognized advertising panels','no diagnostic text when a valid candidate exists');
+  for (const [language,expected] of [
+    ['it','Nessun marcatore pubblicitario riconoscibile.'],
+    ['fr','Aucun marqueur publicitaire reconnaissable.'],
+    ['es','Ningún marcador publicitario reconocible.']
+  ]) {
+    t=fake('publisher.example.test',language); t.doc.querySelectorAll=()=>[]; t.run();
+    assert.ok(feedback(t).includes(expected));
+    assert.equal(t.buttons().length,1);
+  }
+  console.log('PASS: bounded empty-picker reasons, local count-only feedback, protected content and hide gates unchanged, four languages.');
   console.log('PASS: neutral single portal on two unrelated hosts, 15 rejected nested weak/sensitive cases, stale portal, trusted confirmation and undo.');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
