@@ -237,7 +237,7 @@ public final class SavedLinksActivity extends Activity {
         var callbacks = new java.util.ArrayList<Runnable>();
         var resume = new FavoriteResume(this);
         boolean enabled = resume.enabled(entry.id, entry.url);
-        boolean automatic = FavoriteResume.supported(entry.url);
+        boolean automatic = FavoriteResume.readingAnchor(entry.url, resume.destination(entry.id, entry.url)) != null;
         boolean manual = FavoriteResume.safeManualOrigin(entry.url);
         boolean canResume = enabled && (automatic || manual);
         // Normal opening respects the explicit per-favorite switch. The original remains available.

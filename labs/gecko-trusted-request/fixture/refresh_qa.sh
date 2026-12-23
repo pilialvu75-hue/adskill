@@ -155,7 +155,8 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
         ('https://manhuaplus.com/account/?token=synthetic', 'Ineligible fixture', 'ineligible fixture'),
         ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture'),
-        ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture');
+        ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture'),
+        ('https://manhuaplus.com/', 'Origin fixture', 'origin fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"

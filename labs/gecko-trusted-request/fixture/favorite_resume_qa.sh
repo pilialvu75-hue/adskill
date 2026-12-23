@@ -194,3 +194,6 @@ open_favorite 'Whole fixture' 'Open in protected browser'
 wait_count BOOK_WHOLE_JUMP 3
 test "$(count BOOK_WHOLE_FIRST)" = 1
 echo 'PASS: deliberate whole chapter 540 -> 542 persists through tab closure and cold app restart.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+open_anchored_favorite() { open_favorite "$@"; }
+source ./favorite_resume_anchored_qa.sh
