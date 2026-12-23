@@ -42,8 +42,11 @@ PY
 fi
 (cd "$root" && bash android/signing/build_classic_x86.sh)
 classic_refresh_flags=()
-if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 || "${QA_RELEASE_BETA18:-0}" == 1 ]]; then
   classic_refresh_flags=(-PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true)
+fi
+if [[ "${QA_RELEASE_BETA18:-0}" == 1 ]]; then
+  classic_refresh_flags+=(-PadskillBeta26Eighteenth=true)
 fi
 gradle -p "$root/android" --no-daemon :app:assembleRelease \
   -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true \
@@ -68,7 +71,9 @@ apk="$d/candidate.apk"
 "$bt/apksigner" verify --print-certs "$apk" > "$d/certs"
 grep -F 'CN=Disposable Pull QA' "$d/certs"
 "$bt/aapt" dump badging "$apk" > "$d/badging"
-if [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
+if [[ "${QA_RELEASE_BETA18:-0}" == 1 ]]; then
+  grep -F "package: name='dev.aivexus.adskill.beta' versionCode='46' versionName='0.1.26-beta18'" "$d/badging"
+elif [[ "${QA_CLASSIC_REFRESH:-0}" == 1 || "${QA_FAVORITE_RESUME:-0}" == 1 ]]; then
   grep -F "package: name='dev.aivexus.adskill.beta' versionCode='45' versionName='0.1.26-beta17'" "$d/badging"
 else
   grep -F "package: name='dev.aivexus.adskill.beta' versionCode='37' versionName='0.1.26-beta9'" "$d/badging"

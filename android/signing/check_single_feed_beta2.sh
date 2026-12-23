@@ -20,6 +20,7 @@ case "${2:-25-beta2}" in
   26-beta15) code=43; version=0.1.26-beta15 ;;
   26-beta16) code=44; version=0.1.26-beta16 ;;
   26-beta17) code=45; version=0.1.26-beta17 ;;
+  26-beta18) code=46; version=0.1.26-beta18 ;;
   *) echo "Unsupported single-feed version" >&2; exit 64 ;;
 esac
 bt="$ANDROID_HOME/build-tools/36.0.0"
@@ -30,7 +31,7 @@ grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$code' versionNam
 grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" "$RUNNER_TEMP/single-feed.badging"
 ! grep -F 'application-debuggable' "$RUNNER_TEMP/single-feed.badging" || exit 1
 "$bt/zipalign" -c -P 16 4 "$APK"
-python3 - "$APK" <<'PY'
+python3 - "$APK" "$code" <<'PY'
 import hashlib, pathlib, sys, zipfile
 expected = {str(p.relative_to("android/app/src/directArm64Assets")): hashlib.sha256(p.read_bytes()).digest()
     for p in pathlib.Path("android/app/src/directArm64Assets/release-proof").glob("*") if p.is_file()}
@@ -41,7 +42,11 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     actual = {n.removeprefix("assets/"): hashlib.sha256(apk.read(n)).digest()
         for n in names if n.startswith("assets/release-proof/") and not n.endswith("/")}
     assert actual == expected
-    assert b"Ldev/aivexus/geckoprobe/EverydayBrowser;" in b"".join(apk.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
+    dex = b"".join(apk.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
+    assert b"Ldev/aivexus/geckoprobe/EverydayBrowser;" in dex
+    if sys.argv[2] == "46":
+        assert b"Ldev/aivexus/geckoprobe/NexusGroup;" in dex
+        assert b"Ldev/aivexus/geckoprobe/NexusGroupDialog;" in dex
 PY
 python3 - "$APK" <<'PY'
 import os, re, subprocess, sys, tempfile, zipfile

@@ -1,4 +1,4 @@
-name: ADS Kill Android .26 beta9 gestures and tabs (closed TLS)
+name: ADS Kill Android integrated gestures and tabs (closed TLS)
 on:
   pull_request:
     paths:
@@ -67,4 +67,6 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
       - name: Verify Gecko gestures through the browser and fixture
+        env:
+          QA_RELEASE_BETA18: '1'
         run: bash refresh_qa.sh
