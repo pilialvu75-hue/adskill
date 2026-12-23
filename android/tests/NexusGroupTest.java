@@ -1,0 +1,91 @@
+package dev.aivexus.geckoprobe;
+
+import java.util.List;
+
+public final class NexusGroupTest {
+    private static int checks;
+    private static void check(boolean ok) {
+        checks++;
+        if (!ok) throw new AssertionError("Nexus assertion " + checks);
+    }
+    public static void main(String[] args) {
+        var group = new NexusGroup();
+        var all = List.of(1,2,3,4);
+        check(group.participants(all).isEmpty());
+        check(group.preview(1, NexusGroup.Kind.TEXT, "hello", all) == null);
+        check(!group.select(List.of(5), all));
+        check(group.select(List.of(1,3), all));
+        check(group.participants(all).equals(List.of(1,3)));
+        check(group.preview(2, NexusGroup.Kind.TEXT, "hello", all) == null);
+        var note = group.preview(3, NexusGroup.Kind.TEXT, "Hello\nworld", all);
+        check(note != null && note.payload().equals("Hello\nworld") && note.recipient() == 3);
+        check(group.stillCurrent(note, all));
+        check(group.preview(3, NexusGroup.Kind.TEXT, " ", all) == null);
+        check(group.preview(3, NexusGroup.Kind.TEXT, "a".repeat(2001), all) == null);
+        check(group.preview(3, NexusGroup.Kind.TEXT, "token=abc", all) == null);
+        check(group.preview(3, NexusGroup.Kind.TEXT, "ghp_abc123456789012345", all) == null);
+        check(group.preview(3, NexusGroup.Kind.TEXT, "a" + (char) 0 + "b", all) == null);
+        var link = group.preview(1, NexusGroup.Kind.PUBLIC_LINK, "https://youtu.be/AbC123?tracking=foo#fragment", all);
+        check(link != null && link.payload().equals("https://youtu.be/AbC123"));
+        for (String invalid : List.of("file:///tmp/private", "http://www.youtube.com/", "https://user:token@www.youtube.com/",
+                "https://localhost/", "https://10.0.0.1/", "https://accounts.google.com/login", "https://aivexus.pages.dev/",
+                "https://preview.aivexus.pages.dev/", "https://aivexus-pages.cloudflareaccess.com/", "https://github.com/login",
+                "https://www.youtube.com/%2fauth"))
+            check(group.preview(1, NexusGroup.Kind.PUBLIC_LINK, invalid, all) == null);
+        group.forget(3);
+        check(!group.stillCurrent(note, all));
+        check(group.participants(all).equals(List.of(1)));
+        check(!group.stillCurrent(link, all)); // any changed membership revokes prior preview
+        var second = group.preview(1, NexusGroup.Kind.TEXT, "fresh", all);
+        check(group.stillCurrent(second, all));
+        check(group.participants(List.of(2,4)).isEmpty());
+        check(!group.stillCurrent(second, all));
+        check(group.select(List.of(2), all));
+        group.clear();
+        check(group.participants(all).isEmpty());
+        check(group.select(List.of(1,2), all));
+        check(group.label(1, NexusGroup.Alias.DUDU, all));
+        check(group.alias(1) == NexusGroup.Alias.DUDU);
+        check(!group.label(3, NexusGroup.Alias.GEMINI, all));
+        var owner = group.add(NexusGroup.Role.OWNER, 0, NexusGroup.Kind.TEXT, "Compare these choices", all);
+        var copied = group.add(NexusGroup.Role.EXTERNAL, 1, NexusGroup.Kind.TEXT, "An external answer", all);
+        var evidence = group.add(NexusGroup.Role.EVIDENCE, 2, NexusGroup.Kind.PUBLIC_LINK, "https://youtu.be/AbC?q=1", all);
+        check(owner != null && owner.source() == 0 && owner.role() == NexusGroup.Role.OWNER);
+        check(copied != null && copied.alias() == NexusGroup.Alias.DUDU && copied.role() == NexusGroup.Role.EXTERNAL);
+        check(evidence != null && evidence.payload().equals("https://youtu.be/AbC"));
+        check(group.add(NexusGroup.Role.EXTERNAL, 3, NexusGroup.Kind.TEXT, "not selected", all) == null);
+        check(group.add(NexusGroup.Role.OWNER, 1, NexusGroup.Kind.TEXT, "forged owner", all) == null);
+        check(group.add(NexusGroup.Role.EVIDENCE, 2, NexusGroup.Kind.TEXT, "password=secret", all) == null);
+        var forward = group.forward(copied.id(), 2, all);
+        check(forward != null && forward.payload().equals(copied.payload()));
+        check(group.forward(copied.id(), 3, all) == null);
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.AUDIT_READ, all));
+        check(group.setIntent(1, "owner/repo", NexusGroup.Scope.AUDIT_READ, true, all));
+        check(group.hasIntent(1, "OWNER/REPO", NexusGroup.Scope.AUDIT_READ, all));
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.MERGE, all));
+        check(!group.hasIntent(2, "owner/repo", NexusGroup.Scope.AUDIT_READ, all));
+        check(!group.hasIntent(1, "owner/other", NexusGroup.Scope.AUDIT_READ, all));
+        check(!group.setIntent(1, "owner/../bad", NexusGroup.Scope.MERGE, true, all));
+        check(group.replaceIntents(1, "owner/repo", List.of(NexusGroup.Scope.PROPOSE, NexusGroup.Scope.BRANCH_PR), all));
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.AUDIT_READ, all));
+        check(group.hasIntent(1, "owner/repo", NexusGroup.Scope.PROPOSE, all));
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.MERGE, all));
+        group.revokeIntent(1, "owner/repo", all);
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.PROPOSE, all));
+        check(!group.hasIntent(1, "owner/repo", NexusGroup.Scope.AUDIT_READ, all));
+        check(group.setIntent(2, "owner/repo", NexusGroup.Scope.PROPOSE, true, all));
+        group.forget(2);
+        check(!group.stillCurrent(forward, all));
+        check(!group.hasIntent(2, "owner/repo", NexusGroup.Scope.PROPOSE, all));
+        check(group.select(List.of(2), all));
+        check(!group.hasIntent(2, "owner/repo", NexusGroup.Scope.PROPOSE, all));
+        for (int i = group.messages().size(); i < 20; i++) check(group.add(NexusGroup.Role.OWNER, 0, NexusGroup.Kind.TEXT, "manual", all) != null);
+        check(group.add(NexusGroup.Role.OWNER, 0, NexusGroup.Kind.TEXT, "overflow", all) == null);
+        group.clearMessages();
+        check(group.messages().isEmpty());
+        check(group.forward(copied.id(), 2, all) == null);
+        group.clear();
+        check(group.participants(all).isEmpty() && group.messages().isEmpty());
+        System.out.println("PASS: " + checks + " Nexus local membership, privacy and preview checks");
+    }
+}
