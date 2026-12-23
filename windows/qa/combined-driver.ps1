@@ -148,6 +148,13 @@ Add-Type -TypeDefinition $native
             if ($found -and $found.Current.NativeWindowHandle) { [IntPtr]$found.Current.NativeWindowHandle }
         } $name
     }
+    function Toggle-Pattern([IntPtr]$handle) {
+        $element=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+        return [System.Windows.Automation.TogglePattern]$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    }
+    function Is-Checked([IntPtr]$handle) {
+        return (Toggle-Pattern $handle).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+    }
     function Pick-Combo([IntPtr]$parent,[string]$name,[int]$index) {
         $combo = Named-Control $parent $name
         if (![SavedSitesSmoke]::SelectCombo($combo,$index)) { throw "Cannot select $name" }
@@ -223,13 +230,15 @@ Add-Type -TypeDefinition $native
         $candidate=[SavedSitesSmoke]::Child($nexus,'BUTTON','Lettura / audit')
         if ([SavedSitesSmoke]::Enabled($candidate)) { $candidate }
     } 'local intent checkbox'
-    if (![SavedSitesSmoke]::ToggleCheck($audit)) { throw 'Local intent toggle failed' }
-    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 1 } 'checked local intent'
+    (Toggle-Pattern $audit).Toggle()
+    $null = Wait-Until { Is-Checked $audit } 'checked local intent'
     Invoke-Ui $nexus 'Salva intenti in memoria'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni salvate solo in memoria.') } 'saved local intent notice'
     Invoke-Ui $nexus 'Leggi intenti locali'
-    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 1 } 'saved local intent remains'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Solo intenzioni locali; nessun grant GitHub.') } 'read local intent notice'
+    if (!(Is-Checked $audit)) { throw 'Saved local intention not restored' }
     Invoke-Ui $nexus 'Revoca tutto'
-    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 0 } 'local intent revoked'
+    $null = Wait-Until { !(Is-Checked $audit) } 'local intent revoked'
     Mark 'NATIVE_NEXUS_INTENT_REVOKED'
     $ownerMessage = 'Synthetic Nexus owner message only'
     $input = Named-Control $nexus 'Contenuto inserito da te'
