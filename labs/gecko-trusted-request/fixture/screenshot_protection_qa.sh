@@ -128,6 +128,7 @@ PY_DISABLED
 
 assert_capture_flag secure
 tap 'Browser menu'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then tap 'Protezione pagina'; fi
 nexus_tap 'Pause screenshot protection'
 assert_capture_flag secure
 tap 'Allow for this session'
@@ -151,9 +152,23 @@ assert_capture_flag secure
 adb -s "$serial" shell input keyevent KEYCODE_BACK
 assert_capture_flag secure
 tap 'Browser menu'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then tap 'Protezione pagina'; fi
 nexus_tap 'Pause screenshot protection'
 tap 'Allow for this session'
 assert_capture_flag ordinary
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  tap 'Browser menu'
+  tap 'Tor'
+  tap 'Nuovo indirizzo in Tor Browser (app esterna)'
+  assert_capture_flag secure
+  tap 'Annulla'
+  assert_capture_flag secure
+  tap 'Browser menu'
+  tap 'Protezione pagina'
+  nexus_tap 'Pause screenshot protection'
+  tap 'Allow for this session'
+  assert_capture_flag ordinary
+fi
 adb -s "$serial" shell am force-stop "$app"
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 wait_activity MainActivity

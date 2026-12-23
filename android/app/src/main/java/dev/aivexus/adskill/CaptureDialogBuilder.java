@@ -9,9 +9,12 @@ import android.view.WindowManager;
 /** Native app-owned dialogs follow the currently visible capture policy, not WebView content. */
 public final class CaptureDialogBuilder extends AlertDialog.Builder {
     private final Context host;
-    public CaptureDialogBuilder(Context context) {
+    private final boolean protectedContext;
+    public CaptureDialogBuilder(Context context) { this(context, false); }
+    public CaptureDialogBuilder(Context context, boolean protectedContext) {
         super(context);
         host = context;
+        this.protectedContext = protectedContext;
     }
     private Activity activity() {
         Context c = host;
@@ -26,7 +29,7 @@ public final class CaptureDialogBuilder extends AlertDialog.Builder {
     @Override public AlertDialog create() {
         AlertDialog dialog = super.create();
         Activity owner = activity();
-        boolean mandatory = owner == null || (ScreenshotProtection.suspended()
+        boolean mandatory = protectedContext || owner == null || (ScreenshotProtection.suspended()
                 && (owner.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
         ScreenshotProtection.apply(dialog.getWindow(), mandatory);
         return dialog;

@@ -730,8 +730,10 @@ public final class ProtectedBrowserActivity extends Activity {
             SavedLinksActivity.saveCopied(this, feedback -> setStatus(tab, feedback)));
         menuAction(library, "Link salvati", tab != null, this::openBookmarks);
         menuAction(library, "Cronologia", tab != null, this::showHistory);
-        addProtectionItems(menu.addSubMenu("Protezione pagina"), tab);
-        menuAction(menu, ScreenshotProtection.label(this), !screenshotMandatory(), () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::updateScreenshotProtection));
+        Menu protectionMenu = menu.addSubMenu("Protezione pagina");
+        addProtectionItems(protectionMenu, tab);
+        menuAction(protectionMenu, ScreenshotProtection.label(this), !screenshotMandatory(),
+                () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::updateScreenshotProtection));
         menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
@@ -799,7 +801,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (target == null) return;
         long navigation = tab.readerNavigation;
         long selection = selectionEpoch;
-        new CaptureDialogBuilder(this)
+        new CaptureDialogBuilder(this, true)
             .setTitle("Apri in Tor Browser")
             .setMessage("Apri questo indirizzo nell’app Tor Browser separata? La visita già fatta in ADS Kill non passa da Tor."
                 + "\n\n" + target + "\n\nI parametri e il frammento dell’indirizzo non saranno inviati.")
@@ -824,7 +826,7 @@ public final class ProtectedBrowserActivity extends Activity {
         url.setSaveEnabled(false);
         url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         url.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(2048) });
-        AlertDialog entry = new CaptureDialogBuilder(this)
+        AlertDialog entry = new CaptureDialogBuilder(this, true)
             .setTitle("Nuovo indirizzo in Tor Browser")
             .setMessage("Inserisci un indirizzo HTTPS. ADS Kill non lo caricherà né lo aggiungerà alla cronologia.")
             .setView(url)
@@ -841,7 +843,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 }
                 url.setText("");
                 entry.dismiss();
-                new CaptureDialogBuilder(this)
+                new CaptureDialogBuilder(this, true)
                     .setTitle("Apri in Tor Browser")
                     .setMessage("Questo indirizzo sarà aperto soltanto nell’app Tor Browser separata."
                         + "\n\n" + target + "\n\nI parametri e il frammento non saranno inviati.")
@@ -1137,7 +1139,7 @@ public final class ProtectedBrowserActivity extends Activity {
             return;
         }
         URI original = tab.redirectFlow == null ? tab.accessSource : tab.redirectFlow.original;
-        var confirm = new CaptureDialogBuilder(this)
+        var confirm = new CaptureDialogBuilder(this, true)
             .setTitle("Continua in ADS Kill")
             .setMessage("La pagina ha richiesto il passaggio a:\nhttps://" + BrowserGuard.origin(offer.target)
                 + "\n\nControlla il sito prima di inserire credenziali. Il permesso vale solo per questa"
@@ -1180,7 +1182,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString())))) return;
         long selection = selectionEpoch;
         long navigation = tab.readerNavigation;
-        new CaptureDialogBuilder(this)
+        new CaptureDialogBuilder(this, true)
             .setTitle("Accedi ad AIVEXUS")
             .setMessage("Apri questo indirizzo nel browser predefinito? Potrai usare il suo gestore"
                 + " di password se il metodo di accesso lo consente. ADS Kill non riceve password"
@@ -1201,7 +1203,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
                     // Fail closed rather than sending the address to another app.
                 }
-                new CaptureDialogBuilder(this)
+                new CaptureDialogBuilder(this, true)
                     .setTitle("Browser predefinito non disponibile")
                     .setMessage("Imposta un browser predefinito in Android o apri manualmente"
                         + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"
