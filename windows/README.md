@@ -1,4 +1,4 @@
-# ADS Kill Windows 0.2.3 Beta 6 (candidate)
+# ADS Kill Windows 0.2.3 Beta 7 (candidate)
 
 Per Windows x64, la candidata mantiene lo stesso Setup per utente, gli stessi
 preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
@@ -12,7 +12,7 @@ Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-ri
 
 ## Installazione su Windows 11 x64
 
-Il file `AdsKill-Windows-v0.2.3-beta6-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
+Il file `AdsKill-Windows-v0.2.3-beta7-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
 
 L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarla usa `python windows/installer/make-brand-icon.py` con CairoSVG.
 
@@ -44,8 +44,8 @@ L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarl
 
 ## How to test
 
-1. Download the ZIP from the `adskill-windows-v0.2.0-beta1` release and extract it.
-2. Exit the old Ads Kill Windows app, and then run this version's `AdsKill.Windows.exe`. If required, accept standard UAC, but **do not disable Windows Defender or Smart App Control**.
+1. After beta 7 is actually published, use **Aggiorna → Scarica Setup → Installa e riapri ADS Kill** from beta 6; alternatively use the exact official Setup link. The ZIP is only a portable compatibility alternative.
+2. Confirm ordinary Setup actions and allow the installer to close the installed old app normally. **Do not disable Windows Defender or Smart App Control**.
 3. Premi **Verifica regole HOSTS e DNS** per verificare la risoluzione Windows e annotare il risultato. In caso di WeWard in emulatore, non equiparare il test HOSTS di Windows al blocco all'interno dell'emulatore.\n4. At launch the app queries GitHub for new beta releases; if none is newer it should report none, then click **Controlla aggiornamenti** to test manually. The first beta tests the *checking infrastructure*; future beta releases test actual download and version comparison.
 4. Test **Attiva blocco** then **Disattiva blocco**. HOSTS should be returned to its prior contents except for external changes.
 5. Use the `browser_adblock` extension separately if testing website banners, since this app still filters only 30 exact DNS names.
@@ -65,3 +65,5 @@ L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarl
 dotnet run --project windows/AdsKill.Windows.Tests/AdsKill.Windows.Tests.csproj -c Release
 dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
 ```
+
+La beta 7 introduce AIVEXUS Nexus: gruppo locale da un massimo di quattro schede, etichette scelte dall'utente, messaggi ed evidenze in memoria, lettura completa, promemoria di intenti repository revocabili e copia esplicita con anteprima. Le identità non sono verificate e non sono attivi collegamenti o invii automatici. Nessun dato del gruppo viene salvato.
