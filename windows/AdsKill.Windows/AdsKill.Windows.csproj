@@ -9,7 +9,7 @@
     <AssemblyName>AdsKill.Windows</AssemblyName>
     <RootNamespace>AdsKill.Windows</RootNamespace>
     <ApplicationIcon>AdsKill.ico</ApplicationIcon>
-    <Version>0.2.3-beta6</Version>
+    <Version>0.2.3-beta7</Version>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
