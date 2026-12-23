@@ -46,7 +46,7 @@ public final class SavedHomeShortcut {
                 + (uri.getRawPath() == null ? "" : uri.getRawPath()));
         if (cleanPage == null) return null;
         String host = uri.getHost().toLowerCase(Locale.ROOT);
-        if (Set.of("example.com", "example.net", "example.org").contains(host)) return null;
+        if (Set.of("example.com", "example.net", "example.org", "home.arpa").contains(host)) return null;
         if (!ordinaryParameters(uri.getRawQuery())) return null;
         String fragment = uri.getRawFragment();
         if (fragment != null && (!fragment.matches("[A-Za-z0-9._/-]{0,256}")
@@ -56,6 +56,7 @@ public final class SavedHomeShortcut {
 
     private static boolean ordinaryParameters(String query) {
         if (query == null || query.isEmpty()) return true;
+        if (query.contains(";")) return false;
         for (String part : query.split("&", -1)) {
             String key = part.split("=", 2)[0];
             if (!key.matches("[A-Za-z0-9._-]{1,48}") || sensitiveKey(key)) return false;
@@ -72,7 +73,8 @@ public final class SavedHomeShortcut {
                 || compact.contains("password") || compact.contains("credential")
                 || compact.contains("session") || compact.contains("auth")
                 || Set.of("code", "state", "key", "sig", "signature", "assertion", "samlrequest",
-                        "samlresponse", "relaystate", "ticket", "nonce").contains(compact);
+                        "samlresponse", "relaystate", "ticket", "nonce", "codeverifier", "codechallenge",
+                        "redirecturi", "clientid", "responsetype", "granttype", "scope").contains(compact);
     }
 
 }
