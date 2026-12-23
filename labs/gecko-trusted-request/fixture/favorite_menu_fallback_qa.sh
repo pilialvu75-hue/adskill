@@ -12,7 +12,8 @@ import sys, xml.etree.ElementTree as ET
 nodes=list(ET.parse(sys.argv[1]).iter('node'))
 message=[n.get('text','') for n in nodes if n.get('resource-id') == 'android:id/message']
 assert len(message)==1, message
-assert message[0].startswith('https://www.iana.org/\n\n'), message
+assert message[0].split()[0] == 'https://www.iana.org/', message
+assert "Save only the site's home address" in message[0], message
 assert 'favorite-wait' not in message[0] and 'qa=synthetic' not in message[0], message
 PY_UI
 }
