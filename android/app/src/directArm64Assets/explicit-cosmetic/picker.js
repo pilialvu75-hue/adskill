@@ -37,20 +37,27 @@
       && !node.matches('[role],[contenteditable],[tabindex]')
       && !node.querySelector('nav,header,footer,[role=main],[role=navigation],[contenteditable]');
   };
-  const bounds = node => {
-    if (!node.isConnected || !node.matches(marked) || !allowedPlacement(node)
-        || node.matches(sensitive) || node.querySelector(sensitive)
-        || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000))) return null;
+  // Classification is local UI feedback only. Keep the same guard order and
+  // eligibility conditions; no more DOM inspection or broader hide permission.
+  const inspect = node => {
+    if (!node.isConnected) return {rect:null,reason:'changed'};
+    if (!node.matches(marked)) return {rect:null,reason:'evidence'};
+    if (!allowedPlacement(node)) return {rect:null,reason:'placement'};
+    if (node.matches(sensitive) || node.querySelector(sensitive)
+        || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000)))
+      return {rect:null,reason:'protected'};
     const vendor = verifiedVendorMarker(node);
     const adLabel = label.test((node.getAttribute('aria-label') || '').trim());
     if (!vendor && !(node.matches(standardPanel)
         && (adLabel || node.hasAttribute('data-ad-slot') || node.getAttribute('data-app-promotion') === 'true'))
-        && !(node.matches(explicitAdContainer) && adLabel)) return null;
+        && !(node.matches(explicitAdContainer) && adLabel)) return {rect:null,reason:'evidence'};
     const css = getComputedStyle(node), r = node.getBoundingClientRect();
-    return css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
+    const eligible = css.position === 'fixed' && css.display !== 'none' && css.visibility === 'visible'
       && r.width >= 100 && r.height >= 35 && r.left >= 0 && r.top >= 0
-      && r.right <= innerWidth && r.bottom <= innerHeight && r.width*r.height <= innerWidth*innerHeight*0.4 ? r : null;
+      && r.right <= innerWidth && r.bottom <= innerHeight && r.width*r.height <= innerWidth*innerHeight*0.4;
+    return eligible ? {rect:r,reason:null} : {rect:null,reason:'geometry'};
   };
+  const bounds = node => inspect(node).rect;
   const host = document.createElement('div'), pane = host.attachShadow({mode:'closed'});
   const box = document.createElement('section'), info = document.createElement('p');
   const outline = document.createElement('div');
@@ -77,6 +84,20 @@
     fr:'L’encart a changé ou n’est plus disponible. Aucun encart n’a été masqué.',
     es:'El recuadro cambió o ya no está disponible. No se ocultó ningún recuadro.'
   })[lang] || 'The panel changed or is no longer available. No panel was hidden.';
+  // The user explicitly opened the in-page picker. Explain an empty result in
+  // the same local pane, using only bounded counts (no node data, URL or logging).
+  const reasonWords = ({
+    it:['Nessun marcatore pubblicitario riconoscibile.','Candidati controllati','posizione non idonea','contenuto protetto','marker insufficienti','dimensioni o visibilità','candidati cambiati','Limite di 96 raggiunto.'],
+    fr:['Aucun marqueur publicitaire reconnaissable.','Candidats vérifiés','position inadmissible','contenu protégé','marqueurs insuffisants','dimensions ou visibilité','candidats modifiés','Limite de 96 atteinte.'],
+    es:['Ningún marcador publicitario reconocible.','Candidatos revisados','posición no apta','contenido protegido','marcadores insuficientes','tamaño o visibilidad','candidatos cambiados','Límite de 96 alcanzado.']
+  })[lang] || ['No recognizable advertising markers.','Candidates checked','ineligible placement','protected content','insufficient markers','size or visibility','changed candidates','96-candidate limit reached.'];
+  const emptyDetail = (counts, scanned, limited) => {
+    if (!scanned) return reasonWords[0];
+    const keys = ['placement','protected','evidence','geometry','changed'];
+    const reasons = keys.map((key,i) => counts[key] ? reasonWords[i+2]+': '+counts[key] : null)
+      .filter(Boolean).join('; ');
+    return reasonWords[1]+': '+scanned+'. '+reasons+'.'+(limited ? ' '+reasonWords[7] : '');
+  };
   let changed = null, firstControl = null;
   const focusControl = () => firstControl?.focus({preventScroll:true});
   const close = () => {
@@ -134,11 +155,17 @@
     outline.style.display = 'none';
     // Bound the expensive eligibility tests separately from the visible choices.
     const candidates = [];
+    const counts = {placement:0,protected:0,evidence:0,geometry:0,changed:0};
     const possible = document.querySelectorAll(marked);
+    let scanned = 0;
     for (let i = 0; i < Math.min(possible.length, 96) && candidates.length < 4; i++) {
-      if (bounds(possible[i])) candidates.push(possible[i]);
+      const result = inspect(possible[i]);
+      scanned++;
+      if (result.rect) candidates.push(possible[i]);
+      else counts[result.reason]++;
     }
-    render(status || (candidates.length ? words[0] : words[1]));
+    const message = status || (candidates.length ? words[0] : words[1]);
+    render(candidates.length ? message : message+' '+emptyDetail(counts,scanned,possible.length > 96));
     candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
     button(words[4],close);
     focusControl();
