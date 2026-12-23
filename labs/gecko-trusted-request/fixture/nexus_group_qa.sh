@@ -93,6 +93,9 @@ PY_SEL
 # Check the actual focused window's FLAG_SECURE bit (symbolic or numeric dumpsys formatting).
 assert_capture_flag() {
   local required="$1"
+  # Wait for the actual native accessibility window to settle after taps; then inspect focus flags.
+  nexus_xml
+  sleep .5
   adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
   python3 - "$d/nexus-windows.txt" "$required" <<'PY_FLAG'
 import re,sys
@@ -171,6 +174,8 @@ open_nexus
 assert_capture_flag secure
 tap 'Tab 1'
 tap 'Tab 2'
+tap 'Screenshot'
+assert_capture_flag secure
 tap 'Screenshot preview'
 assert_capture_flag secure
 tap 'Allow this preview only'
@@ -180,10 +185,21 @@ assert_capture_flag ordinary
 assert_summary_capture
 tap 'Return to protected group'
 assert_capture_flag secure
+# Ordinary setup can be opted in for this session and revoked before opening the same choices.
+tap 'Screenshot'
+tap 'Pause screenshot protection'
+assert_capture_flag secure
+tap 'Allow for this session'
+assert_nexus_text 'Tab 1'
+assert_capture_flag ordinary
+tap 'Screenshot'
+assert_capture_flag secure
+tap 'Restore screenshot protection'
+assert_capture_flag secure
 tap 'Open group'
 nexus_tap 'Participant labels'
 tap 'Tab 1'
-tap 'Dudù'
+tap 'ChatGPT'
 nexus_tap 'Participant labels'
 tap 'Tab 2'
 tap 'Gemini'
@@ -197,7 +213,7 @@ adb -s "$serial" shell input text 'OwnerQuestionQA'
 assert_nexus_text 'OwnerQuestionQA'
 tap 'Add to conversation'
 nexus_tap 'Paste external response'
-tap 'Tab 1 · Dudù'
+tap 'Tab 1 · ChatGPT'
 tap 'Text entered by you'
 focus_nexus_input
 adb -s "$serial" shell input text 'ExternalAnswerQA'
@@ -219,13 +235,32 @@ assert_capture_flag ordinary
 assert_summary_capture
 tap 'Return to protected group'
 assert_capture_flag secure
+# Explicit reversible ordinary workspace toggle; sensitive input and recipient preview stay protected.
+nexus_tap 'Pause screenshot protection'
+assert_capture_flag secure
+tap 'Allow for this session'
+assert_nexus_text 'Screenshot protection paused'
+assert_capture_flag ordinary
+nexus_tap 'Write my message'
+tap 'Text entered by you'
+assert_capture_flag secure
+tap 'Cancel'
+assert_capture_flag ordinary
 nexus_tap 'Forward message 1'
-tap 'Tab 1 · Dudù'
+tap 'Tab 1 · ChatGPT'
+assert_nexus_text 'OwnerQuestionQA'
+assert_capture_flag secure
+tap 'Cancel'
+assert_capture_flag ordinary
+nexus_tap 'Restore screenshot protection'
+assert_capture_flag secure
+nexus_tap 'Forward message 1'
+tap 'Tab 1 · ChatGPT'
 assert_nexus_text 'OwnerQuestionQA'
 assert_capture_flag secure
 tap 'Cancel'
 nexus_tap 'Forward message 2'
-tap 'Tab 1 · Dudù'
+tap 'Tab 1 · ChatGPT'
 assert_nexus_text 'ExternalAnswerQA'
 tap 'Copy and open tab'
 assert_selected 1
@@ -253,7 +288,7 @@ tap 'Open group'
 nexus_tap 'Forward message 1'
 assert_absent_label 'Tab 2 · Gemini'
 assert_absent_label 'Tab 2'
-tap 'Tab 1 · Dudù'
+tap 'Tab 1 · ChatGPT'
 assert_nexus_text 'OwnerQuestionQA'
 tap 'Cancel'
 tap 'Close'
@@ -264,8 +299,13 @@ test "$(count NESTED_READY)" = 0
 test "$(count BLOCKED_PAGE)" = 0
 echo 'PASS: actual Everyday Nexus native menu, 2 opt-in tabs and aliases, owner/pasted reply, preview, explicit copy and tab switch, cancel unchanged clipboard/selection, membership revocation, no fixture navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
 
-# Known managed Access tab must disable the shareable preview. Closed proxy + airplane mode;
-# no login, account, credentials or external network access; only native managed-tab state.
+# Enable again, then create known managed Access tab. Native context revokes opt-in.
+open_nexus
+nexus_tap 'Pause screenshot protection'
+tap 'Allow for this session'
+assert_capture_flag ordinary
+tap 'Close'
+# Closed proxy + airplane mode; no login, account, credentials or external network access.
 tap 'New tab'
 tap 'Search or enter an address'
 adb -s "$serial" shell input text 'https://aivexus.pages.dev/'
@@ -278,5 +318,6 @@ adb -s "$serial" shell input keyevent KEYCODE_BACK
 open_nexus
 assert_capture_flag secure
 assert_disabled 'Screenshot preview'
+assert_disabled 'Pause screenshot protection'
 tap 'Close'
-echo 'PASS: capture preview explicit and redacted; default setup, timeline, editor, recipient preview and protected-tab overview remain secure; managed tab disables screenshot preview.' | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'PASS: reversible ordinary Nexus screenshot toggle, explicit redacted capture, default and restored setup/timeline secure; editor/recipient preview/protected overview stay secure; managed tab revokes opt-in and denies preview.' | tee -a "$GITHUB_STEP_SUMMARY"
