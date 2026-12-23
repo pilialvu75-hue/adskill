@@ -4,6 +4,7 @@ on:
     paths:
       - 'android/app/build.gradle'
       - 'android/app/src/everydayCandidate/AndroidManifest.xml'
+      - '.github/workflows/ads-kill-beta26b19-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b18-generic-sign.yml'
       - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/Nexus*.java'
       - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java'
@@ -85,9 +86,9 @@ jobs:
       - name: Exercise actual Nexus menu and native conversation (closed synthetic fixture)
         env:
           QA_FAVORITE_RESUME: '1'
-          QA_RELEASE_BETA18: '1'
+          QA_RELEASE_BETA19: '1'
         run: |
-          # Reuse established disposable exact beta18 harness, never alter installed app trust.
+          # Reuse established disposable exact beta19 harness, never alter installed app trust.
           # Only replace the temporary checkout's scenario selector, not production source.
           cp nexus_group_qa.sh favorite_resume_qa.sh
           bash refresh_qa.sh
