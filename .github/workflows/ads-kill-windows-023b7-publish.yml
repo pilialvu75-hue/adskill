@@ -1,0 +1,141 @@
+name: ADS Kill Windows 0.2.3 beta 7 promotion
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: adskill-windows-023b7-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'pilialvu75-hue/adskill' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED: ${{ inputs.expected_main_sha }}
+      TESTED: 1a7330d83d509866f28fd095930e3847330a74a7
+      SOURCE_RUN: '51392514632'
+      UI_RUN: '51392514635'
+      TAG: adskill-windows-v0.2.3-beta7
+      ZIP: AdsKill-Windows-v0.2.3-beta7-win-x64.zip
+      SETUP: AdsKill-Windows-v0.2.3-beta7-win-x64-Setup.exe
+    steps:
+      - name: Require exact reviewed source and successful Windows tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$EXPECTED" ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          for sha in "$TESTED" "$EXPECTED"; do
+            tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$tree?recursive=1" |
+              jq -er '
+                if .truncated then error("truncated source tree")
+                else [.tree[] | select(.type != "tree" and .path != ".github/workflows/ads-kill-windows-023b7-publish.yml") | {path,sha,mode,type}] | sort_by(.path)
+                end' > "$RUNNER_TEMP/tree-$sha.json"
+          done
+          cmp "$RUNNER_TEMP/tree-$TESTED.json" "$RUNNER_TEMP/tree-$EXPECTED.json"
+          for pair in "$SOURCE_RUN:ads-kill-windows-autoupdate.yml" "$UI_RUN:ads-kill-windows-combined-qa.yml"; do
+            run="${pair%%:*}"; workflow="${pair#*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg sha "$TESTED" --arg path ".github/workflows/$workflow" --arg repo "$GITHUB_REPOSITORY" '
+                .status == "completed" and .conclusion == "success" and .head_sha == $sha and .path == $path
+                and .head_repository.full_name == $repo and .event == "pull_request"' >/dev/null
+          done
+          for pair in "17686993805:ADS-Kill-Windows-0.2.3-beta7:sha256:d21847c98e2d8e65acf093b3e818512d0045ec3c4be5c604ef9f4b0609b9f3b8" "17688168048:ADS-Kill-Windows-Setup-0.2.3-beta7:sha256:be0d493385b16560dbd636302a7c3660965f687349d83ccdd351a71a20006e9d"; do
+            id="${pair%%:*}"; rest="${pair#*:}"; name="${rest%%:*}"; digest="${rest#*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
+              jq -e --arg name "$name" --arg digest "$digest" --arg sha "$TESTED" --argjson run "$SOURCE_RUN" '
+                .name == $name and .digest == $digest and .size_in_bytes > 0 and .expired == false
+                and .workflow_run.id == $run and .workflow_run.head_sha == $sha' >/dev/null
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: ADS-Kill-Windows-0.2.3-beta7
+          repository: ${{ github.repository }}
+          run-id: '51392514632'
+          github-token: ${{ github.token }}
+          path: candidate-portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: ADS-Kill-Windows-Setup-0.2.3-beta7
+          repository: ${{ github.repository }}
+          run-id: '51392514632'
+          github-token: ${{ github.token }}
+          path: candidate-setup
+      - name: Validate artifacts and publish without overwriting a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          python3 - "candidate-portable/$ZIP" "candidate-setup/$SETUP" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          path, setup = map(pathlib.Path, sys.argv[1:])
+          def verify(receipt, filename, data):
+              digest = hashlib.file_digest(data, 'sha256').hexdigest()
+              assert receipt.strip().lower() == f'{digest}  {filename}'.lower()
+          with zipfile.ZipFile(path) as z:
+              assert sorted(z.namelist()) == ['AdsKill.Windows.exe', 'README.md', 'SHA256SUMS.txt']
+              with z.open('AdsKill.Windows.exe') as exe:
+                  verify(z.read('SHA256SUMS.txt').decode('utf-8-sig'), 'AdsKill.Windows.exe', exe)
+          with setup.open('rb') as exe:
+              assert exe.read(2) == b'MZ'
+              exe.seek(0)
+              verify(setup.with_name('SHA256SUMS.txt').read_text('utf-8-sig'), setup.name, exe)
+          PY
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+             gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing release or tag.' >&2
+            exit 1
+          fi
+          sha256sum "candidate-portable/$ZIP" "candidate-setup/$SETUP" | sed -E 's#  candidate-[^/]+/#  #' > SHA256SUMS.txt
+          gh release create "$TAG" "candidate-portable/$ZIP" "candidate-setup/$SETUP" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$EXPECTED" \
+            --draft --prerelease --title 'ADS Kill Windows 0.2.3 beta 7' \
+            --notes 'Windows x64: questa beta introduce AIVEXUS Nexus, gruppo locale di schede con alias scelti da te, messaggi, lettura completa, intento locale revocabile e copia esplicita verso una scheda esistente. Nessun collegamento automatico ad account, intelligenze artificiali o repository. Collaudi Windows ospitati: browser HTTPS, 69 controlli del modello Nexus, flusso nativo e Setup interattivo da beta 6 a beta 7 con conservazione dei Preferiti, chiusura della vecchia versione e apertura della nuova. Aggiorna offre il Setup verificato e lo ZIP per compatibilità. EXE e Setup non firmati Authenticode: mantieni attive le protezioni di Windows. Nessun collaudo su ASUS.'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/windows-draft"
+          (cd "$RUNNER_TEMP/windows-draft" && sha256sum --strict -c SHA256SUMS.txt)
+          cmp SHA256SUMS.txt "$RUNNER_TEMP/windows-draft/SHA256SUMS.txt"
+          # Since draft verification may take time, fail closed before exposure.
+          test "$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          mkdir -p "$RUNNER_TEMP/windows-public"
+          for file in "$ZIP" "$SETUP" SHA256SUMS.txt; do
+            curl --fail --location --silent --show-error --retry 4 --retry-all-errors --max-time 120 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$file" -o "$RUNNER_TEMP/windows-public/$file"
+          done
+          cmp SHA256SUMS.txt "$RUNNER_TEMP/windows-public/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP/windows-public" && sha256sum --strict -c SHA256SUMS.txt)
+          zip_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$ZIP" | cut -d ' ' -f1)"
+          setup_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$SETUP" | cut -d ' ' -f1)"
+          release_base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # The exact reader request can return 200 from a stale cache.
+          # Poll the predicate, not just HTTP status, and never write again here.
+          seen=false
+          for attempt in {1..8}; do
+            if curl --fail --silent --show-error --max-time 12 \
+              -A 'AdsKillWindows/0.2' -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | \
+              jq -e --arg tag "$TAG" --arg zip "$ZIP" --arg setup "$SETUP" \
+                --arg zip_digest "$zip_digest" --arg setup_digest "$setup_digest" \
+                --arg base "$release_base" '
+                  any(.[]; .tag_name == $tag and (.draft == false) and (.prerelease == true) and
+                    any(.assets[]; .name == $zip and .size > 0 and .digest == $zip_digest and .browser_download_url == ($base + "/" + $zip)) and
+                    any(.assets[]; .name == $setup and .size > 0 and .digest == $setup_digest and .browser_download_url == ($base + "/" + $setup)))' >/dev/null; then
+              seen=true
+              break
+            fi
+            if [[ "$attempt" -lt 8 ]]; then sleep 12; fi
+          done
+          if [[ "$seen" != true ]]; then
+            echo 'Release was published, but the monitored feed did not confirm both verified assets. Inspect manually; no rollback attempted.' >&2
+            exit 1
+          fi
+          printf 'Verified public Windows Setup and Aggiorna ZIP: %s (%s), %s (%s)\n' "$SETUP" "$setup_digest" "$ZIP" "$zip_digest"
