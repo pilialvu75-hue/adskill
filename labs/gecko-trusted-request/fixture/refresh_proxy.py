@@ -83,9 +83,9 @@ class Proxy(socketserver.StreamRequestHandler):
                         return
                     print('FAVORITE_RELEASED', flush=True)
                     body = b'/* synthetic held script */'
-                    conn.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/javascript\\r\\n'
-                                 b'Cache-Control: no-store\\r\\nConnection: close\\r\\nContent-Length: '
-                                 + str(len(body)).encode('ascii') + b'\\r\\n\\r\\n' + body)
+                    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\n'
+                                 b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
+                                 + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
                     return
                 elif path == '/favorite-load-ready':
                     print('FAVORITE_LOAD_READY', flush=True)
