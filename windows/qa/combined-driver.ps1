@@ -50,6 +50,9 @@ public static class SavedSitesSmoke {
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")] private static extern IntPtr GetRect(IntPtr h,uint msg,UIntPtr w,ref Rect rect,uint flags,uint ms,out UIntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr ItemText(IntPtr h,uint msg,UIntPtr w,StringBuilder text,uint flags,uint ms,out UIntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int cap);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextOut(IntPtr h,uint msg,UIntPtr w,StringBuilder s,uint flags,uint ms,out UIntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextIn(IntPtr h,uint msg,UIntPtr w,string s,uint flags,uint ms,out UIntPtr result);
@@ -91,6 +94,42 @@ public static class SavedSitesSmoke {
         UIntPtr result;
         return TextIn(edit,0x000C,UIntPtr.Zero,text,2,500,out result)!=IntPtr.Zero && result!=UIntPtr.Zero;
     }
+    public static int TabIndex(IntPtr tabs) {
+        UIntPtr result;
+        if (Number(tabs,0x130B,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static int ComboCount(IntPtr combo) {
+        UIntPtr result;
+        if (Number(combo,0x146,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static string ComboText(IntPtr combo, int index) {
+        var b=new StringBuilder(512);
+        UIntPtr result;
+        if (ItemText(combo,0x148,(UIntPtr)(uint)index,b,2,500,out result)==IntPtr.Zero) return "";
+        return b.ToString();
+    }
+    public static bool SelectCombo(IntPtr combo, int index) {
+        if (index<0 || index>=ComboCount(combo)) return false;
+        UIntPtr result;
+        if (Number(combo,0x14E,(UIntPtr)(uint)index,IntPtr.Zero,2,500,out result)==IntPtr.Zero || result.ToUInt64()!=(ulong)index) return false;
+        return Post(GetParent(combo),0x111,(IntPtr)((GetDlgCtrlID(combo)&0xffff)|(1<<16)),combo);
+    }
+    public static bool ClickCheckedItem(IntPtr list, int index) {
+        var rect=new Rect();
+        UIntPtr result;
+        if (GetRect(list,0x198,(UIntPtr)(uint)index,ref rect,2,500,out result)==IntPtr.Zero || unchecked((int)result.ToUInt64())<0) return false;
+        int x=rect.Left+8, y=(rect.Top+rect.Bottom)/2;
+        var xy=(IntPtr)((x&0xffff)|((y&0xffff)<<16));
+        return Post(list,0x201,(IntPtr)1,xy) && Post(list,0x202,IntPtr.Zero,xy);
+    }
+    public static int CheckState(IntPtr btn) {
+        UIntPtr result;
+        if (Number(btn,0xf0,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static bool ToggleCheck(IntPtr btn) { return Post(btn,0xf5,IntPtr.Zero,IntPtr.Zero); }
     public static bool SelectOnlyItem(IntPtr list) {
         UIntPtr n;
         if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out n)==IntPtr.Zero || n.ToUInt64()!=1) return false;
@@ -99,6 +138,22 @@ public static class SavedSitesSmoke {
 }
 '@
 Add-Type -TypeDefinition $native
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+    function Named-Control([IntPtr]$parent,[string]$name) {
+        return Wait-Until {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($parent)
+            $cond = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty,$name)
+            $found = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)
+            if ($found -and $found.Current.NativeWindowHandle) { [IntPtr]$found.Current.NativeWindowHandle }
+        } $name
+    }
+    function Pick-Combo([IntPtr]$parent,[string]$name,[int]$index) {
+        $combo = Named-Control $parent $name
+        if (![SavedSitesSmoke]::SelectCombo($combo,$index)) { throw "Cannot select $name" }
+        Start-Sleep -Milliseconds 200
+        return $combo
+    }
     function Window([string]$name) {
         return Wait-Until { [SavedSitesSmoke]::Window($p.Id,$name) } $name
     }
@@ -136,14 +191,72 @@ Add-Type -TypeDefinition $native
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
     $first = 'https://example.net/read/1'
     $p = Start-Process -FilePath $exe -PassThru
-    # Observe the actual native Nexus entry, not a WebView or test-only hook.
+    # Full native Nexus interaction, with blank synthetic tabs only.
     $browser = Window 'ADS Kill — Navigazione HTTPS'
+    Invoke-Ui $browser 'Nuova scheda'
+    $tabsNative = Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native browser tab control'
+    $null = Wait-Until { [SavedSitesSmoke]::TabIndex($tabsNative) -eq 1 } 'second blank native tab'
     Invoke-Ui $browser 'Nexus'
     $nexus = Window 'AIVEXUS Nexus'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'BUTTON','Applica gruppo') } 'native group selection'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'BUTTON','Inoltra con anteprima') } 'native preview action'
     $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Chat locale · account non collegati. Le etichette sono scelte da te, non identità verificate.') } 'unverified identity notice'
-    Invoke-Ui $nexus 'Chiudi'
+    $groupList = Named-Control $nexus 'Schede del gruppo'
+    foreach ($index in @(0,1)) {
+        if (![SavedSitesSmoke]::ClickCheckedItem($groupList,$index)) { throw 'Synthetic group checkbox click failed' }
+        Start-Sleep -Milliseconds 250
+    }
+    Invoke-Ui $nexus 'Applica gruppo'
+    $member = Named-Control $nexus 'Scheda partecipante'
+    $null = Wait-Until { [SavedSitesSmoke]::ComboCount($member) -eq 2 } 'two selected opaque tab serials'
+    if ([SavedSitesSmoke]::ComboText($member,0) -cne 'Scheda 1' -or
+        [SavedSitesSmoke]::ComboText($member,1) -cne 'Scheda 2') { throw 'Unexpected tab identities' }
+    Mark 'NATIVE_NEXUS_TWO_OPAQUE_TABS'
+    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $null = Pick-Combo $nexus 'Etichetta locale' 1
+    Invoke-Ui $nexus 'Salva etichetta'
+    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,0) -ceq 'Scheda 1 · Dudù' } 'user-assigned alias label'
+    Mark 'NATIVE_NEXUS_LOCAL_ALIAS'
+    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $repo = Named-Control $nexus 'Repository esatto'
+    if (![SavedSitesSmoke]::SetText($repo,'owner/repo')) { throw 'Synthetic repository could not be entered' }
+    Invoke-Ui $nexus 'Leggi intenti locali'
+    $audit = Wait-Until {
+        $candidate=[SavedSitesSmoke]::Child($nexus,'BUTTON','Lettura / audit')
+        if ([SavedSitesSmoke]::Enabled($candidate)) { $candidate }
+    } 'local intent checkbox'
+    if (![SavedSitesSmoke]::ToggleCheck($audit)) { throw 'Local intent toggle failed' }
+    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 1 } 'checked local intent'
+    Invoke-Ui $nexus 'Salva intenti in memoria'
+    Invoke-Ui $nexus 'Leggi intenti locali'
+    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 1 } 'saved local intent remains'
+    Invoke-Ui $nexus 'Revoca tutto'
+    $null = Wait-Until { [SavedSitesSmoke]::CheckState($audit) -eq 0 } 'local intent revoked'
+    Mark 'NATIVE_NEXUS_INTENT_REVOKED'
+    $ownerMessage = 'Synthetic Nexus owner message only'
+    $input = Named-Control $nexus 'Contenuto inserito da te'
+    if (![SavedSitesSmoke]::SetText($input,$ownerMessage)) { throw 'Synthetic owner text could not be entered' }
+    Invoke-Ui $nexus 'Aggiungi alla chat'
+    $timeline = Named-Control $nexus 'Conversazione locale'
+    $null = Wait-Until { [SavedSitesSmoke]::SelectOnlyItem($timeline) } 'owner message in native timeline'
+    $null = Pick-Combo $nexus 'Destinatario manuale' 0
+    $sentinel = 'Nexus synthetic clipboard sentinel'
+    [System.Windows.Forms.Clipboard]::SetText($sentinel)
+    Invoke-Ui $nexus 'Inoltra con anteprima'
+    $preview = Window 'Anteprima → Scheda 1 · Dudù'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($preview,'EDIT',$ownerMessage) } 'exact preview text'
+    Invoke-Ui $preview 'Annulla'
+    $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Anteprima →') -eq [IntPtr]::Zero } 'preview canceled'
+    if ([System.Windows.Forms.Clipboard]::GetText() -cne $sentinel -or [SavedSitesSmoke]::TabIndex($tabsNative) -ne 1) {
+        throw 'Canceled preview changed clipboard or browser selection'
+    }
+    Mark 'NATIVE_NEXUS_CANCEL_NO_ACTION'
+    Invoke-Ui $nexus 'Inoltra con anteprima'
+    $preview = Window 'Anteprima → Scheda 1 · Dudù'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($preview,'EDIT',$ownerMessage) } 'exact repeated preview'
+    Invoke-Ui $preview 'Copia e apri scheda'
+    $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero -and [SavedSitesSmoke]::TabIndex($tabsNative) -eq 0 } 'explicit existing recipient selected'
+    if ([System.Windows.Forms.Clipboard]::GetText() -cne $ownerMessage) { throw 'Explicit copy did not match preview' }
+    [System.Windows.Forms.Clipboard]::Clear()
+    Mark 'NATIVE_NEXUS_COPY_SELECTED_EXISTING_TAB'
     Mark 'NATIVE_NEXUS_ENTRY_NO_ACCOUNT_LINK'
     $dialog = Open-Saved
     Set-Url $dialog $first
