@@ -1,4 +1,4 @@
-# Sourced before the original Classic Favorites scenario. Only synthetic chapter542 may be captured.
+# Sourced before the original Classic Favorites scenario. Only exact synthetic source URL/label pairs may be captured.
 diagnostic_xml() {
   local name="$1"
   adb -s "$serial" shell uiautomator dump /sdcard/axdiag.xml >/dev/null
@@ -29,12 +29,15 @@ PY_FLAG
 }
 tap_visual_if_ax_missing() {
   local label="$1" key bounds painted after coords x y
-  case "$label" in 'Query chapter'|'Redirecting chapter'|'Far chapter') ;; *) return 64 ;; esac
+  case "$label" in
+    'Read chapter 541'|'Read chapter 541.6'|'Continue to chapter 542'|'Query chapter'|'Redirecting chapter'|'Unchecked next chapter'|'Jump whole to chapter 542'|'Open anchored chapter 540'|'Next anchored chapter'|'Query anchored chapter'|'Redirect anchored chapter'|'Other anchored title'|'Next other anchored chapter') ;;
+    *) return 64 ;;
+  esac
   if tap "$label"; then echo "QA_FAVORITE_AX_VISIBLE $label"; return; fi
   key="$(printf '%s' "$label" | tr ' ' '-')"
   mkdir -p "$RUNNER_TEMP/ax-diagnostics"
   diagnostic_xml "$RUNNER_TEMP/ax-diagnostics/$key-before.xml"
-  bounds="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-before.xml")"
+  bounds="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-before.xml" "$label")"
   diagnostic_flag secure
   # Real owner-facing ordinary screenshot permission, only this closed synthetic fixture.
   tap 'Browser menu'
@@ -43,7 +46,7 @@ tap_visual_if_ax_missing() {
   tap 'Allow for this session'
   sleep .5
   diagnostic_xml "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml"
-  painted="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml")"
+  painted="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$label")"
   test "$painted" = "$bounds"
   diagnostic_flag ordinary
   adb -s "$serial" exec-out screencap -p > "$RUNNER_TEMP/ax-diagnostics/$key.png"
@@ -60,7 +63,7 @@ tap_visual_if_ax_missing() {
   tap 'Restore screenshot protection'
   sleep .5
   diagnostic_xml "$RUNNER_TEMP/ax-diagnostics/$key-restored.xml"
-  after="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-restored.xml")"
+  after="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-restored.xml" "$label")"
   test "$after" = "$bounds"
   diagnostic_flag secure
   test -n "$coords" || { echo "QA_FAVORITE_LINK_NOT_VISUALLY_VERIFIED $label"; return 1; }

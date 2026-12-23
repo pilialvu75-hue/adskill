@@ -1,12 +1,28 @@
 """Closed synthetic fixture only: confirm exact page/viewport and OCR a visible link."""
 import csv, re, sys, xml.etree.ElementTree as ET
 from pathlib import Path
-URL = "https://manhuaplus.com/manga/dotted-reading-fixture/chapter-542/"
+BASE = "https://manhuaplus.com"
+URLS = {
+    "Read chapter 541": BASE+"/manga/dotted-reading-fixture/chapter-540.6/",
+    "Read chapter 541.6": BASE+"/manga/dotted-reading-fixture/chapter-541/",
+    "Continue to chapter 542": BASE+"/manga/dotted-reading-fixture/chapter-541.6/",
+    "Query chapter": BASE+"/manga/dotted-reading-fixture/chapter-542/",
+    "Redirecting chapter": BASE+"/manga/dotted-reading-fixture/chapter-542/",
+    "Unchecked next chapter": BASE+"/manga/unchecked-reading-series/chapter-1/",
+    "Jump whole to chapter 542": BASE+"/manga/whole-reading-fixture/chapter-540/",
+    "Open anchored chapter 540": BASE+"/",
+    "Next anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-540/",
+    "Query anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",
+    "Redirect anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",
+    "Other anchored title": BASE+"/manga/anchored-reading-fixture/chapter-542/",
+    "Next other anchored chapter": BASE+"/manga/different-anchor-fixture/chapter-542/",
+}
 PACKAGE = "dev.aivexus.adskill.beta"
-def viewport(file):
+def viewport(file,label):
+    url=URLS[label]
     nodes = list(ET.parse(file).iter("node"))
     assert any(n.get("package")==PACKAGE and n.get("content-desc")=="Search or enter an address"
-               and n.get("text")==URL for n in nodes), "Not exact synthetic chapter542; refusing capture/click"
+               and n.get("text")==url for n in nodes), "Not exact allowlisted synthetic source URL; refusing capture/click"
     views = [n for n in nodes if n.get("package")==PACKAGE and n.get("class","").endswith("WebView")]
     assert len(views)==1, "Expected unique native WebView"
     bounds = tuple(map(int,re.findall(r'\d+',views[0].get("bounds",""))))
@@ -14,7 +30,7 @@ def viewport(file):
     return bounds
 def target(tsv, label, bounds):
     words=label.casefold().split()
-    assert label in ("Query chapter","Redirecting chapter","Far chapter")
+    assert label in URLS
     groups={}
     with open(tsv,encoding="utf-8") as reader:
         for row in csv.DictReader(reader,delimiter="\t"):
@@ -37,5 +53,5 @@ def target(tsv, label, bounds):
     l,t,r,b=matches[0]
     print((l+r)//2,(t+b)//2)
 if __name__=="__main__":
-    if sys.argv[1]=="bounds": print(*viewport(sys.argv[2]))
-    else: target(sys.argv[3],sys.argv[4],viewport(sys.argv[2]))
+    if sys.argv[1]=="bounds": print(*viewport(sys.argv[2],sys.argv[3]))
+    else: target(sys.argv[3],sys.argv[4],viewport(sys.argv[2],sys.argv[4]))

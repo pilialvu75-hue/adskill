@@ -61,13 +61,28 @@ jobs:
           # Only modify temporary test selector, never production app source.
           python3 - <<'PY'
           from pathlib import Path
-          p=Path("favorite_resume_classic_qa.sh")
-          source=p.read_text()
-          for label in ("Query chapter", "Redirecting chapter"):
-              old=f"tap '{label}'"
-              assert source.count(old)==1, label
-              source=source.replace(old, f"tap_visual_if_ax_missing '{label}'")
-          p.write_text(Path("favorite_ax_diag.sh").read_text()+"\n"+source)
+          files={
+              "favorite_resume_classic_qa.sh":{
+                  "Read chapter 541":1, "Read chapter 541.6":1, "Continue to chapter 542":1,
+                  "Query chapter":1, "Redirecting chapter":1, "Unchecked next chapter":1,
+                  "Jump whole to chapter 542":1,
+              },
+              "favorite_resume_anchored_qa.sh":{
+                  "Open anchored chapter 540":2, "Next anchored chapter":2,
+                  "Query anchored chapter":1, "Redirect anchored chapter":1,
+                  "Other anchored title":1, "Next other anchored chapter":1,
+              },
+          }
+          for filename, labels in files.items():
+              p=Path(filename)
+              source=p.read_text()
+              for label, count in labels.items():
+                  old=f"tap '{label}'"
+                  assert source.count(old)==count, (filename,label)
+                  source=source.replace(old, f"tap_visual_if_ax_missing '{label}'")
+              if filename=="favorite_resume_classic_qa.sh":
+                  source=Path("favorite_ax_diag.sh").read_text()+"\n"+source
+              p.write_text(source)
           PY
           bash refresh_qa.sh
       - name: Retain only closed synthetic diagnostics
