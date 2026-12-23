@@ -54,6 +54,7 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Row(_role,_source,_kind)); panel.Controls.Add(Line(Warning)); panel.Controls.Add(_text);
         panel.Controls.Add(Row(ActionButton("Aggiungi alla chat", AddMessage),ActionButton("Svuota chat", ClearChat)));
         panel.Controls.Add(_timeline);
+        panel.Controls.Add(Row(ActionButton("Leggi messaggio", ReadMessage)));
         panel.Controls.Add(Row(_recipient,ActionButton("Inoltra con anteprima", Forward)));
         panel.Controls.Add(Line("AI Coder · canale non collegato. Nessun invio, lettura o scrittura automatica."));
         panel.Controls.Add(_status);
@@ -158,13 +159,16 @@ internal sealed class NexusWorkspaceDialog : Form
         if (!ReadIntentTarget(out var member,out var repo)) { Info("Scegli scheda e repository esatto."); return; }
         _group.RevokeIntents(member,repo,_live()); LoadIntents(); Notice("Intenzioni locali revocate.");
     }
+    private static string MessageOrigin(NexusGroup.Message message) =>
+        message.Role == NexusGroup.Role.Owner ? "Tu" :
+        "Scheda " + message.Source + (message.Label == NexusGroup.Alias.None ? "" : " · " + AliasName(message.Label)) +
+        (message.Role == NexusGroup.Role.External ? " · risposta copiata da te (non verificata)" : " · evidenza scelta da te");
+
     private void RefreshTimeline()
     {
         _timeline.Items.Clear();
         foreach(var message in _group.Messages) {
-            var origin = message.Role == NexusGroup.Role.Owner ? "Tu" :
-                "Scheda " + message.Source + (message.Label == NexusGroup.Alias.None ? "" : " · " + AliasName(message.Label)) +
-                (message.Role == NexusGroup.Role.External ? " · risposta copiata da te (non verificata)" : " · evidenza scelta da te");
+            var origin = MessageOrigin(message);
             var excerpt = message.Payload.Replace('\n',' ').Replace('\r',' ');
             if (excerpt.Length > 120) excerpt = excerpt[..120] + "…";
             _timeline.Items.Add(new Entry(message,origin + ": " + excerpt));
@@ -185,6 +189,30 @@ internal sealed class NexusWorkspaceDialog : Form
             MessageBoxIcon.Question,MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         _group.ClearMessages(); _text.Clear(); RefreshTimeline(); Notice("Chat svuotata.");
     }
+    // Reading does not choose a recipient, construct a preview, copy, or
+    // invoke the browser callback. Preserve the provenance snapshot.
+    private void ReadMessage()
+    {
+        if (_timeline.SelectedItem is not Entry entry ||
+            !_group.Messages.Any(m => m.Id == entry.Message.Id)) {
+            Info("Scegli un messaggio."); return;
+        }
+        var message = entry.Message;
+        using var dialog = new Form { Text = "Messaggio locale", Width = 620, Height = 430,
+            MinimumSize = new(420,260), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false };
+        var origin = new Label { Text = MessageOrigin(message), Dock = DockStyle.Top, Height = 46, UseMnemonic = false };
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new(12) };
+        var detail = new Label { Text = message.Payload, UseMnemonic = false, AutoSize = true,
+            MaximumSize = new(550,0), AccessibleName = "Contenuto completo del messaggio" };
+        scroll.Resize += (_,_) => detail.MaximumSize = new(Math.Max(180, scroll.ClientSize.Width - 36),0);
+        scroll.Controls.Add(detail);
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42 };
+        var close = new Button { Text = "Chiudi", AutoSize = true, DialogResult = DialogResult.Cancel };
+        buttons.Controls.Add(close);
+        dialog.Controls.Add(scroll); dialog.Controls.Add(origin); dialog.Controls.Add(buttons); dialog.CancelButton = close;
+        dialog.ShowDialog(this);
+    }
+
     private void Forward()
     {
         if (_timeline.SelectedItem is not Entry entry || Selected(_recipient) is not int recipient ||

@@ -240,15 +240,25 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Revoca tutto'
     $null = Wait-Until { !(Is-Checked $audit) } 'local intent revoked'
     Mark 'NATIVE_NEXUS_INTENT_REVOKED'
-    $ownerMessage = 'Synthetic Nexus owner message only'
+    $ownerMessage = 'Synthetic Nexus owner message only. ' + ('whole text verification ' * 6) + 'END FULL MESSAGE'
     $input = Named-Control $nexus 'Contenuto inserito da te'
     if (![SavedSitesSmoke]::SetText($input,$ownerMessage)) { throw 'Synthetic owner text could not be entered' }
     Invoke-Ui $nexus 'Aggiungi alla chat'
     $timeline = Named-Control $nexus 'Conversazione locale'
     $null = Wait-Until { [SavedSitesSmoke]::SelectOnlyItem($timeline) } 'owner message in native timeline'
-    $null = Pick-Combo $nexus 'Destinatario manuale' 0
     $sentinel = 'Nexus synthetic clipboard sentinel'
     [System.Windows.Forms.Clipboard]::SetText($sentinel)
+    Invoke-Ui $nexus 'Leggi messaggio'
+    $detail = Window 'Messaggio locale'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($detail,'STATIC',$ownerMessage) } 'complete text beyond timeline excerpt'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($detail,'STATIC','Tu') } 'owner provenance in detail'
+    Invoke-Ui $detail 'Chiudi'
+    $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Messaggio locale') -eq [IntPtr]::Zero } 'reading closed'
+    if ([System.Windows.Forms.Clipboard]::GetText() -cne $sentinel -or [SavedSitesSmoke]::TabIndex($tabsNative) -ne 1) {
+        throw 'Read-only message unexpectedly affected clipboard or browser selection'
+    }
+    Mark 'NATIVE_NEXUS_FULL_READ_NO_ACTION'
+    $null = Pick-Combo $nexus 'Destinatario manuale' 0
     Invoke-Ui $nexus 'Inoltra con anteprima'
     $preview = Window 'Anteprima → Scheda 1 · Dudù'
     $null = Wait-Until { [SavedSitesSmoke]::Child($preview,'EDIT',$ownerMessage) } 'exact preview text'
