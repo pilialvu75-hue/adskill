@@ -1,7 +1,7 @@
 name: Candidate private Tor worker - repeated navigation and teardown
 on:
   pull_request:
-    paths: ['.github/workflows/ads-kill-beta26b19-generic-sign.yml', '.github/workflows/ads-kill-beta26b18-generic-sign.yml', '.github/workflows/ads-kill-beta26b17-generic-sign.yml', '.github/workflows/ads-kill-beta26b16-generic-sign.yml', '.github/workflows/ads-kill-beta26b15-generic-sign.yml', '.github/workflows/ads-kill-beta26b14-generic-sign.yml', '.github/workflows/ads-kill-beta26b13-generic-sign.yml', '.github/workflows/ads-kill-beta26b12-generic-sign.yml', '.github/workflows/tor-reader-private-worker-candidate.yml', '.github/workflows/ads-kill-beta26b10-generic-sign.yml', '.github/workflows/ads-kill-beta26b11-generic-sign.yml', 'tools/qa/ReaderTouch.java', 'android/app/src/directOverlay/main/**']
+    paths: ['.github/workflows/ads-kill-beta26b20-generic-sign.yml', '.github/workflows/ads-kill-beta26b19-generic-sign.yml', '.github/workflows/ads-kill-beta26b18-generic-sign.yml', '.github/workflows/ads-kill-beta26b17-generic-sign.yml', '.github/workflows/ads-kill-beta26b16-generic-sign.yml', '.github/workflows/ads-kill-beta26b15-generic-sign.yml', '.github/workflows/ads-kill-beta26b14-generic-sign.yml', '.github/workflows/ads-kill-beta26b13-generic-sign.yml', '.github/workflows/ads-kill-beta26b12-generic-sign.yml', '.github/workflows/tor-reader-private-worker-candidate.yml', '.github/workflows/ads-kill-beta26b10-generic-sign.yml', '.github/workflows/ads-kill-beta26b11-generic-sign.yml', 'tools/qa/ReaderTouch.java', 'android/app/src/directOverlay/main/**']
 permissions:
   contents: read
 jobs:
@@ -36,9 +36,9 @@ jobs:
           set -euo pipefail
           bash android/signing/build_classic_x86.sh
           gradle -p android --no-daemon :app:assembleRelease \
-            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true -PadskillBeta26Eighteenth=true -PadskillBeta26Nineteenth=true -PadskillBeta26Twentieth=true
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          bash android/signing/check_single_feed_beta2.sh "$apk" 26-beta9
+          bash android/signing/check_single_feed_beta2.sh "$apk" 26-beta20
           d="$RUNNER_TEMP"
           keytool -genkeypair -keystore "$d/tor-disposable.p12" -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable Tor QA' -validity 2
           bt="$ANDROID_HOME/build-tools/36.0.0"
