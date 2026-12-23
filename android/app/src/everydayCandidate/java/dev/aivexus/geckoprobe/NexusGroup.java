@@ -62,6 +62,7 @@ final class NexusGroup {
         revision++;
         return true;
     }
+    int messageCount() { return messages.size(); }
     List<Message> messages() { return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(messages)); }
     void clearMessages() { messages.clear(); revision++; }
     Message add(Role role, int source, Kind kind, String manual, Collection<Integer> live) {

@@ -90,13 +90,96 @@ assert len(selected)==1 and selected[0].get("content-desc","").startswith("Apri 
 PY_SEL
   adb -s "$serial" shell input keyevent KEYCODE_BACK
 }
+# Check the actual focused window's FLAG_SECURE bit (symbolic or numeric dumpsys formatting).
+assert_capture_flag() {
+  local required="$1"
+  adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
+  python3 - "$d/nexus-windows.txt" "$required" <<'PY_FLAG'
+import re,sys
+s=open(sys.argv[1]).read()
+focus=re.search(r'mCurrentFocus=Window\{([0-9a-fA-F]+)\s',s)
+assert focus, "No focused Android window"
+blocks=re.split(r'(?m)^\s*Window #\d+ Window\{',s)
+matches=[b for b in blocks[1:] if b.startswith(focus.group(1)+" ")]
+assert len(matches)==1, "Focused window not unique"
+block=matches[0]
+attrs=re.search(r'mAttrs=\{(.*?)(?:\n\s*\}|\}\s*\n)',block, re.S)
+if attrs is None: attrs=re.search(r'mAttrs=(.*)',block)
+assert attrs, "No attributes in focused window"
+flags=re.search(r'\bfl=([^\n}]*)', attrs.group(1))
+assert flags, "No flags in focused window attributes"
+raw=flags.group(1).strip()
+num=re.match(r'(?:0x)?([0-9a-fA-F]+)(?:\s|$)',raw)
+secure = bool(re.search(r'\b(?:FLAG_)?SECURE\b',raw)) or (bool(int(num.group(1),16)&0x2000) if num else False)
+assert secure == (sys.argv[2]=="secure"), (sys.argv[2],raw)
+print("PASS: focused ordinary browser/Nexus screen screenshot policy",sys.argv[2])
+PY_FLAG
+}
+assert_disabled() {
+  nexus_xml
+  python3 - "$d/nexus.xml" "$1" <<'PY_DISABLED'
+import sys,xml.etree.ElementTree as ET
+nodes=[n for n in ET.parse(sys.argv[1]).iter("node") if n.get("text","").casefold()==sys.argv[2].casefold()]
+assert len(nodes)==1 and nodes[0].get("enabled")=="false", [n.attrib for n in nodes]
+PY_DISABLED
+}
+# The real screen capture of the one-shot redacted view must contain its opaque background,
+# not a secure-window blackout. Decode synthetic PNG locally; never upload the screenshot.
+assert_summary_capture() {
+  adb -s "$serial" exec-out screencap -p > "$d/nexus-summary.png"
+  python3 - "$d/nexus-summary.png" <<'PY_PNG'
+import sys,struct,zlib
+data=open(sys.argv[1],"rb").read()
+assert data[:8]==b"\x89PNG\r\n\x1a\n"
+pos=8; chunks=[]
+while pos+12 <= len(data):
+    n=struct.unpack(">I",data[pos:pos+4])[0]; tag=data[pos+4:pos+8]; body=data[pos+8:pos+8+n]
+    if tag==b"IHDR":
+        w,h,depth,color,*rest=struct.unpack(">IIBBBBB",body)
+        assert depth==8 and color in (2,6) and rest[-1]==0
+    if tag==b"IDAT": chunks.append(body)
+    pos+=n+12
+bpp=3 if color==2 else 4
+stride=w*bpp
+raw=zlib.decompress(b"".join(chunks)); assert len(raw)==h*(stride+1)
+previous=bytearray(stride); matched=0
+def paeth(a,b,c):
+    p=a+b-c; pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+    return a if pa<=pb and pa<=pc else b if pb<=pc else c
+for y in range(h):
+    f=raw[y*(stride+1)]; row=bytearray(raw[y*(stride+1)+1:(y+1)*(stride+1)])
+    assert f in range(5)
+    if f:
+        for i in range(stride):
+            a=row[i-bpp] if i>=bpp else 0
+            b=previous[i]; c=previous[i-bpp] if i>=bpp else 0
+            q=a if f==1 else b if f==2 else ((a+b)//2) if f==3 else paeth(a,b,c)
+            row[i]=(row[i]+q)&255
+    matched += sum(row[i:i+3]==b"\x16\x21\x34" for i in range(0,stride,bpp))
+    previous=row
+assert matched/(w*h)>0.40, (matched,w,h)
+print("PASS: actual device screen capture contains opaque redacted Nexus summary")
+PY_PNG
+  rm -f "$d/nexus-summary.png"
+}
 before="$(count REFRESH_PAGE)"
 test "$before" = 0
+assert_capture_flag ordinary
 tap 'New tab'
 assert_selected 2
 open_nexus
+assert_capture_flag secure
 tap 'Tab 1'
 tap 'Tab 2'
+tap 'Screenshot preview'
+assert_capture_flag secure
+tap 'Allow this preview only'
+assert_nexus_text 'Tab 1 · In group'
+assert_nexus_text 'Tab 2 · In group'
+assert_capture_flag ordinary
+assert_summary_capture
+tap 'Return to protected group'
+assert_capture_flag secure
 tap 'Open group'
 nexus_tap 'Participant labels'
 tap 'Tab 1'
@@ -108,6 +191,7 @@ tap 'Gemini'
 # Add an owner-authored note and an imported, explicitly unverified external reply.
 nexus_tap 'Write my message'
 tap 'Text entered by you'
+assert_capture_flag secure
 focus_nexus_input
 adb -s "$serial" shell input text 'OwnerQuestionQA'
 assert_nexus_text 'OwnerQuestionQA'
@@ -119,9 +203,26 @@ focus_nexus_input
 adb -s "$serial" shell input text 'ExternalAnswerQA'
 assert_nexus_text 'ExternalAnswerQA'
 tap 'Add to conversation'
+# The protected timeline with messages must not become screenshot-enabled.
+assert_capture_flag secure
+nexus_tap 'Screenshot preview'
+tap 'Allow this preview only'
+assert_nexus_text 'Local messages: 2'
+assert_absent_label 'OwnerQuestionQA'
+assert_absent_label 'ExternalAnswerQA'
+python3 - "$d/nexus.xml" <<'PY_NO_PAYLOAD'
+import sys
+s=open(sys.argv[1]).read()
+assert 'OwnerQuestionQA' not in s and 'ExternalAnswerQA' not in s
+PY_NO_PAYLOAD
+assert_capture_flag ordinary
+assert_summary_capture
+tap 'Return to protected group'
+assert_capture_flag secure
 nexus_tap 'Forward message 1'
 tap 'Tab 1 · Dudù'
 assert_nexus_text 'OwnerQuestionQA'
+assert_capture_flag secure
 tap 'Cancel'
 nexus_tap 'Forward message 2'
 tap 'Tab 1 · Dudù'
@@ -162,3 +263,20 @@ test "$(count SHORT_READY)" = 0
 test "$(count NESTED_READY)" = 0
 test "$(count BLOCKED_PAGE)" = 0
 echo 'PASS: actual Everyday Nexus native menu, 2 opt-in tabs and aliases, owner/pasted reply, preview, explicit copy and tab switch, cancel unchanged clipboard/selection, membership revocation, no fixture navigation.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Known managed Access tab must disable the shareable preview. Closed proxy + airplane mode;
+# no login, account, credentials or external network access; only native managed-tab state.
+tap 'New tab'
+tap 'Search or enter an address'
+adb -s "$serial" shell input text 'https://aivexus.pages.dev/'
+adb -s "$serial" shell input keyevent KEYCODE_ENTER
+sleep 1
+tap 'Choose tab'
+assert_capture_flag secure
+assert_nexus_text 'Scheda protetta'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
+open_nexus
+assert_capture_flag secure
+assert_disabled 'Screenshot preview'
+tap 'Close'
+echo 'PASS: capture preview explicit and redacted; default setup, timeline, editor, recipient preview and protected-tab overview remain secure; managed tab disables screenshot preview.' | tee -a "$GITHUB_STEP_SUMMARY"

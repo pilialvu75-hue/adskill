@@ -503,7 +503,19 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }).show();
+                }, this::nexusOrdinaryCaptureContext).show();
+    }
+
+    // Only classify native session state; never expose or inspect a website's content or identity.
+    private boolean nexusOrdinaryCaptureContext() {
+        if (!visible || session == null || !tabs.containsKey(session) || tabs.isEmpty()
+                || isFinishing() || isDestroyed() || getWindow() == null
+                || (getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0)
+            return false;
+        for (var entry : tabs.entrySet()) {
+            if (entry.getValue().access.active() || entry.getKey().getSettings().getUsePrivateMode()) return false;
+        }
+        return true;
     }
 
     private void reopenClosedTab() {

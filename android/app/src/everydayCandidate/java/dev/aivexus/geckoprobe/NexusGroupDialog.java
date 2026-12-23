@@ -2,6 +2,12 @@ package dev.aivexus.geckoprobe;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.view.Window;
+import java.util.Collection;
+import java.util.function.BooleanSupplier;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.os.PersistableBundle;
@@ -29,8 +35,11 @@ final class NexusGroupDialog {
     private final NexusGroup group;
     private final Supplier<List<Integer>> live;
     private final IntConsumer openTab;
-    NexusGroupDialog(Activity host, NexusGroup group, Supplier<List<Integer>> live, IntConsumer openTab) {
+    private final BooleanSupplier ordinaryCaptureContext;
+    NexusGroupDialog(Activity host, NexusGroup group, Supplier<List<Integer>> live, IntConsumer openTab,
+                     BooleanSupplier ordinaryCaptureContext) {
         this.host = host; this.group = group; this.live = live; this.openTab = openTab;
+        this.ordinaryCaptureContext = ordinaryCaptureContext;
     }
     private String tr(String it, String fr, String en, String es) {
         return switch (BrowserStart.language(host)) {
@@ -73,10 +82,12 @@ final class NexusGroupDialog {
         if (!active()) return;
         if (group.participants(live.get()).isEmpty()) chooseGroup(); else workspace();
     }
-    private void chooseGroup() {
+    private void chooseGroup() { chooseGroup(group.participants(live.get())); }
+    private void chooseGroup(Collection<Integer> selection) {
         if (!active()) return;
         var ids = new ArrayList<>(live.get());
-        var chosen = new LinkedHashSet<>(group.participants(ids));
+        var chosen = new LinkedHashSet<>(selection);
+        chosen.retainAll(ids);
         var names = ids.stream().map(this::label).toArray(String[]::new);
         boolean[] checked = new boolean[ids.size()];
         for (int i = 0; i < ids.size(); i++) checked[i] = chosen.contains(ids.get(i));
@@ -86,8 +97,8 @@ final class NexusGroupDialog {
                     if (selected) chosen.add(ids.get(which)); else chosen.remove(ids.get(which));
                 })
                 .setNegativeButton(cancel(), null)
-                .setNeutralButton(tr("Svuota gruppo", "Vider le groupe", "Clear group", "Vaciar grupo"),
-                        (dlg, w) -> confirmClearGroup())
+                .setNeutralButton(captureLabel(),
+                        (dlg, w) -> requestScreenshot(chosen, () -> chooseGroup(chosen)))
                 .setPositiveButton(tr("Apri gruppo", "Ouvrir le groupe", "Open group", "Abrir grupo"),
                         (dlg, w) -> {
                             if (group.select(chosen, live.get())) workspace();
@@ -95,6 +106,7 @@ final class NexusGroupDialog {
                                     "Tabs changed. Try again.", "Pestañas cambiadas. Reintenta."));
                         }).show();
         secure(d);
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(ordinaryCaptureContext.getAsBoolean());
     }
     private Button action(LinearLayout panel, AlertDialog dialog, String label, Runnable next) {
         var button = new Button(host);
@@ -131,6 +143,13 @@ final class NexusGroupDialog {
                 "Discussion locale · comptes non liés. Étiquettes choisies, identités non vérifiées.",
                 "Local chat · accounts not connected. Labels are user-chosen, not verified identities.",
                 "Chat local · cuentas no conectadas. Etiquetas elegidas por ti, no identidades verificadas."));
+        line(panel, tr("Chat protetta: per condividere l’interfaccia usa l’anteprima senza contenuti.",
+                "Discussion protégée : utilisez l’aperçu sans contenu pour partager l’interface.",
+                "Protected chat: use the content-free preview to share the interface.",
+                "Chat protegido: usa la vista previa sin contenido para compartir la interfaz."));
+        var capture = action(panel, dialog, captureLabel(),
+                () -> requestScreenshot(group.participants(live.get()), this::workspace));
+        capture.setEnabled(ordinaryCaptureContext.getAsBoolean());
         for (int id : ids) {
             action(panel, dialog, tr("Apri ", "Ouvrir ", "Open ", "Abrir ") + label(id), () -> {
                 if (group.participants(live.get()).contains(id)) openTab.accept(id);
@@ -138,6 +157,8 @@ final class NexusGroupDialog {
         }
         action(panel, dialog, tr("Etichette partecipanti", "Étiquettes des participants", "Participant labels", "Etiquetas de participantes"),
                 this::chooseAlias);
+        action(panel, dialog, tr("Svuota gruppo", "Vider le groupe", "Clear group", "Vaciar grupo"),
+                this::confirmClearGroup);
         action(panel, dialog, tr("Permessi repository · promemoria locali", "Droits dépôt · notes locales",
                 "Repository permissions · local intentions", "Permisos repositorio · intenciones locales"), this::choosePermission);
         line(panel, tr("Conversazione (max 20 messaggi · solo memoria)", "Discussion (20 messages max · mémoire seule)",
@@ -171,6 +192,103 @@ final class NexusGroupDialog {
         dialog.setOnDismissListener(ignored -> panel.removeAllViews());
         dialog.show();
         secure(dialog);
+    }
+    private String captureLabel() {
+        return tr("Anteprima screenshot", "Aperçu capture", "Screenshot preview", "Vista previa de captura");
+    }
+    private String captureWarning() {
+        return tr("Solo questo riepilogo, senza chat, link o account, può essere catturato dal telefono. Controlla le etichette prima di condividerlo. Le schermate reali e protette restano sicure.",
+                "Ce seul résumé, sans discussion, lien ni compte, peut être capturé. Vérifiez les étiquettes avant partage. Les vues réelles et protégées restent sécurisées.",
+                "Only this summary, with no chat, links or accounts, can be captured by your phone. Review labels before sharing. Real and protected screens stay secure.",
+                "Solo este resumen, sin chat, enlaces ni cuentas, se puede capturar. Revisa las etiquetas. Las pantallas reales y protegidas siguen seguras.");
+    }
+    private void requestScreenshot(Collection<Integer> selected, Runnable back) {
+        if (!active()) return;
+        if (!ordinaryCaptureContext.getAsBoolean()) { back.run(); return; }
+        var snapshot = new LinkedHashSet<>(selected);
+        var warning = new AlertDialog.Builder(host).setTitle(captureLabel())
+                .setMessage(captureWarning())
+                .setNegativeButton(cancel(), (dlg,w) -> back.run())
+                .setPositiveButton(tr("Consenti solo questa anteprima", "Autoriser cet aperçu uniquement",
+                        "Allow this preview only", "Permitir solo esta vista previa"),
+                        (dlg,w) -> showRedactedScreenshot(true, snapshot, back)).create();
+        secure(warning);
+        warning.show();
+        secure(warning);
+    }
+    /**
+     * Opaque local summary: generic serials, user labels, membership and message count ONLY.
+     * No capture API, page pixels or private payload. Never changes the host or any secure dialog.
+     */
+    private void showRedactedScreenshot(boolean explicitOptIn, Collection<Integer> selected, Runnable back) {
+        if (!active()) return;
+        if (!NexusCapturePolicy.allow(explicitOptIn, ordinaryCaptureContext.getAsBoolean(),
+                NexusCapturePolicy.Surface.REDACTED_GROUP)) { back.run(); return; }
+        final int bg = 0xff162134;
+        var dialog = new Dialog(host, android.R.style.Theme_Material_Light_NoActionBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(false);
+        var shell = new LinearLayout(host);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(bg);
+        shell.setPadding(24, 24, 24, 24);
+        shell.setSaveEnabled(false);
+        var scroll = new ScrollView(host);
+        scroll.setFillViewport(true);
+        var panel = new LinearLayout(host);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setSaveEnabled(false);
+        scroll.addView(panel);
+        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        summaryLine(panel, "AIVEXUS Nexus · " + captureLabel(), true);
+        summaryLine(panel, tr("Anteprima condivisibile · solo etichette e conteggi",
+                "Aperçu partageable · étiquettes et décomptes uniquement",
+                "Shareable preview · labels and counts only",
+                "Vista previa compartible · solo etiquetas y recuentos"), false);
+        for (int id : live.get()) {
+            String state = selected.contains(id)
+                    ? tr("Nel gruppo", "Dans le groupe", "In group", "En el grupo")
+                    : tr("Non selezionata", "Non sélectionné", "Not selected", "No seleccionada");
+            summaryLine(panel, label(id) + " · " + state, false);
+        }
+        summaryLine(panel, tr("Messaggi locali: ", "Messages locaux : ", "Local messages: ", "Mensajes locales: ")
+                + group.messageCount(), false);
+        summaryLine(panel, tr("Testo, cronologia, URL, titoli dei siti, repository e credenziali non mostrati.",
+                "Texte, historique, URL, titres des sites, dépôts et identifiants non affichés.",
+                "Text, history, URLs, site titles, repositories and credentials are not shown.",
+                "No se muestran textos, historial, URL, títulos de sitios, repositorios ni credenciales."), false);
+        summaryLine(panel, tr("Account non collegati. Nulla viene inviato automaticamente.",
+                "Comptes non liés. Aucun envoi automatique.",
+                "Accounts not connected. Nothing is sent automatically.",
+                "Cuentas no conectadas. No se envía nada automáticamente."), false);
+        var close = new Button(host);
+        close.setText(tr("Torna al gruppo protetto", "Retour au groupe protégé", "Return to protected group", "Volver al grupo protegido"));
+        close.setAllCaps(false);
+        close.setOnClickListener(v -> dialog.dismiss());
+        shell.addView(close, new LinearLayout.LayoutParams(-1,-2));
+        dialog.setContentView(shell);
+        var window = dialog.getWindow();
+        // Fail closed rather than clearing inherited/external security.
+        if (window == null || (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+            back.run(); return;
+        }
+        window.setBackgroundDrawable(new ColorDrawable(bg));
+        window.setWindowAnimations(0);
+        window.setStatusBarColor(bg);
+        window.setNavigationBarColor(bg);
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        dialog.setOnDismissListener(ignored -> { shell.removeAllViews(); if (active()) back.run(); });
+        dialog.show();
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+    }
+    private void summaryLine(LinearLayout panel, String text, boolean heading) {
+        var row = new TextView(host);
+        row.setSaveEnabled(false);
+        row.setText(text);
+        row.setTextSize(heading ? 22 : 16);
+        row.setTextColor(Color.WHITE);
+        row.setPadding(12, 12, 12, 8);
+        panel.addView(row);
     }
     private void confirmClearGroup() {
         var d = new AlertDialog.Builder(host).setTitle(tr("Svuotare gruppo e messaggi locali?", "Vider le groupe et les messages locaux ?",

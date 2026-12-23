@@ -29,10 +29,10 @@ jobs:
           set -euo pipefail
           pkg=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
           mkdir -p "$RUNNER_TEMP/nexus-tests"
-          javac -d "$RUNNER_TEMP/nexus-tests" "$pkg/HttpsNavigation.java" "$pkg/EverydayAddress.java" "$pkg/CommittedPublicDocument.java" "$pkg/CleanPublicCopy.java" "$pkg/NexusGroup.java" android/tests/NexusGroupTest.java
+          javac -d "$RUNNER_TEMP/nexus-tests" "$pkg/HttpsNavigation.java" "$pkg/EverydayAddress.java" "$pkg/CommittedPublicDocument.java" "$pkg/CleanPublicCopy.java" "$pkg/NexusGroup.java" "$pkg/NexusCapturePolicy.java" android/tests/NexusGroupTest.java
           java -cp "$RUNNER_TEMP/nexus-tests" dev.aivexus.geckoprobe.NexusGroupTest
           # Guard against new page/session reads in the dedicated native dialog.
-          ! grep -E 'evaluateJavascript|GeckoSession|WebView|CookieManager|SharedPreferences|getPrimaryClip|loadUri|startActivity|HttpURLConnection' "$pkg/NexusGroupDialog.java"
+          ! grep -E 'evaluateJavascript|GeckoSession|WebView|CookieManager|SharedPreferences|getPrimaryClip|loadUri|startActivity|HttpURLConnection|clearFlags' "$pkg/NexusGroupDialog.java"
           grep -F 'popup.item("◎", "AIVEXUS Nexus", true, this::showNexus)' "$pkg/EverydayBrowser.java"
   emulated-gecko:
     runs-on: ubuntu-24.04

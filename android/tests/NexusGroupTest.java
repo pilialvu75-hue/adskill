@@ -86,6 +86,12 @@ public final class NexusGroupTest {
         check(group.forward(copied.id(), 2, all) == null);
         group.clear();
         check(group.participants(all).isEmpty() && group.messages().isEmpty());
+        check(!NexusCapturePolicy.allow(false, true, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        check(NexusCapturePolicy.allow(true, true, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        check(!NexusCapturePolicy.allow(true, false, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        for (var surface : NexusCapturePolicy.Surface.values()) if (surface != NexusCapturePolicy.Surface.REDACTED_GROUP)
+            check(!NexusCapturePolicy.allow(true, true, surface));
+        check(group.messageCount() == 0);
         System.out.println("PASS: " + checks + " Nexus local membership, privacy and preview checks");
     }
 }
