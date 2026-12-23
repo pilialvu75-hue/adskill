@@ -92,11 +92,33 @@ PY_SEL
 }
 # Check the actual focused window's FLAG_SECURE bit (symbolic or numeric dumpsys formatting).
 assert_capture_flag() {
-  local required="$1"
-  # Wait for the actual native accessibility window to settle after taps; then inspect focus flags.
-  nexus_xml
-  sleep .5
-  adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
+  local required="$1" expected_focus="${2:-}" focus_ready=no
+  # The initial launch can briefly focus an unrelated system dialog after ActivityManager
+  # reports the browser resumed. Require the exact browser window before checking its flag.
+  if [[ -n "$expected_focus" ]]; then
+    for attempt in {1..20}; do
+      adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
+      if python3 - "$d/nexus-windows.txt" "$expected_focus" <<'PY_FOCUS'
+import re,sys
+s=open(sys.argv[1]).read()
+focus=re.search(r'mCurrentFocus=Window\{[0-9a-fA-F]+\s+u\d+\s+([^}]+)\}',s)
+name=focus.group(1).strip() if focus else "<not focused>"
+print("Initial focus:", name)
+sys.exit(0 if name == sys.argv[2] else 1)
+PY_FOCUS
+      then
+        focus_ready=yes
+        break
+      fi
+      sleep .5
+    done
+    [[ "$focus_ready" == yes ]] || { echo "Exact initial browser window did not receive focus"; return 1; }
+  else
+    # After native taps, retain the established focused-window gate.
+    nexus_xml
+    sleep .5
+    adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
+  fi
   python3 - "$d/nexus-windows.txt" "$required" <<'PY_FLAG'
 import re,sys
 s=open(sys.argv[1]).read()
@@ -177,7 +199,7 @@ PY_PNG
 }
 before="$(count REFRESH_PAGE)"
 test "$before" = 0
-assert_capture_flag secure
+assert_capture_flag secure 'dev.aivexus.adskill.beta/dev.aivexus.geckoprobe.EverydayBrowser'
 tap 'New tab'
 assert_selected 2
 open_nexus
