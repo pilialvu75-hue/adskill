@@ -282,10 +282,7 @@ Add-Type -TypeDefinition $native
         throw 'Expected exactly one confirmed request and new tab'
     }
     Invoke-Ui $browser 'Chiudi scheda'
-    $null = Wait-Until {
-        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
-        [SavedSitesSmoke]::Text($edit) -ceq 'https://duckduckgo.com/?q=fixture%20navigation'
-    } 'original search document remains available in source tab'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'original search document and HTTPS status restored'
     Mark 'ORDINARY_LEFT_CLICK_ZERO_BEFORE_ONE_AFTER_AND_SOURCE_KEPT'
     Start-Sleep -Milliseconds 1000
     $dialog = Click-ProposedLink 'Fixture video watch result' 'https://www.youtube.com/watch?v=QwErTyUiOp1'
