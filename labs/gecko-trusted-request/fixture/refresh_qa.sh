@@ -25,6 +25,7 @@ manifest.write_text(src.replace(needle, needle + '\n        android:networkSecur
   <domain-config cleartextTrafficPermitted="false">
     <domain includeSubdomains="false">manhuaplus.com</domain>
     <domain includeSubdomains="false">www.mozilla.org</domain>
+    <domain includeSubdomains="false">www.iana.org</domain>
     <trust-anchors><certificates src="@raw/qa_favorite_ca"/></trust-anchors>
   </domain-config>
 </network-security-config>""")
