@@ -517,6 +517,9 @@ internal sealed class BrowserTab : UserControl
             if (choice == DialogResult.Yes && IsCurrentOffer(core, offer) &&
                 BrowserAddress.DirectLinkProposal(offer.Source, offer.Destination,
                     _approvedOrigin, true, false, true) == offer.Destination) {
+                // The original document is still approved and visible. Restore
+                // its status before the new tab takes focus.
+                _status.Text = "Pagina HTTPS";
                 // A new isolated navigation, without passing a popup window,
                 // renderer referrer, or broad approval to the existing tab.
                 OpenConfirmedPage?.Invoke(offer.Destination);
