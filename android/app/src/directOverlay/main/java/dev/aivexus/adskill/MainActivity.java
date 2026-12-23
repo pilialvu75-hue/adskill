@@ -329,6 +329,8 @@ public final class MainActivity extends Activity {
     }
 
     private void buildSettings() {
+        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
+        settingsPage.addView(screenshotProtectionButton);
         LinearLayout browser = card();
         heading(browser, t("settings_browser"));
         Button defaultApp = actionButton(t("settings_default_browser"), false);
@@ -388,8 +390,6 @@ public final class MainActivity extends Activity {
             tor.setOnClickListener(v -> startActivity(new Intent(this, TorReaderActivity.class)));
             browserPrivacy.addView(tor);
         }
-        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
-        browserPrivacy.addView(screenshotProtectionButton);
         settingsPage.addView(browserPrivacy);
 
         LinearLayout futurePrivacy = card();

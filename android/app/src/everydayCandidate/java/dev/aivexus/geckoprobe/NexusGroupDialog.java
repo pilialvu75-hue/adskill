@@ -292,7 +292,11 @@ final class NexusGroupDialog {
                 .setNegativeButton(cancel(), (dlg,w) -> back.run())
                 .setPositiveButton(tr("Consenti solo questa anteprima", "Autoriser cet aperçu uniquement",
                         "Allow this preview only", "Permitir solo esta vista previa"),
-                        (dlg,w) -> showRedactedScreenshot(true, snapshot, back)).create();
+                        (dlg,w) -> {
+                            dlg.dismiss();
+                            host.getWindow().getDecorView().post(() -> showRedactedScreenshot(true, snapshot, back));
+                        }).create();
+        if (warning.getWindow() != null) warning.getWindow().setWindowAnimations(0);
         secure(warning);
         warning.show();
         secure(warning);
@@ -366,6 +370,7 @@ final class NexusGroupDialog {
             if (active()) back.run();
         });
         captureWindow = dialog;
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         dialog.show();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         protectIfContextChanged();

@@ -74,6 +74,10 @@ PY
 cd "$work"
 # Stable shared launcher, app sandbox, ephemeral trust and closed proxy.
 source ./harness.sh
+# Owner-controlled synthetic screenshot opt-in; production default remains protected.
+tap 'Browser menu'
+tap 'Pause screenshot protection'
+tap 'Allow for this session'
 go cosmetic-qa
 wait_count COSMETIC_PAGE 1
 wait_marker COSMETIC_READY
@@ -180,10 +184,6 @@ wait_visual() {
     adb -s "$serial" exec-out cat /sdcard/cosmetic-failure.xml > "$RUNNER_TEMP/cosmetic-diagnostics/failure-ui.xml" || true
     return 1
 }
-# Owner-controlled synthetic screenshot opt-in; production default remains protected.
-tap 'Browser menu'
-tap 'Pause screenshot protection'
-tap 'Allow for this session'
 wait_visual ordinary before-toolbar
 # A disabled native control is a separate failure from the extension or target scan.
 for i in {1..12}; do

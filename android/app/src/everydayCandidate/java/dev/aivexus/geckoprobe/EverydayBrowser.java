@@ -713,8 +713,6 @@ public final class EverydayBrowser extends Activity {
         popup.item("☆", menuText("Preferiti", "Favoris", "Bookmarks", "Favoritos"), true,
                 this::openSavedSites);
         popup.item("◎", "AIVEXUS Nexus", true, this::showNexus);
-        popup.item("▣", ScreenshotProtection.label(this), !screenshotMandatory(),
-                () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::renderPosition));
         popup.quick(dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
                 () -> dev.aivexus.adskill.BrowserStart.settings(this));
         if (browserCommit != null && selectedTab != null && !selectedTab.access.active()) {
@@ -783,6 +781,8 @@ public final class EverydayBrowser extends Activity {
         popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
+        popup.item("▣", ScreenshotProtection.label(this), !screenshotMandatory(),
+                () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::renderPosition));
         popup.show();
     }
 

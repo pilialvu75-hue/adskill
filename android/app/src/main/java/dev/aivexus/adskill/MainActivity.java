@@ -312,6 +312,8 @@ public final class MainActivity extends Activity {
     }
 
     private void buildSettings() {
+        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
+        settingsPage.addView(screenshotProtectionButton);
         LinearLayout appearance = card();
         heading(appearance, t("section_prefs"));
         appearance.addView(label(t("theme"), 14, true, UiPrefs.textColor(this)));
@@ -347,8 +349,6 @@ public final class MainActivity extends Activity {
             preferences().edit().putBoolean("planned_mute", checked).apply());
         futurePrivacy.addView(plannedMute);
         futurePrivacy.addView(label(t("privacy_future"), 12, false, UiPrefs.secondary(this)));
-        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
-        futurePrivacy.addView(screenshotProtectionButton);
         settingsPage.addView(futurePrivacy);
 
         LinearLayout permissionsCard = card();

@@ -129,8 +129,10 @@ PY_DISABLED
 # The real screen capture of the one-shot redacted view must contain its opaque background,
 # not a secure-window blackout. Decode synthetic PNG locally; never upload the screenshot.
 assert_summary_capture() {
-  adb -s "$serial" exec-out screencap -p > "$d/nexus-summary.png"
-  python3 - "$d/nexus-summary.png" <<'PY_PNG'
+  # Require painted, opaque summary pixels; focus can precede compositor completion.
+  for attempt in {1..8}; do
+    adb -s "$serial" exec-out screencap -p > "$d/nexus-summary.png"
+    if python3 - "$d/nexus-summary.png" <<'PY_PNG'
 import sys,struct,zlib
 data=open(sys.argv[1],"rb").read()
 assert data[:8]==b"\x89PNG\r\n\x1a\n"
@@ -163,7 +165,15 @@ for y in range(h):
 assert matched/(w*h)>0.40, (matched,w,h)
 print("PASS: actual device screen capture contains opaque redacted Nexus summary")
 PY_PNG
+    then
+      rm -f "$d/nexus-summary.png"
+      return 0
+    fi
+    sleep .5
+  done
   rm -f "$d/nexus-summary.png"
+  echo 'Missing actual opaque screenshot summary pixels'
+  return 1
 }
 before="$(count REFRESH_PAGE)"
 test "$before" = 0
@@ -239,6 +249,7 @@ python3 - "$d/nexus.xml" <<'PY_NO_PAYLOAD'
 import sys
 s=open(sys.argv[1]).read()
 assert 'OwnerQuestionQA' not in s and 'ExternalAnswerQA' not in s
+assert 'GeminiCustom' not in s and 'Custom label' in s
 PY_NO_PAYLOAD
 assert_capture_flag ordinary
 assert_summary_capture

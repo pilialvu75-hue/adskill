@@ -133,7 +133,11 @@ assert_capture_flag secure
 tap 'Allow for this session'
 assert_capture_flag ordinary
 tap 'Browser menu'
-nexus_tap 'Bookmarks'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  tap 'Preferiti'
+else
+  nexus_tap 'Bookmarks'
+fi
 wait_activity SavedLinksActivity
 assert_capture_flag ordinary
 adb -s "$serial" shell input keyevent KEYCODE_BACK
