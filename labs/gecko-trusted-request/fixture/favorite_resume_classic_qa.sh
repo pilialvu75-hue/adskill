@@ -38,6 +38,7 @@ PY_UI
   grep -Fq 'Dotted fixture' "$d/classic-favorite.xml"
   tap 'Cancel'
 }
+source ./favorite_menu_fallback_qa.sh
 no_bar_star
 open_classic_favorite 'Dotted fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'

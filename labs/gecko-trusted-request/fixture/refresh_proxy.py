@@ -3,6 +3,7 @@ import os
 import socketserver
 import ssl
 import sys
+import time
 from urllib.parse import urlsplit
 
 TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -24,7 +25,7 @@ class Proxy(socketserver.StreamRequestHandler):
         self.request.settimeout(8)
         line = self.rfile.readline(8192).split()
         if len(line) != 3 or line[0] != b'CONNECT' or (line[1] != b'www.mozilla.org:443'
-                and not (line[1] == b'manhuaplus.com:443' and os.environ.get('QA_FAVORITE_RESUME') == '1')):
+                and not (line[1] in (b'manhuaplus.com:443', b'www.iana.org:443') and os.environ.get('QA_FAVORITE_RESUME') == '1')):
             return
         for _ in range(100):
             row = self.rfile.readline(8192)
@@ -62,6 +63,41 @@ class Proxy(socketserver.StreamRequestHandler):
             body = b''
             if mark:
                 print(mark, flush=True)
+            # Additional closed TLS site for the explicit menu fallback. Deliberately
+            # leave one ordinary document's load unfinished until QA has saved it.
+            if line[1] == b'www.iana.org:443':
+                if path == '/favorite-wait':
+                    print('FAVORITE_LOADING_PAGE', flush=True)
+                    body = b"""<!doctype html><meta name="viewport" content="width=device-width">
+                    <title>Waiting site</title><h1>Waiting synthetic site</h1>
+                    <script>addEventListener('load', () => fetch('/favorite-load-ready'));</script>
+                    <script src="/favorite-held.js"></script>"""
+                elif path == '/favorite-held.js':
+                    print('FAVORITE_HELD', flush=True)
+                    release = os.path.join(os.path.dirname(sys.argv[1]), 'favorite-release')
+                    deadline = time.monotonic() + 120
+                    while not os.path.exists(release) and time.monotonic() < deadline:
+                        time.sleep(.2)
+                    if not os.path.exists(release):
+                        print('FAVORITE_HOLD_EXPIRED', flush=True)
+                        return
+                    print('FAVORITE_RELEASED', flush=True)
+                    body = b'/* synthetic held script */'
+                    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\n'
+                                 b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
+                                 + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
+                    return
+                elif path == '/favorite-load-ready':
+                    print('FAVORITE_LOAD_READY', flush=True)
+                elif path == '/':
+                    print('FAVORITE_ROOT', flush=True)
+                    body = b'<title>Saved site root</title><h1>Saved site root</h1>'
+                elif path == '/favorite-query':
+                    print('FAVORITE_QUERY_PAGE', flush=True)
+                    body = b'<title>Query page</title><h1>Synthetic query route</h1>'
+                elif path == '/account/':
+                    print('FAVORITE_AUTH_PAGE', flush=True)
+                    body = b'<title>Account page</title><h1>Synthetic restricted account route</h1>'
             if line[1] == b'manhuaplus.com:443':
                 testbase = '/manga/synthetic-reading-series/chapter-'
                 unchecked = '/manga/unchecked-reading-series/chapter-'

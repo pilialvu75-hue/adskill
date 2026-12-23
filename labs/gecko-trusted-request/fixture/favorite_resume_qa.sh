@@ -13,6 +13,7 @@ no_favorite_star() {
   grep -Fq 'text="Bookmarks"' "$d/favorite-star.xml"
   ! grep -Eq 'Bookmark this site|Site bookmarked|Bookmark this page|Page bookmarked|Add to favorites|Edit favorite' "$d/favorite-star.xml"
 }
+source ./favorite_menu_fallback_qa.sh
 no_bar_star
 tap 'Browser menu'
 no_favorite_star
@@ -29,8 +30,13 @@ go 'pull-short?qa=synthetic'
 wait_count SHORT_READY 2
 no_bar_star
 tap 'Browser menu'
-no_favorite_star
-adb -s "$serial" shell input keyevent KEYCODE_BACK
+favorite_star_xml
+grep -Fq 'text="Add to favorites"' "$d/favorite-star.xml"
+! grep -Eq 'Bookmark this site|Site bookmarked|Bookmark this page|Page bookmarked' "$d/favorite-star.xml"
+tap 'Add to favorites'
+favorite_star_xml
+grep -Fq 'https://www.mozilla.org/' "$d/favorite-star.xml"
+tap 'Cancel'
 tap 'Home'
 no_bar_star
 tap 'Browser menu'

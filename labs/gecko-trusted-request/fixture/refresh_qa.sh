@@ -25,6 +25,7 @@ manifest.write_text(src.replace(needle, needle + '\n        android:networkSecur
   <domain-config cleartextTrafficPermitted="false">
     <domain includeSubdomains="false">manhuaplus.com</domain>
     <domain includeSubdomains="false">www.mozilla.org</domain>
+    <domain includeSubdomains="false">www.iana.org</domain>
     <trust-anchors><certificates src="@raw/qa_favorite_ca"/></trust-anchors>
   </domain-config>
 </network-security-config>""")
@@ -224,7 +225,8 @@ fixture_readiness() {
   adb -s "$serial" shell dumpsys activity activities | grep -F 'topResumedActivity' || true
 }
 go() {
-  local path="$1" focused=0
+  local path="$1" host="${2:-www.mozilla.org}" focused=0
+  [[ "$host" == www.mozilla.org || ( "$host" == www.iana.org && "${QA_FAVORITE_RESUME:-0}" == 1 ) ]]
   adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
   tap 'Search or enter an address'
   # The first touch must actually focus the native address input before the
@@ -248,7 +250,7 @@ PY_EDIT
   fi
   adb -s "$serial" shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_A
   adb -s "$serial" shell input keyevent KEYCODE_DEL
-  adb -s "$serial" shell input text "https://www.mozilla.org/$path"
+  adb -s "$serial" shell input text "https://$host/$path"
   adb -s "$serial" shell input keyevent KEYCODE_ENTER
 }
 swipe() { adb -s "$serial" shell input swipe "$@" 450; }

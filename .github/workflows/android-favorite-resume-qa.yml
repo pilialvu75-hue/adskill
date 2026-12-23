@@ -12,6 +12,9 @@ on:
       - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - .github/workflows/ads-kill-beta26b11-generic-sign.yml
       - android/app/src/main/java/dev/aivexus/adskill/FavoriteResume.java
+      - android/app/src/main/java/dev/aivexus/adskill/SavedHomeShortcut.java
+      - android/tests/FavoriteSiteFallbackTest.java
+      - labs/gecko-trusted-request/fixture/favorite_menu_fallback_qa.sh
       - android/app/src/main/java/dev/aivexus/adskill/SavedLinkDatabase.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java
@@ -48,6 +51,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Test explicit site fallback policy without Android
+        run: |
+          set -euo pipefail
+          src="$GITHUB_WORKSPACE/android/app/src/main/java/dev/aivexus/adskill"
+          mkdir -p "$RUNNER_TEMP/favorite-policy"
+          javac -d "$RUNNER_TEMP/favorite-policy" "$src/BrowserGuard.java" "$src/BlockRules.java" "$src/SavedHomeShortcut.java" "$GITHUB_WORKSPACE/android/tests/FavoriteSiteFallbackTest.java"
+          java -cp "$RUNNER_TEMP/favorite-policy" dev.aivexus.adskill.FavoriteSiteFallbackTest
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail
