@@ -20,13 +20,27 @@ URLS = {
 PACKAGE = "dev.aivexus.adskill.beta"
 def viewport(file,label):
     url=URLS[label]
-    nodes = list(ET.parse(file).iter("node"))
+    root = ET.parse(file).getroot()
+    nodes = list(root.iter("node"))
+    parents = {child: parent for parent in root.iter() for child in parent}
     assert any(n.get("package")==PACKAGE and n.get("content-desc")=="Search or enter an address"
                and n.get("text")==url for n in nodes), "Not exact allowlisted synthetic source URL; refusing capture/click"
     views = [n for n in nodes if n.get("package")==PACKAGE and n.get("class","").endswith("WebView")]
-    assert len(views)==1, "Expected unique native WebView"
-    bounds = tuple(map(int,re.findall(r'\d+',views[0].get("bounds",""))))
+    # The observed Classic AX tree contains an outer native WebView and
+    # a nested virtual document WebView with identical measured bounds.
+    # Require exactly one outermost native WebView, all nested within it.
+    viewset=set(views)
+    def nested(n):
+        while n in parents:
+            n=parents[n]
+            if n in viewset: return True
+        return False
+    outer=[n for n in views if not nested(n)]
+    assert len(outer)==1, "Expected unique outermost native WebView"
+    def rect(n): return tuple(map(int,re.findall(r'\d+',n.get("bounds",""))))
+    bounds=rect(outer[0])
     assert len(bounds)==4 and bounds[2]-bounds[0]>100 and bounds[3]-bounds[1]>100
+    assert all(rect(n)==bounds for n in views), "Unexpected nested WebView viewport mismatch"
     return bounds
 def target(tsv, label, bounds):
     words=label.casefold().split()
