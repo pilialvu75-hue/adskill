@@ -66,7 +66,13 @@ class Proxy(socketserver.StreamRequestHandler):
                 testbase = '/manga/synthetic-reading-series/chapter-'
                 unchecked = '/manga/unchecked-reading-series/chapter-'
                 whole = '/manga/whole-reading-fixture/chapter-'
+                anchored = '/manga/anchored-reading-fixture/chapter-'
                 pages = {
+                    '/': ('BOOK_ORIGIN_ROOT', 'Origin without anchor', 'Open anchored chapter 540', anchored + '540/'),
+                    anchored + '540/': ('BOOK_ANCHOR_FIRST', 'Anchor chapter 540', 'Next anchored chapter', anchored + '542/'),
+                    anchored + '542/': ('BOOK_ANCHOR_SECOND', 'Anchor chapter 542', '', ''),
+                    '/manga/different-anchor-fixture/chapter-542/': ('BOOK_ANCHOR_OTHER', 'Other anchor title', 'Next other anchored chapter', '/manga/different-anchor-fixture/chapter-543/'),
+                    '/manga/different-anchor-fixture/chapter-543/': ('BOOK_ANCHOR_OTHER_NEXT', 'Other anchor title continued', '', ''),
                     whole + '540/': ('BOOK_WHOLE_FIRST', 'Whole chapter 540', 'Jump whole to chapter 542', whole + '542/'),
                     whole + '542/': ('BOOK_WHOLE_JUMP', 'Whole chapter 542', '', ''),
                     testbase + '1/': ('BOOK_TRACKED_FIRST', 'Initial selected chapter', 'Next fixture chapter', testbase + '2/'),
@@ -85,7 +91,14 @@ class Proxy(socketserver.StreamRequestHandler):
                 }
                 dotted = '/manga/dotted-reading-fixture/chapter-'
                 uri = urlsplit(request[1].decode('ascii', errors='replace'))
-                if path == dotted + '543/' and uri.query == 'qa=synthetic':
+                if path == anchored + '543/' and uri.query == 'qa=synthetic':
+                    print('BOOK_ANCHOR_QUERY', flush=True)
+                elif path == anchored + '543/':
+                    conn.sendall(b'HTTP/1.1 302 Found\r\nLocation: /manga/anchored-reading-fixture/chapter-544/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                    return
+                elif path == anchored + '544/':
+                    print('BOOK_ANCHOR_REDIRECT', flush=True)
+                elif path == dotted + '543/' and uri.query == 'qa=synthetic':
                     print('BOOK_DOTTED_QUERY', flush=True)
                 elif path == dotted + '543/':
                     conn.sendall(b'HTTP/1.1 302 Found\r\nLocation: /manga/dotted-reading-fixture/chapter-544/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
@@ -101,13 +114,38 @@ class Proxy(socketserver.StreamRequestHandler):
                     link = f'<a href="{href}">{action}</a>' if action else ''
                     if path == testbase + '2/':
                         link += '<p><a href="/manga/another-reading-series/chapter-2/">Other title fixture</a></p>'
+                    if path == anchored + '542/':
+                        link += (f'<p><a href="{anchored}543/?qa=synthetic">Query anchored chapter</a></p>'
+                                 f'<p><a href="{anchored}543/">Redirect anchored chapter</a></p>'
+                                 '<p><a href="/manga/different-anchor-fixture/chapter-542/">Other anchored title</a></p>')
                     if path == dotted + '540.6/':
                         link += f'<p><a href="{dotted}541/">Read chapter 541</a></p>'
                     if path == dotted + '542/':
                         link += (f'<p><a href="{dotted}543/?qa=synthetic">Query chapter</a></p>'
                                  f'<p><a href="{dotted}543/">Redirecting chapter</a></p>'
                                  f'<p><a href="{dotted}545/">Far chapter</a></p>')
-                    body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
+                    if path == dotted + '542/':
+                        # Complete, semantic document for the repeated chapter fixture.
+                        # Keep the exact ordinary HTTPS-relative anchor destinations; the
+                        # native UI must still find and click each genuine link.
+                        body = (
+                            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                            f'<title>{title}</title>'
+                            '<style>nav a{display:inline-block;padding:8px 0;min-height:28px}</style>'
+                            '</head><body><main>'
+                            f'<h1>{title}</h1><nav aria-label="Chapter navigation">{link}</nav>'
+                            '</main></body></html>'
+                        ).encode()
+                        for expected in (
+                            f'href="{dotted}543/?qa=synthetic">Query chapter</a>',
+                            f'href="{dotted}543/">Redirecting chapter</a>',
+                            f'href="{dotted}545/">Far chapter</a>',
+                        ):
+                            assert expected.encode() in body, 'Missing chapter fixture anchor'
+                        print('BOOK_DOTTED_CONTROLS_READY', flush=True)
+                    else:
+                        body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
             if path in ('/pull-qa', '/pull-blocked'):
                 blocked = path == '/pull-blocked'
                 body = PAGE.replace(b'TEST_CSS', b'overscroll-behavior-y:none' if blocked else b'')

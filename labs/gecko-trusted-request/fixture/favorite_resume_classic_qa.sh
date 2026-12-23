@@ -62,12 +62,14 @@ wait_count BOOK_DOTTED_JUMP 1
 sleep 2
 open_classic_favorite 'Dotted fixture' 'Open in protected browser'
 wait_count BOOK_DOTTED_JUMP 2
+wait_count BOOK_DOTTED_CONTROLS_READY 2
 test "$(count BOOK_DOTTED_FIRST)" = 1
 sleep 2
 tap 'Query chapter'
 wait_count BOOK_DOTTED_QUERY 1
 open_classic_favorite 'Dotted fixture' 'Open in protected browser'
 wait_count BOOK_DOTTED_JUMP 3
+wait_count BOOK_DOTTED_CONTROLS_READY 3
 sleep 2
 tap 'Redirecting chapter'
 wait_count BOOK_DOTTED_REDIRECT 1
@@ -112,3 +114,6 @@ open_classic_favorite 'Whole fixture' 'Open in protected browser'
 wait_count BOOK_WHOLE_JUMP 3
 test "$(count BOOK_WHOLE_FIRST)" = 1
 echo 'PASS: deliberate whole chapter 540 -> 542 persists through tab closure and cold app restart.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+open_anchored_favorite() { open_classic_favorite "$@"; }
+source ./favorite_resume_anchored_qa.sh
