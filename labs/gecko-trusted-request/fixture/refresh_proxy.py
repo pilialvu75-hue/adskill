@@ -124,7 +124,28 @@ class Proxy(socketserver.StreamRequestHandler):
                         link += (f'<p><a href="{dotted}543/?qa=synthetic">Query chapter</a></p>'
                                  f'<p><a href="{dotted}543/">Redirecting chapter</a></p>'
                                  f'<p><a href="{dotted}545/">Far chapter</a></p>')
-                    body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
+                    if path == dotted + '542/':
+                        # Complete, semantic document for the repeated chapter fixture.
+                        # Keep the exact ordinary HTTPS-relative anchor destinations; the
+                        # native UI must still find and click each genuine link.
+                        body = (
+                            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                            f'<title>{title}</title>'
+                            '<style>nav a{display:inline-block;padding:8px 0;min-height:28px}</style>'
+                            '</head><body><main>'
+                            f'<h1>{title}</h1><nav aria-label="Chapter navigation">{link}</nav>'
+                            '</main></body></html>'
+                        ).encode()
+                        for expected in (
+                            f'href="{dotted}543/?qa=synthetic">Query chapter</a>',
+                            f'href="{dotted}543/">Redirecting chapter</a>',
+                            f'href="{dotted}545/">Far chapter</a>',
+                        ):
+                            assert expected.encode() in body, 'Missing chapter fixture anchor'
+                        print('BOOK_DOTTED_CONTROLS_READY', flush=True)
+                    else:
+                        body = f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><h1>{title}</h1>{link}'.encode()
             if path in ('/pull-qa', '/pull-blocked'):
                 blocked = path == '/pull-blocked'
                 body = PAGE.replace(b'TEST_CSS', b'overscroll-behavior-y:none' if blocked else b'')
