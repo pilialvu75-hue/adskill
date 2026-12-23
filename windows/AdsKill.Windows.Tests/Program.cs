@@ -201,3 +201,56 @@ foreach (var entry in new[] { "https://", "http://example.com", "//example.com",
     "http: sito", "query /path", "   " })
     Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
 Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");
+
+
+// Android NexusGroup parity fixtures, with a stricter native public-link guard.
+var nexus = new NexusGroup();
+int[] liveTabs = [1,2,3,4,5];
+Verify(nexus.Participants(liveTabs).Count == 0, "Nexus empty by default");
+Verify(!nexus.Select([1,2,3,4,5],liveTabs), "Nexus max four tabs");
+Verify(!nexus.Select([0],liveTabs) && !nexus.Select([8],liveTabs),"Nexus only opaque live serials");
+Verify(nexus.Select([1,3],liveTabs) && nexus.Participants(liveTabs).SequenceEqual([1,3]),"Nexus select explicit tabs");
+Verify(nexus.SetLabel(1,NexusGroup.Alias.Dudu,liveTabs) && !nexus.SetLabel(2,NexusGroup.Alias.Gemini,liveTabs),"Nexus labels only selected tabs");
+var nexusOwner=nexus.Add(NexusGroup.Role.Owner,0,NexusGroup.Kind.Text,"Hello\nworld",liveTabs);
+var nexusExternal=nexus.Add(NexusGroup.Role.External,1,NexusGroup.Kind.Text,"External answer",liveTabs);
+var nexusEvidence=nexus.Add(NexusGroup.Role.Evidence,3,NexusGroup.Kind.PublicLink,"https://youtu.be/AbC123?tracking=foo#fragment",liveTabs);
+Verify(nexusOwner is { Source:0,Role:NexusGroup.Role.Owner,Payload:"Hello\nworld" },"Nexus manual owner message");
+Verify(nexusExternal is { Label:NexusGroup.Alias.Dudu,Role:NexusGroup.Role.External },"Nexus unverified external alias snapshot");
+Verify(nexusEvidence?.Payload=="https://youtu.be/AbC123","Nexus strip query and fragment");
+Verify(nexus.Add(NexusGroup.Role.External,2,NexusGroup.Kind.Text,"not selected",liveTabs)==null,"Nexus reject absent source");
+Verify(nexus.Add(NexusGroup.Role.Owner,1,NexusGroup.Kind.Text,"forged owner",liveTabs)==null,"Nexus owner cannot be forged");
+foreach(var invalid in new[]{ " ",new string('a',2001),"token=abc","ghp_abc123456789012345","a\0b","password=secret" })
+    Verify(nexus.Add(NexusGroup.Role.Owner,0,NexusGroup.Kind.Text,invalid,liveTabs)==null,"Nexus reject invalid or credential-like text");
+foreach(var invalid in new[]{"file:///tmp/private","http://www.youtube.com/","https://user:token@www.youtube.com/",
+    "https://localhost/","https://10.0.0.1/","https://accounts.google.com/login","https://aivexus.pages.dev/",
+    "https://preview.aivexus.pages.dev/","https://aivexus-pages.cloudflareaccess.com/","https://github.com/login",
+    "https://www.youtube.com/%2fauth","https://www.youtube.com/../watch","https://www.youtube.com:444/watch"})
+    Verify(nexus.Add(NexusGroup.Role.Owner,0,NexusGroup.Kind.PublicLink,invalid,liveTabs)==null,"Nexus reject unsafe public locator");
+var forward=nexus.Forward(nexusExternal!.Id,3,liveTabs);
+Verify(forward?.Payload==nexusExternal.Payload && nexus.StillCurrent(forward,liveTabs),"Nexus explicit recipient and exact preview");
+Verify(nexus.Forward(nexusExternal.Id,2,liveTabs)==null,"Nexus cannot forward outside group");
+Verify(nexus.SetLabel(1,NexusGroup.Alias.Grok,liveTabs) && !nexus.StillCurrent(forward,liveTabs) &&
+    nexus.Messages[1].Label==NexusGroup.Alias.Dudu,"Nexus alias change invalidates preview, snapshot preserved");
+Verify(!nexus.HasIntent(1,"owner/repo",NexusGroup.Scope.AuditRead,liveTabs),"Nexus local intents default deny");
+Verify(nexus.ReplaceIntents(1,"owner/repo",[NexusGroup.Scope.AuditRead],liveTabs),"Nexus local intention recorded");
+Verify(nexus.HasIntent(1,"OWNER/REPO",NexusGroup.Scope.AuditRead,liveTabs) &&
+    !nexus.HasIntent(1,"owner/repo",NexusGroup.Scope.Merge,liveTabs) &&
+    !nexus.HasIntent(3,"owner/repo",NexusGroup.Scope.AuditRead,liveTabs),"Nexus exact repo and independent scope");
+Verify(!nexus.ReplaceIntents(1,"owner/../bad",[NexusGroup.Scope.Merge],liveTabs),"Nexus reject traversal repo");
+Verify(nexus.ReplaceIntents(1,"owner/repo",[NexusGroup.Scope.Propose,NexusGroup.Scope.BranchPr],liveTabs) &&
+    !nexus.HasIntent(1,"owner/repo",NexusGroup.Scope.AuditRead,liveTabs),"Nexus replace independent flags");
+nexus.RevokeIntents(1,"owner/repo",liveTabs);
+Verify(!nexus.HasIntent(1,"owner/repo",NexusGroup.Scope.Propose,liveTabs),"Nexus revoke local flags");
+for (var index=0;index<8;index++) Verify(nexus.ReplaceIntents(1,"owner/repo"+index,Enum.GetValues<NexusGroup.Scope>(),liveTabs),"Nexus bounded local flags");
+Verify(!nexus.ReplaceIntents(1,"owner/extra",[NexusGroup.Scope.Merge],liveTabs),"Nexus maximum 32 flags");
+var oldPreview=nexus.Forward(nexusOwner!.Id,1,liveTabs);
+nexus.Forget(1);
+Verify(!nexus.StillCurrent(oldPreview,liveTabs) && !nexus.HasIntent(1,"owner/repo0",NexusGroup.Scope.Merge,liveTabs),"Nexus close revokes preview and flags");
+Verify(nexus.Select([3,5],liveTabs) && nexus.Label(5)==NexusGroup.Alias.None,"Nexus new serial receives no old alias");
+for (var index=nexus.Messages.Count;index<20;index++)
+    Verify(nexus.Add(NexusGroup.Role.Owner,0,NexusGroup.Kind.Text,"manual",liveTabs)!=null,"Nexus bounded timeline");
+Verify(nexus.Add(NexusGroup.Role.Owner,0,NexusGroup.Kind.Text,"overflow",liveTabs)==null,"Nexus no silent eviction");
+nexus.ClearMessages();
+Verify(nexus.Messages.Count==0 && nexus.Forward(nexusOwner.Id,3,liveTabs)==null,"Nexus clear timeline");
+nexus.Clear();
+Verify(nexus.Participants(liveTabs).Count==0 && nexus.Messages.Count==0,"Nexus clear group without persistence");

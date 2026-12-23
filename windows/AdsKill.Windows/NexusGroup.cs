@@ -1,0 +1,156 @@
+using System.Text.RegularExpressions;
+
+namespace AdsKill.Windows;
+
+// Browser-local serials only, never URLs, titles, identities or account grants.
+internal sealed class NexusGroup
+{
+    internal enum Kind { Text, PublicLink }
+    internal enum Role { Owner, Evidence, External }
+    internal enum Alias { None, Dudu, Gemini, Claude, Grok, GitHub, AiCoder, WhatsApp, YouTube }
+    internal enum Scope { AuditRead, Propose, BranchPr, Merge }
+    internal sealed record Message(long Id, int Source, Alias Label, Role Role, Kind Kind, string Payload);
+    internal sealed record Intent(int Participant, string Repository, Scope Scope);
+    internal sealed record Preview(int Recipient, Kind Kind, string Payload, long Revision);
+
+    private const int MaxTabs = 4;
+    private const int MaxText = 2000;
+    private const int MaxMessages = 20;
+    private const int MaxIntents = 32;
+    private static readonly Regex ObviousSecret = new(
+        @"(?:-----BEGIN [^-]+PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9_]{12,}|\bgithub_pat_[A-Za-z0-9_]{12,}|\bsk-[A-Za-z0-9_-]{12,}|(?:authorization|cookie|api[_ -]?key|password|token)\s*[:=]\s*[^\s]+|\bBearer\s+[^\s]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    private static readonly HashSet<string> Sensitive = new(StringComparer.OrdinalIgnoreCase) {
+        "auth", "authenticate", "authentication", "authorize", "cas", "callback", "login", "log-in",
+        "logout", "oauth", "oauth2", "oidc", "openid", "openid-connect", "password", "passkey",
+        "recover", "reset", "saml", "signin", "sign-in", "signout", "sign-out", "sso", "token",
+        "verification", "verify", "cdn-cgi", ".well-known"
+    };
+    private readonly List<int> _participants = [];
+    private readonly Dictionary<int, Alias> _aliases = [];
+    private readonly List<Message> _messages = [];
+    private readonly HashSet<Intent> _intents = [];
+    private long _revision, _messageId;
+
+    internal IReadOnlyList<int> Participants(IReadOnlyCollection<int> live)
+    {
+        if (_participants.RemoveAll(id => !live.Contains(id)) != 0) { _revision++; Prune(); }
+        return _participants.ToArray();
+    }
+    internal bool Select(IEnumerable<int> requested, IReadOnlyCollection<int> live)
+    {
+        var next = requested.Distinct().ToArray();
+        if (next.Length > MaxTabs || next.Any(id => id <= 0 || !live.Contains(id))) return false;
+        if (!_participants.ToHashSet().SetEquals(next)) {
+            _participants.Clear(); _participants.AddRange(next); _revision++; Prune();
+        }
+        return true;
+    }
+    internal void Forget(int id) { if (_participants.Remove(id)) { _revision++; Prune(); } }
+    private void Prune()
+    {
+        foreach (var key in _aliases.Keys.Where(id => !_participants.Contains(id)).ToArray()) _aliases.Remove(key);
+        _intents.RemoveWhere(i => !_participants.Contains(i.Participant));
+    }
+    internal void Clear()
+    {
+        _participants.Clear(); _aliases.Clear(); _messages.Clear(); _intents.Clear(); _revision++;
+    }
+    internal Alias Label(int id) => _aliases.GetValueOrDefault(id, Alias.None);
+    internal bool SetLabel(int id, Alias label, IReadOnlyCollection<int> live)
+    {
+        if (!Enum.IsDefined(label) || !Participants(live).Contains(id)) return false;
+        if (label == Alias.None) _aliases.Remove(id); else _aliases[id] = label;
+        _revision++;
+        return true;
+    }
+    internal IReadOnlyList<Message> Messages => _messages.ToArray();
+    internal void ClearMessages() { _messages.Clear(); _revision++; }
+
+    internal Message? Add(Role role, int source, Kind kind, string manual, IReadOnlyCollection<int> live)
+    {
+        Participants(live);
+        if (!Enum.IsDefined(role) || _messages.Count >= MaxMessages ||
+            (role == Role.Owner ? source != 0 : !_participants.Contains(source))) return null;
+        var payload = Normalize(kind, manual);
+        if (payload is null) return null;
+        var message = new Message(++_messageId, source, Label(source), role, kind, payload);
+        _messages.Add(message);
+        return message;
+    }
+    internal Preview? Forward(long messageId, int recipient, IReadOnlyCollection<int> live)
+    {
+        if (!Participants(live).Contains(recipient)) return null;
+        var message = _messages.FirstOrDefault(m => m.Id == messageId);
+        return message is null ? null : Prepare(recipient, message.Kind, message.Payload, live);
+    }
+    internal static bool RepositoryValid(string? repo) =>
+        repo is not null && Regex.IsMatch(repo, @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\z")
+        && !repo.Contains("..", StringComparison.Ordinal);
+
+    // Flags are revocable local planning reminders, not GitHub permissions.
+    internal bool ReplaceIntents(int member, string repo, IEnumerable<Scope> desired, IReadOnlyCollection<int> live)
+    {
+        if (!Participants(live).Contains(member) || !RepositoryValid(repo)) return false;
+        var scopes = desired.Distinct().ToArray();
+        if (scopes.Any(scope => !Enum.IsDefined(scope))) return false;
+        var canonical = repo.ToLowerInvariant();
+        var next = _intents.Where(i => i.Participant != member || i.Repository != canonical).ToHashSet();
+        foreach (var scope in scopes) next.Add(new(member, canonical, scope));
+        if (next.Count > MaxIntents) return false;
+        _intents.Clear(); _intents.UnionWith(next);
+        return true;
+    }
+    internal bool HasIntent(int member, string repo, Scope scope, IReadOnlyCollection<int> live) =>
+        Participants(live).Contains(member) && RepositoryValid(repo) && Enum.IsDefined(scope) &&
+        _intents.Contains(new(member, repo.ToLowerInvariant(), scope));
+    internal void RevokeIntents(int member, string repo, IReadOnlyCollection<int> live)
+    {
+        if (Participants(live).Contains(member) && RepositoryValid(repo))
+            _intents.RemoveWhere(i => i.Participant == member && i.Repository.Equals(repo, StringComparison.OrdinalIgnoreCase));
+    }
+    private Preview? Prepare(int recipient, Kind kind, string manual, IReadOnlyCollection<int> live)
+    {
+        if (!Participants(live).Contains(recipient)) return null;
+        var payload = Normalize(kind, manual);
+        return payload is null ? null : new(recipient, kind, payload, _revision);
+    }
+    internal bool StillCurrent(Preview? preview, IReadOnlyCollection<int> live) => preview is not null &&
+        Participants(live).Contains(preview.Recipient) && preview.Revision == _revision;
+
+    private static string? Normalize(Kind kind, string? input)
+    {
+        if (!Enum.IsDefined(kind) || input is null || input.Length > MaxText || string.IsNullOrWhiteSpace(input) ||
+            input.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')) ||
+            ObviousSecret.IsMatch(input)) return null;
+        if (kind == Kind.Text) return input;
+        return CleanLink(input.Trim());
+    }
+    // Same restrictive syntactic public-link policy as Android; no DNS or
+    // account/private status claim. Strip query/fragment only after validation.
+    private static string? CleanLink(string text)
+    {
+        if (!text.StartsWith("https://", StringComparison.Ordinal) || text.Any(c => c <= 32 || c >= 127 || c == '\\') ||
+            !Uri.TryCreate(text, UriKind.Absolute, out var u) || u.Scheme != "https" ||
+            u.UserInfo.Length != 0 || !u.IsDefaultPort || u.HostNameType != UriHostNameType.Dns)
+            return null;
+        var authorityEnd = text.IndexOfAny(['/', '?', '#'], 8);
+        if (authorityEnd < 0) authorityEnd = text.Length;
+        var authority = text[8..authorityEnd];
+        var host = u.Host.ToLowerInvariant();
+        if (!authority.Equals(host, StringComparison.OrdinalIgnoreCase) &&
+            !authority.Equals(host + ":443", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!host.Contains('.') || host.EndsWith('.') || Regex.IsMatch(host, @"\A[0-9.]+\z") ||
+            Regex.IsMatch(host, @"\.(local|localhost|internal|test|invalid|example|onion|home\.arpa)\z") ||
+            host is "example.com" or "example.net" or "example.org" ||
+            host == "aivexus.pages.dev" || host.EndsWith(".aivexus.pages.dev") || host.EndsWith(".cloudflareaccess.com")) return null;
+        var first = host.Split('.')[0];
+        if (Sensitive.Contains(first) || first == "accounts" || first.StartsWith("login-", StringComparison.Ordinal)) return null;
+        var path = text[authorityEnd..].Split('?', '#')[0];
+        if (path.Length == 0) path = "/";
+        if (path.Contains('%') || Regex.Split(path.ToLowerInvariant(), @"[/;.:@_+=]+").Any(Sensitive.Contains) ||
+            path.Split('/').Any(part => part is "." or "..")) return null;
+        var clean = "https://" + host + path;
+        return !ObviousSecret.IsMatch(clean) && BrowserAddress.TryAddress(clean, out _) ? clean : null;
+    }
+}

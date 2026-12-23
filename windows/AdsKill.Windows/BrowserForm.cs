@@ -17,6 +17,10 @@ internal sealed class BrowserForm : Form
         AccessibleDescription = "Riapre l\u0027ultima pagina HTTPS consentita (Ctrl+Maiusc+T)",
         Width = 36, Enabled = false
     };
+    private readonly NexusGroup _nexusGroup = new();
+    private readonly Dictionary<TabPage,int> _nexusIds = [];
+    private int _nextNexusId;
+    private readonly Button _nexus = new() { Text = "Nexus", AccessibleName = "AIVEXUS Nexus", AutoSize = true };
     private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
@@ -35,6 +39,7 @@ internal sealed class BrowserForm : Form
         actions.Controls.Add(_new);
         actions.Controls.Add(_close);
         actions.Controls.Add(_reopen);
+        actions.Controls.Add(_nexus);
         actions.Controls.Add(_count);
         actions.Controls.Add(_settings);
         Controls.Add(_tabs);
@@ -44,6 +49,8 @@ internal sealed class BrowserForm : Form
         _close.Click += (_, _) => CloseTab();
         _reopen.Click += (_, _) => ReopenTab();
         _settings.Click += (_, _) => OpenSettings();
+        _nexus.Click += (_, _) => OpenNexus();
+        FormClosed += (_, _) => { _nexusGroup.Clear(); _nexusIds.Clear(); };
         _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
         AddTab(selectedPage);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
@@ -53,6 +60,7 @@ internal sealed class BrowserForm : Form
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
+        _nexusIds.Add(page, checked(++_nextNexusId));
         MountTab(page, savedPage);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
@@ -82,6 +90,26 @@ internal sealed class BrowserForm : Form
         ActivateTab();
     }
 
+    private IReadOnlyList<int> LiveNexusTabs() =>
+        _tabs.TabPages.Cast<TabPage>().Where(p => !p.IsDisposed && _nexusIds.ContainsKey(p))
+            .Select(p => _nexusIds[p]).ToArray();
+
+    private bool OpenNexusTab(int id)
+    {
+        var page = _tabs.TabPages.Cast<TabPage>()
+            .FirstOrDefault(p => !p.IsDisposed && _nexusIds.TryGetValue(p,out var serial) && serial == id);
+        if (page is null) return false;
+        _tabs.SelectedTab = page;
+        ActivateTab();
+        return true;
+    }
+
+    private void OpenNexus()
+    {
+        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab);
+        dialog.ShowDialog(this);
+    }
+
     private void OpenSettings()
     {
         using var settings = new MainForm(fromBrowser: true);
@@ -100,6 +128,7 @@ internal sealed class BrowserForm : Form
         if (page.Controls.Count > 0 && page.Controls[0] is BrowserTab browser &&
             browser.CanReopenPage is { } recent) _recentClosedPage = recent;
         var next = _tabs.SelectedIndex;
+        if (_nexusIds.Remove(page, out var serial)) _nexusGroup.Forget(serial);
         _tabs.TabPages.Remove(page);
         page.Dispose();
         if (_tabs.TabCount == 0) AddTab();
@@ -135,6 +164,7 @@ internal sealed class BrowserForm : Form
         if (keyData == (Keys.Control | Keys.L) && _ready &&
             _tabs.SelectedTab is { Controls.Count: > 0 } selected &&
             selected.Controls[0] is BrowserTab browser && browser.FocusAddress()) return true;
+        if (keyData == (Keys.Control | Keys.Shift | Keys.N)) { OpenNexus(); return true; }
         if (keyData == (Keys.Control | Keys.T)) { AddTab(); return true; }
         if (keyData == (Keys.Control | Keys.W)) { CloseTab(); return true; }
         if (keyData == (Keys.Control | Keys.Shift | Keys.T)) { ReopenTab(); return true; }
