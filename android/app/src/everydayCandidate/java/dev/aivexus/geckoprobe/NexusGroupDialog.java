@@ -159,8 +159,10 @@ final class NexusGroupDialog {
                         : tr(" · evidenza scelta da te", " · extrait choisi par vous", " · evidence selected by you", " · evidencia elegida por ti");
             }
             line(panel, source + "\n" + message.payload());
-            action(panel, dialog, tr("Inoltra con anteprima →", "Transférer avec aperçu →",
+            var forwardButton = action(panel, dialog, tr("Inoltra con anteprima →", "Transférer avec aperçu →",
                     "Forward with preview →", "Reenviar con vista previa →"), () -> forward(message.id()));
+            forwardButton.setContentDescription(tr("Inoltra messaggio ", "Transférer message ",
+                    "Forward message ", "Reenviar mensaje ") + message.id());
         }
         line(panel, tr("AI Coder · canale non collegato. Nessun invio, lettura o scrittura automatica.",
                 "AI Coder · canal non connecté. Aucun envoi, lecture ou écriture automatique.",
