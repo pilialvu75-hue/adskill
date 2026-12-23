@@ -30,4 +30,49 @@ public final class SavedHomeShortcut {
             if (PRIVATE.contains(part)) return null;
         return "https://" + host + (path.isEmpty() ? "/" : path);
     }
+    /**
+     * Explicit menu-only site shortcut for an ordinary address that has not qualified
+     * for the page star. Never persists the page path, query or fragment. This is
+     * NOT a browser-document proof and must never enable reading progress or grants.
+     */
+    public static String siteForExplicitSave(String value) {
+        if (value == null || value.length() > 2048) return null;
+        var uri = BrowserGuard.https(value);
+        if (uri == null) return null;
+        // Re-use the exact existing page policy on the path (without query/fragment).
+        // Refuse ambiguous encoded paths and authentication surfaces, rather than
+        // converting those pages into ordinary site offers.
+        String cleanPage = page("https://" + uri.getRawAuthority()
+                + (uri.getRawPath() == null ? "" : uri.getRawPath()));
+        if (cleanPage == null) return null;
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (Set.of("example.com", "example.net", "example.org").contains(host)) return null;
+        if (!ordinaryParameters(uri.getRawQuery())) return null;
+        String fragment = uri.getRawFragment();
+        if (fragment != null && (!fragment.matches("[A-Za-z0-9._/-]{0,256}")
+                || sensitiveKey(fragment))) return null;
+        return "https://" + host + "/";
+    }
+
+    private static boolean ordinaryParameters(String query) {
+        if (query == null || query.isEmpty()) return true;
+        for (String part : query.split("&", -1)) {
+            String key = part.split("=", 2)[0];
+            if (!key.matches("[A-Za-z0-9._-]{1,48}") || sensitiveKey(key)) return false;
+        }
+        return true;
+    }
+
+    private static boolean sensitiveKey(String key) {
+        String normalized = key.toLowerCase(Locale.ROOT);
+        for (String part : normalized.split("[._/-]+"))
+            if (PRIVATE.contains(part)) return true;
+        String compact = normalized.replaceAll("[._/-]", "");
+        return compact.contains("token") || compact.contains("secret")
+                || compact.contains("password") || compact.contains("credential")
+                || compact.contains("session") || compact.contains("auth")
+                || Set.of("code", "state", "key", "sig", "signature", "assertion", "samlrequest",
+                        "samlresponse", "relaystate", "ticket", "nonce").contains(compact);
+    }
+
 }
