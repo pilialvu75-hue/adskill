@@ -1,0 +1,33 @@
+name: ADS Kill - Nexus local group contract
+on:
+  pull_request:
+    paths:
+      - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/Nexus*.java'
+      - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java'
+      - 'android/tests/NexusGroupTest.java'
+      - '.github/workflows/android-nexus-group.yml'
+permissions:
+  contents: read
+jobs:
+  local-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify native local membership and preview contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
+          mkdir -p "$RUNNER_TEMP/nexus-tests"
+          javac -d "$RUNNER_TEMP/nexus-tests" "$pkg/HttpsNavigation.java" "$pkg/EverydayAddress.java" "$pkg/CommittedPublicDocument.java" "$pkg/CleanPublicCopy.java" "$pkg/NexusGroup.java" android/tests/NexusGroupTest.java
+          java -cp "$RUNNER_TEMP/nexus-tests" dev.aivexus.geckoprobe.NexusGroupTest
+          # Guard against new page/session reads in the dedicated native dialog.
+          ! grep -E 'evaluateJavascript|GeckoSession|WebView|CookieManager|SharedPreferences|getPrimaryClip|loadUri|startActivity|HttpURLConnection' "$pkg/NexusGroupDialog.java"
+          grep -F 'popup.item("◎", "AIVEXUS Nexus", true, this::showNexus)' "$pkg/EverydayBrowser.java"

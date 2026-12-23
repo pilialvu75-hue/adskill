@@ -19,6 +19,7 @@ public final class EverydayBrowser extends Activity {
     private static final int MAX_TABS = 4;
     private int serial;
     private final RecentlyClosedTab recentlyClosed = new RecentlyClosedTab();
+    private final NexusGroup nexus = new NexusGroup();
     private static final class Tab {
         dev.aivexus.adskill.FavoriteResume.ReadingSession reading;
         final int label;
@@ -488,6 +489,23 @@ public final class EverydayBrowser extends Activity {
                         "Reopen last tab", "Reabrir la última pestaña"));
     }
 
+    // Nexus receives only monotonic tab labels, never a site URL, title or session.
+    private void showNexus() {
+        if (!visible || isFinishing() || isDestroyed()) return;
+        new NexusGroupDialog(this, nexus,
+                () -> {
+                    var ids = new java.util.ArrayList<Integer>();
+                    for (var tab : tabs.values()) ids.add(tab.label);
+                    return ids;
+                },
+                id -> {
+                    if (!visible) return;
+                    for (var entry : tabs.entrySet()) {
+                        if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
+                    }
+                }).show();
+    }
+
     private void reopenClosedTab() {
         if (!visible || tabs.size() >= MAX_TABS) return;
         var entry = recentlyClosed.take(android.os.SystemClock.elapsedRealtime());
@@ -515,6 +533,7 @@ public final class EverydayBrowser extends Activity {
             session = null;
         }
         tabs.remove(closed);
+        nexus.forget(tab.label);
         if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
         closed.close();
         if (active) {
@@ -673,6 +692,7 @@ public final class EverydayBrowser extends Activity {
         popup.item("◴", menuText("Cronologia", "Historique", "History", "Historial"), true, this::showRecent);
         popup.item("☆", menuText("Preferiti", "Favoris", "Bookmarks", "Favoritos"), true,
                 this::openSavedSites);
+        popup.item("◎", "AIVEXUS Nexus", true, this::showNexus);
         popup.quick(dev.aivexus.adskill.BrowserStart.settingsLabel(this), true,
                 () -> dev.aivexus.adskill.BrowserStart.settings(this));
         if (browserCommit != null && selectedTab != null && !selectedTab.access.active()) {
@@ -1240,6 +1260,7 @@ public final class EverydayBrowser extends Activity {
         if (engine != null) engine.releaseSession();
         for (GeckoSession tab : tabs.keySet()) tab.close();
         tabs.clear();
+        nexus.clear();
         super.onDestroy();
     }
 }
