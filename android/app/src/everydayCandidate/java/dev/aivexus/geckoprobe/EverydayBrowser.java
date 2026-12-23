@@ -663,6 +663,18 @@ public final class EverydayBrowser extends Activity {
         return currentSavableOrigin() == null ? null : current;
     }
 
+    /** Menu-only candidate, from the actual foreground native URL, never editable input. */
+    private String manualFavoriteSite() {
+        var tab = tabs.get(session);
+        if (!visible || session == null || tab == null || tab.localStart || tab.access.active()
+                || tab.addressError != null || session.getSettings().getUsePrivateMode()
+                || engine.getSession() != session || current == null || !current.equals(tab.address)
+                || !current.contentEquals(address.getText()) || !EverydayAddress.allowed(current)
+                || ScreenshotProtection.sensitiveAddress(current)
+                || (tab.favoriteLoading == null && tab.favoriteLoaded == null)) return null;
+        return dev.aivexus.adskill.SavedHomeShortcut.siteForExplicitSave(current);
+    }
+
     private void showPageTools() {
         long request = ++favoriteMenuEpoch;
         String target = currentFavoriteTarget();
@@ -706,6 +718,22 @@ public final class EverydayBrowser extends Activity {
                 else if (readingPage) dev.aivexus.adskill.SavedLinksActivity.savePublicPage(this, favorite, this::reloadFavoriteToolbar);
                 else dev.aivexus.adskill.SavedLinksActivity.savePublicOrigin(this, currentSavableOrigin(), this::reloadFavoriteToolbar);
             });
+        } else {
+            String origin = manualFavoriteSite();
+            if (origin != null) {
+                var offeredSession = session;
+                var offeredTab = tabs.get(offeredSession);
+                String offeredUrl = current;
+                long offeredGeneration = generation, offeredSelection = selectionEpoch;
+                java.util.function.BooleanSupplier stillSelected = () ->
+                        session == offeredSession && tabs.get(session) == offeredTab
+                        && generation == offeredGeneration && selectionEpoch == offeredSelection
+                        && offeredUrl.equals(current) && origin.equals(manualFavoriteSite());
+                popup.item("☆", menuText("Aggiungi ai preferiti", "Ajouter aux favoris",
+                        "Add to favorites", "Añadir a favoritos"), true, () ->
+                        dev.aivexus.adskill.SavedLinksActivity.confirmPublicOriginFavorite(
+                                this, origin, stillSelected, this::reloadFavoriteToolbar));
+            }
         }
         var selected = session;
         var selectedTab = tabs.get(selected);
