@@ -39,5 +39,47 @@ internal static class BrowserAddress
         return TryAddress("https://duckduckgo.com/?q=" + Uri.EscapeDataString(text), out url);
     }
 
+    // The WebView gesture flag is only a UI hint; it never grants an origin.
+    // A native default-No confirmation must approve the exact proposed destination.
+    internal static string? DirectLinkProposal(string? page, string? candidate, string? approvedOrigin,
+        bool userInitiated, bool redirected, bool newDocument)
+    {
+        if (!userInitiated || redirected || !newDocument || approvedOrigin is null ||
+            !TryAddress(page, out var from) || Origin(from!) != approvedOrigin ||
+            SavedSites.Page(from!.GetLeftPart(UriPartial.Path)) is null) return null;
+        // The resolver emits precisely this search URL. Do not accept arbitrary
+        // query-bearing sources (which may be authentication/session pages).
+        if (from.Query.Length != 0 &&
+            !(from.IdnHost == "duckduckgo.com" && from.AbsolutePath == "/" &&
+              from.Query.StartsWith("?q=", StringComparison.Ordinal) &&
+              TrySubmit(Uri.UnescapeDataString(from.Query[3..]), out var search) &&
+              search!.AbsoluteUri == from.AbsoluteUri)) return null;
+        var target = ConfirmedDirectPage(candidate);
+        if (target is null || !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
+        // A redirect-like URL is an ambiguous destination, even without a query.
+        if (to!.AbsolutePath.Split('/', '.', '_', '-').Any(piece =>
+            piece.Equals("redirect", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("out", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("go", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("url", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("l", StringComparison.OrdinalIgnoreCase) ||
+            piece.Equals("r", StringComparison.OrdinalIgnoreCase))) return null;
+        return target;
+    }
+
+    // This is a one-shot explicit native navigation, not a saved/reopenable
+    // locator. Preserve the existing restrictive SavedSites contract. The only
+    // query exception is the public, fixed-shape YouTube watch identifier.
+    internal static string? ConfirmedDirectPage(string? candidate)
+    {
+        if (candidate is null || candidate.Length > 256) return null;
+        if (SavedSites.Page(candidate) is { } publicPage) return publicPage;
+        if (!TryAddress(candidate, out var video) ||
+            !Regex.IsMatch(candidate, @"\Ahttps://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}\z",
+                RegexOptions.CultureInvariant) ||
+            video!.AbsoluteUri != candidate) return null;
+        return video!.AbsoluteUri;
+    }
+
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
 }
