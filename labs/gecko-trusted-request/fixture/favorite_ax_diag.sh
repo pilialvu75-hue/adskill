@@ -27,14 +27,20 @@ assert secure==(sys.argv[2]=="secure"), (sys.argv[2],raw)
 print("QA_FAVORITE_CAPTURE_FLAG",sys.argv[2])
 PY_FLAG
 }
+AX_CAPTURE_SEQUENCE=0
 tap_visual_if_ax_missing() {
+  local label="$1"
+  if tap "$label"; then echo "QA_FAVORITE_AX_VISIBLE $label"; return; fi
+  tap_painted_required "$label"
+}
+tap_painted_required() {
   local label="$1" key bounds painted after coords x y
   case "$label" in
     'Read chapter 541'|'Read chapter 541.6'|'Continue to chapter 542'|'Query chapter'|'Redirecting chapter'|'Unchecked next chapter'|'Jump whole to chapter 542'|'Open anchored chapter 540'|'Next anchored chapter'|'Query anchored chapter'|'Redirect anchored chapter'|'Other anchored title'|'Next other anchored chapter') ;;
     *) return 64 ;;
   esac
-  if tap "$label"; then echo "QA_FAVORITE_AX_VISIBLE $label"; return; fi
-  key="$(printf '%s' "$label" | tr ' ' '-')"
+  AX_CAPTURE_SEQUENCE=$((AX_CAPTURE_SEQUENCE+1))
+  key="$(printf '%s' "$label" | tr ' ' '-')-$AX_CAPTURE_SEQUENCE"
   mkdir -p "$RUNNER_TEMP/ax-diagnostics"
   diagnostic_xml "$RUNNER_TEMP/ax-diagnostics/$key-before.xml"
   bounds="$(python3 favorite_ax_ocr.py bounds "$RUNNER_TEMP/ax-diagnostics/$key-before.xml" "$label")"

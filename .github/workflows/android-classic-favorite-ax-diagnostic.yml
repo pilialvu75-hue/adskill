@@ -5,6 +5,7 @@ on:
       - '.github/workflows/android-classic-favorite-ax-diagnostic.yml'
       - 'labs/gecko-trusted-request/fixture/favorite_ax_diag.sh'
       - 'labs/gecko-trusted-request/fixture/favorite_ax_ocr.py'
+      - 'labs/gecko-trusted-request/fixture/favorite_ax_selftest.sh'
 permissions:
   contents: read
 jobs:
@@ -81,7 +82,7 @@ jobs:
                   assert source.count(old)==count, (filename,label)
                   source=source.replace(old, f"tap_visual_if_ax_missing '{label}'")
               if filename=="favorite_resume_classic_qa.sh":
-                  source=Path("favorite_ax_diag.sh").read_text()+"\n"+source
+                  source=Path("favorite_ax_diag.sh").read_text()+"\n"+source+"\n"+Path("favorite_ax_selftest.sh").read_text()
               p.write_text(source)
           PY
           bash refresh_qa.sh
