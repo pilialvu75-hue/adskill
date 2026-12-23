@@ -15,6 +15,8 @@ on:
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayCosmeticAction.java
       - android/qa/tests/explicit-cosmetic.test.cjs
       - android/qa/tests/gecko-explicit-panel-qa.sh
+      - labs/gecko-trusted-request/fixture/refresh_proxy.py
+      - labs/gecko-trusted-request/fixture/refresh_qa.sh
       - .github/workflows/android-gecko-explicit-panel-product.yml
 permissions:
   contents: read
