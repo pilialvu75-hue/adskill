@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'android/app/build.gradle'
+      - 'android/app/src/everydayCandidate/AndroidManifest.xml'
       - '.github/workflows/ads-kill-beta26b18-generic-sign.yml'
       - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/Nexus*.java'
       - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java'
@@ -34,6 +35,9 @@ jobs:
           # Guard against new page/session reads in the dedicated native dialog.
           ! grep -E 'evaluateJavascript|GeckoSession|WebView|CookieManager|SharedPreferences|getPrimaryClip|loadUri|startActivity|HttpURLConnection|clearFlags' "$pkg/NexusGroupDialog.java"
           grep -F 'popup.item("◎", "AIVEXUS Nexus", true, this::showNexus)' "$pkg/EverydayBrowser.java"
+          # The one-shot view is a non-exported Activity, never a browser/session bridge.
+          grep -A2 'android:name="dev.aivexus.geckoprobe.NexusScreenshotActivity"' android/app/src/everydayCandidate/AndroidManifest.xml | grep -F 'android:exported="false"'
+          ! grep -E 'clearFlags|evaluateJavascript|GeckoSession|WebView|CookieManager|SharedPreferences|getPrimaryClip|loadUri|startActivity|HttpURLConnection' "$pkg/NexusScreenshotActivity.java"
   emulated-gecko:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

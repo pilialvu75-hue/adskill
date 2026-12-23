@@ -71,7 +71,7 @@ final class NativeStarterPack {
                 }
             } catch (RuntimeException ignored) { }
         }
-        new AlertDialog.Builder(activity)
+        new CaptureDialogBuilder(activity)
             .setTitle(UiPrefs.text(activity, "diag_title"))
             .setMessage(snapshot.toString())
             .setPositiveButton(android.R.string.ok, null).show();

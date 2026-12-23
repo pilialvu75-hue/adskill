@@ -1,6 +1,7 @@
 package dev.aivexus.geckoprobe;
 
 import android.app.Activity;
+import dev.aivexus.adskill.ScreenshotProtection;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -49,6 +50,8 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
+    private static final int NEXUS_SUMMARY = 421;
+    private Runnable nexusSummaryReturn;
     private Button pageTools;
     private android.widget.ImageButton homeTool, siteTool;
     private boolean keepRecent;
@@ -74,6 +77,7 @@ public final class EverydayBrowser extends Activity {
     @Override protected void onCreate(Bundle state) {
         dev.aivexus.adskill.BrowserStart.theme(this);
         super.onCreate(state);
+        ScreenshotProtection.apply(getWindow(), false);
         localHistory = new EverydayLocalHistory(this);
         var root = new LinearLayout(this);
         browserRoot = root;
@@ -111,7 +115,7 @@ public final class EverydayBrowser extends Activity {
                 if (site == null) return;
                 var expected = browserCommit;
                 long selectedVersion = selectionEpoch;
-                new android.app.AlertDialog.Builder(this)
+                new dev.aivexus.adskill.CaptureDialogBuilder(this)
                     .setTitle("Attivare il filtro per questo sito?")
                     .setMessage(site.origin() + "\\nSolo alcuni pixel di tracciamento di terze parti. Non è Brave Shields.")
                     .setNegativeButton("Annulla", null)
@@ -306,6 +310,7 @@ public final class EverydayBrowser extends Activity {
     private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
 
     private void renderPosition() {
+        ScreenshotProtection.apply(getWindow(), screenshotMandatory());
         if (nexusInterface != null) nexusInterface.protectIfContextChanged();
         refreshFavoriteToolbar();
         refreshAddressClear();
@@ -387,6 +392,7 @@ public final class EverydayBrowser extends Activity {
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession source, LoadRequest req) {
+                if (source == session && ScreenshotProtection.sensitiveAddress(req.uri)) ScreenshotProtection.apply(getWindow(), true);
                 if (source != candidate || tab.localStart || req.target == TARGET_WINDOW_NEW || !EverydayAddress.allowed(req.uri))
                     return GeckoResult.deny();
                 if (tab.mozillaTracking && EverydayMozillaProtection.excluded(req.uri)) {
@@ -505,20 +511,34 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }, this::nexusOrdinaryCaptureContext);
+                }, this::nexusOrdinaryCaptureContext, this::launchNexusSummary);
         nexusInterface.show();
     }
 
-    // Only classify native session state; never expose or inspect a website's content or identity.
-    private boolean nexusOrdinaryCaptureContext() {
-        if (!visible || session == null || !tabs.containsKey(session) || tabs.isEmpty()
-                || isFinishing() || isDestroyed() || getWindow() == null
-                || (getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0)
-            return false;
-        for (var entry : tabs.entrySet()) {
-            if (entry.getValue().access.active() || entry.getKey().getSettings().getUsePrivateMode()) return false;
+    // A one-shot fullscreen Activity receives only typed redacted counts and local serials.
+    // The host's mandatory screenshot protection is never removed for this operation.
+    private void launchNexusSummary(NexusGroupDialog.Summary summary, Runnable back) {
+        if (!nexusOrdinaryCaptureContext() || nexusSummaryReturn != null) { back.run(); return; }
+        nexusSummaryReturn = back;
+        try {
+            startActivityForResult(NexusScreenshotActivity.intent(this, summary), NEXUS_SUMMARY);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            nexusSummaryReturn = null;
+            back.run();
         }
-        return true;
+    }
+
+    // Only classify native session state; never expose or inspect a website's content or identity.
+    private boolean screenshotMandatory() {
+        for (var entry : tabs.entrySet()) {
+            if (entry.getValue().access.active() || entry.getKey().getSettings().getUsePrivateMode()
+                    || ScreenshotProtection.sensitiveAddress(entry.getValue().address)) return true;
+        }
+        return ScreenshotProtection.sensitiveAddress(current);
+    }
+    private boolean nexusOrdinaryCaptureContext() {
+        return visible && session != null && tabs.containsKey(session) && !isFinishing() && !isDestroyed()
+                && ScreenshotProtection.canSuspend(getWindow()) && !screenshotMandatory();
     }
 
     private void reopenClosedTab() {
@@ -627,7 +647,7 @@ public final class EverydayBrowser extends Activity {
                         "HTTPS address. Certificate status not shown.",
                         "Dirección HTTPS. No se muestra el estado del certificado."));
         if (EverydayMozillaProtection.standard(runtime)) message.append("\n\n").append(mozillaStatus(session));
-        new android.app.AlertDialog.Builder(this)
+        new dev.aivexus.adskill.CaptureDialogBuilder(this)
                 .setTitle(menuText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"))
                 .setMessage(message.toString())
                 .setPositiveButton(menuText("Chiudi", "Fermer", "Close", "Cerrar"), null)
@@ -731,7 +751,7 @@ public final class EverydayBrowser extends Activity {
                             } else if (canEnableMozilla(selected, selectedTab)) {
                                 var proof = browserCommit;
                                 long selection = selectionEpoch;
-                                new android.app.AlertDialog.Builder(this)
+                                new dev.aivexus.adskill.CaptureDialogBuilder(this)
                                         .setTitle("Protezione antitracciamento Mozilla")
                                         .setMessage("Modalità standard, solo per questa scheda finché resta aperta. "
                                                 + "Non è Brave Shields e non blocca gli annunci nei video. "
@@ -776,6 +796,8 @@ public final class EverydayBrowser extends Activity {
         popup.item("◎", menuText("Lettore Tor integrato (solo testo)", "Lecteur Tor intégré (texte seul)",
                 "Built-in Tor reader (text only)", "Lector Tor integrado (solo texto)"), true,
                 () -> startActivity(new android.content.Intent(this, dev.aivexus.adskill.TorReaderActivity.class)));
+        popup.item("▣", ScreenshotProtection.label(this), !screenshotMandatory(),
+                () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::renderPosition));
         popup.show();
     }
 
@@ -830,7 +852,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void showRecent() {
-        var dialog = new android.app.AlertDialog.Builder(this).setTitle("Cronologia della scheda");
+        var dialog = new dev.aivexus.adskill.CaptureDialogBuilder(this).setTitle("Cronologia della scheda");
         if (!keepRecent) {
             dialog.setMessage("Disattivata. Se la attivi, ricorda solo i siti visitati da ora in poi. "
                     + "Si cancella chiudendo la scheda o l’app.").setPositiveButton("Attiva cronologia",
@@ -855,7 +877,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void showLocalHistory() {
-        var dialog = new android.app.AlertDialog.Builder(this)
+        var dialog = new dev.aivexus.adskill.CaptureDialogBuilder(this)
                 .setTitle("Cronologia sul dispositivo");
         if (!localHistory.enabled()) {
             dialog.setMessage("Disattivata. Ricorda fino a 30 home HTTPS su questo dispositivo, "
@@ -994,6 +1016,7 @@ public final class EverydayBrowser extends Activity {
     private void loadAddress(String url) { loadAddress(url, null); }
 
     private void loadAddress(String url, dev.aivexus.adskill.FavoriteResume.ReadingSession reading) {
+        if (ScreenshotProtection.sensitiveAddress(url)) ScreenshotProtection.apply(getWindow(), true);
         var tab = tabs.get(session);
         if (tab == null) return;
         if (tab.mozillaTracking && EverydayMozillaProtection.excluded(url)) {
@@ -1176,6 +1199,11 @@ public final class EverydayBrowser extends Activity {
         renderPosition();
         if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();
+        if (nexusSummaryReturn != null) {
+            Runnable back = nexusSummaryReturn;
+            nexusSummaryReturn = null;
+            back.run();
+        }
     }
 
     @Override protected void onPause() {
@@ -1254,6 +1282,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == NEXUS_SUMMARY) return; // resume reopens the prior local workspace
         if (request == PICK_SAVED) {
             if (result != RESULT_OK || data == null || session == null) return;
             openFavorite(dev.aivexus.adskill.SavedLinksActivity.FavoriteOpen.from(data));
@@ -1263,6 +1292,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        nexusSummaryReturn = null;
         cosmetic.dispose();
         if (findBar != null) findBar.close();
         invalidateDownloads(false);

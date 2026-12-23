@@ -12,7 +12,7 @@ final class NexusGroup {
     enum Role { OWNER, EVIDENCE, EXTERNAL }
     enum Alias { NONE, DUDU, CHATGPT, GEMINI, CLAUDE, GROK, GITHUB, AI_CODER, WHATSAPP, YOUTUBE }
     enum Scope { AUDIT_READ, PROPOSE, BRANCH_PR, MERGE }
-    record Message(long id, int source, Alias alias, Role role, Kind kind, String payload) {}
+    record Message(long id, int source, Alias alias, String customLabel, Role role, Kind kind, String payload) {}
     record IntentPermission(int participant, String repository, Scope scope) {}
     record Preview(int recipient, Kind kind, String payload, long revision) {}
     private static final int MAX_TABS = 4;
@@ -21,8 +21,8 @@ final class NexusGroup {
             "(?is)(?:-----BEGIN [^-]+PRIVATE KEY-----|\\bgh[pousr]_[A-Za-z0-9_]{12,}|\\bgithub_pat_[A-Za-z0-9_]{12,}|\\bsk-[A-Za-z0-9_-]{12,}|(?:authorization|cookie|api[_ -]?key|password|token)\\s*[:=]\\s*[^\\s]+|\\bBearer\\s+[^\\s]+)");
     private final Set<Integer> participants = new LinkedHashSet<>();
     private long revision, messageId;
-    private boolean captureOptIn;
     private final java.util.Map<Integer, Alias> aliases = new java.util.HashMap<>();
+    private final java.util.Map<Integer, String> customLabels = new java.util.HashMap<>();
     private final java.util.List<Message> messages = new java.util.ArrayList<>();
     private final Set<IntentPermission> localIntents = new LinkedHashSet<>();
 
@@ -47,17 +47,13 @@ final class NexusGroup {
     void forget(int closed) { if (participants.remove(closed)) { revision++; prune(); } }
     private void prune() {
         aliases.keySet().retainAll(participants);
+        customLabels.keySet().retainAll(participants);
         localIntents.removeIf(p -> !participants.contains(p.participant()));
     }
-    boolean captureOptIn() { return captureOptIn; }
-    boolean setCaptureOptIn(boolean enabled, boolean ordinaryContext) {
-        captureOptIn = enabled && ordinaryContext;
-        return !enabled || captureOptIn;
-    }
     void clear() {
-        captureOptIn = false;
         participants.clear();
         aliases.clear();
+        customLabels.clear();
         messages.clear();
         localIntents.clear();
         revision++;
@@ -65,7 +61,20 @@ final class NexusGroup {
     Alias alias(int participant) { return aliases.getOrDefault(participant, Alias.NONE); }
     boolean label(int participant, Alias alias, Collection<Integer> live) {
         if (alias == null || !participants(live).contains(participant)) return false;
+        customLabels.remove(participant);
         if (alias == Alias.NONE) aliases.remove(participant); else aliases.put(participant, alias);
+        revision++;
+        return true;
+    }
+    String customLabel(int participant) { return customLabels.getOrDefault(participant, ""); }
+    boolean labelCustom(int participant, String input, Collection<Integer> live) {
+        if (!participants(live).contains(participant) || input == null) return false;
+        String label = input.trim();
+        if (label.isEmpty() || label.length() > 32 || label.codePoints().anyMatch(c ->
+                Character.isISOControl(c) || Character.getType(c) == Character.FORMAT)
+                || label.contains("://") || label.contains("@") || OBVIOUS_SECRET.matcher(label).find()) return false;
+        aliases.remove(participant);
+        customLabels.put(participant, label);
         revision++;
         return true;
     }
@@ -77,7 +86,7 @@ final class NexusGroup {
         if (role == null || messages.size() >= 20 || (role == Role.OWNER ? source != 0 : !participants.contains(source))) return null;
         var payload = normalize(kind, manual);
         if (payload == null) return null;
-        var message = new Message(++messageId, source, alias(source), role, kind, payload);
+        var message = new Message(++messageId, source, alias(source), customLabel(source), role, kind, payload);
         messages.add(message);
         return message;
     }

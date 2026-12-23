@@ -97,17 +97,25 @@ public final class NexusGroupTest {
             if (surface != NexusCapturePolicy.Surface.REDACTED_GROUP && surface != NexusCapturePolicy.Surface.GROUP_SETUP
                     && surface != NexusCapturePolicy.Surface.WORKSPACE) check(!NexusCapturePolicy.allow(true, true, surface));
         }
-        check(!group.captureOptIn());
-        check(group.setCaptureOptIn(true, true) && group.captureOptIn());
-        check(!group.setCaptureOptIn(true, false) && !group.captureOptIn());
-        check(group.setCaptureOptIn(true, true));
-        check(group.setCaptureOptIn(false, true) && !group.captureOptIn());
         check(group.select(List.of(1,2), all));
         check(group.label(1, NexusGroup.Alias.CHATGPT, all));
         check(group.alias(1) == NexusGroup.Alias.CHATGPT && group.alias(1) != NexusGroup.Alias.DUDU);
-        check(group.setCaptureOptIn(true, true));
+        check(group.labelCustom(1, "Dudù locale", all));
+        check(group.customLabel(1).equals("Dudù locale") && group.alias(1) == NexusGroup.Alias.NONE);
+        check(!group.labelCustom(1, "https://private.example", all));
+        check(!group.labelCustom(1, "name\nline", all));
+        check(!group.labelCustom(1, "ghp_abcdefghijklmnopqrstuvwxyz", all));
+        check(!group.labelCustom(1, "x".repeat(33), all));
+        check(!group.labelCustom(3, "Outside", all));
+        var customMessage = group.add(NexusGroup.Role.EXTERNAL, 1, NexusGroup.Kind.TEXT, "Selected by owner", all);
+        check(customMessage != null && customMessage.customLabel().equals("Dudù locale"));
+        check(group.labelCustom(1, "Gemini personale", all));
+        check(customMessage.customLabel().equals("Dudù locale"));
+        check(group.label(1, NexusGroup.Alias.CHATGPT, all) && group.customLabel(1).isEmpty());
+        check(group.labelCustom(1, "Name", all));
+        group.forget(1);
+        check(group.customLabel(1).isEmpty() && !group.labelCustom(1, "Other", all));
         group.clear();
-        check(!group.captureOptIn());
         check(group.messageCount() == 0);
         System.out.println("PASS: " + checks + " Nexus local membership, privacy and preview checks");
     }

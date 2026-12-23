@@ -74,6 +74,10 @@ PY
 cd "$work"
 # Stable shared launcher, app sandbox, ephemeral trust and closed proxy.
 source ./harness.sh
+# Owner-controlled synthetic screenshot opt-in; production default remains protected.
+tap 'Browser menu'
+tap 'Pause screenshot protection'
+tap 'Allow for this session'
 go cosmetic-qa
 wait_count COSMETIC_PAGE 1
 wait_marker COSMETIC_READY

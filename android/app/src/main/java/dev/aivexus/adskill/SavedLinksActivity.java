@@ -39,8 +39,14 @@ public final class SavedLinksActivity extends Activity {
     private long generation;
     private String feedback = "";
 
+    @Override protected void onResume() {
+        super.onResume();
+        ScreenshotProtection.apply(getWindow(), false);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        ScreenshotProtection.apply(getWindow(), false);
         store = SavedLinkDatabase.get(this);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -194,7 +200,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void actions(SavedLinkDatabase.Entry entry) {
-        new AlertDialog.Builder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
+        new CaptureDialogBuilder(this).setTitle(entry.title.isEmpty() ? "Link salvato" : entry.title)
             .setItems(new String[] {"Apri nella navigazione protetta", "Rinomina…", "Elimina…"},
                 (dialog, which) -> {
                     if (which == 0) open(entry.url);
@@ -220,7 +226,7 @@ public final class SavedLinksActivity extends Activity {
         TextView note = new TextView(this);
         note.setText("Lascia vuoto per mostrare di nuovo l’indirizzo.");
         form.addView(note);
-        new AlertDialog.Builder(this).setTitle("Rinomina link salvato").setView(form)
+        new CaptureDialogBuilder(this).setTitle("Rinomina link salvato").setView(form)
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Salva", (dialog, which) -> {
                 String title = name.getText().toString();
@@ -252,7 +258,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void confirmDelete(SavedLinkDatabase.Entry entry) {
-        new AlertDialog.Builder(this).setTitle("Eliminare questo link?")
+        new CaptureDialogBuilder(this).setTitle("Eliminare questo link?")
             .setMessage(entry.url).setNegativeButton("Annulla", null)
             .setPositiveButton("Elimina", (dialog, which) -> SavedLinkDatabase.IO.execute(() -> {
                 String result;

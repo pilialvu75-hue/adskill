@@ -1,11 +1,10 @@
 package dev.aivexus.geckoprobe;
 
 import android.app.Activity;
+import dev.aivexus.adskill.ScreenshotProtection;
 import android.app.AlertDialog;
 import android.app.Dialog;
-import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.view.Window;
 import java.util.Collection;
 import java.util.function.BooleanSupplier;
 import android.content.ClipData;
@@ -36,11 +35,14 @@ final class NexusGroupDialog {
     private final Supplier<List<Integer>> live;
     private final IntConsumer openTab;
     private final BooleanSupplier ordinaryCaptureContext;
+    private final SummaryLauncher summaryLauncher;
+    record Summary(int[] ids, int[] presets, boolean[] members, boolean[] custom, int count) {}
+    interface SummaryLauncher { void open(Summary summary, Runnable back); }
     private Dialog captureWindow;
     NexusGroupDialog(Activity host, NexusGroup group, Supplier<List<Integer>> live, IntConsumer openTab,
-                     BooleanSupplier ordinaryCaptureContext) {
+                     BooleanSupplier ordinaryCaptureContext, SummaryLauncher summaryLauncher) {
         this.host = host; this.group = group; this.live = live; this.openTab = openTab;
-        this.ordinaryCaptureContext = ordinaryCaptureContext;
+        this.ordinaryCaptureContext = ordinaryCaptureContext; this.summaryLauncher = summaryLauncher;
     }
     private String tr(String it, String fr, String en, String es) {
         return switch (BrowserStart.language(host)) {
@@ -52,7 +54,9 @@ final class NexusGroupDialog {
     }
     private String label(int id) {
         var alias = group.alias(id);
-        return tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + id + (alias == NexusGroup.Alias.NONE ? "" : " · " + aliasName(alias));
+        String custom = group.customLabel(id);
+        return tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + id + (!custom.isEmpty() ? " · " + custom
+                : alias == NexusGroup.Alias.NONE ? "" : " · " + aliasName(alias));
     }
     private String aliasName(NexusGroup.Alias alias) {
         return switch (alias) {
@@ -82,14 +86,12 @@ final class NexusGroupDialog {
     }
     void protectIfContextChanged() {
         if (!ordinaryCaptureContext.getAsBoolean()) {
-            group.setCaptureOptIn(false, false);
             if (captureWindow != null) secure(captureWindow);
         }
     }
     private boolean ordinaryCaptureEnabled(NexusCapturePolicy.Surface surface) {
         boolean ordinary = ordinaryCaptureContext.getAsBoolean();
-        if (!ordinary) group.setCaptureOptIn(false, false);
-        return NexusCapturePolicy.allow(group.captureOptIn(), ordinary, surface);
+        return NexusCapturePolicy.allow(ScreenshotProtection.suspended(), ordinary, surface);
     }
     private void showManagement(AlertDialog dialog, NexusCapturePolicy.Surface surface) {
         boolean allowed = ordinaryCaptureEnabled(surface);
@@ -212,7 +214,8 @@ final class NexusGroupDialog {
             String source = tr("Tu", "Vous", "You", "Tú");
             if (message.role() != NexusGroup.Role.OWNER) {
                 source = tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + message.source()
-                        + (message.alias() == NexusGroup.Alias.NONE ? "" : " · " + aliasName(message.alias()));
+                        + (!message.customLabel().isEmpty() ? " · " + message.customLabel()
+                            : message.alias() == NexusGroup.Alias.NONE ? "" : " · " + aliasName(message.alias()));
                 source += message.role() == NexusGroup.Role.EXTERNAL
                         ? tr(" · risposta copiata da te (non verificata)", " · réponse copiée par vous (non vérifiée)",
                             " · response pasted by you (unverified)", " · respuesta pegada por ti (no verificada)")
@@ -242,7 +245,7 @@ final class NexusGroupDialog {
     }
     private void captureControls(Collection<Integer> selected, Runnable back) {
         if (!active()) return;
-        String[] actions = {toggleLabel(group.captureOptIn()), captureLabel()};
+        String[] actions = {toggleLabel(ScreenshotProtection.suspended()), captureLabel()};
         var d = new AlertDialog.Builder(host).setTitle(tr("Protezione screenshot", "Protection captures",
                 "Screenshot protection", "Protección de capturas"))
                 .setItems(actions, (dlg, which) -> {
@@ -252,22 +255,22 @@ final class NexusGroupDialog {
     }
     private void toggleCapture(Runnable back) {
         if (!active()) return;
-        if (group.captureOptIn()) {
-            group.setCaptureOptIn(false, false);
+        if (ScreenshotProtection.suspended()) {
+            ScreenshotProtection.choose(host, false, () -> !ordinaryCaptureContext.getAsBoolean());
             back.run();
             return;
         }
         if (!ordinaryCaptureContext.getAsBoolean()) { back.run(); return; }
         var warning = new AlertDialog.Builder(host)
                 .setTitle(toggleLabel(false))
-                .setMessage(tr("La schermata ordinaria del gruppo potrà mostrare in uno screenshot etichette e messaggi visibili. Non condividere dati privati. Vale solo per questa sessione Nexus, puoi riattivare la protezione; input, anteprime, repository e schede protette restano sicuri.",
-                        "La vue ordinaire du groupe pourra être capturée avec étiquettes et messages visibles. Ne partagez pas de données privées. Cette session Nexus seulement; saisies, aperçus, dépôts et onglets protégés restent sécurisés.",
-                        "Screenshots of the ordinary group can include visible labels and messages. Do not share private data. This Nexus session only; you can restore protection. Inputs, previews, repository controls and protected tabs stay secure.",
-                        "Las capturas del grupo ordinario pueden incluir etiquetas y mensajes visibles. No compartas datos privados. Solo esta sesión Nexus; entradas, vistas previas, repositorios y pestañas protegidas siguen seguras."))
+                .setMessage(tr("La schermata ordinaria del gruppo potrà mostrare in uno screenshot etichette e messaggi visibili. Non condividere dati privati. Vale in tutte le schermate ordinarie ADS Kill per questa sessione, puoi riattivare la protezione; input, anteprime, repository e schede protette restano sicuri.",
+                        "La vue ordinaire du groupe pourra être capturée avec étiquettes et messages visibles. Ne partagez pas de données privées. Écrans ordinaires ADS Kill pour cette session; saisies, aperçus, dépôts et onglets protégés restent sécurisés.",
+                        "Screenshots of the ordinary group can include visible labels and messages. Do not share private data. Ordinary ADS Kill screens for this session; you can restore protection. Inputs, previews, repository controls and protected tabs stay secure.",
+                        "Las capturas del grupo ordinario pueden incluir etiquetas y mensajes visibles. No compartas datos privados. Pantallas ordinarias ADS Kill durante esta sesión; entradas, vistas previas, repositorios y pestañas protegidas siguen seguras."))
                 .setNegativeButton(cancel(), (dlg,w) -> back.run())
                 .setPositiveButton(tr("Consenti in questa sessione", "Autoriser pour cette session",
                         "Allow for this session", "Permitir en esta sesión"), (dlg,w) -> {
-                    group.setCaptureOptIn(true, ordinaryCaptureContext.getAsBoolean());
+                    ScreenshotProtection.choose(host, true, () -> !ordinaryCaptureContext.getAsBoolean());
                     back.run();
                 }).create();
         secure(warning); warning.show(); secure(warning);
@@ -290,90 +293,32 @@ final class NexusGroupDialog {
                 .setNegativeButton(cancel(), (dlg,w) -> back.run())
                 .setPositiveButton(tr("Consenti solo questa anteprima", "Autoriser cet aperçu uniquement",
                         "Allow this preview only", "Permitir solo esta vista previa"),
-                        (dlg,w) -> showRedactedScreenshot(true, snapshot, back)).create();
+                        (dlg,w) -> {
+                            dlg.dismiss();
+                            host.getWindow().getDecorView().post(() -> showRedactedScreenshot(true, snapshot, back));
+                        }).create();
+        if (warning.getWindow() != null) warning.getWindow().setWindowAnimations(0);
         secure(warning);
         warning.show();
         secure(warning);
     }
-    /**
-     * Opaque local summary: generic serials, user labels, membership and message count ONLY.
-     * No capture API, page pixels or private payload. Never changes the host or any secure dialog.
-     */
+    /** Only bounded tab IDs, fixed preset ordinals, booleans and count leave this dialog. */
     private void showRedactedScreenshot(boolean explicitOptIn, Collection<Integer> selected, Runnable back) {
         if (!active()) return;
         if (!NexusCapturePolicy.allow(explicitOptIn, ordinaryCaptureContext.getAsBoolean(),
                 NexusCapturePolicy.Surface.REDACTED_GROUP)) { back.run(); return; }
-        final int bg = 0xff162134;
-        var dialog = new Dialog(host, android.R.style.Theme_Material_Light_NoActionBar);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setCanceledOnTouchOutside(false);
-        var shell = new LinearLayout(host);
-        shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackgroundColor(bg);
-        shell.setPadding(24, 24, 24, 24);
-        shell.setSaveEnabled(false);
-        var scroll = new ScrollView(host);
-        scroll.setFillViewport(true);
-        var panel = new LinearLayout(host);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setSaveEnabled(false);
-        scroll.addView(panel);
-        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        summaryLine(panel, "AIVEXUS Nexus · " + captureLabel(), true);
-        summaryLine(panel, tr("Anteprima condivisibile · solo etichette e conteggi",
-                "Aperçu partageable · étiquettes et décomptes uniquement",
-                "Shareable preview · labels and counts only",
-                "Vista previa compartible · solo etiquetas y recuentos"), false);
-        for (int id : live.get()) {
-            String state = selected.contains(id)
-                    ? tr("Nel gruppo", "Dans le groupe", "In group", "En el grupo")
-                    : tr("Non selezionata", "Non sélectionné", "Not selected", "No seleccionada");
-            summaryLine(panel, label(id) + " · " + state, false);
+        var ids = live.get();
+        if (ids.isEmpty() || ids.size() > 4) { back.run(); return; }
+        int[] serials = new int[ids.size()], presets = new int[ids.size()];
+        boolean[] members = new boolean[ids.size()], custom = new boolean[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i);
+            serials[i] = id;
+            custom[i] = !group.customLabel(id).isEmpty();
+            presets[i] = custom[i] ? NexusGroup.Alias.NONE.ordinal() : group.alias(id).ordinal();
+            members[i] = selected.contains(id);
         }
-        summaryLine(panel, tr("Messaggi locali: ", "Messages locaux : ", "Local messages: ", "Mensajes locales: ")
-                + group.messageCount(), false);
-        summaryLine(panel, tr("Testo, cronologia, URL, titoli dei siti, repository e credenziali non mostrati.",
-                "Texte, historique, URL, titres des sites, dépôts et identifiants non affichés.",
-                "Text, history, URLs, site titles, repositories and credentials are not shown.",
-                "No se muestran textos, historial, URL, títulos de sitios, repositorios ni credenciales."), false);
-        summaryLine(panel, tr("Account non collegati. Nulla viene inviato automaticamente.",
-                "Comptes non liés. Aucun envoi automatique.",
-                "Accounts not connected. Nothing is sent automatically.",
-                "Cuentas no conectadas. No se envía nada automáticamente."), false);
-        var close = new Button(host);
-        close.setText(tr("Torna al gruppo protetto", "Retour au groupe protégé", "Return to protected group", "Volver al grupo protegido"));
-        close.setAllCaps(false);
-        close.setOnClickListener(v -> dialog.dismiss());
-        shell.addView(close, new LinearLayout.LayoutParams(-1,-2));
-        dialog.setContentView(shell);
-        var window = dialog.getWindow();
-        // Fail closed rather than clearing inherited/external security.
-        if (window == null || (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
-            back.run(); return;
-        }
-        window.setBackgroundDrawable(new ColorDrawable(bg));
-        window.setWindowAnimations(0);
-        window.setStatusBarColor(bg);
-        window.setNavigationBarColor(bg);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        dialog.setOnDismissListener(ignored -> {
-            shell.removeAllViews();
-            if (captureWindow == dialog) captureWindow = null;
-            if (active()) back.run();
-        });
-        captureWindow = dialog;
-        dialog.show();
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
-        protectIfContextChanged();
-    }
-    private void summaryLine(LinearLayout panel, String text, boolean heading) {
-        var row = new TextView(host);
-        row.setSaveEnabled(false);
-        row.setText(text);
-        row.setTextSize(heading ? 22 : 16);
-        row.setTextColor(Color.WHITE);
-        row.setPadding(12, 12, 12, 8);
-        panel.addView(row);
+        summaryLauncher.open(new Summary(serials, presets, members, custom, group.messageCount()), back);
     }
     private void confirmClearGroup() {
         var d = new AlertDialog.Builder(host).setTitle(tr("Svuotare gruppo e messaggi locali?", "Vider le groupe et les messages locaux ?",
@@ -400,13 +345,34 @@ final class NexusGroupDialog {
                 .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) -> {
                     int id = ids.get(which);
                     var aliases = NexusGroup.Alias.values();
-                    var names = java.util.Arrays.stream(aliases).map(this::aliasName).toArray(String[]::new);
+                    var names = new String[aliases.length + 1];
+                    names[0] = tr("Personalizza etichetta…", "Personnaliser l’étiquette…", "Customize label…", "Personalizar etiqueta…");
+                    for (int i = 0; i < aliases.length; i++) names[i + 1] = aliasName(aliases[i]);
                     var picker = new AlertDialog.Builder(host).setTitle(label(id))
-                            .setItems(names, (p, pick) -> { group.label(id, aliases[pick], live.get()); workspace(); })
+                            .setItems(names, (p, pick) -> {
+                                if (pick == 0) editAlias(id); else { group.label(id, aliases[pick - 1], live.get()); workspace(); }
+                            })
                             .setNegativeButton(cancel(), (p,w) -> workspace()).create();
                     secure(picker); picker.show(); secure(picker);
                 }).setNegativeButton(cancel(), (dlg,w) -> workspace()).create();
         secure(d); d.show(); secure(d);
+    }
+    private void editAlias(int id) {
+        if (!active()) return;
+        var input = manualInput(32);
+        input.setSingleLine(true);
+        input.setText(group.customLabel(id));
+        if (input.length() == 0 && group.alias(id) != NexusGroup.Alias.NONE) input.setText(aliasName(group.alias(id)));
+        input.setSelectAllOnFocus(true);
+        input.setHint(tr("Nome locale (max 32)", "Nom local (32 max)", "Local name (max 32)", "Nombre local (máx. 32)"));
+        var editor = new AlertDialog.Builder(host).setTitle(tr("Modifica etichetta locale", "Modifier l’étiquette locale", "Edit local label", "Editar etiqueta local"))
+                .setView(input).setNegativeButton(cancel(), (dlg,w) -> workspace())
+                .setPositiveButton(tr("Salva", "Enregistrer", "Save", "Guardar"), null).create();
+        secure(editor); editor.show(); secure(editor);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (group.labelCustom(id, input.getText().toString(), live.get())) { editor.dismiss(); workspace(); }
+            else input.setError(tr("Nome non valido", "Nom non valide", "Invalid name", "Nombre no válido"));
+        });
     }
     private void chooseSource(NexusGroup.Role role) {
         var ids = group.participants(live.get());

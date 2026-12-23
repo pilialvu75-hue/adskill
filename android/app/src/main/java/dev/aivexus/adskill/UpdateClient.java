@@ -212,7 +212,7 @@ final class UpdateClient {
     static void requestInstall(Activity activity) {
         if (Build.VERSION.SDK_INT >= 26
             && !activity.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(activity)
+            new CaptureDialogBuilder(activity)
                 .setTitle("Autorizzazione installazione")
                 .setMessage("Android richiede una tua autorizzazione per installare "
                     + "aggiornamenti da Ads Kill. Dopo averla concessa, premi di nuovo Installa.")
@@ -233,7 +233,7 @@ final class UpdateClient {
         try {
             activity.startActivity(install);
         } catch (ActivityNotFoundException e) {
-            new AlertDialog.Builder(activity)
+            new CaptureDialogBuilder(activity)
                 .setMessage("Installatore Android non disponibile.")
                 .setPositiveButton("OK", null).show();
         }
