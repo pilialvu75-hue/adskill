@@ -256,3 +256,44 @@ nexus.ClearMessages();
 Verify(nexus.Messages.Count==0 && nexus.Forward(nexusOwner.Id,3,liveTabs)==null,"Nexus clear timeline");
 nexus.Clear();
 Verify(nexus.Participants(liveTabs).Count==0 && nexus.Messages.Count==0,"Nexus clear group without persistence");
+
+const string proposalOrigin = "https://duckduckgo.com";
+const string proposalSource = "https://duckduckgo.com/?q=fixture%20navigation";
+const string proposalTarget = "https://example.net/read/1";
+Verify(BrowserAddress.DirectLinkProposal(proposalSource, proposalTarget, proposalOrigin, true, false, true) == proposalTarget,
+    "a direct external result may be proposed; native confirmation is still required");
+Verify(BrowserAddress.DirectLinkProposal("https://example.org/article", proposalTarget, "https://example.org", true, false, true) == proposalTarget,
+    "other eligible completed public pages may propose a direct link");
+Verify(BrowserAddress.DirectLinkProposal(proposalSource, proposalTarget, proposalOrigin, false, false, true) is null &&
+    BrowserAddress.DirectLinkProposal(proposalSource, proposalTarget, proposalOrigin, true, true, true) is null &&
+    BrowserAddress.DirectLinkProposal(proposalSource, proposalTarget, proposalOrigin, true, false, false) is null &&
+    BrowserAddress.DirectLinkProposal(proposalSource, proposalTarget, "https://example.org", true, false, true) is null,
+    "programmatic, redirected, history/reload, and unapproved source requests cannot propose");
+foreach (var blocked in new[] {
+    "https://example.net/out", "https://example.net/redirect/path", "https://example.net/%72edirect",
+    "https://example.net/read?token=sample", "https://example.net/read#part", "https://example.net/account/read",
+    "https://name:password@example.net/", "https://@example.net", "https://auth.example.net/",
+    "https://example.net:81/", "https://127.0.0.1/", "https://example.test/", "http://example.net/",
+    "https://duckduckgo.com/read", "https://example.net/" + new string('a', 256) })
+    Verify(BrowserAddress.DirectLinkProposal(proposalSource, blocked, proposalOrigin, true, false, true) is null,
+        "do not propose an unsafe, ambiguous, overly long, or same-origin URL");
+foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://access.example.org/",
+    "https://example.org/read?token=sample", "https://duckduckgo.com/?q=test&token=sample",
+    "https://duckduckgo.com/?q=https%3A%2F%2Fexample.org" })
+    Verify(BrowserAddress.DirectLinkProposal(unavailable, proposalTarget,
+        new Uri(unavailable).GetLeftPart(UriPartial.Authority), true, false, true) is null,
+        "authentication-like or non-resolver query pages cannot propose links");
+const string publicVideo = "https://www.youtube.com/watch?v=QwErTyUiOp1";
+Verify(BrowserAddress.DirectLinkProposal(proposalSource, publicVideo, proposalOrigin, true, false, true) == publicVideo,
+    "only the exact public YouTube watch ID can be proposed");
+Verify(BrowserAddress.ConfirmedDirectPage(publicVideo) == publicVideo &&
+    SavedSites.Page(publicVideo) is null,
+    "confirmed watch destinations never become saved/reopenable query locators");
+foreach (var blockedVideo in new[] {
+    "https://www.youtube.com/watch?v=short", "https://www.youtube.com/watch?v=QwErTyUiOp1&token=sample",
+    "https://www.youtube.com/watch?v=QwErTyUiOp1&list=sample", "https://www.youtube.com/watch?v=QwErTyUiOp1#t=10",
+    "https://www.youtube.com/watch?x=sample&v=QwErTyUiOp1", "https://www.youtube.com/watch?v=QwErTyUiOp%31",
+    "https://www.youtube.com.evil.example.net/watch?v=QwErTyUiOp1", "https://youtube.com:443/watch?v=QwErTyUiOp1",
+    "https://name@www.youtube.com/watch?v=QwErTyUiOp1", "https://www.youtube.com/redirect?v=QwErTyUiOp1" })
+    Verify(BrowserAddress.DirectLinkProposal(proposalSource, blockedVideo, proposalOrigin, true, false, true) is null,
+        "do not propose arbitrary YouTube or lookalike query/redirect destinations");
