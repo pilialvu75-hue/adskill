@@ -1165,6 +1165,17 @@ public final class ProtectedBrowserActivity extends Activity {
         return SavedHomeShortcut.page(url) != null ? url : null;
     }
 
+    /** The overflow fallback suggests a site only, never a document or reading proof. */
+    private String manualFavoriteSite(Tab tab) {
+        if (tab == null || !resumed || !isActive(tab) || isHome(tab) || tab.forcedHome
+                || tab.guard.closed() || tab.guard.pending() != null || authSuspendsReader(tab)
+                || tab.clearOnPublicCommit || tab.mainFrameFailed) return null;
+        String url = tab.web.getUrl();
+        if (url == null || !url.equals(tab.address) || !url.contentEquals(address.getText())
+                || ScreenshotProtection.sensitiveAddress(url) || !tab.guard.allows(BrowserGuard.https(url))) return null;
+        return SavedHomeShortcut.siteForExplicitSave(url);
+    }
+
     private boolean screenshotMandatory() {
         Tab tab = tabs.active();
         return tab != null && (authSuspendsReader(tab) || tab.clearOnPublicCommit
@@ -1207,6 +1218,19 @@ public final class ProtectedBrowserActivity extends Activity {
                         if (savedFavorite.saved()) SavedLinksActivity.editFavorite(this, savedFavorite.savedUrl(), stillSelected);
                         else saveCurrentPage();
                     });
+        } else {
+            String origin = manualFavoriteSite(tab);
+            if (origin != null) {
+                String offeredUrl = tab.web.getUrl();
+                long navigation = tab.readerNavigation, selection = selectionEpoch;
+                java.util.function.BooleanSupplier stillSelected = () ->
+                        isActive(tab) && navigation == tab.readerNavigation && selection == selectionEpoch
+                        && offeredUrl.equals(tab.web.getUrl()) && origin.equals(manualFavoriteSite(tab));
+                menuAction(menu, chromeText("Aggiungi ai preferiti", "Ajouter aux favoris",
+                        "Add to favorites", "Añadir a favoritos"), true, () ->
+                        SavedLinksActivity.confirmPublicOriginFavorite(this, origin, stillSelected,
+                                this::reloadFavoriteToolbar));
+            }
         }
         if (tab != null && tab.reading != null && currentFavoriteTarget(tab) != null) {
             var reading = tab.reading;
