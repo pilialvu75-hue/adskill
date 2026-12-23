@@ -491,6 +491,36 @@ public final class SavedLinksActivity extends Activity {
         });
     }
 
+    /**
+     * Only the explicit overflow action opens this confirmation. The caller owns
+     * the live browser-tab/navigation lease. A site shortcut is not page proof.
+     */
+    public static void confirmPublicOriginFavorite(Activity activity, String origin,
+            java.util.function.BooleanSupplier stillSelected, Runnable changed) {
+        if (origin == null || !origin.equals(SavedHomeShortcut.siteForExplicitSave(origin))
+                || ScreenshotProtection.sensitiveAddress(origin) || !stillSelected.getAsBoolean()) return;
+        new CaptureDialogBuilder(activity)
+                .setTitle(favoriteText(activity, true, "Aggiungi ai preferiti", "Ajouter aux favoris",
+                        "Add to favorites", "Añadir a favoritos"))
+                .setMessage(origin + "\n\n" + favoriteText(activity, true,
+                        "Salva solo l’indirizzo iniziale del sito, senza la pagina attuale, i parametri o la conversazione.",
+                        "Enregistrer uniquement l’adresse initiale du site, sans la page actuelle, les paramètres ni la conversation.",
+                        "Save only the site's home address, not the current page, parameters or conversation.",
+                        "Guarda solo la dirección inicial del sitio, sin la página actual, los parámetros ni la conversación."))
+                .setNegativeButton(favoriteText(activity, true, "Annulla", "Annuler", "Cancel", "Cancelar"), null)
+                .setPositiveButton(favoriteText(activity, true, "Salva sito", "Enregistrer le site", "Save site", "Guardar sitio"),
+                        (dialog, which) -> {
+                            if (!stillSelected.getAsBoolean() || activity.isFinishing() || activity.isDestroyed()) {
+                                android.widget.Toast.makeText(activity, favoriteText(activity, true,
+                                        "Pagina cambiata. Riapri il menu.", "La page a changé. Rouvrez le menu.",
+                                        "Page changed. Reopen the menu.", "La página cambió. Vuelve a abrir el menú."),
+                                        android.widget.Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            savePublicOrigin(activity, origin, changed);
+                        }).show();
+    }
+
     /** Submit an explicitly selected HTTPS origin without touching session or credential storage. */
     public static void savePublicOrigin(Activity activity, String origin) {
         savePublicOrigin(activity, origin, () -> {});
