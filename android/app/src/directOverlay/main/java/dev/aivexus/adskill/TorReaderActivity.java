@@ -181,6 +181,7 @@ public final class TorReaderActivity extends Activity {
                                 if (foreground && navigation.current() == visible && ready) requestPage(target);
                             }).create();
                         originChoice.setOnDismissListener(d -> originChoice = null);
+                        if (originChoice.getWindow() != null) originChoice.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
                         originChoice.show();
                     }
                 }

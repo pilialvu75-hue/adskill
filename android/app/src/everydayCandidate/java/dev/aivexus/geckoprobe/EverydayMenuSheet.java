@@ -75,6 +75,9 @@ final class EverydayMenuSheet {
     void show() {
         var frame = new android.graphics.Rect();
         activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(frame);
+        dev.aivexus.adskill.ScreenshotProtection.apply(dialog.getWindow(),
+                dev.aivexus.adskill.ScreenshotProtection.suspended()
+                        && (activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0);
         dialog.show();
         var window = dialog.getWindow();
         if (window == null) return;

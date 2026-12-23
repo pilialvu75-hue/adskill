@@ -47,9 +47,15 @@ public final class SavedLinksActivity extends Activity {
 
     private String t(String key) { return UiPrefs.text(this, key); }
 
+    @Override protected void onResume() {
+        super.onResume();
+        ScreenshotProtection.apply(getWindow(), false);
+    }
+
     @Override public void onCreate(Bundle state) {
         BrowserStart.theme(this);
         super.onCreate(state);
+        ScreenshotProtection.apply(getWindow(), false);
         store = SavedLinkDatabase.get(this);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -273,7 +279,7 @@ public final class SavedLinksActivity extends Activity {
                 : manual ? "Manuale: usa «Salva questo punto» dal menu della pagina"
                 : "Questo indirizzo non può conservare un punto sicuro; puoi sempre aprire l’originale.");
         header.addView(detail);
-        var dialog = new AlertDialog.Builder(this).setCustomTitle(header)
+        var dialog = new CaptureDialogBuilder(this).setCustomTitle(header)
             .setItems(labels.toArray(String[]::new), (d, which) -> callbacks.get(which).run())
             .setNegativeButton("Annulla", null).create();
         check.setOnCheckedChangeListener((button, checked) -> {
@@ -287,7 +293,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void showAddress(SavedLinkDatabase.Entry entry) {
-        new AlertDialog.Builder(this).setTitle(t("favorites_address")).setMessage(entry.url)
+        new CaptureDialogBuilder(this).setTitle(t("favorites_address")).setMessage(entry.url)
                 .setPositiveButton(android.R.string.ok, null).show();
     }
 
@@ -403,7 +409,7 @@ public final class SavedLinksActivity extends Activity {
         TextView note = new TextView(activity);
         note.setText(favoriteText(activity, translated, "Lascia vuoto per mostrare di nuovo l’indirizzo.", "Laissez vide pour afficher de nouveau l’adresse.", "Leave blank to show the address again.", "Déjalo vacío para volver a mostrar la dirección."));
         form.addView(note);
-        new AlertDialog.Builder(activity).setTitle(favoriteText(activity, translated, "Rinomina link salvato", "Renommer le lien enregistré", "Rename saved link", "Cambiar nombre del enlace guardado")).setView(form)
+        new CaptureDialogBuilder(activity).setTitle(favoriteText(activity, translated, "Rinomina link salvato", "Renommer le lien enregistré", "Rename saved link", "Cambiar nombre del enlace guardado")).setView(form)
             .setNegativeButton(favoriteText(activity, translated, "Annulla", "Annuler", "Cancel", "Cancelar"), null)
             .setPositiveButton(favoriteText(activity, translated, "Salva", "Enregistrer", "Save", "Guardar"), (dialog, which) -> {
                 if (!stillSelected.getAsBoolean()) return;
@@ -441,7 +447,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     private void confirmDelete(SavedLinkDatabase.Entry entry) {
-        new AlertDialog.Builder(this).setTitle("Eliminare questo link?")
+        new CaptureDialogBuilder(this).setTitle("Eliminare questo link?")
             .setMessage(entry.url).setNegativeButton("Annulla", null)
             .setPositiveButton("Elimina", (dialog, which) -> SavedLinkDatabase.IO.execute(() -> {
                 String result;

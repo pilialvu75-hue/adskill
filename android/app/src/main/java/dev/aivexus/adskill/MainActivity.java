@@ -85,6 +85,7 @@ public final class MainActivity extends Activity {
             ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(stateBundle);
+        ScreenshotProtection.apply(getWindow(), false);
         NativeStarterPack.start(this);
         if (BrowserStart.isLauncher(getIntent())) {
             BrowserStart.open(this, null);
@@ -346,6 +347,8 @@ public final class MainActivity extends Activity {
             preferences().edit().putBoolean("planned_mute", checked).apply());
         futurePrivacy.addView(plannedMute);
         futurePrivacy.addView(label(t("privacy_future"), 12, false, UiPrefs.secondary(this)));
+        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
+        futurePrivacy.addView(screenshotProtectionButton);
         settingsPage.addView(futurePrivacy);
 
         LinearLayout permissionsCard = card();
@@ -594,7 +597,7 @@ public final class MainActivity extends Activity {
                 }
                 diagnostic(StarterDiagnostics.Event.UPDATE_OFFERED);
                 updateStatus.setText(UiPrefs.format(MainActivity.this, "new_version", version.version()));
-                new AlertDialog.Builder(MainActivity.this)
+                new CaptureDialogBuilder(MainActivity.this)
                     .setTitle(t("install_title"))
                     .setMessage(UiPrefs.format(MainActivity.this, "new_version", version.version())
                         + " · SHA-256 · Android verifies package signature.")
@@ -636,8 +639,11 @@ public final class MainActivity extends Activity {
         UpdateClient.requestInstall(this);
     }
 
+    private Button screenshotProtectionButton;
     @Override protected void onResume() {
         super.onResume();
+        ScreenshotProtection.apply(getWindow(), false);
+        if (screenshotProtectionButton != null) screenshotProtectionButton.setText(ScreenshotProtection.label(this));
         if (isFinishing()) return;
         IntentFilter filter = new IntentFilter(AdsVpnService.STATUS);
         if (Build.VERSION.SDK_INT >= 33) {

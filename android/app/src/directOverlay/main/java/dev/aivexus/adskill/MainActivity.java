@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
             ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(stateBundle);
+        ScreenshotProtection.apply(getWindow(), false);
         NativeStarterPack.start(this);
         if (BrowserStart.isLauncher(getIntent())) {
             BrowserStart.open(this, BrowserRoute.everyday(this));
@@ -387,6 +388,8 @@ public final class MainActivity extends Activity {
             tor.setOnClickListener(v -> startActivity(new Intent(this, TorReaderActivity.class)));
             browserPrivacy.addView(tor);
         }
+        screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
+        browserPrivacy.addView(screenshotProtectionButton);
         settingsPage.addView(browserPrivacy);
 
         LinearLayout futurePrivacy = card();
@@ -666,7 +669,7 @@ public final class MainActivity extends Activity {
                 }
                 diagnostic(StarterDiagnostics.Event.UPDATE_OFFERED);
                 updateStatus.setText(UiPrefs.format(MainActivity.this, "new_version", version.version()));
-                new AlertDialog.Builder(MainActivity.this)
+                new CaptureDialogBuilder(MainActivity.this)
                     .setTitle(t("install_title"))
                     .setMessage(UiPrefs.format(MainActivity.this, "new_version", version.version())
                         + " · SHA-256 · Android verifies package signature.")
@@ -690,7 +693,7 @@ public final class MainActivity extends Activity {
                 checkUpdates.setEnabled(true);
                 diagnostic(StarterDiagnostics.Event.UPDATE_STAGED);
                 updateStatus.setText(t("download_ready"));
-                new AlertDialog.Builder(MainActivity.this)
+                new CaptureDialogBuilder(MainActivity.this)
                     .setTitle(t("install_title"))
                     .setMessage(t("download_ready"))
                     .setPositiveButton(t("install"), (dialog, which) ->
@@ -705,8 +708,11 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private Button screenshotProtectionButton;
     @Override protected void onResume() {
         super.onResume();
+        ScreenshotProtection.apply(getWindow(), false);
+        if (screenshotProtectionButton != null) screenshotProtectionButton.setText(ScreenshotProtection.label(this));
         if (isFinishing()) return;
         IntentFilter filter = new IntentFilter(AdsVpnService.STATUS);
         if (Build.VERSION.SDK_INT >= 33) {

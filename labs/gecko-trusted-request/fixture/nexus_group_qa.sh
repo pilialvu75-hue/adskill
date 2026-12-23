@@ -167,7 +167,7 @@ PY_PNG
 }
 before="$(count REFRESH_PAGE)"
 test "$before" = 0
-assert_capture_flag ordinary
+assert_capture_flag secure
 tap 'New tab'
 assert_selected 2
 open_nexus
@@ -203,6 +203,15 @@ tap 'ChatGPT'
 nexus_tap 'Participant labels'
 tap 'Tab 2'
 tap 'Gemini'
+nexus_tap 'Participant labels'
+tap 'Tab 2 · Gemini'
+tap 'Customize label…'
+assert_capture_flag secure
+focus_nexus_input
+adb -s "$serial" shell input keyevent KEYCODE_MOVE_END
+adb -s "$serial" shell input text 'Custom'
+tap 'Save'
+assert_nexus_text 'Tab 2 · GeminiCustom'
 
 # Add an owner-authored note and an imported, explicitly unverified external reply.
 nexus_tap 'Write my message'
@@ -268,7 +277,7 @@ assert_selected 1
 # Cancel a different preview. It must neither navigate nor replace the prior explicit clipboard content.
 open_nexus
 nexus_tap 'Forward message 1'
-tap 'Tab 2 · Gemini'
+tap 'Tab 2 · GeminiCustom'
 assert_nexus_text 'OwnerQuestionQA'
 tap 'Cancel'
 tap 'Close'
@@ -283,10 +292,10 @@ tap 'Cancel'
 
 # Revoke the second participant. It must no longer appear as an available recipient.
 tap 'Edit group'
-tap 'Tab 2 · Gemini'
+tap 'Tab 2 · GeminiCustom'
 tap 'Open group'
 nexus_tap 'Forward message 1'
-assert_absent_label 'Tab 2 · Gemini'
+assert_absent_label 'Tab 2 · GeminiCustom'
 assert_absent_label 'Tab 2'
 tap 'Tab 1 · ChatGPT'
 assert_nexus_text 'OwnerQuestionQA'

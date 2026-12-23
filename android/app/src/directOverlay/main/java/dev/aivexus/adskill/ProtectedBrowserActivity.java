@@ -116,6 +116,7 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         BrowserStart.theme(this);
         super.onCreate(state);
+        ScreenshotProtection.apply(getWindow(), false);
         overlayRules = new ReaderOverlayRules(this);
         visits = getSharedPreferences("private_browser_history", MODE_PRIVATE);
         autoHide = visits.getBoolean(AUTO_HIDE, true);
@@ -427,6 +428,7 @@ public final class ProtectedBrowserActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                if (isActive(tab) && ScreenshotProtection.sensitiveAddress(url)) ScreenshotProtection.apply(getWindow(), true);
                 if (findTab == tab) closeFindBar();
                 if (tab.forcedHome) { view.stopLoading(); return; }
                 if (tab.guard.closed()) return;
@@ -478,6 +480,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void renderApproval(Tab tab) {
+        if (isActive(tab)) updateScreenshotProtection();
         if (addressClear != null) addressClear.refresh();
         if (!isActive(tab)) return;
         URI pending = tab.guard.pending();
@@ -513,6 +516,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void renderNavigation(Tab tab) {
         if (!isActive(tab)) return;
+        updateScreenshotProtection();
         refreshFavoriteToolbar();
         refreshAddressClear();
         tab.pullRefresh.prepare(pullRefreshProof(tab));
@@ -584,7 +588,7 @@ public final class ProtectedBrowserActivity extends Activity {
             message.append("\n\n").append(chromeText("Cookie di terze parti bloccati",
                     "Cookies tiers bloqués", "Third-party cookies blocked", "Cookies de terceros bloqueadas"));
         }
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
                 .setTitle(chromeText("Informazioni sul sito", "Informations sur le site", "Site information", "Información del sitio"))
                 .setMessage(message.toString())
                 .setPositiveButton(chromeText("Chiudi", "Fermer", "Close", "Cerrar"), null)
@@ -611,6 +615,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void refreshTabUi() {
+        updateScreenshotProtection();
         selectionEpoch++;
         Tab tab = tabs.active();
         listTabs.setText(Integer.toString(tabs.size()));
@@ -690,7 +695,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private void showTabRestore() {
         boolean enabled = tabRestore.getBoolean(RESTORE_ENABLED, false);
-        new AlertDialog.Builder(this).setTitle("Ripristino schede normali")
+        new CaptureDialogBuilder(this).setTitle("Ripristino schede normali")
             .setMessage("Ricorda solo le home HTTPS delle schede normali sul dispositivo. "
                 + "Non conserva la pagina esatta, gli accessi o le schede Tor. "
                 + "Nessun sito viene caricato finché non tocchi «Riapri sito».")
@@ -765,6 +770,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        updateScreenshotProtection();
         autofillEnabled = autofillPreference(this);
         resumed = true;
         reloadFavoriteToolbar();
@@ -815,7 +821,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (url == null || savingFile || !downloadVisible(tab)) return;
         long nav = tab.readerNavigation;
         long select = selectionEpoch;
-        new AlertDialog.Builder(this).setTitle("Scarica questo file")
+        new CaptureDialogBuilder(this).setTitle("Scarica questo file")
             .setMessage("Scarica senza inviare password o cookie:\n\n" + url.toASCIIString())
             .setNegativeButton("Annulla", null)
             .setPositiveButton("Scarica", (dialog, button) -> {
@@ -970,7 +976,7 @@ public final class ProtectedBrowserActivity extends Activity {
             String link = history.optString(i);
             if (BrowserGuard.https(link) != null) links.add(link);
         }
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Cronologia locale")
+        AlertDialog.Builder dialog = new CaptureDialogBuilder(this).setTitle("Cronologia locale")
             .setNegativeButton("Chiudi", null)
             .setNeutralButton(enabled ? "Disattiva" : "Attiva", (d, which) -> {
                 visits.edit().putBoolean(HISTORY_ENABLED, !enabled).apply();
@@ -986,7 +992,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 if (target != null && isActive(tab)) open(tab, target);
             });
             dialog.setPositiveButton("Cancella", (d, which) ->
-                new AlertDialog.Builder(this).setTitle("Cancellare tutta la cronologia?")
+                new CaptureDialogBuilder(this).setTitle("Cancellare tutta la cronologia?")
                     .setMessage("I preferiti non saranno cancellati.")
                     .setNegativeButton("Annulla", null)
                     .setPositiveButton("Cancella", (confirm, button) -> {
@@ -1159,6 +1165,15 @@ public final class ProtectedBrowserActivity extends Activity {
         return SavedHomeShortcut.page(url) != null ? url : null;
     }
 
+    private boolean screenshotMandatory() {
+        Tab tab = tabs.active();
+        return tab != null && (authSuspendsReader(tab) || tab.clearOnPublicCommit
+                || ScreenshotProtection.sensitiveAddress(tab.address)
+                || ScreenshotProtection.sensitiveAddress(tab.visiblePage));
+    }
+    private void updateScreenshotProtection() {
+        ScreenshotProtection.apply(getWindow(), screenshotMandatory());
+    }
     private void showBrowserMenu(View anchor) {
         Tab tab = tabs.active();
         long request = ++favoriteMenuEpoch;
@@ -1245,6 +1260,7 @@ public final class ProtectedBrowserActivity extends Activity {
             startActivity(new Intent(this, TorReaderActivity.class)));
         menuAction(tor, "Avvia Tor Browser (app esterna)", true, this::startTorWithoutAddress);
         menuAction(tor, "Nuovo indirizzo in Tor Browser (app esterna)", true, this::promptPrivateTorAddress);
+        menuAction(menu, ScreenshotProtection.label(this), !screenshotMandatory(), () -> ScreenshotProtection.toggle(this, this::screenshotMandatory, this::updateScreenshotProtection));
         menuAction(menu, BrowserStart.settingsLabel(this), true, () -> BrowserStart.settings(this));
         popup.show();
     }
@@ -1265,7 +1281,7 @@ public final class ProtectedBrowserActivity extends Activity {
             ? "Android ha un servizio di compilazione attivo."
             : "Non risulta un servizio attivo. Nelle Impostazioni di Android cerca «Compilazione automatica»"
                 + " e scegli un gestore compatibile, ad esempio Google se disponibile.";
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
             .setTitle("Password e compilazione automatica")
             .setMessage((autofillEnabled ? "Attiva" : "Disattivata") + " in ADS Kill.\n\n"
                 + serviceStatus + "\n\nIl gestore scelto da Android decide se proporre il salvataggio"
@@ -1312,7 +1328,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (target == null) return;
         long navigation = tab.readerNavigation;
         long selection = selectionEpoch;
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
             .setTitle("Apri in Tor Browser (app esterna)")
             .setMessage("Apri questo indirizzo nell’app Tor Browser separata? La visita già fatta in ADS Kill non passa da Tor."
                 + "\n\n" + target + "\n\nI parametri e il frammento dell’indirizzo non saranno inviati.")
@@ -1337,7 +1353,7 @@ public final class ProtectedBrowserActivity extends Activity {
         url.setSaveEnabled(false);
         url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         url.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(2048) });
-        AlertDialog entry = new AlertDialog.Builder(this)
+        AlertDialog entry = new CaptureDialogBuilder(this)
             .setTitle("Nuovo indirizzo in Tor Browser (app esterna)")
             .setMessage("Inserisci un indirizzo HTTPS. ADS Kill non lo caricherà né lo aggiungerà alla cronologia.")
             .setView(url)
@@ -1354,7 +1370,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 }
                 url.setText("");
                 entry.dismiss();
-                new AlertDialog.Builder(this)
+                new CaptureDialogBuilder(this)
                     .setTitle("Apri in Tor Browser (app esterna)")
                     .setMessage("Questo indirizzo sarà aperto soltanto nell’app Tor Browser separata."
                         + "\n\n" + target + "\n\nI parametri e il frammento non saranno inviati.")
@@ -1393,7 +1409,7 @@ public final class ProtectedBrowserActivity extends Activity {
     }
 
     private void showTorUnavailable() {
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
             .setTitle("Tor Browser non disponibile")
             .setMessage("Installa o abilita la versione stabile ufficiale di Tor Browser per Android"
                 + " (torproject.org). Non verrà aperto nessun altro browser.")
@@ -1443,7 +1459,7 @@ public final class ProtectedBrowserActivity extends Activity {
         if (!isActive(tab) || activeReaderPage(tab) == null) return;
         var current = tab.trackerShield;
         if (current.origin == null) return;
-        new AlertDialog.Builder(this).setTitle("Protezione anti-tracciamento")
+        new CaptureDialogBuilder(this).setTitle("Protezione anti-tracciamento")
             .setMessage((current.enabled ? "Filtro tracker: attivo" : "Filtro tracker: in pausa per questo sito")
                 + "\nSito: " + current.origin
                 + "\nRichieste di tracciamento bloccate in questa scheda: " + current.count()
@@ -1664,7 +1680,7 @@ public final class ProtectedBrowserActivity extends Activity {
             return;
         }
         String site = ReaderOverlayRules.pageOrigin(page);
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
             .setTitle("Regole ricordate")
             .setMessage("Elimina i riquadri ricordati manualmente per " + site
                 + "? Il filtro automatico di ManhuaPlus non cambia.")
@@ -1717,7 +1733,7 @@ public final class ProtectedBrowserActivity extends Activity {
             return;
         }
         URI original = tab.redirectFlow == null ? tab.accessSource : tab.redirectFlow.original;
-        var confirm = new AlertDialog.Builder(this)
+        var confirm = new CaptureDialogBuilder(this)
             .setTitle("Continua in ADS Kill")
             .setMessage("La pagina ha richiesto il passaggio a:\nhttps://" + BrowserGuard.origin(offer.target)
                 + "\n\nControlla il sito prima di inserire credenziali. Il permesso vale solo per questa"
@@ -1760,7 +1776,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 || !url.equals(AccessSignIn.browserUrl(BrowserGuard.https(address.getText().toString())))) return;
         long selection = selectionEpoch;
         long navigation = tab.readerNavigation;
-        new AlertDialog.Builder(this)
+        new CaptureDialogBuilder(this)
             .setTitle("Accedi ad AIVEXUS")
             .setMessage("Apri questo indirizzo nel browser predefinito? Potrai usare il suo gestore"
                 + " di password se il metodo di accesso lo consente. ADS Kill non riceve password"
@@ -1781,7 +1797,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
                     // Fail closed rather than sending the address to another app.
                 }
-                new AlertDialog.Builder(this)
+                new CaptureDialogBuilder(this)
                     .setTitle("Browser predefinito non disponibile")
                     .setMessage("Scegli un altro browser predefinito in Android o apri manualmente"
                         + " l’indirizzo qui sotto nel tuo browser di fiducia. ADS Kill non ha"

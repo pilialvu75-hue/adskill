@@ -36,7 +36,7 @@ final class EverydayAttachment {
     void offer(Lease lease, String link) {
         var uri = target(link, lease.origin());
         if (busy || uri == null || !owner.leaseCurrent(lease, true)) return;
-        new android.app.AlertDialog.Builder(owner)
+        new dev.aivexus.adskill.CaptureDialogBuilder(owner)
             .setTitle("Scarica allegato HTTPS")
             .setMessage(uri.getRawPath().substring(1) + "\\nVerrà scaricato senza cookie.")
             .setNegativeButton("Annulla", null)

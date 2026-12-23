@@ -138,8 +138,9 @@ public final class BrowserTabOverview {
 
         dialog.setContentView(shell);
         Window window = dialog.getWindow();
-        if (window != null && cards.stream().anyMatch(Card::protectedTab))
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        boolean mandatory = cards.stream().anyMatch(Card::protectedTab);
+        if (mandatory) ScreenshotProtection.apply(owner.getWindow(), true);
+        ScreenshotProtection.apply(window, mandatory);
         dialog.show();
         if (window != null) {
             window.setBackgroundDrawableResource(android.R.color.transparent);
