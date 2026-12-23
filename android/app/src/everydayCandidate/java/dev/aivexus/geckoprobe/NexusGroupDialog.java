@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,7 +41,21 @@ final class NexusGroupDialog {
         };
     }
     private String label(int id) {
-        return tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + id;
+        var alias = group.alias(id);
+        return tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + id + (alias == NexusGroup.Alias.NONE ? "" : " · " + aliasName(alias));
+    }
+    private String aliasName(NexusGroup.Alias alias) {
+        return switch (alias) {
+            case NONE -> tr("Nessuna etichetta", "Aucune étiquette", "No label", "Sin etiqueta");
+            case DUDU -> "Dudù";
+            case GEMINI -> "Gemini";
+            case CLAUDE -> "Claude";
+            case GROK -> "Grok";
+            case GITHUB -> "GitHub";
+            case AI_CODER -> "AI Coder";
+            case WHATSAPP -> "WhatsApp";
+            case YOUTUBE -> "YouTube";
+        };
     }
     private String cancel() { return tr("Annulla", "Annuler", "Cancel", "Cancelar"); }
     private boolean active() { return !host.isFinishing() && !host.isDestroyed(); }
@@ -55,6 +71,10 @@ final class NexusGroupDialog {
     }
     void show() {
         if (!active()) return;
+        if (group.participants(live.get()).isEmpty()) chooseGroup(); else workspace();
+    }
+    private void chooseGroup() {
+        if (!active()) return;
         var ids = new ArrayList<>(live.get());
         var chosen = new LinkedHashSet<>(group.participants(ids));
         var names = ids.stream().map(this::label).toArray(String[]::new);
@@ -67,7 +87,7 @@ final class NexusGroupDialog {
                 })
                 .setNegativeButton(cancel(), null)
                 .setNeutralButton(tr("Svuota gruppo", "Vider le groupe", "Clear group", "Vaciar grupo"),
-                        (dlg, w) -> group.clear())
+                        (dlg, w) -> confirmClearGroup())
                 .setPositiveButton(tr("Apri gruppo", "Ouvrir le groupe", "Open group", "Abrir grupo"),
                         (dlg, w) -> {
                             if (group.select(chosen, live.get())) workspace();
@@ -76,79 +96,235 @@ final class NexusGroupDialog {
                         }).show();
         secure(d);
     }
+    private Button action(LinearLayout panel, AlertDialog dialog, String label, Runnable next) {
+        var button = new Button(host);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setOnClickListener(v -> { dialog.dismiss(); next.run(); });
+        panel.addView(button);
+        return button;
+    }
+    private void line(LinearLayout panel, String text) {
+        var row = new TextView(host);
+        row.setSaveEnabled(false);
+        row.setText(text);
+        row.setPadding(12, 12, 12, 8);
+        panel.addView(row);
+    }
     private void workspace() {
         var ids = group.participants(live.get());
         if (!active()) return;
-        if (ids.isEmpty()) { notice(tr("Nessuna scheda scelta", "Aucun onglet choisi",
-                "No selected tabs", "Ninguna pestaña elegida")); return; }
-        var rows = new ArrayList<String>();
-        for (int id : ids) rows.add(tr("Apri ", "Ouvrir ", "Open ", "Abrir ") + label(id));
-        rows.add(tr("Prepara testo o link per una scheda", "Préparer du texte ou un lien pour un onglet",
-                "Prepare text or link for a tab", "Preparar texto o enlace para una pestaña"));
-        rows.add(tr("AI Coder · canale non collegato", "AI Coder · canal non connecté",
-                "AI Coder · channel not connected", "AI Coder · canal sin conexión"));
-        var d = new AlertDialog.Builder(host)
-                .setTitle(tr("Nexus · gruppo locale (nessun account collegato)",
-                        "Nexus · groupe local (aucun compte lié)", "Nexus · local group (no connected accounts)",
-                        "Nexus · grupo local (sin cuentas conectadas)"))
-                .setItems(rows.toArray(String[]::new), (dlg, which) -> {
-                    if (which < ids.size()) {
-                        int id = ids.get(which);
-                        if (group.participants(live.get()).contains(id)) openTab.accept(id);
-                    } else if (which == ids.size()) chooseRecipient();
-                    else notice(tr("Canale nativo futuro; nessuna connessione attiva.",
-                            "Canal natif futur ; aucune connexion active.",
-                            "Future native channel; no active connection.",
-                            "Canal nativo futuro; sin conexión activa."));
-                })
+        if (ids.isEmpty()) { chooseGroup(); return; }
+        var panel = new LinearLayout(host);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(12, 8, 12, 12);
+        var scroll = new ScrollView(host);
+        scroll.addView(panel);
+        var dialog = new AlertDialog.Builder(host).setTitle("AIVEXUS Nexus")
+                .setView(scroll)
                 .setNeutralButton(tr("Modifica gruppo", "Modifier le groupe", "Edit group", "Editar grupo"),
-                        (dlg, w) -> show())
-                .setNegativeButton(tr("Chiudi", "Fermer", "Close", "Cerrar"), null).show();
+                        (d, w) -> chooseGroup())
+                .setNegativeButton(tr("Chiudi", "Fermer", "Close", "Cerrar"), null)
+                .setPositiveButton(tr("Svuota chat", "Vider la discussion", "Clear chat", "Vaciar chat"),
+                        (d, w) -> confirmClear()).create();
+        line(panel, tr("Chat locale · account non collegati. Le etichette sono scelte da te, non identità verificate.",
+                "Discussion locale · comptes non liés. Étiquettes choisies, identités non vérifiées.",
+                "Local chat · accounts not connected. Labels are user-chosen, not verified identities.",
+                "Chat local · cuentas no conectadas. Etiquetas elegidas por ti, no identidades verificadas."));
+        for (int id : ids) {
+            action(panel, dialog, tr("Apri ", "Ouvrir ", "Open ", "Abrir ") + label(id), () -> {
+                if (group.participants(live.get()).contains(id)) openTab.accept(id);
+            });
+        }
+        action(panel, dialog, tr("Etichette partecipanti", "Étiquettes des participants", "Participant labels", "Etiquetas de participantes"),
+                this::chooseAlias);
+        action(panel, dialog, tr("Permessi repository · promemoria locali", "Droits dépôt · notes locales",
+                "Repository permissions · local intentions", "Permisos repositorio · intenciones locales"), this::choosePermission);
+        line(panel, tr("Conversazione (max 20 messaggi · solo memoria)", "Discussion (20 messages max · mémoire seule)",
+                "Conversation (max 20 messages · memory only)", "Conversación (máx. 20 mensajes · solo memoria)"));
+        action(panel, dialog, tr("Scrivi il mio messaggio", "Écrire mon message", "Write my message", "Escribir mi mensaje"),
+                () -> chooseMessageKind(NexusGroup.Role.OWNER, 0));
+        action(panel, dialog, tr("Incolla risposta esterna", "Coller une réponse externe", "Paste external response", "Pegar respuesta externa"),
+                () -> chooseSource(NexusGroup.Role.EXTERNAL));
+        action(panel, dialog, tr("Aggiungi evidenza scelta", "Ajouter un extrait choisi", "Add selected evidence", "Añadir evidencia elegida"),
+                () -> chooseSource(NexusGroup.Role.EVIDENCE));
+        for (var message : group.messages()) {
+            String source = tr("Tu", "Vous", "You", "Tú");
+            if (message.role() != NexusGroup.Role.OWNER) {
+                source = tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + message.source()
+                        + (message.alias() == NexusGroup.Alias.NONE ? "" : " · " + aliasName(message.alias()));
+                source += message.role() == NexusGroup.Role.EXTERNAL
+                        ? tr(" · risposta copiata da te (non verificata)", " · réponse copiée par vous (non vérifiée)",
+                            " · response pasted by you (unverified)", " · respuesta pegada por ti (no verificada)")
+                        : tr(" · evidenza scelta da te", " · extrait choisi par vous", " · evidence selected by you", " · evidencia elegida por ti");
+            }
+            line(panel, source + "\n" + message.payload());
+            action(panel, dialog, tr("Inoltra con anteprima →", "Transférer avec aperçu →",
+                    "Forward with preview →", "Reenviar con vista previa →"), () -> forward(message.id()));
+        }
+        line(panel, tr("AI Coder · canale non collegato. Nessun invio, lettura o scrittura automatica.",
+                "AI Coder · canal non connecté. Aucun envoi, lecture ou écriture automatique.",
+                "AI Coder · channel not connected. No automatic sending, reading or writing.",
+                "AI Coder · canal sin conexión. Sin envío, lectura ni escritura automática."));
+        dialog.setOnDismissListener(ignored -> panel.removeAllViews());
+        dialog.show();
+        secure(dialog);
+    }
+    private void confirmClearGroup() {
+        var d = new AlertDialog.Builder(host).setTitle(tr("Svuotare gruppo e messaggi locali?", "Vider le groupe et les messages locaux ?",
+                "Clear the group and local messages?", "¿Vaciar grupo y mensajes locales?"))
+                .setNegativeButton(cancel(), (dlg,w) -> chooseGroup())
+                .setPositiveButton(tr("Svuota", "Vider", "Clear", "Vaciar"), (dlg,w) -> group.clear()).show();
         secure(d);
     }
-    private void chooseRecipient() {
+    private void confirmClear() {
+        var d = new AlertDialog.Builder(host).setTitle(tr("Svuotare i messaggi locali?", "Vider les messages locaux ?",
+                "Clear local messages?", "¿Vaciar mensajes locales?"))
+                .setNegativeButton(cancel(), (dlg, w) -> workspace())
+                .setPositiveButton(tr("Svuota", "Vider", "Clear", "Vaciar"), (dlg, w) -> {
+                    group.clearMessages(); workspace();
+                }).show();
+        secure(d);
+    }
+    private void chooseAlias() {
         var ids = group.participants(live.get());
         if (ids.isEmpty() || !active()) return;
-        var d = new AlertDialog.Builder(host).setTitle(tr("Destinatario manuale", "Destinataire manuel",
-                "Manual recipient", "Destinatario manual"))
-                .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) ->
-                        chooseKind(ids.get(which))).setNegativeButton(cancel(), null).show();
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Etichetta locale, non identità", "Étiquette locale, pas une identité",
+                        "Local label, not identity", "Etiqueta local, no identidad"))
+                .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) -> {
+                    int id = ids.get(which);
+                    var aliases = NexusGroup.Alias.values();
+                    var names = java.util.Arrays.stream(aliases).map(this::aliasName).toArray(String[]::new);
+                    var picker = new AlertDialog.Builder(host).setTitle(label(id))
+                            .setItems(names, (p, pick) -> { group.label(id, aliases[pick], live.get()); workspace(); })
+                            .setNegativeButton(cancel(), (p,w) -> workspace()).show();
+                    secure(picker);
+                }).setNegativeButton(cancel(), (dlg,w) -> workspace()).show();
         secure(d);
     }
-    private void chooseKind(int recipient) {
-        if (!active() || !group.participants(live.get()).contains(recipient)) return;
+    private void chooseSource(NexusGroup.Role role) {
+        var ids = group.participants(live.get());
+        if (ids.isEmpty() || !active()) return;
+        var d = new AlertDialog.Builder(host).setTitle(tr("Fonte indicata da te (non verificata)",
+                "Source indiquée par vous (non vérifiée)", "Source indicated by you (unverified)", "Fuente indicada por ti (no verificada)"))
+                .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) ->
+                        chooseMessageKind(role, ids.get(which)))
+                .setNegativeButton(cancel(), (dlg, w) -> workspace()).show();
+        secure(d);
+    }
+    private void chooseMessageKind(NexusGroup.Role role, int source) {
+        if (!active() || (role != NexusGroup.Role.OWNER && !group.participants(live.get()).contains(source))) return;
         String[] kinds = {tr("Testo inserito da te", "Texte saisi par vous", "Text entered by you", "Texto introducido por ti"),
                 tr("Link HTTPS pubblico inserito da te", "Lien HTTPS public saisi par vous", "Public HTTPS link entered by you",
                         "Enlace HTTPS público introducido por ti")};
-        var d = new AlertDialog.Builder(host).setTitle(label(recipient))
-                .setItems(kinds, (dlg, which) -> edit(recipient, NexusGroup.Kind.values()[which]))
-                .setNegativeButton(cancel(), null).show();
+        var d = new AlertDialog.Builder(host).setTitle(role == NexusGroup.Role.OWNER ? tr("Tu", "Vous", "You", "Tú") : label(source))
+                .setItems(kinds, (dlg, which) -> editMessage(role, source, NexusGroup.Kind.values()[which]))
+                .setNegativeButton(cancel(), (dlg,w) -> workspace()).show();
         secure(d);
     }
-    private void edit(int recipient, NexusGroup.Kind kind) {
-        if (!active() || !group.participants(live.get()).contains(recipient)) return;
+    private EditText manualInput(int limit) {
         var input = new EditText(host);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         input.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(2000) });
+        input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(limit) });
         input.setMaxLines(5);
+        return input;
+    }
+    private void editMessage(NexusGroup.Role role, int source, NexusGroup.Kind kind) {
+        if (!active()) return;
+        var input = manualInput(2000);
         var d = new AlertDialog.Builder(host)
-                .setTitle(label(recipient))
+                .setTitle(tr("Nuovo messaggio locale", "Nouveau message local", "New local message", "Nuevo mensaje local"))
                 .setMessage(manualWarning()).setView(input)
-                .setNegativeButton(cancel(), (dlg, w) -> input.setText(""))
-                .setPositiveButton(tr("Anteprima", "Aperçu", "Preview", "Vista previa"), (dlg, w) -> {
-                    var preview = group.preview(recipient, kind, input.getText().toString(), live.get());
+                .setNegativeButton(cancel(), (dlg, w) -> workspace())
+                .setPositiveButton(tr("Aggiungi alla chat", "Ajouter à la discussion", "Add to conversation", "Añadir al chat"),
+                        (dlg, w) -> {
+                            var message = group.add(role, source, kind, input.getText().toString(), live.get());
+                            input.setText("");
+                            if (message == null) notice(tr("Contenuto non idoneo, limite raggiunto o scheda assente.",
+                                    "Contenu non admissible, limite atteinte ou onglet absent.",
+                                    "Ineligible content, limit reached or tab absent.",
+                                    "Contenido no apto, límite alcanzado o pestaña ausente."));
+                            workspace();
+                        }).create();
+        d.setOnDismissListener(ignored -> input.setText(""));
+        d.show();
+        secure(d);
+    }
+    private void forward(long messageId) {
+        var ids = group.participants(live.get());
+        if (ids.isEmpty() || !active()) return;
+        var d = new AlertDialog.Builder(host).setTitle(tr("Destinatario manuale", "Destinataire manuel",
+                "Manual recipient", "Destinatario manual"))
+                .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) -> {
+                    var preview = group.forward(messageId, ids.get(which), live.get());
+                    if (preview != null) confirm(preview); else workspace();
+                }).setNegativeButton(cancel(), (dlg,w) -> workspace()).show();
+        secure(d);
+    }
+    private String scopeLabel(NexusGroup.Scope scope) {
+        return switch (scope) {
+            case AUDIT_READ -> tr("Lettura / audit", "Lecture / audit", "Read / audit", "Lectura / auditoría");
+            case PROPOSE -> tr("Proporre modifiche", "Proposer des modifications", "Propose changes", "Proponer cambios");
+            case BRANCH_PR -> tr("Branch / PR", "Branche / PR", "Branch / PR", "Rama / PR");
+            case MERGE -> "Merge";
+        };
+    }
+    private void choosePermission() {
+        var ids = group.participants(live.get());
+        if (ids.isEmpty() || !active()) return;
+        var d = new AlertDialog.Builder(host).setTitle(tr("Scegli partecipante · solo intenzione locale",
+                "Choisir participant · intention locale", "Choose participant · local intention only",
+                "Elegir participante · solo intención local"))
+                .setItems(ids.stream().map(this::label).toArray(String[]::new), (dlg, which) -> repository(ids.get(which)))
+                .setNegativeButton(cancel(), (dlg,w) -> workspace()).show();
+        secure(d);
+    }
+    private void repository(int member) {
+        var input = manualInput(140);
+        input.setSingleLine(true);
+        input.setHint("owner/repository");
+        var d = new AlertDialog.Builder(host).setTitle(label(member))
+                .setMessage(tr("Nessun accesso GitHub conferito. Indica il repository esatto come promemoria di intenti revocabili.",
+                        "Aucun accès GitHub accordé. Dépôt exact comme intention locale révocable.",
+                        "No GitHub access granted. Enter the exact repo as a revocable local intention.",
+                        "No se concede acceso GitHub. Indica el repositorio exacto como intención local revocable."))
+                .setView(input).setNegativeButton(cancel(), (dlg,w) -> workspace())
+                .setPositiveButton(tr("Avanti", "Suivant", "Next", "Siguiente"), (dlg,w) -> {
+                    String repo = input.getText().toString().trim();
                     input.setText("");
-                    if (preview == null) {
-                        notice(tr("Contenuto non idoneo o scheda non più presente.", "Contenu non admissible ou onglet indisponible.",
-                                "Ineligible content or tab no longer available.", "Contenido no apto o pestaña no disponible."));
-                    } else confirm(preview);
+                    if (NexusGroup.repositoryValid(repo)) permissions(member, repo);
+                    else { notice("owner/repository"); workspace(); }
                 }).create();
         d.setOnDismissListener(ignored -> input.setText(""));
         d.show();
+        secure(d);
+    }
+    private void permissions(int member, String repository) {
+        var scopes = NexusGroup.Scope.values();
+        boolean[] checked = new boolean[scopes.length];
+        for (int i = 0; i < scopes.length; i++) checked[i] = group.hasIntent(member, repository, scopes[i], live.get());
+        var names = java.util.Arrays.stream(scopes).map(this::scopeLabel).toArray(String[]::new);
+        var d = new AlertDialog.Builder(host).setTitle(tr("Intenzioni locali (nessun grant) · ",
+                "Intentions locales (aucun droit) · ", "Local intentions (no grant) · ",
+                "Intenciones locales (sin acceso) · ") + repository)
+                .setMultiChoiceItems(names, checked, (dlg, which, value) -> checked[which] = value)
+                .setNegativeButton(cancel(), (dlg,w) -> workspace())
+                .setNeutralButton(tr("Revoca tutto", "Tout révoquer", "Revoke all", "Revocar todo"), (dlg,w) -> {
+                    group.revokeIntent(member, repository, live.get()); workspace();
+                })
+                .setPositiveButton(tr("Salva in memoria", "Enregistrer en mémoire", "Save in memory", "Guardar en memoria"),
+                        (dlg,w) -> {
+                            var desired = new ArrayList<NexusGroup.Scope>();
+                            for (int i = 0; i < scopes.length; i++) if (checked[i]) desired.add(scopes[i]);
+                            if (!group.replaceIntents(member, repository, desired, live.get())) notice(tr("Limite locale o scheda assente.", "Limite locale ou onglet absent.",
+                                    "Local limit or tab absent.", "Límite local o pestaña ausente."));
+                            workspace();
+                        }).show();
         secure(d);
     }
     private void confirm(NexusGroup.Preview preview) {
@@ -161,7 +337,7 @@ final class NexusGroupDialog {
         scroll.addView(message);
         var d = new AlertDialog.Builder(host)
                 .setTitle(tr("Anteprima → ", "Aperçu → ", "Preview → ", "Vista previa → ") + label(preview.recipient()))
-                .setView(scroll).setNegativeButton(cancel(), null)
+                .setView(scroll).setNegativeButton(cancel(), (dlg,w) -> workspace())
                 .setPositiveButton(tr("Copia e apri scheda", "Copier et ouvrir l’onglet", "Copy and open tab",
                         "Copiar y abrir pestaña"), (dlg, w) -> {
                     if (!active() || !group.stillCurrent(preview, live.get())) return;
