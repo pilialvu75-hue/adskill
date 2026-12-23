@@ -50,6 +50,8 @@ public final class EverydayBrowser extends Activity {
     private PublicTrackerGrant policy;
     private PublicTrackerGrant.Commit browserCommit;
     private static final int PICK_SAVED = 420;
+    private static final int NEXUS_SUMMARY = 421;
+    private Runnable nexusSummaryReturn;
     private Button pageTools;
     private android.widget.ImageButton homeTool, siteTool;
     private boolean keepRecent;
@@ -509,8 +511,21 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }, this::nexusOrdinaryCaptureContext);
+                }, this::nexusOrdinaryCaptureContext, this::launchNexusSummary);
         nexusInterface.show();
+    }
+
+    // A one-shot fullscreen Activity receives only typed redacted counts and local serials.
+    // The host's mandatory screenshot protection is never removed for this operation.
+    private void launchNexusSummary(NexusGroupDialog.Summary summary, Runnable back) {
+        if (!nexusOrdinaryCaptureContext() || nexusSummaryReturn != null) { back.run(); return; }
+        nexusSummaryReturn = back;
+        try {
+            startActivityForResult(NexusScreenshotActivity.intent(this, summary), NEXUS_SUMMARY);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            nexusSummaryReturn = null;
+            back.run();
+        }
     }
 
     // Only classify native session state; never expose or inspect a website's content or identity.
@@ -1184,6 +1199,11 @@ public final class EverydayBrowser extends Activity {
         renderPosition();
         if (home != null && home.getVisibility() == android.view.View.VISIBLE) home.refreshShortcuts();
         renderShield();
+        if (nexusSummaryReturn != null) {
+            Runnable back = nexusSummaryReturn;
+            nexusSummaryReturn = null;
+            back.run();
+        }
     }
 
     @Override protected void onPause() {
@@ -1262,6 +1282,7 @@ public final class EverydayBrowser extends Activity {
 
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == NEXUS_SUMMARY) return; // resume reopens the prior local workspace
         if (request == PICK_SAVED) {
             if (result != RESULT_OK || data == null || session == null) return;
             openFavorite(dev.aivexus.adskill.SavedLinksActivity.FavoriteOpen.from(data));
@@ -1271,6 +1292,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     @Override protected void onDestroy() {
+        nexusSummaryReturn = null;
         cosmetic.dispose();
         if (findBar != null) findBar.close();
         invalidateDownloads(false);

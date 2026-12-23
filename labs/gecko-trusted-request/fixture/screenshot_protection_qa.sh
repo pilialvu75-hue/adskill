@@ -171,6 +171,10 @@ if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
 fi
 adb -s "$serial" shell am force-stop "$app"
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
-wait_activity MainActivity
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  wait_activity ProtectedBrowserActivity
+else
+  wait_activity EverydayBrowser
+fi
 assert_capture_flag secure
 echo 'PASS: default app secure, explicit session toggle, browser/favorites/settings propagation, restores and resets after process restart.' | tee -a "$GITHUB_STEP_SUMMARY"

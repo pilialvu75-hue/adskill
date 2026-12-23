@@ -253,7 +253,7 @@ assert 'GeminiCustom' not in s and 'Custom label' in s
 PY_NO_PAYLOAD
 assert_capture_flag ordinary
 assert_summary_capture
-tap 'Return to protected group'
+adb -s "$serial" shell input keyevent KEYCODE_BACK
 assert_capture_flag secure
 # Explicit reversible ordinary workspace toggle; sensitive input and recipient preview stay protected.
 nexus_tap 'Pause screenshot protection'
