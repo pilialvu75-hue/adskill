@@ -66,4 +66,6 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
       - name: Verify Gecko gestures through the browser and fixture
+        env:
+          QA_RELEASE_BETA18: '1'
         run: bash <(cat refresh_qa.sh; printf '\n'; cat visual_tabs_qa.sh)

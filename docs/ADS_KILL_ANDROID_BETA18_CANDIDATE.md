@@ -1,0 +1,11 @@
+# Android .26 beta18 candidate (build 46)
+
+Candidate base: combined reviewed main `3dda1f22df23518cf088c294c09398230d0e0583` (favorite series anchor #228, local Nexus group #229). Previous published beta17 release target: `b864c4e19268e7a219b844b255ce9652dded0ced`; exact tag `adskill-android-beta-v0.1.26-beta17`.
+
+The beta18 release flag is strictly opt-in atop the complete previous chain. Existing package and feed identity, certificate continuity, four-ABI inventory, 120MiB limit, 16KiB verification, release-proof asset hashes, absence of fixture/probe assets, profile and security policies stay unchanged. The new APK also must contain the two Nexus classes. The older compatibility build variants remain opt-in with their own version identities.
+
+The candidate is not signed or published by a PR. The protected beta18 sign-only workflow requires the exact current main tree, matching every successful required PR run (unsigned, native update, picker, toolbar, visual, Favorites, gesture, upgrade, Mozilla, Tor, Classic refresh, and added **Nexus** native + local contract), with exact same tree across all gates. Upgrade fixture builds previous beta17 historical source and candidate beta18 on a single disposable signing key; keeps French settings and synthetic Favorites. Closed fixtures that used the beta17 browser packaging now select exact beta18; no external accounts or private data. Mozilla QA is the existing isolated ETP fixture, Tor is the existing dedicated safety fixture, and native update keeps its prior offline guard.
+
+Only after independent review and merge, the established protected environments can sign the immutable input, verify previous public beta17 APK/receipt with the existing dedicated certificate and verify new build 46, then publish exactly the signed generic APK and receipt in the existing Aggiorna namespace via the separate gated publish workflow. No public changes until those protected jobs complete and the public feed confirms both exact digests.
+
+Nexus remains the Gecko Android manual local-group prototype; no actual AI Coder connection, account identity verification, automatic messaging or GitHub permissions. Classic/Windows Nexus parity is separate. User physical-device QA remains required; no production signing or publication performed in this draft.

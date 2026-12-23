@@ -8,6 +8,7 @@ def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull 
 def beta26Seventh = providers.gradleProperty('adskillBeta26Seventh').orNull == 'true'
 def beta26Eighth = providers.gradleProperty('adskillBeta26Eighth').orNull == 'true'
 def beta26Ninth = providers.gradleProperty('adskillBeta26Ninth').orNull == 'true'
+def beta26Eighteenth = providers.gradleProperty('adskillBeta26Eighteenth').orNull == 'true'
 def beta26Seventeenth = providers.gradleProperty('adskillBeta26Seventeenth').orNull == 'true'
 def beta26Sixteenth = providers.gradleProperty('adskillBeta26Sixteenth').orNull == 'true'
 def beta26Fifteenth = providers.gradleProperty('adskillBeta26Fifteenth').orNull == 'true'
@@ -16,6 +17,8 @@ def beta26Thirteenth = providers.gradleProperty('adskillBeta26Thirteenth').orNul
 def beta26Twelfth = providers.gradleProperty('adskillBeta26Twelfth').orNull == 'true'
 def beta26Eleventh = providers.gradleProperty('adskillBeta26Eleventh').orNull == 'true'
 def beta26Tenth = providers.gradleProperty('adskillBeta26Tenth').orNull == 'true'
+if (beta26Eighteenth && !beta26Seventeenth)
+    throw new GradleException('ADS Kill .26 beta18 requires the .26 beta17 release mode')
 if (beta26Seventeenth && !beta26Sixteenth)
     throw new GradleException('ADS Kill .26 beta17 requires the .26 beta16 release mode')
 if (beta26Sixteenth && !beta26Fifteenth)
@@ -159,8 +162,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(beta26Seventeenth ? 45 : beta26Sixteenth ? 44 : beta26Fifteenth ? 43 : beta26Fourteenth ? 42 : beta26Thirteenth ? 41 : beta26Twelfth ? 40 : beta26Eleventh ? 39 : beta26Tenth ? 38 : beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
-                it.versionName.set(beta26Seventeenth ? '0.1.26-beta17' : beta26Sixteenth ? '0.1.26-beta16' : beta26Fifteenth ? '0.1.26-beta15' : beta26Fourteenth ? '0.1.26-beta14' : beta26Thirteenth ? '0.1.26-beta13' : beta26Twelfth ? '0.1.26-beta12' : beta26Eleventh ? '0.1.26-beta11' : beta26Tenth ? '0.1.26-beta10' : beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
+                it.versionCode.set(beta26Eighteenth ? 46 : beta26Seventeenth ? 45 : beta26Sixteenth ? 44 : beta26Fifteenth ? 43 : beta26Fourteenth ? 42 : beta26Thirteenth ? 41 : beta26Twelfth ? 40 : beta26Eleventh ? 39 : beta26Tenth ? 38 : beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
+                it.versionName.set(beta26Eighteenth ? '0.1.26-beta18' : beta26Seventeenth ? '0.1.26-beta17' : beta26Sixteenth ? '0.1.26-beta16' : beta26Fifteenth ? '0.1.26-beta15' : beta26Fourteenth ? '0.1.26-beta14' : beta26Thirteenth ? '0.1.26-beta13' : beta26Twelfth ? '0.1.26-beta12' : beta26Eleventh ? '0.1.26-beta11' : beta26Tenth ? '0.1.26-beta10' : beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
             }
         }
     }
