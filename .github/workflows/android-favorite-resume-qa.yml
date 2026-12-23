@@ -2,6 +2,7 @@ name: ADS Kill Android favorite resume (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b19-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b18-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b17-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b16-generic-sign.yml'
@@ -73,6 +74,6 @@ jobs:
       - name: Verify Favorites, native star, chapter links and resume in the real browser UI
         env:
           QA_FAVORITE_RESUME: '1'
-          QA_RELEASE_BETA18: '1'
+          QA_RELEASE_BETA19: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: bash refresh_qa.sh
