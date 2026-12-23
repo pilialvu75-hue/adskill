@@ -20,6 +20,7 @@ public final class EverydayBrowser extends Activity {
     private int serial;
     private final RecentlyClosedTab recentlyClosed = new RecentlyClosedTab();
     private final NexusGroup nexus = new NexusGroup();
+    private NexusGroupDialog nexusInterface;
     private static final class Tab {
         dev.aivexus.adskill.FavoriteResume.ReadingSession reading;
         final int label;
@@ -305,6 +306,7 @@ public final class EverydayBrowser extends Activity {
     private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
 
     private void renderPosition() {
+        if (nexusInterface != null) nexusInterface.protectIfContextChanged();
         refreshFavoriteToolbar();
         refreshAddressClear();
         syncSystemBack();
@@ -492,7 +494,7 @@ public final class EverydayBrowser extends Activity {
     // Nexus receives only monotonic tab labels, never a site URL, title or session.
     private void showNexus() {
         if (!visible || isFinishing() || isDestroyed()) return;
-        new NexusGroupDialog(this, nexus,
+        nexusInterface = new NexusGroupDialog(this, nexus,
                 () -> {
                     var ids = new java.util.ArrayList<Integer>();
                     for (var tab : tabs.values()) ids.add(tab.label);
@@ -503,7 +505,20 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }).show();
+                }, this::nexusOrdinaryCaptureContext);
+        nexusInterface.show();
+    }
+
+    // Only classify native session state; never expose or inspect a website's content or identity.
+    private boolean nexusOrdinaryCaptureContext() {
+        if (!visible || session == null || !tabs.containsKey(session) || tabs.isEmpty()
+                || isFinishing() || isDestroyed() || getWindow() == null
+                || (getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0)
+            return false;
+        for (var entry : tabs.entrySet()) {
+            if (entry.getValue().access.active() || entry.getKey().getSettings().getUsePrivateMode()) return false;
+        }
+        return true;
     }
 
     private void reopenClosedTab() {

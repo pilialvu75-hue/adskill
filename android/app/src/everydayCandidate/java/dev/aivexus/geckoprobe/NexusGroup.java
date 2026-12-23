@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 final class NexusGroup {
     enum Kind { TEXT, PUBLIC_LINK }
     enum Role { OWNER, EVIDENCE, EXTERNAL }
-    enum Alias { NONE, DUDU, GEMINI, CLAUDE, GROK, GITHUB, AI_CODER, WHATSAPP, YOUTUBE }
+    enum Alias { NONE, DUDU, CHATGPT, GEMINI, CLAUDE, GROK, GITHUB, AI_CODER, WHATSAPP, YOUTUBE }
     enum Scope { AUDIT_READ, PROPOSE, BRANCH_PR, MERGE }
     record Message(long id, int source, Alias alias, Role role, Kind kind, String payload) {}
     record IntentPermission(int participant, String repository, Scope scope) {}
@@ -21,6 +21,7 @@ final class NexusGroup {
             "(?is)(?:-----BEGIN [^-]+PRIVATE KEY-----|\\bgh[pousr]_[A-Za-z0-9_]{12,}|\\bgithub_pat_[A-Za-z0-9_]{12,}|\\bsk-[A-Za-z0-9_-]{12,}|(?:authorization|cookie|api[_ -]?key|password|token)\\s*[:=]\\s*[^\\s]+|\\bBearer\\s+[^\\s]+)");
     private final Set<Integer> participants = new LinkedHashSet<>();
     private long revision, messageId;
+    private boolean captureOptIn;
     private final java.util.Map<Integer, Alias> aliases = new java.util.HashMap<>();
     private final java.util.List<Message> messages = new java.util.ArrayList<>();
     private final Set<IntentPermission> localIntents = new LinkedHashSet<>();
@@ -48,7 +49,13 @@ final class NexusGroup {
         aliases.keySet().retainAll(participants);
         localIntents.removeIf(p -> !participants.contains(p.participant()));
     }
+    boolean captureOptIn() { return captureOptIn; }
+    boolean setCaptureOptIn(boolean enabled, boolean ordinaryContext) {
+        captureOptIn = enabled && ordinaryContext;
+        return !enabled || captureOptIn;
+    }
     void clear() {
+        captureOptIn = false;
         participants.clear();
         aliases.clear();
         messages.clear();
@@ -62,6 +69,7 @@ final class NexusGroup {
         revision++;
         return true;
     }
+    int messageCount() { return messages.size(); }
     List<Message> messages() { return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(messages)); }
     void clearMessages() { messages.clear(); revision++; }
     Message add(Role role, int source, Kind kind, String manual, Collection<Integer> live) {

@@ -86,6 +86,29 @@ public final class NexusGroupTest {
         check(group.forward(copied.id(), 2, all) == null);
         group.clear();
         check(group.participants(all).isEmpty() && group.messages().isEmpty());
+        check(!NexusCapturePolicy.allow(false, true, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        check(NexusCapturePolicy.allow(true, true, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        check(!NexusCapturePolicy.allow(true, false, NexusCapturePolicy.Surface.REDACTED_GROUP));
+        check(NexusCapturePolicy.allow(true, true, NexusCapturePolicy.Surface.GROUP_SETUP));
+        check(NexusCapturePolicy.allow(true, true, NexusCapturePolicy.Surface.WORKSPACE));
+        for (var surface : NexusCapturePolicy.Surface.values()) {
+            check(!NexusCapturePolicy.allow(false, true, surface));
+            check(!NexusCapturePolicy.allow(true, false, surface));
+            if (surface != NexusCapturePolicy.Surface.REDACTED_GROUP && surface != NexusCapturePolicy.Surface.GROUP_SETUP
+                    && surface != NexusCapturePolicy.Surface.WORKSPACE) check(!NexusCapturePolicy.allow(true, true, surface));
+        }
+        check(!group.captureOptIn());
+        check(group.setCaptureOptIn(true, true) && group.captureOptIn());
+        check(!group.setCaptureOptIn(true, false) && !group.captureOptIn());
+        check(group.setCaptureOptIn(true, true));
+        check(group.setCaptureOptIn(false, true) && !group.captureOptIn());
+        check(group.select(List.of(1,2), all));
+        check(group.label(1, NexusGroup.Alias.CHATGPT, all));
+        check(group.alias(1) == NexusGroup.Alias.CHATGPT && group.alias(1) != NexusGroup.Alias.DUDU);
+        check(group.setCaptureOptIn(true, true));
+        group.clear();
+        check(!group.captureOptIn());
+        check(group.messageCount() == 0);
         System.out.println("PASS: " + checks + " Nexus local membership, privacy and preview checks");
     }
 }
