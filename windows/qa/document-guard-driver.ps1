@@ -424,6 +424,47 @@ Add-Type -TypeDefinition $native
         throw 'Private redirect was offered or fetched'
     }
     Mark 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP'
+    # Native address editing must survive a genuinely late NavigationCompleted.
+    # A fresh tab has never yet reached "Pagina HTTPS"; its status proves
+    # completion rather than simply seeing a buffered or partially loaded page.
+    Invoke-Ui $browser 'Nuova scheda'
+    $null = Wait-Until {
+        $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
+        $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'fresh tab for delayed address fixture'
+    Set-Url $browser 'https://example.net/slow-address'
+    Submit-Address
+    $null = Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'SLOW_WAIT /slow-address'
+    } 'first document received but held by fixture'
+    $draft = 'https://example.net/typed-next'
+    Set-Url $browser $draft
+    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $draft) {
+        throw 'Second address not present before first response'
+    }
+    No-Star 'unsent address during loading'
+    Mark 'DRAFT_TYPED_DURING_LOAD'
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero -and
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'APPROVED /slow-address'
+    } 'first document really completed'
+    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $draft) {
+        throw 'Late navigation completion erased the unsent address'
+    }
+    No-Star 'completed first document must not mark the unsent second address'
+    if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'APPROVED /typed-next') {
+        throw 'Unsent address caused HTTP transport'
+    }
+    Mark 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR'
+    Submit-Address
+    Expect-Document $draft 'explicit submit of preserved address'
+    $null = Wait-Until {
+        @((Get-Content (Join-Path $Root 'fixture.log')) |
+          Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -eq 1
+    } 'one explicitly submitted next document'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'exact next document eligible after successful navigation'
+    Mark 'PRESERVED_DRAFT_EXPLICIT_SUBMIT'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw

@@ -29,7 +29,7 @@ try {
     Expand-Archive -LiteralPath 'qa-portable.zip' -DestinationPath $root
     $c = (Get-Content (Join-Path $root 'SHA256SUMS.txt') -Raw).Trim()
     if ($c -cnotmatch '^([A-F0-9]{64})  AdsKill\.Windows\.exe$' -or (Get-FileHash (Join-Path $root 'AdsKill.Windows.exe') -Algorithm SHA256).Hash -cne $Matches[1]) { throw 'Packaged EXE receipt mismatch' }
-    $server = Start-Process python -ArgumentList '-u','windows/qa/document-guard-fixture.py',"$temp/leaf.pem","$temp/leaf.key" -RedirectStandardOutput "$root/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
+    $server = Start-Process python -ArgumentList '-u','windows/qa/document-guard-fixture.py',"$temp/leaf.pem","$temp/leaf.key","$root/result.txt" -RedirectStandardOutput "$root/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
     for ($i=0; $i -lt 20; $i++) {
       if ($server.HasExited) { Get-Content "$temp/fixture.err"; throw 'TLS fixture exited' }
       if ((Test-Path "$root/fixture.log") -and (Select-String -Quiet -SimpleMatch 'FIXTURE_READY' "$root/fixture.log")) { break }
@@ -59,7 +59,10 @@ try {
         $lines -cnotcontains 'EXPLICIT_REDIRECT_DEFAULT_NO_AND_ZERO_BEFORE_CONSENT' -or
         $lines -cnotcontains 'EXPLICIT_REDIRECT_ONE_AFTER_CONSENT' -or
         $lines -cnotcontains 'EXPLICIT_REDIRECT_CHAIN_STOPPED' -or
-        $lines -cnotcontains 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP') { throw 'Missing document guard gates' }
+        $lines -cnotcontains 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP' -or
+        $lines -cnotcontains 'DRAFT_TYPED_DURING_LOAD' -or
+        $lines -cnotcontains 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR' -or
+        $lines -cnotcontains 'PRESERVED_DRAFT_EXPLICIT_SUBMIT') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
@@ -70,6 +73,10 @@ try {
         @($hits | Where-Object { $_ -ceq 'OUTWARD /chain-entry' }).Count -ne 1 -or
         $hits -ccontains 'CHAIN_DEST /chain-end' -or
         $hits -cnotcontains 'APPROVED /private-start' -or
+        $hits -cnotcontains 'SLOW_WAIT /slow-address' -or
+        $hits -cnotcontains 'APPROVED /slow-address' -or
+        $hits -ccontains 'SLOW_RELEASE_TIMEOUT' -or
+        @($hits | Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -ne 1 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }

@@ -184,6 +184,9 @@ internal sealed class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
+    // Last address supplied by explicit submission or accepted navigation.
+    // Text differing from it is the user's unsent draft, not renderer state.
+    private string _lastNavigatedAddress = "";
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _favorite = new() {
         Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
@@ -398,14 +401,15 @@ internal sealed class BrowserTab : UserControl
                     return;
                 }
                 if (message is not null) _status.Text = message;
-                if (e.IsSuccess && HasApprovedDocument(core)) {
-                    _address.Text = core.Source;
-                    if (_lastTopLevelNavigation == e.NavigationId) {
-                        _reopenCandidate = SavedSites.Page(core.Source);
-                        if (e.HttpStatusCode is >= 200 and < 300) {
-                            _completedDocument = core.Source;
-                            if (_reopenCandidate is not null) _favoriteDocument = core.Source;
-                        }
+                if (e.IsSuccess && _lastTopLevelNavigation == e.NavigationId && HasApprovedDocument(core)) {
+                    // A slow document must not erase a URL or search the user
+                    // has started typing. A stale completion also cannot
+                    // adopt another navigation's source into native chrome.
+                    SetNavigatedAddress(core.Source, preserveDraft: true);
+                    _reopenCandidate = SavedSites.Page(core.Source);
+                    if (e.HttpStatusCode is >= 200 and < 300) {
+                        _completedDocument = core.Source;
+                        if (_reopenCandidate is not null) _favoriteDocument = core.Source;
                     }
                     UpdatePageTitle(core);
                 }
@@ -600,6 +604,14 @@ internal sealed class BrowserTab : UserControl
         }
     }
 
+    private void SetNavigatedAddress(string address, bool preserveDraft = false)
+    {
+        bool editing = preserveDraft &&
+            !string.Equals(_address.Text, _lastNavigatedAddress, StringComparison.Ordinal);
+        _lastNavigatedAddress = address;
+        if (!editing) _address.Text = address;
+    }
+
     private void OpenAddress(bool allowRedirectOffer = true)
     {
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
@@ -614,7 +626,7 @@ internal sealed class BrowserTab : UserControl
         _navigationStatus.Reset();
         _redirectNavigation.Reset();
         _approvedOrigin = BrowserAddress.Origin(uri!);
-        _address.Text = uri!.AbsoluteUri;
+        SetNavigatedAddress(uri!.AbsoluteUri);
         _isBlank = false;
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
