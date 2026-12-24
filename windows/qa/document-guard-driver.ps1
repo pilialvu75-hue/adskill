@@ -51,6 +51,11 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
     private static extern IntPtr QueryMessage(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
+    public static int TabCount(IntPtr tab) {
+        UIntPtr result;
+        if (QueryMessage(tab,0x1304,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return (int)result.ToUInt64();
+    }
     public static bool DefaultsNo(IntPtr dialog) {
         UIntPtr result;
         if (QueryMessage(dialog,0x0400,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return false;
@@ -370,6 +375,9 @@ Add-Type -TypeDefinition $native
             ![SavedSitesSmoke]::DefaultsNo($modal)) { throw 'Redirect modal incorrect destination or default No' }
         return $modal
     }
+    $nativeTabs = Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tab control before redirect'
+    $beforeRedirectTabs = [SavedSitesSmoke]::TabCount($nativeTabs)
+    if ($beforeRedirectTabs -lt 1) { throw 'Native tab count unavailable before redirect' }
     $redirect = Open-RedirectOffer 'https://example.net/explicit-start' 'https://example.org/canonical-final'
     if ((Outside-Count '/canonical-final') -ne 0) { throw 'Redirect destination fetched before consent' }
     if (![SavedSitesSmoke]::Choose($redirect,7)) { throw 'Redirect decline was not delivered' }
@@ -383,10 +391,10 @@ Add-Type -TypeDefinition $native
     if ((Outside-Count '/canonical-final') -ne 0) { throw 'Redirect target fetched before explicit approval' }
     if (![SavedSitesSmoke]::Choose($redirect,6)) { throw 'Redirect approval was not delivered' }
     Expect-Document 'https://example.org/canonical-final' 'exact approved final HTTPS address committed'
-    if ((Outside-Count '/canonical-final') -ne 1 -or
-        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 1/8') -eq [IntPtr]::Zero) {
-        throw 'Expected one exact approved request in existing tab'
-    }
+    $null = Wait-Until { (Outside-Count '/canonical-final') -eq 1 } 'exactly one separately approved destination request'
+    $countAfterRedirect = [SavedSitesSmoke]::TabCount($nativeTabs)
+    if ($countAfterRedirect -ne $beforeRedirectTabs) { throw "Redirect changed tab count: $beforeRedirectTabs -> $countAfterRedirect" }
+    if ((Outside-Count '/canonical-final') -ne 1) { throw 'Approved redirect destination requested more than once' }
     Mark 'EXPLICIT_REDIRECT_ONE_AFTER_CONSENT'
     Start-Sleep -Milliseconds 1000
     $redirect = Open-RedirectOffer 'https://example.net/explicit-chain' 'https://example.org/chain-entry'
