@@ -44,11 +44,34 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
             self.send_header("Location", "https://example.org/document")
             self.end_headers()
             return
+        elif host == "example.net" and self.path in {"/explicit-start", "/explicit-chain", "/private-start"}:
+            targets = {
+                "/explicit-start": "https://example.org/canonical-final",
+                "/explicit-chain": "https://example.org/chain-entry",
+                "/private-start": "https://example.org/account/private",
+            }
+            print("APPROVED " + self.path, flush=True)
+            self.send_response(302)
+            self.send_header("Location", targets[self.path])
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        elif host == "example.org" and self.path == "/chain-entry":
+            print("OUTWARD " + self.path, flush=True)
+            self.send_response(302)
+            self.send_header("Location", "https://example.net/chain-end")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        elif host == "example.net" and self.path == "/chain-end":
+            print("CHAIN_DEST " + self.path, flush=True)
+            self.send_error(404)
+            return
         elif host == "www.youtube.com" and self.path == "/watch?v=QwErTyUiOp1":
             print("VIDEO " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic video watch</title><p>Closed video fixture</p>"
         elif host == "example.org":
-            print("OUTWARD " + self.path if self.path in {"/address-entry", "/confirmed-entry"} else "DEST " + self.path, flush=True)
+            print("OUTWARD " + self.path if self.path in {"/address-entry", "/confirmed-entry", "/canonical-final"} else "DEST " + self.path, flush=True)
             html = "<!doctype html><title>Closed Origin Two</title><p>Unapproved document</p>"
         else:
             print("UNAPPROVED_REQUEST", flush=True)

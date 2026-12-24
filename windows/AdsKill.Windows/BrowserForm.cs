@@ -210,6 +210,8 @@ internal sealed class BrowserTab : UserControl
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
+    private readonly ExplicitRedirectNavigation _redirectNavigation = new();
+    private bool _confirmingRedirect;
     private sealed record ExternalOffer(string Source, string Destination, ulong NavigationId);
     private string? _completedDocument;
     private ExternalOffer? _externalOffer;
@@ -254,12 +256,18 @@ internal sealed class BrowserTab : UserControl
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
             _clear.Enabled = _address.TextLength != 0;
+            _redirectNavigation.InvalidateAddress(_address.Text);
             if (_externalOffer is { } offer &&
                 !string.Equals(offer.Source, _address.Text, StringComparison.Ordinal))
                 _externalOffer = null;
             RefreshFavorite();
         };
-        VisibleChanged += (_, _) => { if (!Visible) _externalOffer = null; };
+        VisibleChanged += (_, _) => {
+            if (!Visible) {
+                _externalOffer = null;
+                _redirectNavigation.Reset();
+            }
+        };
         _favorite.Click += (_, _) => OpenFavorite();
         _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
@@ -307,12 +315,16 @@ internal sealed class BrowserTab : UserControl
                 // request filter authoritative. A gesture only suggests UI.
                 var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
                 _navigationStatus.Begin(e.NavigationId, denial);
+                _redirectNavigation.Observe(e.NavigationId, e.Uri, _approvedOrigin, e.IsRedirected,
+                    e.NavigationKind == CoreWebView2NavigationKind.NewDocument, denial is not null,
+                    Visible && !_confirmingExternal && !_confirmingRedirect &&
+                    Environment.TickCount64 >= _nextExternalPrompt);
                 if (denial is not null) {
                     e.Cancel = true;
                     _status.Text = denial;
                 }
                 if (e.Cancel) {
-                    if (!_isBlank && Visible && !_confirmingExternal && _externalOffer is null &&
+                    if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
                         _completedDocument is { } page && HasApprovedDocument(core) &&
                         string.Equals(page, core.Source, StringComparison.Ordinal) &&
@@ -361,6 +373,19 @@ internal sealed class BrowserTab : UserControl
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
                 var message = _navigationStatus.Complete(e.NavigationId, e.IsSuccess, e.WebErrorStatus.ToString());
+                var redirectOffer = _redirectNavigation.Complete(e.NavigationId, e.IsSuccess,
+                    e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled);
+                if (redirectOffer is not null) {
+                    if (message is not null) _status.Text = message;
+                    if (IsCurrentRedirectOffer(redirectOffer)) {
+                        // The renderer request is already canceled. Confirmation
+                        // can only start a separate explicit address navigation.
+                        BeginInvoke((Action)(() => ConfirmRedirect(redirectOffer)));
+                    } else _redirectNavigation.Discard(redirectOffer);
+                    RefreshFavorite();
+                    UpdateNavigationButtons(core);
+                    return;
+                }
                 if (_externalOffer is { } offer && offer.NavigationId == e.NavigationId) {
                     if (!e.IsSuccess && e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled &&
                         IsCurrentOffer(core, offer)) {
@@ -541,7 +566,41 @@ internal sealed class BrowserTab : UserControl
         }
     }
 
-    private void OpenAddress()
+    private bool IsCurrentRedirectOffer(ExplicitRedirectNavigation.Offer offer) =>
+        !IsDisposed && !Disposing && Visible &&
+        _lastTopLevelNavigation == offer.NavigationId &&
+        _redirectNavigation.IsCurrent(offer, _address.Text, _approvedOrigin);
+
+    private void ConfirmRedirect(ExplicitRedirectNavigation.Offer offer)
+    {
+        if (_confirmingRedirect) return;
+        if (_confirmingExternal || !IsCurrentRedirectOffer(offer) || FindForm() is not { } owner ||
+            owner.IsDisposed || owner.Disposing || Form.ActiveForm != owner) {
+            _redirectNavigation.Discard(offer);
+            return;
+        }
+        _confirmingRedirect = true;
+        try {
+            var choice = MessageBox.Show(owner,
+                "Il sito ha proposto un reindirizzamento verso questo indirizzo HTTPS. Aprirlo direttamente?\n\n" +
+                    offer.Destination,
+                "Apri destinazione del reindirizzamento", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (choice == DialogResult.Yes && IsCurrentRedirectOffer(offer)) {
+                _redirectNavigation.Discard(offer);
+                _address.Text = offer.Destination;
+                // The exact approved destination is a fresh top-level
+                // navigation; never offer another hop in the same chain.
+                OpenAddress(allowRedirectOffer: false);
+            }
+        } finally {
+            _redirectNavigation.Discard(offer);
+            _confirmingRedirect = false;
+            _nextExternalPrompt = Environment.TickCount64 + 750;
+        }
+    }
+
+    private void OpenAddress(bool allowRedirectOffer = true)
     {
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
@@ -553,11 +612,13 @@ internal sealed class BrowserTab : UserControl
         RefreshFavorite();
         _lastTopLevelNavigation = null;
         _navigationStatus.Reset();
+        _redirectNavigation.Reset();
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
+        if (allowRedirectOffer) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }
 

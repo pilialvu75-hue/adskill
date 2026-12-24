@@ -55,13 +55,21 @@ try {
         $lines -cnotcontains 'ORDINARY_LEFT_CLICK_ZERO_BEFORE_ONE_AFTER_AND_SOURCE_KEPT' -or
         $lines -cnotcontains 'SCRIPT_POPUP_FRAME_DENIED_WITHOUT_PROMPT' -or
         $lines -cnotcontains 'PUBLIC_VIDEO_EXACT_ONE_REQUEST_NO_FAVORITE' -or
-        $lines -cnotcontains 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP') { throw 'Missing document guard gates' }
+        $lines -cnotcontains 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP' -or
+        $lines -cnotcontains 'EXPLICIT_REDIRECT_DEFAULT_NO_AND_ZERO_BEFORE_CONSENT' -or
+        $lines -cnotcontains 'EXPLICIT_REDIRECT_ONE_AFTER_CONSENT' -or
+        $lines -cnotcontains 'EXPLICIT_REDIRECT_CHAIN_STOPPED' -or
+        $lines -cnotcontains 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'VIDEO /watch?v=QwErTyUiOp1' }).Count -ne 1 -or
         $hits -cnotcontains 'SCRIPT /script-guard' -or
         $hits -cnotcontains 'APPROVED /landing' -or $hits -cnotcontains 'APPROVED /chapter' -or
+        @($hits | Where-Object { $_ -ceq 'OUTWARD /canonical-final' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'OUTWARD /chain-entry' }).Count -ne 1 -or
+        $hits -ccontains 'CHAIN_DEST /chain-end' -or
+        $hits -cnotcontains 'APPROVED /private-start' -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }

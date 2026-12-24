@@ -49,6 +49,18 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr QueryMessage(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
+    public static int TabCount(IntPtr tab) {
+        UIntPtr result;
+        if (QueryMessage(tab,0x1304,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return (int)result.ToUInt64();
+    }
+    public static bool DefaultsNo(IntPtr dialog) {
+        UIntPtr result;
+        if (QueryMessage(dialog,0x0400,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return false;
+        return (result.ToUInt64() & 0xffffffffUL)==0x534b0007UL;
+    }
     public static bool Choose(IntPtr dialog,int id) {
         if (GetForegroundWindow()!=dialog || GetDlgItem(dialog,id)==IntPtr.Zero) return false;
         return Post(dialog,0x0111,(IntPtr)id,GetDlgItem(dialog,id));
@@ -353,6 +365,65 @@ Add-Type -TypeDefinition $native
     $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
     if ([SavedSitesSmoke]::Text($edit) -ceq 'https://example.org/document') { throw 'Unapproved document entered browser chrome' }
     Mark 'APPROVED_DOCUMENT_VISIBLE_AND_UNAPPROVED_NO_HTTP'
+    # A directly submitted public address may offer one different-origin
+    # redirect, but must cancel it before transport until native confirmation.
+    function Open-RedirectOffer([string]$source,[string]$target) {
+        Set-Url $browser $source
+        Submit-Address
+        $modal = Window 'Apri destinazione del reindirizzamento'
+        if (![SavedSitesSmoke]::ShowsDestination($modal,$target) -or
+            ![SavedSitesSmoke]::DefaultsNo($modal)) { throw 'Redirect modal incorrect destination or default No' }
+        return $modal
+    }
+    $nativeTabs = Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tab control before redirect'
+    $beforeRedirectTabs = [SavedSitesSmoke]::TabCount($nativeTabs)
+    if ($beforeRedirectTabs -lt 1) { throw 'Native tab count unavailable before redirect' }
+    $redirect = Open-RedirectOffer 'https://example.net/explicit-start' 'https://example.org/canonical-final'
+    if ((Outside-Count '/canonical-final') -ne 0) { throw 'Redirect destination fetched before consent' }
+    if (![SavedSitesSmoke]::Choose($redirect,7)) { throw 'Redirect decline was not delivered' }
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'Apri destinazione del reindirizzamento') -eq [IntPtr]::Zero
+    } 'redirect decline dismissed confirmation'
+    if ((Outside-Count '/canonical-final') -ne 0) { throw 'Declined redirect destination fetched' }
+    Mark 'EXPLICIT_REDIRECT_DEFAULT_NO_AND_ZERO_BEFORE_CONSENT'
+    Start-Sleep -Milliseconds 1000
+    $redirect = Open-RedirectOffer 'https://example.net/explicit-start' 'https://example.org/canonical-final'
+    if ((Outside-Count '/canonical-final') -ne 0) { throw 'Redirect target fetched before explicit approval' }
+    if (![SavedSitesSmoke]::Choose($redirect,6)) { throw 'Redirect approval was not delivered' }
+    Expect-Document 'https://example.org/canonical-final' 'exact approved final HTTPS address committed'
+    $null = Wait-Until { (Outside-Count '/canonical-final') -eq 1 } 'exactly one separately approved destination request'
+    $countAfterRedirect = [SavedSitesSmoke]::TabCount($nativeTabs)
+    if ($countAfterRedirect -ne $beforeRedirectTabs) { throw "Redirect changed tab count: $beforeRedirectTabs -> $countAfterRedirect" }
+    if ((Outside-Count '/canonical-final') -ne 1) { throw 'Approved redirect destination requested more than once' }
+    Mark 'EXPLICIT_REDIRECT_ONE_AFTER_CONSENT'
+    Start-Sleep -Milliseconds 1000
+    $redirect = Open-RedirectOffer 'https://example.net/explicit-chain' 'https://example.org/chain-entry'
+    if ((Outside-Count '/chain-entry') -ne 0) { throw 'Chain first target fetched before consent' }
+    if (![SavedSitesSmoke]::Choose($redirect,6)) { throw 'Chain approval was not delivered' }
+    $null = Wait-Until {
+        (Outside-Count '/chain-entry') -eq 1 -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.org/chain-entry' -and
+        [SavedSitesSmoke]::Child($browser,'STATIC',"Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale.") -ne [IntPtr]::Zero
+    } 'second cross-origin hop denied'
+    Start-Sleep -Seconds 2
+    if ([SavedSitesSmoke]::Window($p.Id,'Apri destinazione del reindirizzamento') -ne [IntPtr]::Zero -or
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'CHAIN_DEST /chain-end') {
+        throw 'Automatic chain was offered or fetched'
+    }
+    Mark 'EXPLICIT_REDIRECT_CHAIN_STOPPED'
+    Start-Sleep -Milliseconds 1000
+    Set-Url $browser 'https://example.net/private-start'
+    Submit-Address
+    $null = Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'APPROVED /private-start'
+    } 'private redirect source reached'
+    Start-Sleep -Milliseconds 1000
+    if ([SavedSitesSmoke]::Window($p.Id,'Apri destinazione del reindirizzamento') -ne [IntPtr]::Zero -or
+        [SavedSitesSmoke]::Child($browser,'STATIC',"Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale.") -eq [IntPtr]::Zero -or
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'DEST /account/private') {
+        throw 'Private redirect was offered or fetched'
+    }
+    Mark 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
