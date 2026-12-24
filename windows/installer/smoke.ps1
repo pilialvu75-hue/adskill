@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true') { throw 'Disposable CI only' }
-$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe).Path
+$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta9-win-x64-Setup.exe).Path
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\AIVEXUS\ADS Kill'
 $exe = Join-Path $dir 'AdsKill.Windows.exe'
 $uninstall = Join-Path $dir 'unins000.exe'
@@ -38,16 +38,16 @@ $initialDigest = (Get-FileHash -LiteralPath $profileFile -Algorithm SHA256).Hash
 $expected = (Get-FileHash -LiteralPath 'dist/AdsKill.Windows.exe' -Algorithm SHA256).Hash
 $app = $null
 try {
-  $oldSetup = Join-Path $env:RUNNER_TEMP 'AdsKill-Windows-v0.2.3-beta7-win-x64-Setup.exe'
-  $oldUrl = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta7/AdsKill-Windows-v0.2.3-beta7-win-x64-Setup.exe'
+  $oldSetup = Join-Path $env:RUNNER_TEMP 'AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe'
+  $oldUrl = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta8/AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe'
   Invoke-WebRequest -UseBasicParsing -Uri $oldUrl -OutFile $oldSetup -TimeoutSec 90
   if ((Get-FileHash -LiteralPath $oldSetup -Algorithm SHA256).Hash -ine
-      '001cc664685c40b1dd2c97de7a03603dbc5e490f7f851abd6012168721724b74') {
-    throw 'Published beta7 Setup digest did not match'
+      '081699cf1d17d12cd65a897275f34c8fd0d0e8ecbec4eb69bccee42369eff911') {
+    throw 'Published beta8 Setup digest did not match'
   }
   Run-Quiet $oldSetup
-  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta7([+]|$)') {
-    throw 'Expected published beta7 before replacement'
+  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta8([+]|$)') {
+    throw 'Expected published beta8 before replacement'
   }
   Run-Quiet $setup
   if (!(Test-Path -LiteralPath $key)) { throw 'Missing per-user uninstall registration' }
@@ -80,7 +80,7 @@ try {
   if ((Get-FileHash -LiteralPath $profileFile -Algorithm SHA256).Hash -cne $initialDigest) { throw 'Uninstall changed Favorites' }
   (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash + '  ' + (Split-Path -Leaf $setup) |
     Set-Content -LiteralPath 'installer-dist/SHA256SUMS.txt' -Encoding ASCII
-  Write-Host "PASS: verified published beta7 to beta8 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
+  Write-Host "PASS: verified published beta8 to beta9 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
   Write-Host ("ADS Kill Setup Authenticode status: " + (Get-AuthenticodeSignature $setup).Status)
 } finally {
   if ($app -and !$app.HasExited) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
