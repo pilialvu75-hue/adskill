@@ -36,6 +36,17 @@ public static class GithubReleaseUpdater
             ? (version, beta) : null;
     }
 
+    // The UI uses the actual assembly informational version, not a second
+    // manually maintained beta label. Strip only build metadata (commit SHA).
+    internal static string DisplayVersion(string? productVersion)
+    {
+        var version = productVersion?.Split('+', 2)[0] ?? "";
+        var parsed = Parse("adskill-windows-v" + version);
+        return parsed is { } value
+            ? value.beta == 0 ? value.v.ToString() : $"{value.v} beta {value.beta}"
+            : "versione non disponibile";
+    }
+
     public static bool IsNewer(string tag, string installed = CurrentTag)
     {
         var candidate = Parse(tag);

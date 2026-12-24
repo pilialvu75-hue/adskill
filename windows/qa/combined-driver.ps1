@@ -188,7 +188,10 @@ Add-Type -TypeDefinition $native
     function Open-Saved {
         $browser = Window 'ADS Kill — Navigazione HTTPS'
         Invoke-Ui $browser 'Impostazioni e protezione'
-        $main = Window 'Ads Kill — Windows'
+        $main = Window ('Ads Kill — Windows ' + $versionLabel)
+        if ([SavedSitesSmoke]::Text($main) -cne ('Ads Kill — Windows ' + $versionLabel)) { throw 'Incorrect installed version in window title' }
+        $null = Wait-Until { [SavedSitesSmoke]::Child($main,'STATIC',('Filtro HOSTS (30 domini) • Windows 11 x64 • ' + $versionLabel)) } 'actual assembly version in settings label'
+        Mark 'SETTINGS_VERSION_MATCHES_PACKAGED_BINARY'
         $null = Wait-Until { [SavedSitesSmoke]::Child($main,'BUTTON','Scarica ZIP portatile') } 'explicit portable ZIP choice'
         $null = Wait-Until {
             $setup = [SavedSitesSmoke]::Child($main,'BUTTON','Apri pagina del Setup')
@@ -202,6 +205,10 @@ Add-Type -TypeDefinition $native
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
     }
     $exe = Join-Path $Root 'AdsKill.Windows.exe'
+    $productVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -replace '\+.*$', ''
+    if ($productVersion -cmatch '^(\d+\.\d+\.\d+)(?:-beta([1-9]\d*))?$') {
+        $versionLabel = if ($Matches[2]) { $Matches[1] + ' beta ' + $Matches[2] } else { $Matches[1] }
+    } else { throw 'Unexpected packaged binary version' }
     $first = 'https://example.net/read/1'
     $p = Start-Process -FilePath $exe -PassThru
     # Full native Nexus interaction, with blank synthetic tabs only.
