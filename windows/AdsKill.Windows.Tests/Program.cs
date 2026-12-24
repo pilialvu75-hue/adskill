@@ -191,6 +191,45 @@ Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var acc
     && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");
 
 
+// No network: simulate a top-level allowed navigation followed by an
+// origin-changing redirect on the same NavigationId. The security decision
+// stays identical while the final status identifies the policy cancellation.
+const string approvedTestOrigin = "https://example.com";
+Verify(BrowserAddress.NavigationDenial("https://example.com/next", approvedTestOrigin, true) is null,
+    "same-origin HTTPS redirect retains approval");
+var redirectDenial = BrowserAddress.NavigationDenial("https://www.example.com/next",
+    approvedTestOrigin, true);
+Verify(redirectDenial is not null && redirectDenial.Contains("Reindirizzamento esterno bloccato"),
+    "origin-changing redirect is still blocked with specific reason");
+Verify(BrowserAddress.NavigationDenial("http://example.com/next", approvedTestOrigin, true) is not null,
+    "redirect to non-HTTPS stays blocked");
+Verify(BrowserAddress.NavigationDenial("https://example.org/next", approvedTestOrigin, false) is not null
+    && BrowserAddress.NavigationDenial("https://example.com/next", null, false) is not null,
+    "new origin or missing approval stays blocked");
+
+var navigationStatus = new BrowserNavigationStatus();
+navigationStatus.Begin(7, null);
+navigationStatus.Begin(7, redirectDenial);
+Verify(navigationStatus.Complete(7, false, "OperationCanceled") == redirectDenial,
+    "asynchronous completion preserves the redirect denial reason");
+Verify(navigationStatus.Complete(7, false, "OperationCanceled") is null,
+    "duplicate completion cannot overwrite a status");
+navigationStatus.Begin(8, null);
+navigationStatus.Begin(9, null);
+Verify(navigationStatus.Complete(8, false, "OperationCanceled") is null,
+    "old navigation completion cannot overwrite a newer status");
+var transportFailure = navigationStatus.Complete(9, false, "HostNameNotResolved");
+Verify(transportFailure is not null && transportFailure.Contains("HostNameNotResolved")
+    && !transportFailure.Contains("https://") && !transportFailure.Contains("example.com"),
+    "transport failure exposes only the WebErrorStatus category, never an address");
+navigationStatus.Begin(10, null);
+Verify(navigationStatus.Complete(10, true, "Unknown") == "Pagina HTTPS",
+    "approved navigation success keeps the existing status");
+navigationStatus.Begin(11, redirectDenial);
+navigationStatus.Reset();
+Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
+    "new explicit address resets old cancellation state");
+
 Verify(BrowserAddress.TrySubmit("parole sintetiche", out var search)
     && search!.AbsoluteUri == "https://duckduckgo.com/?q=parole%20sintetiche", "explicit text search");
 Verify(BrowserAddress.TrySubmit("météo paris", out var unicodeSearch)
