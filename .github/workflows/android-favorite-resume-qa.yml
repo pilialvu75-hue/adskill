@@ -106,6 +106,8 @@ jobs:
                   "Open anchored chapter 540":2, "Next anchored chapter":2,
                   "Query anchored chapter":1, "Redirect anchored chapter":1,
                   "Other anchored title":1, "Next other anchored chapter":1,
+                  "Open split anchor chapter":1, "Next split whole chapter":1,
+                  "Read split chapter part":1, "Finish split chapter":1,
               },
           }
           for filename, labels in files.items():
