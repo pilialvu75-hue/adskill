@@ -1,4 +1,4 @@
-# ADS Kill Windows 0.2.3 Beta 8 (candidate)
+# ADS Kill Windows 0.2.3 Beta 9 (candidate)
 
 Per Windows x64, la candidata mantiene lo stesso Setup per utente, gli stessi
 preferiti locali e lo stesso canale «Aggiornamenti ADS Kill». Il browser può
@@ -7,13 +7,14 @@ Il ripristino tiene un solo indirizzo in memoria: non conserva query di ricerca,
 accessi o la cronologia della scheda e non avvia richieste prima del clic.
 Quando è disponibile un Setup verificabile, Aggiorna offre **Scarica Setup**, poi **Installa e riapri ADS Kill**. Il download controlla dimensione e SHA-256; l’app li ricontrolla alla conferma, preserva il contrassegno Internet di Windows e lascia a Windows la decisione di eseguire il file. Non viene eseguito automaticamente. **Scarica ZIP portatile** resta separato. Se non c’è un aggiornamento verificabile, puoi comunque usare **Apri pagina del Setup**.
 Un normale clic su un indirizzo HTTPS esterno idoneo può proporre la destinazione precisa in una finestra di conferma nativa (No predefinito): solo Sì apre la nuova scheda. Anche un indirizzo YouTube watch con identificatore video pubblico esatto è ammesso; non si salvano le query nei Preferiti. I blocchi per script senza gesto, popup, iframe e redirect restano attivi.
+La beta 9 conserva la spiegazione del blocco di navigazione e distingue i reindirizzamenti esterni dagli errori WebView2, senza cambiare i permessi o il comportamento di navigazione. Non mostra indirizzi privati o token nella diagnostica. La causa della pagina IANA non completata deve ancora essere verificata sul dispositivo.
 La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.
 
 ## Installazione su Windows 11 x64
 
-Il file `AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
+Il file `AdsKill-Windows-v0.2.3-beta9-win-x64-Setup.exe` installa lo stesso ADS Kill per il solo utente corrente e crea i collegamenti sul desktop e nel menu Start. Il nuovo Setup, se individua la versione installata aperta, propone di chiuderla normalmente prima di sostituirla. Dopo un’installazione riuscita, lascia selezionato «Apri ADS Kill» e scegli «Fine» per aprire la versione appena installata. Il Setup silenzioso o avviato come amministratore non apre il browser. Gli aggiornamenti tramite Setup usano la stessa cartella; una copia portatile aperta o estratta dallo ZIP non viene chiusa o eliminata automaticamente. Preferiti e profilo rimangono in `%LOCALAPPDATA%\AdsKill`; il Setup non cambia il filtro HOSTS e non richiede privilegi amministrativi. La beta non installa aggiornamenti automaticamente. Se Windows blocca un file privo di firma Authenticode, non disattivare le protezioni.
 
 L’icona Windows riprende risorse e colori dal launcher Android; per rigenerarla usa `python windows/installer/make-brand-icon.py` con CairoSVG.
 
