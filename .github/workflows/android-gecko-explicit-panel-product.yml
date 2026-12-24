@@ -2,6 +2,7 @@ name: ADS Kill Gecko explicit panel picker product QA (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b20-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b19-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b18-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b17-generic-sign.yml'
@@ -14,6 +15,8 @@ on:
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayCosmeticAction.java
       - android/qa/tests/explicit-cosmetic.test.cjs
       - android/qa/tests/gecko-explicit-panel-qa.sh
+      - labs/gecko-trusted-request/fixture/refresh_proxy.py
+      - labs/gecko-trusted-request/fixture/refresh_qa.sh
       - .github/workflows/android-gecko-explicit-panel-product.yml
 permissions:
   contents: read
@@ -66,7 +69,7 @@ jobs:
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
       - name: Verify native touches through the product bottom toolbar
         env:
-          QA_RELEASE_BETA19: '1'
+          QA_RELEASE_BETA20: '1'
         run: bash "$(git rev-parse --show-toplevel)/android/qa/tests/gecko-explicit-panel-qa.sh"
       - name: Save closed fixture screenshots if the native test fails
         if: failure()

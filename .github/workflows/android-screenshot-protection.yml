@@ -4,6 +4,7 @@ on:
     paths:
       - 'android/app/src/**'
       - 'android/app/build.gradle'
+      - '.github/workflows/ads-kill-beta26b20-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b19-generic-sign.yml'
       - 'labs/gecko-trusted-request/fixture/screenshot_protection_qa.sh'
       - '.github/workflows/android-screenshot-protection.yml'
@@ -61,10 +62,10 @@ jobs:
       - name: Exercise ordinary app screenshot protection and session reset (closed fixture)
         env:
           QA_FAVORITE_RESUME: '1'
-          QA_RELEASE_BETA19: '1'
+          QA_RELEASE_BETA20: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: |
-          # Reuse established disposable exact beta19 harness, never alter installed app trust.
+          # Reuse established disposable exact beta20 harness, never alter installed app trust.
           # Only replace the temporary checkout's scenario selector, not production source.
           cp screenshot_protection_qa.sh favorite_resume_qa.sh
           cp screenshot_protection_qa.sh favorite_resume_classic_qa.sh

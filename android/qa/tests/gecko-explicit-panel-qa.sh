@@ -16,7 +16,8 @@ checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
 (dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
 proxy = Path("refresh_proxy.py").read_text()
-anchor = "            conn.sendall(b\'HTTP/1.1 200 OK"
+# Match only the generic response at its exact line indentation, not held subresource replies.
+anchor = "\n            conn.sendall(b\'HTTP/1.1 200 OK"
 assert proxy.count(anchor) == 1
 fixture = '''
             if path in ('/cosmetic-qa', '/cosmetic-nested-qa'):
