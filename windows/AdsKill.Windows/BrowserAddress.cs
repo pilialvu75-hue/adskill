@@ -81,5 +81,50 @@ internal static class BrowserAddress
         return video!.AbsoluteUri;
     }
 
+    // Keep the existing guard strict. The distinction is diagnostic only;
+    // neither an HTTP redirect nor renderer navigation grants a new origin.
+    internal static string? NavigationDenial(string? candidate, string? approvedOrigin, bool redirected)
+    {
+        if (!TryAddress(candidate, out var uri))
+            return redirected
+                ? "Reindirizzamento non consentito. Verifica l'indirizzo HTTPS."
+                : "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+        if (Origin(uri!) != approvedOrigin)
+            return redirected
+                ? "Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale."
+                : "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+        return null;
+    }
+
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
+}
+
+// A top-level policy cancellation completes asynchronously. Keep its reason
+// for that navigation only, rather than replacing it with a generic failure
+// or applying an older completion to a newer address.
+internal sealed class BrowserNavigationStatus
+{
+    private ulong? _navigationId;
+    private string? _denial;
+
+    internal void Begin(ulong navigationId, string? denial)
+    {
+        _navigationId = navigationId;
+        _denial = denial;
+    }
+
+    internal void Reset()
+    {
+        _navigationId = null;
+        _denial = null;
+    }
+
+    internal string? Complete(ulong navigationId, bool succeeded, string webErrorStatus)
+    {
+        if (_navigationId != navigationId) return null;
+        var message = _denial ?? (succeeded ? "Pagina HTTPS" :
+            $"Navigazione non completata ({webErrorStatus}). Riprova l'indirizzo HTTPS.");
+        Reset();
+        return message;
+    }
 }
