@@ -209,6 +209,7 @@ internal sealed class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
+    private readonly BrowserNavigationStatus _navigationStatus = new();
     private sealed record ExternalOffer(string Source, string Destination, ulong NavigationId);
     private string? _completedDocument;
     private ExternalOffer? _externalOffer;
@@ -304,7 +305,12 @@ internal sealed class BrowserTab : UserControl
             core.NavigationStarting += (_, e) => {
                 // Keep the existing origin guard and the independent document
                 // request filter authoritative. A gesture only suggests UI.
-                GuardNavigate(core, e);
+                var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
+                _navigationStatus.Begin(e.NavigationId, denial);
+                if (denial is not null) {
+                    e.Cancel = true;
+                    _status.Text = denial;
+                }
                 if (e.Cancel) {
                     if (!_isBlank && Visible && !_confirmingExternal && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
@@ -354,6 +360,7 @@ internal sealed class BrowserTab : UserControl
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
             core.NavigationCompleted += (_, e) => {
+                var message = _navigationStatus.Complete(e.NavigationId, e.IsSuccess, e.WebErrorStatus.ToString());
                 if (_externalOffer is { } offer && offer.NavigationId == e.NavigationId) {
                     if (!e.IsSuccess && e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled &&
                         IsCurrentOffer(core, offer)) {
@@ -365,7 +372,7 @@ internal sealed class BrowserTab : UserControl
                     UpdateNavigationButtons(core);
                     return;
                 }
-                _status.Text = e.IsSuccess ? "Pagina HTTPS" : "Navigazione non completata.";
+                if (message is not null) _status.Text = message;
                 if (e.IsSuccess && HasApprovedDocument(core)) {
                     _address.Text = core.Source;
                     if (_lastTopLevelNavigation == e.NavigationId) {
@@ -485,9 +492,9 @@ internal sealed class BrowserTab : UserControl
 
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (!BrowserAddress.TryAddress(e.Uri, out Uri? uri) || BrowserAddress.Origin(uri!) != _approvedOrigin) {
+        if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is { } denial) {
             e.Cancel = true;
-            _status.Text = "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+            _status.Text = denial;
         }
     }
     private bool IsCurrentOffer(CoreWebView2 core, ExternalOffer offer) =>
@@ -545,6 +552,7 @@ internal sealed class BrowserTab : UserControl
         _favoriteDocument = null;
         RefreshFavorite();
         _lastTopLevelNavigation = null;
+        _navigationStatus.Reset();
         _approvedOrigin = BrowserAddress.Origin(uri!);
         _address.Text = uri!.AbsoluteUri;
         _isBlank = false;
