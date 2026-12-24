@@ -52,6 +52,15 @@ Verify(utf16Rejected, "reject UTF-16 to prevent corruption");
 
 Console.WriteLine("Ads Kill Windows HOSTS section tests OK.");
 
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta9+044038c97d090c23626327f15fe942a93ccffcba") == "0.2.3 beta 9",
+    "installed beta9 label derives from real assembly version without commit metadata");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta10+next") == "0.2.3 beta 10",
+    "future beta automatically gets its own visible version");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3") == "0.2.3",
+    "stable product label does not claim a beta");
+Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
+    && GithubReleaseUpdater.DisplayVersion("invalid") == "versione non disponibile",
+    "invalid version does not claim an arbitrary installed beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
