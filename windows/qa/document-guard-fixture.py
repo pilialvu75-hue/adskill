@@ -1,4 +1,5 @@
-import http.server, ssl, sys
+import http.server, ssl, sys, time
+from pathlib import Path
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -30,6 +31,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 setTimeout(() => window.open('https://example.org/popup-target'), 6200);
 setTimeout(() => location.href = 'https://example.org/script-target', 6500);
 </script>"""
+        elif host == "example.net" and self.path == "/slow-address":
+            # The disposable native UI driver records that it has typed the
+            # second address before this document is allowed to complete.
+            print("SLOW_WAIT /slow-address", flush=True)
+            receipt = Path(sys.argv[3])
+            deadline = time.monotonic() + 15
+            while b"DRAFT_TYPED_DURING_LOAD" not in receipt.read_bytes():
+                if time.monotonic() >= deadline:
+                    print("SLOW_RELEASE_TIMEOUT", flush=True)
+                    self.send_error(504)
+                    return
+                time.sleep(0.05)
+            html = "<!doctype html><title>Slow address fixture</title><p>First document complete</p>"
+        elif host == "example.net" and self.path == "/typed-next":
+            html = "<!doctype html><title>Explicit next document</title><p>Typed address explicitly submitted</p>"
         elif host == "example.net" and self.path == "/landing":
             html = """<!doctype html><title>Fixture landing</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
