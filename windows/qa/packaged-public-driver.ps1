@@ -72,13 +72,19 @@ public static class SavedSitesSmoke {
         return found;
     }
     public static IntPtr Child(IntPtr window, string type, string name) {
+        return FindChild(window,type,name,false);
+    }
+    public static IntPtr ChildStartsWith(IntPtr window, string type, string name) {
+        return FindChild(window,type,name,true);
+    }
+    private static IntPtr FindChild(IntPtr window, string type, string name, bool prefix) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
             if (!IsWindowVisible(h)) return true;
             var cls=new StringBuilder(200);
             GetClassName(h,cls,cls.Capacity);
             if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
-               (!String.IsNullOrEmpty(name) && Caption(h)!=name)) return true;
+               (!String.IsNullOrEmpty(name) && (prefix ? !Caption(h).StartsWith(name,StringComparison.Ordinal) : Caption(h)!=name))) return true;
             found=h; return false;
         },IntPtr.Zero);
         return found;
@@ -202,7 +208,7 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until {
         $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
         $success = [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS')
-        if ([SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero) {
+        if ([SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata') -ne [IntPtr]::Zero) {
             throw 'Ordinary browser reported the single public HTTPS navigation did not complete'
         }
         [SavedSitesSmoke]::Text($address) -ceq $target -and $success -ne [IntPtr]::Zero

@@ -75,13 +75,19 @@ public static class SavedSitesSmoke {
         return found;
     }
     public static IntPtr Child(IntPtr window, string type, string name) {
+        return FindChild(window,type,name,false);
+    }
+    public static IntPtr ChildStartsWith(IntPtr window, string type, string name) {
+        return FindChild(window,type,name,true);
+    }
+    private static IntPtr FindChild(IntPtr window, string type, string name, bool prefix) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
             if (!IsWindowVisible(h)) return true;
             var cls=new StringBuilder(200);
             GetClassName(h,cls,cls.Capacity);
             if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
-               (!String.IsNullOrEmpty(name) && Caption(h)!=name)) return true;
+               (!String.IsNullOrEmpty(name) && (prefix ? !Caption(h).StartsWith(name,StringComparison.Ordinal) : Caption(h)!=name))) return true;
             found=h; return false;
         },IntPtr.Zero);
         return found;
@@ -307,7 +313,7 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until {
         $address = [SavedSitesSmoke]::Child($browser,'EDIT','')
         [SavedSitesSmoke]::Text($address) -ceq $first -and
-            [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.') -ne [IntPtr]::Zero
+            [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
     } 'exact saved home tile submitted and rejected untrusted TLS'
     Mark 'HOME_TILE_EXPLICIT_EXACT_SAVED_URL'
     $dialog = Open-Saved
@@ -322,7 +328,7 @@ Add-Type -TypeDefinition $native
     } 'browser initialized with exact saved page after relaunch'
     Mark 'SAVED_PAGE_EXACT_RELAUNCH_OPEN'
     $null = Wait-Until {
-        [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione non completata.')
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (')
     } 'untrusted loopback TLS rejected in normal package'
     Mark 'UNTRUSTED_LOOPBACK_REJECTED'
 } catch {
