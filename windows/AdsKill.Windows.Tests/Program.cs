@@ -232,6 +232,77 @@ navigationStatus.Reset();
 Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
     "new explicit address resets old cancellation state");
 
+// Explicit redirect offers do not authorize any network request. They only
+// bind a single native address action and a denied top-level redirect.
+const string redirectSource = "https://example.net/start";
+const string redirectOrigin = "https://example.net";
+const string redirectFinal = "https://example.org/canonical-final";
+Verify(BrowserAddress.RedirectProposal(redirectSource, redirectFinal, redirectOrigin) == redirectFinal,
+    "eligible explicit public redirect can propose exact final address only");
+foreach (string deniedTarget in new[] {
+    "http://example.org/canonical-final", "https://example.org/account/private",
+    "https://example.org/canonical-final?token=sample", "https://example.org/go",
+    "https://user@example.org/canonical-final", "https://example.org:444/canonical-final",
+    "https://example.net/other", "https://example.local/other", "https://example.test/other",
+    "https://example.org/canonical%2Dfinal"
+}) Verify(BrowserAddress.RedirectProposal(redirectSource, deniedTarget, redirectOrigin) is null,
+    "no unsafe, private, ambiguous or same-origin redirect offer");
+Verify(BrowserAddress.RedirectProposal("https://example.net/start?token=sample", redirectFinal, redirectOrigin) is null
+    && BrowserAddress.RedirectProposal("https://example.net/login", redirectFinal, redirectOrigin) is null
+    && BrowserAddress.RedirectProposal(redirectSource, redirectFinal, null) is null,
+    "no private source or missing approval can propose a redirect");
+
+var redirectTracker = new ExplicitRedirectNavigation();
+void BeginRedirect(ulong id) {
+    redirectTracker.BeginExplicit(redirectSource);
+    redirectTracker.Observe(id, redirectSource, redirectOrigin, false, true, false, true);
+}
+BeginRedirect(21);
+redirectTracker.Observe(21, redirectFinal, redirectOrigin, true, true, true, true);
+var offer = redirectTracker.Complete(21, false, true);
+Verify(offer is not null && redirectTracker.IsCurrent(offer, redirectSource, redirectOrigin),
+    "blocked matching top-level explicit redirect can be offered after OperationCanceled");
+Verify(offer is not null && !redirectTracker.IsCurrent(offer, redirectFinal, redirectOrigin)
+    && !redirectTracker.IsCurrent(offer, redirectSource, "https://example.org"),
+    "offer is bound to the exact source address and origin");
+if (offer is not null) redirectTracker.Discard(offer);
+redirectTracker.Observe(22, redirectFinal, "https://example.org", false, true, false, true);
+redirectTracker.Observe(22, "https://example.net/chain-end", "https://example.org", true, true, true, true);
+Verify(redirectTracker.Complete(22, false, true) is null,
+    "fresh accepted hop without a new explicit token cannot offer a second redirect");
+BeginRedirect(23);
+redirectTracker.Observe(24, redirectFinal, redirectOrigin, true, true, true, true);
+Verify(redirectTracker.Complete(24, false, true) is null, "renderer or stale NavigationId cannot propose");
+BeginRedirect(25);
+redirectTracker.Observe(25, redirectFinal, redirectOrigin, true, true, true, false);
+Verify(redirectTracker.Complete(25, false, true) is null, "background tab cannot propose");
+BeginRedirect(26);
+redirectTracker.Observe(26, redirectFinal, redirectOrigin, true, false, true, true);
+Verify(redirectTracker.Complete(26, false, true) is null, "non-document redirect cannot propose");
+BeginRedirect(27);
+redirectTracker.Observe(27, redirectFinal, redirectOrigin, false, true, true, true);
+Verify(redirectTracker.Complete(27, false, true) is null, "nonredirected renderer attempt cannot propose");
+BeginRedirect(28);
+redirectTracker.Observe(28, redirectFinal, redirectOrigin, true, true, true, true);
+redirectTracker.InvalidateAddress("https://example.net/changed");
+Verify(redirectTracker.Complete(28, false, true) is null, "edited source cancels redirect offer");
+BeginRedirect(29);
+redirectTracker.Observe(29, redirectFinal, redirectOrigin, true, true, true, true);
+Verify(redirectTracker.Complete(29, false, false) is null, "noncancellation error cannot produce offer");
+BeginRedirect(30);
+Verify(redirectTracker.Complete(30, true, false) is null, "completed initial document consumes opportunity");
+redirectTracker.Observe(31, redirectFinal, redirectOrigin, true, true, true, true);
+Verify(redirectTracker.Complete(31, false, true) is null, "ordinary later document redirect cannot reuse token");
+BeginRedirect(32);
+redirectTracker.Observe(32, "https://example.net/same-origin", redirectOrigin, true, true, false, true);
+redirectTracker.Observe(32, redirectFinal, redirectOrigin, true, true, true, true);
+var sameOriginOffer = redirectTracker.Complete(32, false, true);
+Verify(sameOriginOffer is not null && redirectTracker.IsCurrent(sameOriginOffer, redirectSource, redirectOrigin),
+    "same-origin hop retains binding, while different origin still requires explicit offer");
+redirectTracker.Reset();
+Verify(sameOriginOffer is not null && !redirectTracker.IsCurrent(sameOriginOffer, redirectSource, redirectOrigin),
+    "hidden or abandoned tab invalidates even a completed queued redirect offer");
+
 Verify(BrowserAddress.TrySubmit("parole sintetiche", out var search)
     && search!.AbsoluteUri == "https://duckduckgo.com/?q=parole%20sintetiche", "explicit text search");
 Verify(BrowserAddress.TrySubmit("météo paris", out var unicodeSearch)
