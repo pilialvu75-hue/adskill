@@ -1,5 +1,5 @@
 #define MyVersion "0.2.3"
-#define MyBeta "0.2.3-beta10"
+#define MyBeta "0.2.3-beta11"
 [Setup]
 AppId={{09A3B174-2F56-469A-910E-CABC0D03858F}
 AppName=ADS Kill
