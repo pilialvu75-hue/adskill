@@ -20,12 +20,12 @@ if (!$Root) {
     & icacls $result /grant:r ("*"+$sid+":(M)") | Out-Null
     if ($LASTEXITCODE) { throw 'Set QA result ACL failed' }
     $previous = Join-Path $Root 'PreviousSetup.exe'
-    $url = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta7/AdsKill-Windows-v0.2.3-beta7-win-x64-Setup.exe'
+    $url = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta8/AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe'
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $previous -TimeoutSec 90
-    if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '001cc664685c40b1dd2c97de7a03603dbc5e490f7f851abd6012168721724b74') {
-      throw 'Published beta7 Setup digest did not match'
+    if ((Get-FileHash $previous -Algorithm SHA256).Hash -ine '081699cf1d17d12cd65a897275f34c8fd0d0e8ecbec4eb69bccee42369eff911') {
+      throw 'Published beta8 Setup digest did not match'
     }
-    Copy-Item 'installer-dist/AdsKill-Windows-v0.2.3-beta8-win-x64-Setup.exe' (Join-Path $Root 'CandidateSetup.exe')
+    Copy-Item 'installer-dist/AdsKill-Windows-v0.2.3-beta9-win-x64-Setup.exe' (Join-Path $Root 'CandidateSetup.exe')
     (Get-FileHash 'dist/AdsKill.Windows.exe' -Algorithm SHA256).Hash | Set-Content (Join-Path $Root 'expected.txt') -Encoding ASCII
     Copy-Item $PSCommandPath (Join-Path $Root 'handoff.ps1')
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
@@ -115,7 +115,7 @@ try {
   $oldSetup = Start-Process (Join-Path $Root 'PreviousSetup.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $predecessorLog + '"') -PassThru
   if (!$oldSetup.WaitForExit(60000)) { throw 'Pinned predecessor Setup timed out' }
   if ($oldSetup.ExitCode -ne 0) { throw ("Pinned predecessor Setup did not install (exit " + $oldSetup.ExitCode + ")") }
-  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta7([+]|$)') { throw 'Expected published beta7 predecessor' }
+  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta8([+]|$)') { throw 'Expected published beta8 predecessor' }
   $expected = (Get-Content (Join-Path $Root 'expected.txt') -Raw).Trim()
   if ((Get-QaHash $exe) -ceq $expected) { throw 'Need a distinct predecessor' }
   $null = New-Item (Split-Path $bookmarks) -ItemType Directory -Force
@@ -192,7 +192,7 @@ public static class AdsSetupQaUi {
         $observations[$title+'|'+$class] = $true
         Mark ('WIZARD_WINDOW '+$class+' '+$title)
       }
-      if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta8)?$' -or $class -ne 'TWizardForm') { continue }
+      if ($title -notmatch '^Setup\s*-\s*ADS Kill(?:\s+0\.2\.3-beta9)?$' -or $class -ne 'TWizardForm') { continue }
       $buttons = [AdsSetupQaUi]::Buttons($window)
       foreach ($button in $buttons) {
         $name = [AdsSetupQaUi]::Text($button).Replace('&','').Trim()
@@ -219,7 +219,7 @@ public static class AdsSetupQaUi {
           $seenFinish = $true
           if (!$app.WaitForExit(4000) -or $app.ExitCode -ne 0) { throw 'Old app did not exit normally before successful installation' }
           if ((Get-QaHash $exe) -cne $expected) { throw 'Wrong EXE at Finish' }
-          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta8([+]|$)') { throw 'Expected candidate beta8 at Finish' }
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta9([+]|$)') { throw 'Expected candidate beta9 at Finish' }
           Mark 'OLD_BROWSER_CLOSED_AND_REPLACED_AT_FINISH'
         }
         Mark ('WIZARD_ACTION '+$name)
