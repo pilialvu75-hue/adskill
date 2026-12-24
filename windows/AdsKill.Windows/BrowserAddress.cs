@@ -57,13 +57,7 @@ internal static class BrowserAddress
         var target = ConfirmedDirectPage(candidate);
         if (target is null || !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
         // A redirect-like URL is an ambiguous destination, even without a query.
-        if (to!.AbsolutePath.Split('/', '.', '_', '-').Any(piece =>
-            piece.Equals("redirect", StringComparison.OrdinalIgnoreCase) ||
-            piece.Equals("out", StringComparison.OrdinalIgnoreCase) ||
-            piece.Equals("go", StringComparison.OrdinalIgnoreCase) ||
-            piece.Equals("url", StringComparison.OrdinalIgnoreCase) ||
-            piece.Equals("l", StringComparison.OrdinalIgnoreCase) ||
-            piece.Equals("r", StringComparison.OrdinalIgnoreCase))) return null;
+        if (IsRedirectLikePath(to!)) return null;
         return target;
     }
 
@@ -96,6 +90,30 @@ internal static class BrowserAddress
         return null;
     }
 
+    // Redirect proposals are a new explicit address choice, not permission
+    // to follow the renderer's redirect. Keep both URLs exact and query-free.
+    internal static string? PublicRedirectPage(string? candidate) =>
+        candidate is { Length: <= 256 } && SavedSites.Page(candidate) == candidate &&
+        ConfirmedDirectPage(candidate) == candidate ? candidate : null;
+
+    internal static string? RedirectProposal(string? source, string? candidate, string? approvedOrigin)
+    {
+        if (PublicRedirectPage(source) is null || PublicRedirectPage(candidate) is not { } target ||
+            !TryAddress(source, out var from) || Origin(from!) != approvedOrigin ||
+            !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
+        // Ambiguous redirect-like target paths are not final destinations.
+        if (IsRedirectLikePath(to!)) return null;
+        return target;
+    }
+
+    private static bool IsRedirectLikePath(Uri uri) => uri.AbsolutePath.Split('/', '.', '_', '-').Any(piece =>
+        piece.Equals("redirect", StringComparison.OrdinalIgnoreCase) ||
+        piece.Equals("out", StringComparison.OrdinalIgnoreCase) ||
+        piece.Equals("go", StringComparison.OrdinalIgnoreCase) ||
+        piece.Equals("url", StringComparison.OrdinalIgnoreCase) ||
+        piece.Equals("l", StringComparison.OrdinalIgnoreCase) ||
+        piece.Equals("r", StringComparison.OrdinalIgnoreCase));
+
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
 }
 
@@ -126,5 +144,82 @@ internal sealed class BrowserNavigationStatus
             $"Navigazione non completata ({webErrorStatus}). Riprova l'indirizzo HTTPS.");
         Reset();
         return message;
+    }
+}
+
+// One offer per explicitly submitted top-level navigation. This tracker has
+// no transport access; a blocked redirect remains canceled until the owner
+// chooses a separate address action. No offer is made after that fresh hop.
+internal sealed class ExplicitRedirectNavigation
+{
+    internal sealed record Offer(string Source, string Destination, ulong NavigationId);
+
+    private string? _source;
+    private ulong? _navigationId;
+    private Offer? _pending;
+    private bool _canceled;
+
+    internal void BeginExplicit(string? address)
+    {
+        Reset();
+        _source = BrowserAddress.PublicRedirectPage(address);
+    }
+
+    internal void Observe(ulong id, string? candidate, string? approvedOrigin,
+        bool redirected, bool newDocument, bool denied, bool active)
+    {
+        if (_source is null) return;
+        if (!active || _pending is not null) { Reset(); return; }
+        if (_navigationId is null) {
+            // Bind the first permitted, initial navigation event to the exact
+            // address submitted from native chrome, never to renderer input.
+            if (!denied && !redirected && newDocument &&
+                string.Equals(_source, candidate, StringComparison.Ordinal))
+                _navigationId = id;
+            else Reset();
+            return;
+        }
+        if (_navigationId != id) { Reset(); return; }
+        if (!denied) return;
+        if (!redirected || !newDocument ||
+            BrowserAddress.RedirectProposal(_source, candidate, approvedOrigin) is not { } target) {
+            Reset();
+            return;
+        }
+        _pending = new(_source, target, id);
+    }
+
+    internal Offer? Complete(ulong id, bool succeeded, bool operationCanceled)
+    {
+        if (_navigationId != id) return null;
+        if (_pending is not null && !succeeded && operationCanceled && !_canceled) {
+            _canceled = true;
+            return _pending;
+        }
+        Reset();
+        return null;
+    }
+
+    internal bool IsCurrent(Offer offer, string address, string? approvedOrigin) =>
+        _canceled && ReferenceEquals(_pending, offer) &&
+        string.Equals(address, offer.Source, StringComparison.Ordinal) &&
+        BrowserAddress.RedirectProposal(offer.Source, offer.Destination, approvedOrigin) == offer.Destination;
+
+    internal void InvalidateAddress(string address)
+    {
+        if (_source is not null && !string.Equals(address, _source, StringComparison.Ordinal)) Reset();
+    }
+
+    internal void Discard(Offer offer)
+    {
+        if (ReferenceEquals(_pending, offer)) Reset();
+    }
+
+    internal void Reset()
+    {
+        _source = null;
+        _navigationId = null;
+        _pending = null;
+        _canceled = false;
     }
 }
