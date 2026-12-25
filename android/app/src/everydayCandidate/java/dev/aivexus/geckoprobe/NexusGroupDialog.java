@@ -36,13 +36,18 @@ final class NexusGroupDialog {
     private final IntConsumer openTab;
     private final BooleanSupplier ordinaryCaptureContext;
     private final SummaryLauncher summaryLauncher;
+    private final int initialSource;
+    private final java.util.function.IntFunction<Object> stamp;
+    private final Object initialStamp;
     record Summary(int[] ids, int[] presets, boolean[] members, boolean[] custom, int count) {}
     interface SummaryLauncher { void open(Summary summary, Runnable back); }
     private Dialog captureWindow;
     NexusGroupDialog(Activity host, NexusGroup group, Supplier<List<Integer>> live, IntConsumer openTab,
-                     BooleanSupplier ordinaryCaptureContext, SummaryLauncher summaryLauncher) {
+                     BooleanSupplier ordinaryCaptureContext, SummaryLauncher summaryLauncher,
+                     int initialSource, java.util.function.IntFunction<Object> stamp) {
         this.host = host; this.group = group; this.live = live; this.openTab = openTab;
         this.ordinaryCaptureContext = ordinaryCaptureContext; this.summaryLauncher = summaryLauncher;
+        this.initialSource = initialSource; this.stamp = stamp; this.initialStamp = stamp.apply(initialSource);
     }
     private String tr(String it, String fr, String en, String es) {
         return switch (BrowserStart.language(host)) {
@@ -208,6 +213,7 @@ final class NexusGroupDialog {
                 () -> chooseMessageKind(NexusGroup.Role.OWNER, 0));
         action(panel, dialog, tr("Incolla risposta esterna", "Coller une réponse externe", "Paste external response", "Pegar respuesta externa"),
                 () -> chooseSource(NexusGroup.Role.EXTERNAL));
+        action(panel, dialog, tr("Aggiungi estratto da questa scheda", "Ajouter un extrait de cet onglet", "Add excerpt from this tab", "Añadir extracto de esta pestaña"), this::addCurrentExcerpt);
         action(panel, dialog, tr("Aggiungi evidenza scelta", "Ajouter un extrait choisi", "Add selected evidence", "Añadir evidencia elegida"),
                 () -> chooseSource(NexusGroup.Role.EVIDENCE));
         for (var message : group.messages()) {
@@ -426,6 +432,37 @@ final class NexusGroupDialog {
         secure(d); d.show();
         secure(d);
     }
+    private void addCurrentExcerpt() {
+        var source = group.beginExcerpt(initialSource, live.get());
+        if (!active() || source == null || initialStamp == null || initialStamp != stamp.apply(initialSource)) {
+            notice(tr("Scheda fuori dal gruppo o cambiata. Riapri Nexus dalla scheda scelta.",
+                    "Onglet hors groupe ou modifié. Rouvrez Nexus depuis l’onglet choisi.",
+                    "Tab outside group or changed. Reopen Nexus from the chosen tab.",
+                    "Pestaña fuera del grupo o cambiada. Reabre Nexus desde la pestaña elegida."));
+            workspace(); return;
+        }
+        var input = manualInput(2000);
+        var d = new AlertDialog.Builder(host)
+            .setTitle(tr("Estratto manuale — ", "Extrait manuel — ", "Manual excerpt — ", "Extracto manual — ") + label(initialSource))
+            .setMessage(tr("Incolla o scrivi soltanto ciò che hai scelto. Gruppo locale: nessun accesso repository o account conferito. ",
+                    "Collez ou saisissez uniquement ce que vous avez choisi. Groupe local : aucun accès au dépôt ni compte accordé. ",
+                    "Paste or type only what you selected. Local group: no repository or account access granted. ",
+                    "Pega o escribe solo lo que has elegido. Grupo local: no se concede acceso a repositorios ni cuentas. ") + manualWarning())
+            .setView(input).setNegativeButton(cancel(), (dlg,w) -> workspace())
+            .setPositiveButton(tr("Aggiungi alla chat", "Ajouter à la discussion", "Add to conversation", "Añadir al chat"),
+                (dlg,w) -> {
+                    var added = group.addExcerpt(source, input.getText().toString(),
+                         active() && initialStamp == stamp.apply(initialSource), live.get());
+                    input.setText("");
+                    if (added == null) notice(tr("Estratto non aggiunto: fonte cambiata o contenuto non idoneo.",
+                        "Extrait non ajouté : source modifiée ou contenu non admissible.",
+                        "Excerpt not added: source changed or content ineligible.",
+                        "Extracto no añadido: fuente cambiada o contenido no apto."));
+                    workspace();
+                }).create();
+        d.setOnDismissListener(ignored -> input.setText(""));
+        secure(d); d.show(); secure(d);
+    }
     private void forward(long messageId) {
         var ids = group.participants(live.get());
         if (ids.isEmpty() || !active()) return;
@@ -500,6 +537,8 @@ final class NexusGroupDialog {
     }
     private void confirm(NexusGroup.Preview preview) {
         if (!active() || !group.stillCurrent(preview, live.get())) return;
+        Object recipientStamp = stamp.apply(preview.recipient());
+        if (recipientStamp == null) return;
         var message = new TextView(host);
         message.setSaveEnabled(false);
         message.setPadding(24, 16, 24, 16);
@@ -511,7 +550,11 @@ final class NexusGroupDialog {
                 .setView(scroll).setNegativeButton(cancel(), (dlg,w) -> workspace())
                 .setPositiveButton(tr("Copia e apri scheda", "Copier et ouvrir l’onglet", "Copy and open tab",
                         "Copiar y abrir pestaña"), (dlg, w) -> {
-                    if (!active() || !group.stillCurrent(preview, live.get())) return;
+                    if (!active() || !group.stillCurrent(preview, live.get()) ||
+                        recipientStamp != stamp.apply(preview.recipient())) {
+                        notice(tr("Scheda destinataria cambiata: scegli di nuovo.", "Onglet destinataire modifié : choisissez à nouveau.", "Recipient tab changed: choose again.", "Pestaña destinataria cambiada: elige de nuevo."));
+                        workspace(); return;
+                    }
                     var clipboard = host.getSystemService(ClipboardManager.class);
                     if (clipboard == null) return;
                     var clip = ClipData.newPlainText("Nexus", preview.payload());

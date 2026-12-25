@@ -117,6 +117,20 @@ public final class NexusGroupTest {
         check(group.customLabel(1).isEmpty() && !group.labelCustom(1, "Other", all));
         group.clear();
         check(group.messageCount() == 0);
+        var excerptGroup = new NexusGroup();
+        check(excerptGroup.beginExcerpt(1, all) == null);
+        check(excerptGroup.select(List.of(1,2), all));
+        var lease = excerptGroup.beginExcerpt(1, all);
+        check(lease != null && excerptGroup.beginExcerpt(3, all) == null);
+        check(excerptGroup.addExcerpt(lease, "Selected only", false, all) == null);
+        check(excerptGroup.addExcerpt(lease, "token=abc", true, all) == null);
+        var selected = excerptGroup.addExcerpt(lease, "Selected only", true, all);
+        check(selected != null && selected.role() == NexusGroup.Role.EVIDENCE && selected.source() == 1);
+        check(excerptGroup.forward(selected.id(), 3, all) == null);
+        check(excerptGroup.forward(selected.id(), 2, all).payload().equals("Selected only"));
+        check(excerptGroup.addExcerpt(lease, "stale", true, List.of(2,3)) == null);
+        check(excerptGroup.select(List.of(1,2), all));
+        check(excerptGroup.addExcerpt(lease, "rejoined", true, all) == null);
         System.out.println("PASS: " + checks + " Nexus local membership, privacy and preview checks");
     }
 }

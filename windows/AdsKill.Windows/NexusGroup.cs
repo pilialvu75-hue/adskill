@@ -12,6 +12,7 @@ internal sealed class NexusGroup
     internal enum Alias { None, Dudu, ChatGPT, Gemini, Claude, Grok, GitHub, AiCoder, WhatsApp, YouTube }
     internal enum Scope { AuditRead, Propose, BranchPr, Merge }
     internal sealed record Message(long Id, int Source, Alias Label, string CustomLabel, Role Role, Kind Kind, string Payload);
+    internal sealed record ExcerptSource(int Participant, long Revision);
     internal sealed record Intent(int Participant, string Repository, Scope Scope);
     internal sealed record Preview(int Recipient, Kind Kind, string Payload, long Revision);
 
@@ -98,6 +99,15 @@ internal sealed class NexusGroup
         var message = new Message(++_messageId, source, Label(source), CustomLabel(source), role, kind, payload);
         _messages.Add(message);
         return message;
+    }
+    internal ExcerptSource? BeginExcerpt(int source, IReadOnlyCollection<int> live) =>
+        Participants(live).Contains(source) ? new(source, _revision) : null;
+    internal Message? AddExcerpt(ExcerptSource? source, string manual, bool stillSameTab, IReadOnlyCollection<int> live)
+    {
+        Participants(live);
+        if (!stillSameTab || source is null || source.Revision != _revision ||
+            !_participants.Contains(source.Participant)) return null;
+        return Add(Role.Evidence, source.Participant, Kind.Text, manual, live);
     }
     internal Preview? Forward(long messageId, int recipient, IReadOnlyCollection<int> live)
     {

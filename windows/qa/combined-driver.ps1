@@ -302,6 +302,18 @@ Add-Type -TypeDefinition $native
     if ([System.Windows.Forms.Clipboard]::GetText() -cne $ownerMessage) { throw 'Explicit copy did not match preview' }
     [System.Windows.Forms.Clipboard]::Clear()
     Mark 'NATIVE_NEXUS_COPY_SELECTED_EXISTING_TAB'
+    Invoke-Ui $browser 'Nexus'
+    $nexus = Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Aggiungi estratto da questa scheda'
+    $excerpt = Window 'Estratto manuale — Scheda 1 · Revisore locale'
+    $input = Named-Control $excerpt 'Estratto scelto da te'
+    if (![SavedSitesSmoke]::SetText($input,'Synthetic selected excerpt')) { throw 'Synthetic excerpt could not be entered' }
+    Invoke-Ui $excerpt 'Aggiungi alla chat'
+    $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Estratto locale aggiunto alla chat.') } 'explicit selected excerpt added'
+    if ([System.Windows.Forms.Clipboard]::GetText() -ne '' -or [SavedSitesSmoke]::TabIndex($tabsNative) -ne 0) {
+        throw 'Adding excerpt unexpectedly changed clipboard or browser selection'
+    }
+    Invoke-Ui $nexus 'Chiudi'
     Mark 'NATIVE_NEXUS_ENTRY_NO_ACCOUNT_LINK'
     $dialog = Open-Saved
     Set-Url $dialog $first

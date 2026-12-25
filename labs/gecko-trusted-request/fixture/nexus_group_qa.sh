@@ -323,6 +323,18 @@ adb -s "$serial" shell input keyevent KEYCODE_PASTE
 assert_nexus_text 'ExternalAnswerQA'
 tap 'Cancel'
 
+# Add a user-selected excerpt explicitly from the tab currently open.
+nexus_tap 'Add excerpt from this tab'
+assert_capture_flag secure
+assert_nexus_text 'Manual excerpt — Tab 1 · ChatGPT'
+focus_nexus_input
+adb -s "$serial" shell input text 'SelectedExcerptQA'
+tap 'Add to conversation'
+nexus_tap 'Forward message 3'
+tap 'Tab 2 · GeminiCustom'
+assert_nexus_text 'SelectedExcerptQA'
+tap 'Cancel'
+
 # Revoke the second participant. It must no longer appear as an available recipient.
 tap 'Edit group'
 tap 'Tab 2 · GeminiCustom'
