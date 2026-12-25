@@ -14,6 +14,7 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly ComboBox _source = Choice("Fonte indicata da te");
     private readonly ComboBox _recipient = Choice("Destinatario manuale");
     private readonly ComboBox _alias = Choice("Etichetta locale");
+    private readonly TextBox _customLabel = new() { Width = 275, MaxLength = 32, PlaceholderText = "Nome locale (max 32)", AccessibleName = "Etichetta personalizzata" };
     private readonly ComboBox _role = Choice("Tipo messaggio");
     private readonly ComboBox _kind = Choice("Formato messaggio");
     private readonly TextBox _repo = new() { Width = 275, MaxLength = 140, PlaceholderText = "owner/repository", AccessibleName = "Repository esatto" };
@@ -39,6 +40,8 @@ internal sealed class NexusWorkspaceDialog : Form
         foreach (var a in Enum.GetValues<NexusGroup.Alias>()) _alias.Items.Add(AliasName(a));
         _alias.SelectedIndex = 0;
         panel.Controls.Add(Row(_member,_alias,ActionButton("Salva etichetta", LabelMember),ActionButton("Apri scheda", OpenMember)));
+        panel.Controls.Add(Row(_customLabel,ActionButton("Salva nome personalizzato", LabelCustomMember)));
+        panel.Controls.Add(Line("Il nome è solo locale: non usare indirizzi, credenziali o dati privati."));
         panel.Controls.Add(Line("Permessi repository · promemoria locali, nessun accesso GitHub conferito."));
         panel.Controls.Add(Row(_repo,ActionButton("Leggi intenti locali", LoadIntents)));
         foreach (var scope in Enum.GetValues<NexusGroup.Scope>()) {
@@ -60,7 +63,7 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(_status);
         var close = ActionButton("Chiudi", Close); CancelButton = close;
         panel.Controls.Add(close);
-        _member.SelectedIndexChanged += (_,_) => ResetScopes();
+        _member.SelectedIndexChanged += (_,_) => MemberChanged();
         _repo.TextChanged += (_,_) => ResetScopes();
         _role.SelectedIndexChanged += (_,_) => _source.Enabled = _role.SelectedIndex != 0;
         _source.Enabled = false;
@@ -85,8 +88,10 @@ internal sealed class NexusWorkspaceDialog : Form
         NexusGroup.Scope.AuditRead => "Lettura / audit", NexusGroup.Scope.Propose => "Proporre modifiche",
         NexusGroup.Scope.BranchPr => "Branch / PR", _ => "Merge"
     };
+    private static string LabelSuffix(NexusGroup.Alias alias, string custom) =>
+        custom.Length != 0 ? " · " + custom : alias == NexusGroup.Alias.None ? "" : " · " + AliasName(alias);
     private string NameFor(int id) => "Scheda " + id +
-        (_group.Label(id) == NexusGroup.Alias.None ? "" : " · " + AliasName(_group.Label(id)));
+        LabelSuffix(_group.Label(id), _group.CustomLabel(id));
     private int? Selected(ComboBox box) => (box.SelectedItem as Member)?.Id;
     private void Notice(string message) => _status.Text = message;
     private void Info(string text) => MessageBox.Show(this,text,"AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -101,7 +106,7 @@ internal sealed class NexusWorkspaceDialog : Form
             foreach(var id in ids) box.Items.Add(new Member(id,NameFor(id)));
             box.SelectedIndex = -1;
         }
-        ResetScopes();
+        MemberChanged();
         RefreshTimeline();
     }
     private void ApplyGroup()
@@ -114,13 +119,28 @@ internal sealed class NexusWorkspaceDialog : Form
     {
         if (MessageBox.Show(this,"Svuotare gruppo e messaggi locali?","AIVEXUS Nexus",MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        _group.Clear(); _text.Clear(); _repo.Clear(); RefreshGroup(); Notice("Gruppo svuotato.");
+        _group.Clear(); _text.Clear(); _repo.Clear(); _customLabel.Clear(); RefreshGroup(); Notice("Gruppo svuotato.");
     }
     private void LabelMember()
     {
         if (Selected(_member) is not int id || _alias.SelectedIndex < 0 ||
             !_group.SetLabel(id,(NexusGroup.Alias)_alias.SelectedIndex,_live())) { Info("Scegli una scheda del gruppo."); return; }
         RefreshGroup(); Notice("Etichetta locale salvata; identità non verificata.");
+    }
+    private void LabelCustomMember()
+    {
+        if (Selected(_member) is not int id || !_group.SetCustomLabel(id,_customLabel.Text,_live())) {
+            Info("Scegli una scheda e un nome locale valido (max 32, senza URL, email, credenziali o caratteri di controllo).");
+            return;
+        }
+        RefreshGroup(); Notice("Nome locale salvato; identità non verificata.");
+    }
+    private void MemberChanged()
+    {
+        ResetScopes();
+        var id = Selected(_member);
+        _customLabel.Text = id is int member ? _group.CustomLabel(member) : "";
+        _alias.SelectedIndex = id is int tab ? (int)_group.Label(tab) : 0;
     }
     private void OpenMember()
     {
@@ -161,7 +181,7 @@ internal sealed class NexusWorkspaceDialog : Form
     }
     private static string MessageOrigin(NexusGroup.Message message) =>
         message.Role == NexusGroup.Role.Owner ? "Tu" :
-        "Scheda " + message.Source + (message.Label == NexusGroup.Alias.None ? "" : " · " + AliasName(message.Label)) +
+        "Scheda " + message.Source + LabelSuffix(message.Label, message.CustomLabel) +
         (message.Role == NexusGroup.Role.External ? " · risposta copiata da te (non verificata)" : " · evidenza scelta da te");
 
     private void RefreshTimeline()

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AdsKill.Windows;
@@ -7,9 +9,9 @@ internal sealed class NexusGroup
 {
     internal enum Kind { Text, PublicLink }
     internal enum Role { Owner, Evidence, External }
-    internal enum Alias { None, Dudu, Gemini, Claude, Grok, GitHub, AiCoder, WhatsApp, YouTube }
+    internal enum Alias { None, Dudu, ChatGPT, Gemini, Claude, Grok, GitHub, AiCoder, WhatsApp, YouTube }
     internal enum Scope { AuditRead, Propose, BranchPr, Merge }
-    internal sealed record Message(long Id, int Source, Alias Label, Role Role, Kind Kind, string Payload);
+    internal sealed record Message(long Id, int Source, Alias Label, string CustomLabel, Role Role, Kind Kind, string Payload);
     internal sealed record Intent(int Participant, string Repository, Scope Scope);
     internal sealed record Preview(int Recipient, Kind Kind, string Payload, long Revision);
 
@@ -28,6 +30,7 @@ internal sealed class NexusGroup
     };
     private readonly List<int> _participants = [];
     private readonly Dictionary<int, Alias> _aliases = [];
+    private readonly Dictionary<int, string> _customLabels = [];
     private readonly List<Message> _messages = [];
     private readonly HashSet<Intent> _intents = [];
     private long _revision, _messageId;
@@ -50,17 +53,35 @@ internal sealed class NexusGroup
     private void Prune()
     {
         foreach (var key in _aliases.Keys.Where(id => !_participants.Contains(id)).ToArray()) _aliases.Remove(key);
+        foreach (var key in _customLabels.Keys.Where(id => !_participants.Contains(id)).ToArray()) _customLabels.Remove(key);
         _intents.RemoveWhere(i => !_participants.Contains(i.Participant));
     }
     internal void Clear()
     {
-        _participants.Clear(); _aliases.Clear(); _messages.Clear(); _intents.Clear(); _revision++;
+        _participants.Clear(); _aliases.Clear(); _customLabels.Clear(); _messages.Clear(); _intents.Clear(); _revision++;
     }
     internal Alias Label(int id) => _aliases.GetValueOrDefault(id, Alias.None);
     internal bool SetLabel(int id, Alias label, IReadOnlyCollection<int> live)
     {
         if (!Enum.IsDefined(label) || !Participants(live).Contains(id)) return false;
+        _customLabels.Remove(id);
         if (label == Alias.None) _aliases.Remove(id); else _aliases[id] = label;
+        _revision++;
+        return true;
+    }
+    internal string CustomLabel(int id) => _customLabels.GetValueOrDefault(id, "");
+    internal bool SetCustomLabel(int id, string? input, IReadOnlyCollection<int> live)
+    {
+        if (!Participants(live).Contains(id) || input is null) return false;
+        var label = input.Trim();
+        if (label.Length == 0 || label.Length > 32 || label.Contains("://", StringComparison.Ordinal) ||
+            label.Contains('@') || ObviousSecret.IsMatch(label)) return false;
+        // Apply the same Unicode control/format rule as Android, including
+        // supplementary code points (not only individual UTF-16 chars).
+        foreach (var rune in label.EnumerateRunes())
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format) return false;
+        _aliases.Remove(id);
+        _customLabels[id] = label;
         _revision++;
         return true;
     }
@@ -74,7 +95,7 @@ internal sealed class NexusGroup
             (role == Role.Owner ? source != 0 : !_participants.Contains(source))) return null;
         var payload = Normalize(kind, manual);
         if (payload is null) return null;
-        var message = new Message(++_messageId, source, Label(source), role, kind, payload);
+        var message = new Message(++_messageId, source, Label(source), CustomLabel(source), role, kind, payload);
         _messages.Add(message);
         return message;
     }

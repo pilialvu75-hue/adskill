@@ -337,6 +337,42 @@ Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard n
 // Android NexusGroup parity fixtures, with a stricter native public-link guard.
 var nexus = new NexusGroup();
 int[] liveTabs = [1,2,3,4,5];
+
+// Windows custom names and ChatGPT/Dudù distinction match the Android model.
+var namedNexus = new NexusGroup();
+Verify(namedNexus.Select([1,3],liveTabs), "Nexus named fixture tabs");
+Verify(namedNexus.SetLabel(1,NexusGroup.Alias.ChatGPT,liveTabs) &&
+    namedNexus.SetLabel(3,NexusGroup.Alias.Dudu,liveTabs) &&
+    namedNexus.Label(1)!=namedNexus.Label(3), "Nexus ChatGPT and Dudu are separate local presets");
+Verify(namedNexus.SetCustomLabel(3,"  Revisore locale  ",liveTabs) &&
+    namedNexus.CustomLabel(3)=="Revisore locale" && namedNexus.Label(3)==NexusGroup.Alias.None,
+    "Nexus custom name replaces preset and trims");
+Verify(!namedNexus.SetCustomLabel(2,"Outside",liveTabs), "Nexus custom name only for member");
+foreach(var invalid in new[] {" ",new string('x',33),"https://some.host","me@example.test",
+    "line\nfeed","format\u202Ename","tag\U000E0001name","ghp_abcdefghijklmnopqrstuvwxyz","password=secret"})
+    Verify(!namedNexus.SetCustomLabel(3,invalid,liveTabs) && namedNexus.CustomLabel(3)=="Revisore locale",
+        "Nexus rejects unsafe custom name without rewriting last name");
+var namedMessage=namedNexus.Add(NexusGroup.Role.External,3,NexusGroup.Kind.Text,"Manual answer",liveTabs);
+Verify(namedMessage is {Label:NexusGroup.Alias.None,CustomLabel:"Revisore locale"},
+    "Nexus external custom origin snapshot");
+var namedPreview=namedNexus.Forward(namedMessage!.Id,1,liveTabs);
+Verify(namedPreview is {Recipient:1,Payload:"Manual answer"} && namedNexus.StillCurrent(namedPreview,liveTabs),
+    "Nexus exact named recipient preview");
+Verify(namedNexus.SetCustomLabel(1,"Chat locale",liveTabs) && !namedNexus.StillCurrent(namedPreview,liveTabs),
+    "Nexus destination rename invalidates prepared preview");
+Verify(namedNexus.SetLabel(3,NexusGroup.Alias.Gemini,liveTabs) &&
+    namedNexus.CustomLabel(3)=="" && namedNexus.Messages.Single().CustomLabel=="Revisore locale",
+    "Nexus preset clears current custom name, historical source unchanged");
+Verify(namedNexus.SetCustomLabel(3,"Analisi",liveTabs), "Nexus custom name reassigned");
+var closingPreview=namedNexus.Forward(namedMessage.Id,3,liveTabs);
+namedNexus.Forget(3);
+Verify(namedNexus.CustomLabel(3)=="" && !namedNexus.StillCurrent(closingPreview,liveTabs) &&
+    namedNexus.Messages.Single().CustomLabel=="Revisore locale", "Nexus unlink clears current name, invalidates preview, preserves history");
+Verify(namedNexus.Select([1,5],liveTabs) && namedNexus.CustomLabel(5)=="" &&
+    namedNexus.Label(5)==NexusGroup.Alias.None, "Nexus new serial receives no old name");
+namedNexus.Clear();
+Verify(namedNexus.CustomLabel(1)=="" && namedNexus.Messages.Count==0,"Nexus clear removes names and history");
+
 Verify(nexus.Participants(liveTabs).Count == 0, "Nexus empty by default");
 Verify(!nexus.Select([1,2,3,4,5],liveTabs), "Nexus max four tabs");
 Verify(!nexus.Select([0],liveTabs) && !nexus.Select([8],liveTabs),"Nexus only opaque live serials");
