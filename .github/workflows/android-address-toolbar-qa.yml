@@ -59,7 +59,7 @@ jobs:
       - name: Verify Home, site panel, overflow and keyboard in Gecko
         env:
           QA_FAVORITE_RESUME: '1'
-          QA_RELEASE_BETA20: '1'
+          QA_RELEASE_BETA21: '1'
         run: |
           # Reuse the closed TLS emulator setup, selecting only the toolbar scenario.
           cp address_toolbar_qa.sh favorite_resume_qa.sh

@@ -36,9 +36,9 @@ jobs:
           set -euo pipefail
           bash android/signing/build_classic_x86.sh
           gradle -p android --no-daemon :app:assembleRelease \
-            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true -PadskillBeta26Eighteenth=true -PadskillBeta26Nineteenth=true -PadskillBeta26Twentieth=true
+            -PadskillOtaBeta=true -PadskillDirectArm64=true -PadskillSingleFeedBeta2=true -PadskillBeta26=true -PadskillBeta26Second=true -PadskillBeta26Third=true -PadskillBeta26Fourth=true -PadskillBeta26Fifth=true -PadskillBeta26Sixth=true -PadskillBeta26Seventh=true -PadskillBeta26Eighth=true -PadskillBeta26Ninth=true -PadskillBeta26Tenth=true -PadskillBeta26Eleventh=true -PadskillBeta26Twelfth=true -PadskillBeta26Thirteenth=true -PadskillBeta26Fourteenth=true -PadskillBeta26Fifteenth=true -PadskillBeta26Sixteenth=true -PadskillBeta26Seventeenth=true -PadskillBeta26Eighteenth=true -PadskillBeta26Nineteenth=true -PadskillBeta26Twentieth=true -PadskillBeta26TwentyFirst=true
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          bash android/signing/check_single_feed_beta2.sh "$apk" 26-beta20
+          bash android/signing/check_single_feed_beta2.sh "$apk" 26-beta21
           d="$RUNNER_TEMP"
           keytool -genkeypair -keystore "$d/tor-disposable.p12" -storepass disposable -alias qa -keyalg RSA -dname 'CN=Disposable Tor QA' -validity 2
           bt="$ANDROID_HOME/build-tools/36.0.0"

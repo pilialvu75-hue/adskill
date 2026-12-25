@@ -2,6 +2,7 @@ name: ADS Kill native Android updater handoff (offline)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b21-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b20-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b19-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b18-generic-sign.yml'
