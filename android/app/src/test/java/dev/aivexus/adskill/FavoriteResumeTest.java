@@ -152,6 +152,50 @@ public class FavoriteResumeTest {
         assertNull(FavoriteResume.readingAnchor("https://manhuaplus.com/login/", first));
     }
 
+    @Test public void genericRootPreservesExplicitSplitChapterAnchor() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var store = new FavoriteResume(ctx);
+        long id = 502;
+        String root = "https://manhuaplus.com/";
+        String first = BASE + "chapter-540.6/", whole = BASE + "chapter-541/";
+        String part = BASE + "chapter-541.6/", last = BASE + "chapter-542/";
+        assertTrue(FavoriteResume.supported(first));
+        assertTrue(FavoriteResume.manualPoint(root, first));
+        assertFalse(FavoriteResume.manualPoint(root, first + "?token=synthetic"));
+        assertFalse(FavoriteResume.manualPoint(root, first + "#private"));
+        assertFalse(FavoriteResume.manualPoint(root, first.replace("manhuaplus.com", "elsewhere.example.org")));
+        assertFalse(FavoriteResume.manualPoint(root, first.replace("tales-of-demons-and-gods01", "private-reading-series")));
+        assertFalse(FavoriteResume.manualPoint(root, "https://manhuaplus.com/read/opaque.6/path/"));
+        assertFalse(FavoriteResume.manualPoint("https://manhuaplus.com/manga/synthetic-book/", first));
+        store.enableOrReset(id, root);
+        var manual = new FavoriteResume.ReadingSession(id, root, root);
+        assertTrue(manual.acceptsStart(root));
+        assertTrue(manual.commit(store, root));
+        assertTrue(manual.nextRequest(root, first, true));
+        assertTrue(manual.commit(store, first));
+        assertEquals(root, store.destination(id, root)); // no inferred anchor
+        assertTrue(manual.save(store, first)); // explicit owner save
+        assertEquals(first, store.destination(id, root));
+        assertEquals(first, FavoriteResume.readingAnchor(root, first));
+        var anchored = new FavoriteResume.ReadingSession(id, root, store.destination(id, root));
+        assertTrue(anchored.acceptsStart(first));
+        assertTrue(anchored.commit(store, first));
+        assertFalse(anchored.nextRequest(first, whole, false));
+        assertTrue(anchored.nextRequest(first, whole, true));
+        assertTrue(anchored.commit(store, whole));
+        assertEquals(whole, store.destination(id, root));
+        assertTrue(anchored.nextRequest(whole, part, true));
+        assertEquals(whole, store.destination(id, root));
+        assertTrue(anchored.commit(store, part));
+        assertEquals(part, store.destination(id, root));
+        assertTrue(anchored.nextRequest(part, last, true));
+        assertTrue(anchored.commit(store, last));
+        assertEquals(last, new FavoriteResume(ctx).destination(id, root));
+        assertFalse(anchored.nextRequest(last, BASE + "chapter-543/?token=synthetic", true));
+        store.disable(id);
+        assertEquals(root, store.destination(id, root));
+    }
+
     @Test public void wholeChapterToSplitThenFollowingWholeKeepsContiguousProgress() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);

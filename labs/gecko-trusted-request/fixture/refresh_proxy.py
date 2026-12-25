@@ -103,10 +103,15 @@ class Proxy(socketserver.StreamRequestHandler):
                 unchecked = '/manga/unchecked-reading-series/chapter-'
                 whole = '/manga/whole-reading-fixture/chapter-'
                 anchored = '/manga/anchored-reading-fixture/chapter-'
+                split_anchor = '/manga/split-anchor-fixture/chapter-'
                 pages = {
                     '/': ('BOOK_ORIGIN_ROOT', 'Origin without anchor', 'Open anchored chapter 540', anchored + '540/'),
                     anchored + '540/': ('BOOK_ANCHOR_FIRST', 'Anchor chapter 540', 'Next anchored chapter', anchored + '542/'),
                     anchored + '542/': ('BOOK_ANCHOR_SECOND', 'Anchor chapter 542', '', ''),
+                    split_anchor + '540.6/': ('BOOK_SPLIT_ANCHOR_FIRST', 'Split anchor chapter 540.6', 'Next split whole chapter', split_anchor + '541/'),
+                    split_anchor + '541/': ('BOOK_SPLIT_ANCHOR_WHOLE', 'Split anchor chapter 541', 'Read split chapter part', split_anchor + '541.6/'),
+                    split_anchor + '541.6/': ('BOOK_SPLIT_ANCHOR_PART', 'Split anchor chapter 541.6', 'Finish split chapter', split_anchor + '542/'),
+                    split_anchor + '542/': ('BOOK_SPLIT_ANCHOR_LAST', 'Split anchor chapter 542', '', ''),
                     '/manga/different-anchor-fixture/chapter-542/': ('BOOK_ANCHOR_OTHER', 'Other anchor title', 'Next other anchored chapter', '/manga/different-anchor-fixture/chapter-543/'),
                     '/manga/different-anchor-fixture/chapter-543/': ('BOOK_ANCHOR_OTHER_NEXT', 'Other anchor title continued', '', ''),
                     whole + '540/': ('BOOK_WHOLE_FIRST', 'Whole chapter 540', 'Jump whole to chapter 542', whole + '542/'),
@@ -148,6 +153,8 @@ class Proxy(socketserver.StreamRequestHandler):
                     marker, title, action, href = picked
                     print(marker, flush=True)
                     link = f'<a href="{href}">{action}</a>' if action else ''
+                    if path == '/':
+                        link += f'<p><a href="{split_anchor}540.6/">Open split anchor chapter</a></p>'
                     if path == testbase + '2/':
                         link += '<p><a href="/manga/another-reading-series/chapter-2/">Other title fixture</a></p>'
                     if path == anchored + '542/':

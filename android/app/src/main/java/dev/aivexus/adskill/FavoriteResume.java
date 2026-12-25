@@ -131,22 +131,30 @@ public final class FavoriteResume {
         if (original == null || candidate == null || original.length() > 350 || candidate.length() > 350) return false;
         try {
             var a = java.net.URI.create(original); var b = java.net.URI.create(candidate);
-            if (!safe(a, original) || !safe(b, candidate) || !a.getHost().equals(b.getHost())) return false;
-            if (b.getRawPath().equals("/")) return true;
+            boolean root = "/".equals(a.getRawPath());
+            // Only a safe explicit origin-root bookmark may use the existing
+            // exact reader grammar (including dotted split chapters). Keep
+            // every generic manual-path and private-address check below.
+            boolean exactRootChapter = root && b.getRawPath() != null
+                    && b.getRawPath().contains(".") && parse(candidate) != null;
+            if (!safe(a, original, false) || !safe(b, candidate, exactRootChapter)
+                    || !a.getHost().equals(b.getHost())) return false;
+            if (exactRootChapter || b.getRawPath().equals("/")) return true;
             if (!b.getRawPath().matches("/(?:docs|guide|articles|blog|read|books|manga)(?:/[a-z][a-z0-9]{0,20}(?:-[a-z0-9]{1,16}){1,5}){1,4}/?"))
                 return false;
-            if (a.getRawPath().equals("/")) return true;
+            if (root) return true;
             return a.getRawPath().split("/", 3)[1].equals(b.getRawPath().split("/", 3)[1]);
         } catch (IllegalArgumentException ex) { return false; }
     }
 
-    private static boolean safe(java.net.URI uri, String raw) {
+    private static boolean safe(java.net.URI uri, String raw, boolean exactRootChapter) {
         if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null || uri.getRawQuery() != null
                 || uri.getRawFragment() != null || uri.getPort() != -1 || uri.getHost() == null) return false;
         String host = uri.getHost();
         String path = uri.getRawPath();
         if (!host.matches("[a-z][a-z0-9.-]*\\.[a-z]{2,}") || path == null || !path.startsWith("/")
-                || !raw.equals("https://" + host + path) || !path.matches("/(?:[a-z0-9-]+/)*[a-z0-9-]*")
+                || !raw.equals("https://" + host + path)
+                || (!path.matches("/(?:[a-z0-9-]+/)*[a-z0-9-]*") && !exactRootChapter)
                 || host.equals("aivexus.pages.dev") || host.endsWith(".cloudflareaccess.com")
                 || host.matches(".*\\.(onion|local|localhost|test|invalid|internal|lan|arpa)")
                 || host.split("\\.")[0].matches("auth|login|account|accounts|sso|signin")) return false;
