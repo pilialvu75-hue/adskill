@@ -1,0 +1,98 @@
+name: Nexus window diagnostics only
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/nexus-window-diagnostics.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [toolbar, classic-capture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: labs/gecko-trusted-request/fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Prepare disposable trust root, fixture and emulator
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq install libnss3-tools
+          d="$RUNNER_TEMP/gecko-probe"
+          mkdir -p "$d/nss" "$d/android/avd"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Disposable Fixture CA' -keyout "$d/ca.key" -out "$d/ca.pem"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$d/server.key" -out "$d/server.csr"
+          printf 'subjectAltName=DNS:manhuaplus.com,DNS:localhost,DNS:www.mozilla.org,DNS:www.iana.org,DNS:support.mozilla.org,DNS:doubleclick.net,DNS:aivexus.pages.dev,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$d/leaf.txt"
+          openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -extfile "$d/leaf.txt" -out "$d/server.pem"
+          certutil -N -d "sql:$d/nss" --empty-password
+          certutil -A -d "sql:$d/nss" -n fixture -t 'C,,' -i "$d/ca.pem"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "ndk;28.2.13676358" "$image"
+          export ANDROID_USER_HOME="$d/android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          printf 'no\n' | "$sdk/avdmanager" create avd --name gecko-probe --package "$image" --path "$ANDROID_AVD_HOME/gecko-probe.avd"
+          if [[ ! -s "$ANDROID_AVD_HOME/gecko-probe.ini" && -s "$HOME/.android/avd/gecko-probe.ini" ]]; then
+            cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
+      - name: Instrument exact fixture without changing assertions
+        env:
+          QA_FAVORITE_RESUME: '1'
+          QA_RELEASE_BETA21: '1'
+          DIAGNOSTIC_SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,pathlib
+          scenario=os.environ['DIAGNOSTIC_SCENARIO']
+          source=pathlib.Path('address_toolbar_qa.sh' if scenario=='toolbar' else 'screenshot_protection_qa.sh')
+          text=source.read_text()
+          snapshot = '''echo "DIAG: current focus and display"
+          adb -s "$serial" shell wm size
+          adb -s "$serial" shell wm density
+          adb -s "$serial" shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' || true
+          adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity=|mResumedActivity=' || true
+          '''
+          if scenario=='toolbar':
+              anchor="  echo 'Browser accessibility window did not settle after changing the display size.'"
+              assert text.count(anchor)==1
+              text=text.replace(anchor,snapshot+anchor)
+              # Capture immediately following display change, and again only on exact fixture failure.
+              anchor='adb -s "$serial" shell wm size 540x1280 # 360dp at the harness\' 240dpi'
+              assert text.count(anchor)==1
+              text=text.replace(anchor,anchor+'\n'+snapshot)
+              target=pathlib.Path('favorite_resume_qa.sh')
+          else:
+              anchor='  python3 - "$d/nexus-windows.txt" "$required"'
+              assert text.count(anchor)==1
+              text=text.replace(anchor,snapshot+anchor)
+              # Print chosen focused window from the same existing snapshot before original assertion.
+              anchor='assert secure == (sys.argv[2]=="secure"), (sys.argv[2],raw)'
+              assert text.count(anchor)==1
+              text=text.replace(anchor,'print("DIAG: captured focus", focus.group(0), blocks[1:][0].splitlines()[0] if not matches else matches[0].splitlines()[0], "secure flag",secure,flush=True)\n'+anchor)
+              target=pathlib.Path('favorite_resume_classic_qa.sh')
+          target.write_text(text)
+          PY
+          if [[ "$DIAGNOSTIC_SCENARIO" == "classic-capture" ]]; then
+            export QA_FAVORITE_ENGINE=classic
+          fi
+          bash refresh_qa.sh
