@@ -235,6 +235,19 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Salva etichetta'
     $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,0) -ceq 'Scheda 1 · Dudù' } 'user-assigned alias label'
     Mark 'NATIVE_NEXUS_LOCAL_ALIAS'
+    # Windows parity: a separate local ChatGPT preset, then a custom name
+    # on the explicit forwarding recipient. No account or page is read.
+    $null = Pick-Combo $nexus 'Scheda partecipante' 1
+    $null = Pick-Combo $nexus 'Etichetta locale' 2
+    Invoke-Ui $nexus 'Salva etichetta'
+    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,1) -ceq 'Scheda 2 · ChatGPT' } 'distinct local ChatGPT preset'
+    Mark 'NATIVE_NEXUS_CHATGPT_DISTINCT'
+    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $localName = Named-Control $nexus 'Etichetta personalizzata'
+    if (![SavedSitesSmoke]::SetText($localName,'Revisore locale')) { throw 'Synthetic local label could not be entered' }
+    Invoke-Ui $nexus 'Salva nome personalizzato'
+    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,0) -ceq 'Scheda 1 · Revisore locale' } 'custom local name on exact recipient'
+    Mark 'NATIVE_NEXUS_CUSTOM_RECIPIENT'
     $null = Pick-Combo $nexus 'Scheda partecipante' 0
     $repo = Named-Control $nexus 'Repository esatto'
     if (![SavedSitesSmoke]::SetText($repo,'owner/repo')) { throw 'Synthetic repository could not be entered' }
@@ -273,7 +286,7 @@ Add-Type -TypeDefinition $native
     Mark 'NATIVE_NEXUS_FULL_READ_NO_ACTION'
     $null = Pick-Combo $nexus 'Destinatario manuale' 0
     Invoke-Ui $nexus 'Inoltra con anteprima'
-    $preview = Window 'Anteprima → Scheda 1 · Dudù'
+    $preview = Window 'Anteprima → Scheda 1 · Revisore locale'
     $null = Wait-Until { [SavedSitesSmoke]::Child($preview,'EDIT',$ownerMessage) } 'exact preview text'
     Invoke-Ui $preview 'Annulla'
     $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Anteprima →') -eq [IntPtr]::Zero } 'preview canceled'
@@ -282,7 +295,7 @@ Add-Type -TypeDefinition $native
     }
     Mark 'NATIVE_NEXUS_CANCEL_NO_ACTION'
     Invoke-Ui $nexus 'Inoltra con anteprima'
-    $preview = Window 'Anteprima → Scheda 1 · Dudù'
+    $preview = Window 'Anteprima → Scheda 1 · Revisore locale'
     $null = Wait-Until { [SavedSitesSmoke]::Child($preview,'EDIT',$ownerMessage) } 'exact repeated preview'
     Invoke-Ui $preview 'Copia e apri scheda'
     $null = Wait-Until { [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero -and [SavedSitesSmoke]::TabIndex($tabsNative) -eq 0 } 'explicit existing recipient selected'
