@@ -23,6 +23,7 @@ case "${2:-25-beta2}" in
   26-beta18) code=46; version=0.1.26-beta18 ;;
   26-beta19) code=47; version=0.1.26-beta19 ;;
   26-beta20) code=48; version=0.1.26-beta20 ;;
+  26-beta21) code=49; version=0.1.26-beta21 ;;
   *) echo "Unsupported single-feed version" >&2; exit 64 ;;
 esac
 bt="$ANDROID_HOME/build-tools/36.0.0"
@@ -46,10 +47,10 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     assert actual == expected
     dex = b"".join(apk.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
     assert b"Ldev/aivexus/geckoprobe/EverydayBrowser;" in dex
-    if sys.argv[2] in ("46", "48"):
+    if sys.argv[2] in ("46", "48", "49"):
         assert b"Ldev/aivexus/geckoprobe/NexusGroup;" in dex
         assert b"Ldev/aivexus/geckoprobe/NexusGroupDialog;" in dex
-    if sys.argv[2] == "48":
+    if sys.argv[2] in ("48", "49"):
         assert b"Ldev/aivexus/adskill/ScreenshotProtection;" in dex
         assert b"siteForExplicitSave" in dex
         assert b"confirmPublicOriginFavorite" in dex

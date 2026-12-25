@@ -9,6 +9,7 @@ on:
       - labs/gecko-trusted-request/fixture/classic_refresh_qa.sh
       - labs/gecko-trusted-request/fixture/refresh_*
       - .github/workflows/android-classic-pull-to-refresh-ui.yml
+      - .github/workflows/ads-kill-beta26b21-generic-sign.yml
       - .github/workflows/ads-kill-beta26b20-generic-sign.yml
       - .github/workflows/ads-kill-beta26b19-generic-sign.yml
       - .github/workflows/ads-kill-beta26b18-generic-sign.yml
@@ -67,6 +68,6 @@ jobs:
       - name: Verify Classic native touch pulls through the ordinary browser UI
         env:
           QA_CLASSIC_REFRESH: '1'
-          QA_RELEASE_BETA20: '1'
+          QA_RELEASE_BETA21: '1'
           QA_FAVORITE_ENGINE: classic
         run: bash refresh_qa.sh
