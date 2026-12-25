@@ -36,7 +36,7 @@ tap_visual_if_ax_missing() {
 tap_painted_required() {
   local label="$1" key bounds painted after coords x y
   case "$label" in
-    'Read chapter 541'|'Read chapter 541.6'|'Continue to chapter 542'|'Query chapter'|'Redirecting chapter'|'Unchecked next chapter'|'Jump whole to chapter 542'|'Open anchored chapter 540'|'Next anchored chapter'|'Query anchored chapter'|'Redirect anchored chapter'|'Other anchored title'|'Next other anchored chapter') ;;
+    'Read chapter 541'|'Read chapter 541.6'|'Continue to chapter 542'|'Query chapter'|'Redirecting chapter'|'Unchecked next chapter'|'Jump whole to chapter 542'|'Open anchored chapter 540'|'Next anchored chapter'|'Query anchored chapter'|'Redirect anchored chapter'|'Other anchored title'|'Next other anchored chapter'|'Open split anchor chapter'|'Next split whole chapter'|'Read split chapter part'|'Finish split chapter') ;;
     *) return 64 ;;
   esac
   AX_CAPTURE_SEQUENCE=$((AX_CAPTURE_SEQUENCE+1))
