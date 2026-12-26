@@ -9,6 +9,9 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly NexusGroup _group;
     private readonly Func<IReadOnlyList<int>> _live;
     private readonly Func<int, bool> _open;
+    private readonly int _initialSource;
+    private readonly Func<int,object?> _stamp;
+    private readonly object? _initialStamp;
     private readonly CheckedListBox _tabs = new() { Width = 650, Height = 85, CheckOnClick = true, AccessibleName = "Schede del gruppo" };
     private readonly ComboBox _member = Choice("Scheda partecipante");
     private readonly ComboBox _source = Choice("Fonte indicata da te");
@@ -25,9 +28,10 @@ internal sealed class NexusWorkspaceDialog : Form
     private (int Member, string Repo)? _loadedScopes;
     private const string Warning = "Solo contenuto scelto da te. Non inserire credenziali o dati privati. Il copia usa gli appunti di sistema: nessun invio o incollaggio automatico.";
 
-    internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open)
+    internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open, int initialSource, Func<int,object?> stamp)
     {
         _group = group; _live = live; _open = open;
+        _initialSource = initialSource; _stamp = stamp; _initialStamp = stamp(initialSource);
         Text = "AIVEXUS Nexus"; Width = 735; Height = 760; MinimumSize = new(700,500);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
@@ -56,6 +60,7 @@ internal sealed class NexusWorkspaceDialog : Form
         _kind.SelectedIndex = 0;
         panel.Controls.Add(Row(_role,_source,_kind)); panel.Controls.Add(Line(Warning)); panel.Controls.Add(_text);
         panel.Controls.Add(Row(ActionButton("Aggiungi alla chat", AddMessage),ActionButton("Svuota chat", ClearChat)));
+        panel.Controls.Add(ActionButton("Aggiungi estratto da questa scheda", AddCurrentExcerpt));
         panel.Controls.Add(_timeline);
         panel.Controls.Add(Row(ActionButton("Leggi messaggio", ReadMessage)));
         panel.Controls.Add(Row(_recipient,ActionButton("Inoltra con anteprima", Forward)));
@@ -203,6 +208,30 @@ internal sealed class NexusWorkspaceDialog : Form
         }
         _text.Clear(); RefreshTimeline(); Notice("Messaggio locale aggiunto.");
     }
+    private void AddCurrentExcerpt()
+    {
+        if (_group.BeginExcerpt(_initialSource,_live()) is not { } source ||
+            _initialStamp is null || !ReferenceEquals(_initialStamp,_stamp(_initialSource))) {
+            Info("Scheda fuori dal gruppo o cambiata. Riapri Nexus dalla scheda scelta."); return;
+        }
+        using var dialog = new Form { Text = "Estratto manuale — " + NameFor(_initialSource),
+            Width = 620, Height = 410, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false };
+        var note = new Label { Text = "Incolla o scrivi soltanto ciò che hai scelto. Gruppo locale: nessun accesso repository o account conferito. " + Warning,
+            Dock = DockStyle.Top, Height = 94 };
+        var input = new TextBox { Dock = DockStyle.Fill, Multiline = true, MaxLength = 2000,
+            ScrollBars = ScrollBars.Vertical, AccessibleName = "Estratto scelto da te" };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42 };
+        var cancel = new Button { Text = "Annulla", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var confirm = new Button { Text = "Aggiungi alla chat", AutoSize = true, DialogResult = DialogResult.OK };
+        buttons.Controls.Add(cancel); buttons.Controls.Add(confirm);
+        dialog.Controls.Add(input); dialog.Controls.Add(note); dialog.Controls.Add(buttons); dialog.CancelButton = cancel;
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var added = _group.AddExcerpt(source,input.Text,
+            ReferenceEquals(_initialStamp,_stamp(_initialSource)),_live());
+        input.Clear();
+        if (added is null) { Info("Estratto non aggiunto: fonte cambiata o contenuto non idoneo."); return; }
+        RefreshTimeline(); Notice("Estratto locale aggiunto alla chat.");
+    }
     private void ClearChat()
     {
         if (MessageBox.Show(this,"Svuotare i messaggi locali?","AIVEXUS Nexus",MessageBoxButtons.YesNo,
@@ -239,6 +268,8 @@ internal sealed class NexusWorkspaceDialog : Form
             _group.Forward(entry.Message.Id,recipient,_live()) is not { } preview) {
             Info("Scegli messaggio e destinatario aperto."); return;
         }
+        var recipientStamp = _stamp(recipient);
+        if (recipientStamp is null) return;
         using var dialog = new Form { Text = "Anteprima → " + NameFor(recipient), Width = 620, Height = 430,
             StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false };
         var note = new Label { Text = Warning, Dock = DockStyle.Top, Height = 66 };
@@ -249,7 +280,10 @@ internal sealed class NexusWorkspaceDialog : Form
         var confirm = new Button { Text = "Copia e apri scheda", AutoSize = true, DialogResult = DialogResult.OK };
         buttons.Controls.Add(cancel); buttons.Controls.Add(confirm);
         dialog.Controls.Add(payload); dialog.Controls.Add(note); dialog.Controls.Add(buttons); dialog.CancelButton = cancel;
-        if (dialog.ShowDialog(this) != DialogResult.OK || !_group.StillCurrent(preview,_live())) return;
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (!_group.StillCurrent(preview,_live()) || !ReferenceEquals(recipientStamp,_stamp(recipient))) {
+            Info("Scheda destinataria cambiata: scegli di nuovo."); return;
+        }
         // No clipboard read or paste. The owner performs any submission.
         try { Clipboard.SetText(preview.Payload); }
         catch (System.Runtime.InteropServices.ExternalException) { Info("Appunti non disponibili. Nessuna scheda aperta."); return; }

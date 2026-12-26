@@ -1,5 +1,8 @@
 # Sourced by the closed-TLS Android emulator harness.
-adb -s "$serial" shell wm size 540x1280 # 360dp at the harness' 240dpi
+# The 360dp display is configured before the app starts. Do not trigger a
+# second launcher configuration change while the browser is running.
+adb -s "$serial" shell wm size | grep -Fxq 'Override size: 540x1280'
+adb -s "$serial" shell wm density | grep -Fxq 'Override density: 240'
 toolbar_xml() {
   adb -s "$serial" shell uiautomator dump /sdcard/toolbar.xml >/dev/null
   adb -s "$serial" exec-out cat /sdcard/toolbar.xml > "$d/toolbar.xml"
@@ -35,8 +38,8 @@ else:
     assert not stars, "no star on Home"
 PY_UI
 }
-# wm size triggers a configuration change. ActivityManager can report the browser
-# resumed before its new accessibility window is ready. Wait for the address
+# ActivityManager can report the browser resumed before its accessibility
+# window is ready. Wait for the address
 # control, but check Home and all geometry exactly once on the ready layout.
 wait_compact_browser() {
   local elapsed

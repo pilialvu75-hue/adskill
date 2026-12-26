@@ -13,6 +13,7 @@ final class NexusGroup {
     enum Alias { NONE, DUDU, CHATGPT, GEMINI, CLAUDE, GROK, GITHUB, AI_CODER, WHATSAPP, YOUTUBE }
     enum Scope { AUDIT_READ, PROPOSE, BRANCH_PR, MERGE }
     record Message(long id, int source, Alias alias, String customLabel, Role role, Kind kind, String payload) {}
+    record ExcerptSource(int participant, long revision) {}
     record IntentPermission(int participant, String repository, Scope scope) {}
     record Preview(int recipient, Kind kind, String payload, long revision) {}
     private static final int MAX_TABS = 4;
@@ -89,6 +90,15 @@ final class NexusGroup {
         var message = new Message(++messageId, source, alias(source), customLabel(source), role, kind, payload);
         messages.add(message);
         return message;
+    }
+    ExcerptSource beginExcerpt(int source, Collection<Integer> live) {
+        return participants(live).contains(source) ? new ExcerptSource(source, revision) : null;
+    }
+    Message addExcerpt(ExcerptSource source, String manual, boolean stillSameTab, Collection<Integer> live) {
+        participants(live);
+        if (!stillSameTab || source == null || source.revision() != revision
+                || !participants.contains(source.participant())) return null;
+        return add(Role.EVIDENCE, source.participant(), Kind.TEXT, manual, live);
     }
     Preview forward(long messageId, int recipient, Collection<Integer> live) {
         if (!participants(live).contains(recipient)) return null;

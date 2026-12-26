@@ -112,7 +112,7 @@ for i in {1..90}; do
   sleep 3
 done
 test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
-if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic || "${QA_COMPACT_TOOLBAR:-0}" == 1 ]]; then
   adb -s "$serial" shell wm size 540x1280 # 360dp, same fixture density
 else
   adb -s "$serial" shell wm size 720x1280
@@ -185,7 +185,29 @@ PYDB
   adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
   adb -s "$serial" shell restorecon -R "$dir/databases"
 fi
+# Disposable CI guest only: recover the exact Android Launcher ANR before
+# launching the app. Never dismiss an app-owned or unidentified dialog.
+prepare_launcher_focus() {
+  local focus attempt
+  focus="$(adb -s "$serial" shell dumpsys window | tr -d '\r' | grep -m1 'mCurrentFocus=' || true)"
+  if [[ "$focus" == *'Application Not Responding: com.google.android.apps.nexuslauncher}' ]]; then
+    echo 'Fixture preflight: exact Pixel Launcher ANR; stopping only that guest process.'
+    adb -s "$serial" shell am force-stop com.google.android.apps.nexuslauncher
+    for attempt in {1..5}; do
+      sleep 1
+      focus="$(adb -s "$serial" shell dumpsys window | tr -d '\r' | grep -m1 'mCurrentFocus=' || true)"
+      [[ -n "$focus" && "$focus" != *'Application Not Responding:'* ]] && return 0
+    done
+    echo 'Fixture preflight failed: known launcher did not recover.' >&2
+    return 1
+  fi
+  if [[ -z "$focus" || "$focus" == *'Application Not Responding:'* ]]; then
+    echo 'Fixture preflight failed: focus missing or other ANR, no process touched.' >&2
+    return 1
+  fi
+}
 adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
+prepare_launcher_focus
 adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   adb -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity.*ProtectedBrowserActivity'

@@ -112,9 +112,18 @@ internal sealed class BrowserForm : Form
         return true;
     }
 
+    private object? NexusStamp(int id)
+    {
+        var page = _tabs.TabPages.Cast<TabPage>().FirstOrDefault(p =>
+            !p.IsDisposed && _nexusIds.TryGetValue(p, out var serial) && serial == id);
+        return page is not null && page.Controls.Count > 0 && page.Controls[0] is BrowserTab browser
+            ? browser.NexusPageStamp : null;
+    }
+
     private void OpenNexus()
     {
-        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab);
+        var source = _tabs.SelectedTab is { } page && _nexusIds.TryGetValue(page,out var id) ? id : 0;
+        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab, source, NexusStamp);
         dialog.ShowDialog(this);
     }
 
@@ -212,6 +221,7 @@ internal sealed class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
+    internal object NexusPageStamp { get; private set; } = new();
     private readonly BrowserNavigationStatus _navigationStatus = new();
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
@@ -346,6 +356,7 @@ internal sealed class BrowserTab : UserControl
                 _reopenCandidate = null;
                 _favoriteDocument = null;
                 RefreshFavorite();
+                NexusPageStamp = new();
                 _lastTopLevelNavigation = e.NavigationId;
             };
             core.FrameNavigationStarting += GuardNavigate;
@@ -391,6 +402,7 @@ internal sealed class BrowserTab : UserControl
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, _) => {
+                NexusPageStamp = new();
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
                     _completedDocument = null;
                     _externalOffer = null;

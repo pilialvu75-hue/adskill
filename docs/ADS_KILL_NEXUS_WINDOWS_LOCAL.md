@@ -30,3 +30,6 @@ GitHub permission grant, or connected Dudù/AI Coder channel. The existing
 owner-only synthetic AI Coder Web pilot is a distinct service with its own
 limited command contract; Nexus cannot turn this into arbitrary repository
 dispatch. No private content or browser context is forwarded automatically.
+
+### Estratto esplicito dalla scheda scelta
+Come Android: «Aggiungi estratto da questa scheda» propone soltanto un editor nativo vuoto. Il nome locale identifica la sorgente dichiarata; nessun contenuto è letto da pagina o appunti. La sorgente deve restare nel gruppo e mantenere lo stesso identificatore opaco di documento; chiusura, revisione del gruppo, navigazione o sostituzione del browser annullano l'operazione. Anche l'anteprima di copia è revocata se cambia la pagina destinataria. Incolla e invia manualmente; le intenzioni repository non sono grant reali.

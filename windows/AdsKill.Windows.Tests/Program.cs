@@ -429,6 +429,20 @@ nexus.ClearMessages();
 Verify(nexus.Messages.Count==0 && nexus.Forward(nexusOwner.Id,3,liveTabs)==null,"Nexus clear timeline");
 nexus.Clear();
 Verify(nexus.Participants(liveTabs).Count==0 && nexus.Messages.Count==0,"Nexus clear group without persistence");
+var excerptGroup = new NexusGroup();
+Verify(excerptGroup.BeginExcerpt(1,liveTabs)==null,"Nexus excerpt requires opt-in membership");
+Verify(excerptGroup.Select([1,3],liveTabs),"Nexus excerpt membership selected");
+var excerptLease = excerptGroup.BeginExcerpt(1,liveTabs);
+Verify(excerptLease!=null && excerptGroup.BeginExcerpt(2,liveTabs)==null,"Nexus excerpt source only selected tab");
+Verify(excerptGroup.AddExcerpt(excerptLease,"Selected only",false,liveTabs)==null,"Nexus excerpt navigation invalidates source");
+Verify(excerptGroup.AddExcerpt(excerptLease,"password=secret",true,liveTabs)==null,"Nexus excerpt rejects credentials");
+var explicitExcerpt=excerptGroup.AddExcerpt(excerptLease,"Selected only",true,liveTabs);
+Verify(explicitExcerpt is { Source:1,Role:NexusGroup.Role.Evidence,Payload:"Selected only" },"Nexus excerpt selected provenance");
+Verify(excerptGroup.Forward(explicitExcerpt!.Id,2,liveTabs)==null && excerptGroup.Forward(explicitExcerpt.Id,3,liveTabs)?.Payload=="Selected only","Nexus excerpt copies only explicit authorized recipient");
+excerptGroup.Forget(1);
+Verify(excerptGroup.AddExcerpt(excerptLease,"stale",true,liveTabs)==null,"Nexus excerpt closed source rejected");
+Verify(excerptGroup.Select([1,3],liveTabs) && excerptGroup.AddExcerpt(excerptLease,"rejoined",true,liveTabs)==null,"Nexus stale lease rejected even after rejoin");
+
 
 const string proposalOrigin = "https://duckduckgo.com";
 const string proposalSource = "https://duckduckgo.com/?q=fixture%20navigation";

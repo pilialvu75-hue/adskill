@@ -25,6 +25,7 @@ public final class EverydayBrowser extends Activity {
     private static final class Tab {
         dev.aivexus.adskill.FavoriteResume.ReadingSession reading;
         final int label;
+        Object nexusPageStamp = new Object();
         String address = "", title = "";
         String addressError;
         boolean back, forward;
@@ -379,6 +380,7 @@ public final class EverydayBrowser extends Activity {
         candidate.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override public void onPageStart(GeckoSession source, String url) {
                 if (source != candidate) return;
+                tab.nexusPageStamp = new Object();
                 tab.favoriteLoaded = null;
                 tab.favoriteLoading = url;
                 if (source == session) refreshFavoriteToolbar();
@@ -425,7 +427,9 @@ public final class EverydayBrowser extends Activity {
             }
             @Override public void onLocationChange(GeckoSession source, String url,
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
-                if (source != candidate || tab.localStart || tab.access.active() || !EverydayAddress.allowed(url)) return;
+                if (source != candidate) return;
+                tab.nexusPageStamp = new Object();
+                if (tab.localStart || tab.access.active() || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
                     tab.proof = null;
                 tab.verifiedForCopy = null;
@@ -497,6 +501,14 @@ public final class EverydayBrowser extends Activity {
                         "Reopen last tab", "Reabrir la última pestaña"));
     }
 
+    // An opaque document epoch invalidates previews on navigation, without exposing page metadata.
+    private Object nexusStamp(int id) {
+        for (var entry : tabs.entrySet()) {
+            var tab = entry.getValue();
+            if (tab.label == id) return tab.nexusPageStamp;
+        }
+        return null;
+    }
     // Nexus receives only monotonic tab labels, never a site URL, title or session.
     private void showNexus() {
         if (!visible || isFinishing() || isDestroyed()) return;
@@ -511,7 +523,8 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }, this::nexusOrdinaryCaptureContext, this::launchNexusSummary);
+                }, this::nexusOrdinaryCaptureContext, this::launchNexusSummary,
+                tabs.get(session) == null ? 0 : tabs.get(session).label, this::nexusStamp);
         nexusInterface.show();
     }
 
@@ -1108,6 +1121,7 @@ public final class EverydayBrowser extends Activity {
         generation++;
         browserCommit = null;
         if (session != null && tabs.containsKey(session)) {
+            tabs.get(session).nexusPageStamp = new Object();
             tabs.get(session).proof = null;
             tabs.get(session).verifiedForCopy = null;
         }
