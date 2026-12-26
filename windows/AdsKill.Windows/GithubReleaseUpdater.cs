@@ -12,7 +12,7 @@ public static class GithubReleaseUpdater
     public sealed record SetupAsset(string Tag, string Url, string Sha256, long Size);
     public sealed record ReleaseInfo(string Tag, string? Url, string? Sha256, SetupAsset? Setup = null);
     private const long MaxSetupBytes = 512L * 1024 * 1024;
-    private const string CurrentTag = "adskill-windows-v0.2.3-beta13";
+    private const string CurrentTag = "adskill-windows-v0.2.3-beta14";
     private const string ReleasePrefix = "https://github.com/pilialvu75-hue/adskill/releases/download/";
     private static readonly Regex TagSyntax = new(
         @"^adskill-windows-v(?<v>\d+\.\d+\.\d+)(?:-beta(?<beta>\d+))?$",
