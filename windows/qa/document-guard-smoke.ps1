@@ -63,7 +63,11 @@ try {
         $lines -cnotcontains 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP' -or
         $lines -cnotcontains 'DRAFT_TYPED_DURING_LOAD' -or
         $lines -cnotcontains 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR' -or
-        $lines -cnotcontains 'PRESERVED_DRAFT_EXPLICIT_SUBMIT') { throw 'Missing document guard gates' }
+        $lines -cnotcontains 'PRESERVED_DRAFT_EXPLICIT_SUBMIT' -or
+        $lines -cnotcontains 'SPA_SAME_DOCUMENT_CLICK_UPDATES_NATIVE_ADDRESS_NO_HTTP' -or
+        $lines -cnotcontains 'SPA_BACK_RESTORES_ADDRESS_FORWARD_AVAILABLE' -or
+        $lines -cnotcontains 'SPA_SECOND_ROUTE_KEEPS_DRAFT_NO_HTTP_NO_STAR' -or
+        $lines -cnotcontains 'SPA_DRAFT_EXPLICIT_SUBMIT') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
@@ -79,6 +83,9 @@ try {
         $hits -cnotcontains 'APPROVED /slow-address' -or
         $hits -ccontains 'SLOW_RELEASE_TIMEOUT' -or
         @($hits | Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'APPROVED /spa-start' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'APPROVED /spa-draft' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -clike 'SPA_UNEXPECTED_DOCUMENT *' }).Count -ne 0 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }

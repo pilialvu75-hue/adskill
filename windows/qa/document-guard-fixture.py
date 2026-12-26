@@ -45,6 +45,40 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
                     return
                 time.sleep(0.05)
             html = "<!doctype html><title>Slow address fixture</title><p>First document complete</p>"
+        elif host == "example.net" and self.path == "/spa-start":
+            # Ordinary same-origin links use browser-owned history routes.
+            # Visible link captions change only after verifying the new URL.
+            html = """<!doctype html><title>Synthetic SPA start</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px} [hidden]{display:none!important}</style>
+<a id="first" href="/spa-watch?v=fixture-one">Fixture SPA route one</a>
+<a id="second" href="/spa-watch?v=fixture-two" hidden>Fixture SPA route two</a>
+<script>
+const first = document.getElementById('first');
+const second = document.getElementById('second');
+first.addEventListener('click', event => {
+    event.preventDefault();
+    const target = first.getAttribute('href');
+    history.pushState({route: 1}, '', target);
+    if (location.pathname + location.search !== target) throw new Error('SPA first route mismatch');
+    document.title = 'Synthetic SPA route one';
+    first.hidden = true;
+    second.hidden = false;
+});
+second.addEventListener('click', event => {
+    event.preventDefault();
+    const target = second.getAttribute('href');
+    history.pushState({route: 2}, '', target);
+    if (location.pathname + location.search !== target) throw new Error('SPA second route mismatch');
+    document.title = 'Synthetic SPA route two';
+    second.textContent = 'Fixture SPA route two shown';
+});
+</script>"""
+        elif host == "example.net" and self.path.startswith("/spa-watch"):
+            print("SPA_UNEXPECTED_DOCUMENT " + self.path, flush=True)
+            self.send_error(409)
+            return
+        elif host == "example.net" and self.path == "/spa-draft":
+            html = "<!doctype html><title>Explicit SPA draft fixture</title><p>SPA draft submitted</p>"
         elif host == "example.net" and self.path == "/typed-next":
             html = "<!doctype html><title>Explicit next document</title><p>Typed address explicitly submitted</p>"
         elif host == "example.net" and self.path == "/landing":
