@@ -165,9 +165,30 @@ public static class AdsSetupQaUi {
         UIntPtr value;
         return SendMessageTimeout(button,0xF0,UIntPtr.Zero,IntPtr.Zero,2,1000,out value)!=IntPtr.Zero && value.ToUInt64()==1;
     }
-    public static bool ContinueCloseApplications(IntPtr window,IntPtr button) {
+    public static bool QueueLongClick(IntPtr window,IntPtr button) {
         SetForegroundWindow(window);
         return IsWindowVisible(button) && IsWindowEnabled(button) && PostMessage(button,0xF5,UIntPtr.Zero,IntPtr.Zero);
+    }
+    // Install can synchronously perform RestartManager/installation. A
+    // queued click is only a dispatch acknowledgement, never success proof.
+    public static bool DispatchWizardAction(string action,Func<bool> shortClick,Func<bool> queueClick) {
+        return string.Equals(action,"Install",StringComparison.Ordinal) ? queueClick() : shortClick();
+    }
+    public static bool ClickWizardAction(IntPtr window,IntPtr button,string action) {
+        return DispatchWizardAction(action,() => Click(window,button),() => QueueLongClick(window,button));
+    }
+    public static bool DispatchContract() {
+        int sync=0, queued=0;
+        Func<bool> timedOut=() => { sync++; return false; };
+        Func<bool> accepted=() => { queued++; return true; };
+        if (!DispatchWizardAction("Install",timedOut,accepted) || sync!=0 || queued!=1) return false;
+        // A failed post is not accepted and is never retried synchronously.
+        Func<bool> refused=() => { queued++; return false; };
+        if (DispatchWizardAction("Install",timedOut,refused) || sync!=0 || queued!=2) return false;
+        // Normal Next and Finish continue to use responsive short clicks.
+        Func<bool> responded=() => { sync++; return true; };
+        return DispatchWizardAction("Next >",responded,refused) &&
+               DispatchWizardAction("Finish",responded,refused) && sync==2 && queued==2;
     }
     public static bool Click(IntPtr window, IntPtr button) {
         SetForegroundWindow(window); UIntPtr value;
@@ -175,6 +196,8 @@ public static class AdsSetupQaUi {
     }
 }
 '@
+  if (![AdsSetupQaUi]::DispatchContract()) { throw 'Wizard action dispatch contract failed' }
+  Mark 'WIZARD_ASYNC_INSTALL_DISPATCH_CONTRACT'
   $candidateLog = Join-Path $env:TEMP 'adskill-candidate-setup.log'
   $wizard = Start-Process (Join-Path $Root 'CandidateSetup.exe') -ArgumentList '/LANG=english','/NORESTART',('/LOG="' + $candidateLog + '"') -PassThru
   $last = ''
@@ -207,7 +230,7 @@ public static class AdsSetupQaUi {
             if (![AdsSetupQaUi]::Click($window,$closeOption)) { throw 'Close applications option did not respond' }
             if (![AdsSetupQaUi]::IsChecked($closeOption)) { throw 'Close applications option did not stay selected' }
           }
-          if (![AdsSetupQaUi]::ContinueCloseApplications($window,$button)) { throw 'Could not confirm the close applications page' }
+          if (![AdsSetupQaUi]::QueueLongClick($window,$button)) { throw 'Could not confirm the close applications page' }
           $confirmedCloseApplications = $true
           Mark 'WIZARD_NORMAL_CLOSE_CONFIRMED'
           break
@@ -223,7 +246,7 @@ public static class AdsSetupQaUi {
           Mark 'OLD_BROWSER_CLOSED_AND_REPLACED_AT_FINISH'
         }
         Mark ('WIZARD_ACTION '+$name)
-        if (![AdsSetupQaUi]::Click($window,$button)) { throw ('Native wizard control did not respond: '+$name) }
+        if (![AdsSetupQaUi]::ClickWizardAction($window,$button,$name)) { throw ('Native wizard action dispatch failed: '+$name) }
         if ($name -ceq 'Install') { $installStarted = $true }
         $last = $stamp
         Start-Sleep -Milliseconds 1100

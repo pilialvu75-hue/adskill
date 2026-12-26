@@ -216,6 +216,92 @@ Verify(BrowserAddress.TryAddress("https://access.example.org/login", out var acc
     && BrowserAddress.Origin(access!) != BrowserAddress.Origin(video!), "different auth origin is not approved by current page");
 
 
+// Browser-owned same-document source changes (e.g. SPA pushState) have no
+// new document completion. They update native presentation but never grant
+// a different origin, a navigation, a favorite or a new document.
+const string spaOrigin = "https://example.net";
+const string spaSearch = "https://example.net/results?q=fixture";
+const string spaVideo = "https://example.net/watch?v=fixture";
+const string spaNext = "https://example.net/watch?v=another";
+var display = new BrowserAddressDisplay();
+string displayed = display.SetNavigatedAddress("typed search", spaSearch);
+Verify(displayed == spaSearch, "explicit submission shows the normalized address");
+Verify(display.SourceChanged(displayed, spaVideo, spaOrigin, false, false) == spaSearch,
+    "uncompleted document's same-document callback cannot replace the submitted address");
+display.MarkCompleted();
+displayed = display.SourceChanged(displayed, spaVideo, spaOrigin, false, false);
+Verify(displayed == spaVideo, "completed document's same-document route updates the address");
+displayed = display.SourceChanged(displayed, spaNext, spaOrigin, false, false);
+Verify(displayed == spaNext, "successive same-document changes keep the address current");
+displayed = display.SourceChanged(displayed, spaSearch, spaOrigin, false, false);
+Verify(displayed == spaSearch, "same-document history back restores the address");
+const string ownerDraft = "my next search";
+display.AddressEdited(ownerDraft);
+displayed = display.SourceChanged(ownerDraft, spaVideo, spaOrigin, false, false);
+Verify(displayed == ownerDraft, "SPA route preserves an unsent typed draft");
+displayed = display.SourceChanged(displayed, spaNext, spaOrigin, false, false);
+Verify(displayed == ownerDraft, "second SPA route still preserves the draft");
+display.AddressEdited("");
+Verify(display.SourceChanged("", spaSearch, spaOrigin, false, false) == "",
+    "explicitly cleared unsent field stays empty");
+displayed = display.SetNavigatedAddress(ownerDraft, spaSearch);
+display.MarkCompleted();
+foreach (string denied in new[] {
+    "https://example.org/watch?v=fixture", "http://example.net/watch?v=fixture",
+    "https://user@example.net/watch?v=fixture", "https://example.net:444/next",
+    "https://example.net/watch#fragment", "file:///C:/test.html"
+}) Verify(display.SourceChanged(displayed, denied, spaOrigin, false, false) == displayed,
+    "invalid or differently originated source cannot alter native display");
+Verify(display.SourceChanged(displayed, spaVideo, null, false, false) == displayed
+    && display.SourceChanged(displayed, spaVideo, spaOrigin, false, true) == displayed,
+    "missing approval or blank page cannot adopt the source");
+Verify(display.SourceChanged(displayed, spaVideo, spaOrigin, true, false) == displayed
+    && display.SourceChanged(displayed, spaVideo, spaOrigin, false, false) == displayed,
+    "new document waits for successful completion and disarms SPA callbacks");
+displayed = display.SetNavigatedAddress(displayed, spaVideo, preserveDraft: true);
+display.MarkCompleted();
+Verify(displayed == spaVideo &&
+    display.SourceChanged(displayed, spaNext, spaOrigin, false, false) == spaNext,
+    "the latest successful normal navigation re-arms display updates");
+display.BeginDocument();
+displayed = display.SetNavigatedAddress("new submission", spaSearch);
+Verify(display.SourceChanged(displayed, spaVideo, spaOrigin, false, false) == spaSearch,
+    "old same-document callback cannot overwrite a newer explicit submission");
+display.AddressEdited(ownerDraft);
+Verify(display.SetNavigatedAddress(ownerDraft, spaVideo, preserveDraft: true) == ownerDraft,
+    "asynchronous full-document completion still preserves beta11 draft");
+Verify(SavedSites.Page(spaVideo) is null && SavedSites.Page(spaNext) is null,
+    "query-bearing SPA routes remain ineligible for saving");
+
+
+// The draft text can coincide with a later renderer route. That coincidence
+// must not silently transfer the draft back to renderer ownership.
+var collision = new BrowserAddressDisplay();
+string collisionShown = collision.SetNavigatedAddress("explicit", spaSearch);
+collision.MarkCompleted();
+collision.AddressEdited(spaVideo);
+collisionShown = collision.SourceChanged(spaVideo, spaVideo, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "typed B remains an unsent draft when renderer reaches B");
+collisionShown = collision.SourceChanged(collisionShown, spaNext, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "typed B still survives subsequent renderer route C");
+collision.AddressEdited("");
+collisionShown = collision.SourceChanged("", spaSearch, spaOrigin, false, false);
+Verify(collisionShown == "", "clearing a sticky draft keeps the unsent field empty");
+collision.AddressEdited(spaSearch);
+collisionShown = collision.SourceChanged(spaSearch, spaVideo, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "actual user undo to current source relinquishes the draft");
+collision.AddressEdited(spaNext);
+collision.BeginDocument();
+collisionShown = collision.SetNavigatedAddress(spaNext, spaNext);
+collision.MarkCompleted();
+Verify(collisionShown == spaNext &&
+    collision.SourceChanged(collisionShown, spaSearch, spaOrigin, false, false) == spaSearch,
+    "explicit submission clears sticky draft ownership");
+collision.AddressEdited(ownerDraft);
+collision.BeginDocument();
+Verify(collision.SetNavigatedAddress(ownerDraft, spaNext, preserveDraft: true) == ownerDraft,
+    "begin and completion callbacks never clear a genuinely unsent draft");
+
 // No network: simulate a top-level allowed navigation followed by an
 // origin-changing redirect on the same NavigationId. The security decision
 // stays identical while the final status identifies the policy cancellation.
