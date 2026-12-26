@@ -61,6 +61,16 @@ internal static class BrowserAddress
         return target;
     }
 
+    // Popup requests never receive a renderer window. Only the exact loaded
+    // main frame with a user gesture can offer the existing direct-link UI.
+    internal static string? PopupLinkProposal(string? page, string? candidate, string? approvedOrigin,
+        bool userInitiated, string? frameSource, uint frameId, uint mainFrameId)
+    {
+        if (frameId == 0 || frameId != mainFrameId ||
+            !string.Equals(frameSource, page, StringComparison.Ordinal)) return null;
+        return DirectLinkProposal(page, candidate, approvedOrigin, userInitiated, false, true);
+    }
+
     // This is a one-shot explicit native navigation, not a saved/reopenable
     // locator. Preserve the existing restrictive SavedSites contract. The only
     // query exception is the public, fixed-shape YouTube watch identifier.

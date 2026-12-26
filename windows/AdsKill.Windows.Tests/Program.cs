@@ -455,6 +455,20 @@ foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://acc
 const string publicVideo = "https://www.youtube.com/watch?v=QwErTyUiOp1";
 Verify(BrowserAddress.DirectLinkProposal(proposalSource, publicVideo, proposalOrigin, true, false, true) == publicVideo,
     "only the exact public YouTube watch ID can be proposed");
+Verify(BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,true,proposalSource,12,12)==publicVideo,
+    "new-window request from exact main frame and explicit gesture preserves existing public link policy");
+Verify(BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,false,proposalSource,12,12) is null &&
+    BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,true,proposalSource,12,13) is null &&
+    BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,true,proposalSource,0,0) is null &&
+    BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,true,"https://example.net/frame",12,12) is null &&
+    BrowserAddress.PopupLinkProposal(proposalSource,publicVideo,proposalOrigin,true,null,12,12) is null,
+    "reject popup without user gesture, main frame identity, or exact document");
+foreach (var blockedPopup in new[]{"https://www.youtube.com/watch?v=QwErTyUiOp1&token=sample",
+    "https://example.org/redirect", "http://example.org/public", "file:///tmp/private"}) {
+    Verify(BrowserAddress.PopupLinkProposal(proposalSource,blockedPopup,proposalOrigin,true,proposalSource,12,12) is null,
+        "new window offers cannot bypass direct target policy");
+}
+
 Verify(BrowserAddress.ConfirmedDirectPage(publicVideo) == publicVideo &&
     SavedSites.Page(publicVideo) is null,
     "confirmed watch destinations never become saved/reopenable query locators");

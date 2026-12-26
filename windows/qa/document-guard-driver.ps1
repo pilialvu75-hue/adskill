@@ -312,6 +312,34 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser 'Chiudi scheda'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'video close preserved source search'
     Mark 'PUBLIC_VIDEO_EXACT_ONE_REQUEST_NO_FAVORITE'
+    Start-Sleep -Milliseconds 1000
+    $dialog = Click-ProposedLink 'Fixture video new tab result' 'https://www.youtube.com/watch?v=QwErTyUiOp2'
+    if (![SavedSitesSmoke]::DefaultsNo($dialog) -or
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'VIDEO /watch?v=QwErTyUiOp2') {
+        throw 'New window default/transport before consent failed'
+    }
+    if (![SavedSitesSmoke]::Choose($dialog,7)) { throw 'New window decline not delivered' }
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero
+    } 'new window decline dismissed confirmation'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'new window decline kept source'
+    if ((Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'VIDEO /watch?v=QwErTyUiOp2') {
+        throw 'Declined new window fetched'
+    }
+    Start-Sleep -Milliseconds 1000
+    $dialog = Click-ProposedLink 'Fixture video new tab result' 'https://www.youtube.com/watch?v=QwErTyUiOp2'
+    if (![SavedSitesSmoke]::Choose($dialog,6)) { throw 'New window approval not delivered' }
+    Expect-Document 'https://www.youtube.com/watch?v=QwErTyUiOp2' 'approved new window opened exact independent tab'
+    if (@((Get-Content (Join-Path $Root 'fixture.log')) |
+        Where-Object { $_ -ceq 'VIDEO /watch?v=QwErTyUiOp2' }).Count -ne 1 -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -eq [IntPtr]::Zero -or
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero) {
+        throw 'Expected one request, one new tab and no duplicated popup confirmation'
+    }
+    No-Star 'query-bearing new-window video watch locator'
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'new-window close preserved source search'
+    Mark 'EXPLICIT_MAIN_FRAME_NEW_WINDOW_DECLINE_ZERO_APPROVE_ONE'
     Hit-Link 'Fixture script guard'
     $null = Wait-Until {
         [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://duckduckgo.com/script-guard'
