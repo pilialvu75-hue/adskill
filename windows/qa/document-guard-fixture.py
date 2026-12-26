@@ -18,6 +18,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 <a href="https://example.org/address-entry">Fixture outside result</a>
 <a href="https://example.org/confirmed-entry">Fixture confirmable result</a>
 <a href="https://www.youtube.com/watch?v=QwErTyUiOp1">Fixture video watch result</a>
+<a href="https://www.youtube.com/watch?v=QwErTyUiOp2" target="_blank" rel="noopener">Fixture video new tab result</a>
 <a href="/script-guard">Fixture script guard</a>"""
         elif host == "duckduckgo.com" and self.path == "/local-result":
             print("RESULT " + self.path, flush=True)
@@ -83,7 +84,7 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
             print("CHAIN_DEST " + self.path, flush=True)
             self.send_error(404)
             return
-        elif host == "www.youtube.com" and self.path == "/watch?v=QwErTyUiOp1":
+        elif host == "www.youtube.com" and self.path in {"/watch?v=QwErTyUiOp1","/watch?v=QwErTyUiOp2"}:
             print("VIDEO " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic video watch</title><p>Closed video fixture</p>"
         elif host == "example.org":

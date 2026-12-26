@@ -215,7 +215,7 @@ internal sealed class BrowserTab : UserControl
     private readonly BrowserNavigationStatus _navigationStatus = new();
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
-    private sealed record ExternalOffer(string Source, string Destination, ulong NavigationId);
+    private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
     private string? _completedDocument;
     private ExternalOffer? _externalOffer;
     private bool _confirmingExternal;
@@ -359,7 +359,34 @@ internal sealed class BrowserTab : UserControl
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
                     "Content-Type: text/plain\r\nCache-Control: no-store\r\n");
             };
-            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.NewWindowRequested += (_, e) => {
+                // Always block the renderer popup, including its opener and
+                // any automatic target request. An explicit gesture may only
+                // propose a fresh, isolated native tab through existing policy.
+                e.Handled = true;
+                if (!e.IsUserInitiated || _isBlank || !Visible ||
+                    _confirmingExternal || _confirmingRedirect || _externalOffer is not null ||
+                    Environment.TickCount64 < _nextExternalPrompt ||
+                    _completedDocument is not { } page || !HasApprovedDocument(core) ||
+                    !string.Equals(page, core.Source, StringComparison.Ordinal) ||
+                    !string.Equals(page, _address.Text, StringComparison.Ordinal)) return;
+                try {
+                    var frame = e.OriginalSourceFrameInfo;
+                    if (frame is null ||
+                        BrowserAddress.PopupLinkProposal(page, e.Uri, _approvedOrigin,
+                            true, frame.Source, frame.FrameId, core.FrameId) is not { } target) return;
+                    var offer = new ExternalOffer(page, target, null);
+                    _externalOffer = offer;
+                    // Defer native dialog until the event returns; do not
+                    // attach or expose a WebView to requesting page script.
+                    BeginInvoke((Action)(() => ConfirmExternalLink(core, offer)));
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException
+                    or NotImplementedException or InvalidOperationException) {
+                    // Older/missing frame evidence cannot authorize a prompt.
+                    if (_externalOffer is { NavigationId: null }) _externalOffer = null;
+                }
+            };
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
