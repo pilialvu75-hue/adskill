@@ -185,6 +185,7 @@ internal sealed class BrowserTab : UserControl
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
     private readonly BrowserAddressDisplay _addressDisplay = new();
+    private bool _applyingNavigatedAddress;
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _favorite = new() {
         Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
@@ -256,6 +257,7 @@ internal sealed class BrowserTab : UserControl
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
+            if (!_applyingNavigatedAddress) _addressDisplay.AddressEdited(_address.Text);
             _clear.Enabled = _address.TextLength != 0;
             _redirectNavigation.InvalidateAddress(_address.Text);
             if (_externalOffer is { } offer &&
@@ -401,8 +403,7 @@ internal sealed class BrowserTab : UserControl
                 // promote the route to a completed/favorite/consent document.
                 var shown = _addressDisplay.SourceChanged(_address.Text, core.Source,
                     _approvedOrigin, e.IsNewDocument, _isBlank);
-                if (!string.Equals(shown, _address.Text, StringComparison.Ordinal))
-                    _address.Text = shown;
+                ApplyDisplayedAddress(shown);
                 RefreshFavorite();
             };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
@@ -640,8 +641,17 @@ internal sealed class BrowserTab : UserControl
 
     private void SetNavigatedAddress(string address, bool preserveDraft = false)
     {
-        var shown = _addressDisplay.SetNavigatedAddress(_address.Text, address, preserveDraft);
-        if (!string.Equals(shown, _address.Text, StringComparison.Ordinal)) _address.Text = shown;
+        ApplyDisplayedAddress(_addressDisplay.SetNavigatedAddress(_address.Text, address, preserveDraft));
+    }
+
+    private void ApplyDisplayedAddress(string shown)
+    {
+        if (string.Equals(shown, _address.Text, StringComparison.Ordinal)) return;
+        // Source and completion callbacks own presentation, not user editing.
+        // TextChanged still invalidates consent and refreshes the favorite UI.
+        _applyingNavigatedAddress = true;
+        try { _address.Text = shown; }
+        finally { _applyingNavigatedAddress = false; }
     }
 
     private void OpenAddress(bool allowRedirectOffer = true)

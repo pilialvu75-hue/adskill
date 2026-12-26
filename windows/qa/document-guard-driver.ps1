@@ -552,6 +552,50 @@ Add-Type -TypeDefinition $native
     }
     No-Star 'SPA same-document change with unsent typed draft'
     Mark 'SPA_SECOND_ROUTE_KEEPS_DRAFT_NO_HTTP_NO_STAR'
+    # Collision regression: return to the original entry with Forward enabled.
+    # A same-document replaceState reaches the exact typed address B while
+    # retaining Forward. A subsequent pushState to C clears Forward; its
+    # native history event proves the renderer route was processed.
+    Invoke-Ui $browser '‹'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','›'))
+    } 'SPA collision Forward available after Back'
+    Expect-SPAMarker 'Fixture SPA collision route B' 'same original document after second Back'
+    $collisionDraft='https://example.net/spa-watch?v=fixture-three'
+    Set-Url $browser $collisionDraft
+    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $collisionDraft) {
+        throw 'SPA collision draft not present before route B'
+    }
+    Hit-Link 'Fixture SPA collision route B'
+    Expect-SPAMarker 'Fixture SPA collision route C' 'collision replaceState independently reached B'
+    # Native tab title is changed by the real browser title callback, not by
+    # the fixture driver. Its arrival confirms the browser has observed B.
+    $tabRoot=[Windows.Automation.AutomationElement]::FromHandle($spaTabs)
+    $routeBTitle=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Synthetic SPA collision route B')
+    $null=Wait-Until {
+        $tab=$tabRoot.FindFirst([Windows.Automation.TreeScope]::Descendants,$routeBTitle)
+        return ($tab -and !$tab.Current.IsOffscreen)
+    } 'native title reflects collision route B'
+    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $collisionDraft -or
+        ![SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','›'))) {
+        throw 'SPA collision route B lost draft or changed forward history'
+    }
+    Hit-Link 'Fixture SPA collision route C'
+    Expect-SPAMarker 'Fixture SPA collision route C shown' 'collision pushState independently reached C'
+    $null=Wait-Until {
+        $forward=[SavedSitesSmoke]::Child($browser,'BUTTON','›')
+        $forward -ne [IntPtr]::Zero -and ![SavedSitesSmoke]::Enabled($forward)
+    } 'native Forward cleared by collision route C'
+    if ([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $collisionDraft -or
+        [SavedSitesSmoke]::TabCount($spaTabs) -ne $spaTabCount -or
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero -or
+        @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object { $_ -clike 'SPA_UNEXPECTED_DOCUMENT *' }).Count -ne 0) {
+        throw 'SPA typed B was overwritten by C or triggered an unintended action'
+    }
+    No-Star 'SPA matching-route collision did not promote unsent draft'
+    Mark 'SPA_TYPED_B_SURVIVES_RENDERER_B_THEN_C'
+    Set-Url $browser $spaDraft
     Submit-Address
     Expect-Document $spaDraft 'explicit submit of preserved SPA draft'
     $null=Wait-Until {

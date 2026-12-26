@@ -134,16 +134,22 @@ internal sealed class BrowserAddressDisplay
 {
     private string _lastNavigatedAddress = "";
     private bool _completedDocument;
+    private bool _hasDraft;
 
     internal void BeginDocument() => _completedDocument = false;
     internal void MarkCompleted() => _completedDocument = true;
 
+    // Only a native edit may relinquish a draft by deliberately returning
+    // to the current address. A renderer route with coincidentally identical
+    // text must not erase the user's ownership of an unsent draft.
+    internal void AddressEdited(string displayed) =>
+        _hasDraft = !string.Equals(displayed, _lastNavigatedAddress, StringComparison.Ordinal);
+
     internal string SetNavigatedAddress(string displayed, string address, bool preserveDraft = false)
     {
-        bool editing = preserveDraft &&
-            !string.Equals(displayed, _lastNavigatedAddress, StringComparison.Ordinal);
         _lastNavigatedAddress = address;
-        return editing ? displayed : address;
+        if (!preserveDraft) _hasDraft = false;
+        return _hasDraft ? displayed : address;
     }
 
     internal string SourceChanged(string displayed, string? source, string? approvedOrigin,

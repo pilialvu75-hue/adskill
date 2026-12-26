@@ -67,6 +67,7 @@ try {
         $lines -cnotcontains 'SPA_SAME_DOCUMENT_CLICK_UPDATES_NATIVE_ADDRESS_NO_HTTP' -or
         $lines -cnotcontains 'SPA_BACK_RESTORES_ADDRESS_FORWARD_AVAILABLE' -or
         $lines -cnotcontains 'SPA_SECOND_ROUTE_KEEPS_DRAFT_NO_HTTP_NO_STAR' -or
+        $lines -cnotcontains 'SPA_TYPED_B_SURVIVES_RENDERER_B_THEN_C' -or
         $lines -cnotcontains 'SPA_DRAFT_EXPLICIT_SUBMIT') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or

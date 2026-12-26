@@ -236,10 +236,12 @@ Verify(displayed == spaNext, "successive same-document changes keep the address 
 displayed = display.SourceChanged(displayed, spaSearch, spaOrigin, false, false);
 Verify(displayed == spaSearch, "same-document history back restores the address");
 const string ownerDraft = "my next search";
+display.AddressEdited(ownerDraft);
 displayed = display.SourceChanged(ownerDraft, spaVideo, spaOrigin, false, false);
 Verify(displayed == ownerDraft, "SPA route preserves an unsent typed draft");
 displayed = display.SourceChanged(displayed, spaNext, spaOrigin, false, false);
 Verify(displayed == ownerDraft, "second SPA route still preserves the draft");
+display.AddressEdited("");
 Verify(display.SourceChanged("", spaSearch, spaOrigin, false, false) == "",
     "explicitly cleared unsent field stays empty");
 displayed = display.SetNavigatedAddress(ownerDraft, spaSearch);
@@ -265,10 +267,40 @@ display.BeginDocument();
 displayed = display.SetNavigatedAddress("new submission", spaSearch);
 Verify(display.SourceChanged(displayed, spaVideo, spaOrigin, false, false) == spaSearch,
     "old same-document callback cannot overwrite a newer explicit submission");
+display.AddressEdited(ownerDraft);
 Verify(display.SetNavigatedAddress(ownerDraft, spaVideo, preserveDraft: true) == ownerDraft,
     "asynchronous full-document completion still preserves beta11 draft");
 Verify(SavedSites.Page(spaVideo) is null && SavedSites.Page(spaNext) is null,
     "query-bearing SPA routes remain ineligible for saving");
+
+
+// The draft text can coincide with a later renderer route. That coincidence
+// must not silently transfer the draft back to renderer ownership.
+var collision = new BrowserAddressDisplay();
+string collisionShown = collision.SetNavigatedAddress("explicit", spaSearch);
+collision.MarkCompleted();
+collision.AddressEdited(spaVideo);
+collisionShown = collision.SourceChanged(spaVideo, spaVideo, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "typed B remains an unsent draft when renderer reaches B");
+collisionShown = collision.SourceChanged(collisionShown, spaNext, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "typed B still survives subsequent renderer route C");
+collision.AddressEdited("");
+collisionShown = collision.SourceChanged("", spaSearch, spaOrigin, false, false);
+Verify(collisionShown == "", "clearing a sticky draft keeps the unsent field empty");
+collision.AddressEdited(spaSearch);
+collisionShown = collision.SourceChanged(spaSearch, spaVideo, spaOrigin, false, false);
+Verify(collisionShown == spaVideo, "actual user undo to current source relinquishes the draft");
+collision.AddressEdited(spaNext);
+collision.BeginDocument();
+collisionShown = collision.SetNavigatedAddress(spaNext, spaNext);
+collision.MarkCompleted();
+Verify(collisionShown == spaNext &&
+    collision.SourceChanged(collisionShown, spaSearch, spaOrigin, false, false) == spaSearch,
+    "explicit submission clears sticky draft ownership");
+collision.AddressEdited(ownerDraft);
+collision.BeginDocument();
+Verify(collision.SetNavigatedAddress(ownerDraft, spaNext, preserveDraft: true) == ownerDraft,
+    "begin and completion callbacks never clear a genuinely unsent draft");
 
 // No network: simulate a top-level allowed navigation followed by an
 // origin-changing redirect on the same NavigationId. The security decision

@@ -52,9 +52,13 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
 <style>body{font:24px sans-serif} a{display:block;height:45px} [hidden]{display:none!important}</style>
 <a id="first" href="/spa-watch?v=fixture-one">Fixture SPA route one</a>
 <a id="second" href="/spa-watch?v=fixture-two" hidden>Fixture SPA route two</a>
+<a id="third" href="/spa-watch?v=fixture-three" hidden>Fixture SPA collision route B</a>
+<a id="fourth" href="/spa-watch?v=fixture-four" hidden>Fixture SPA collision route C</a>
 <script>
 const first = document.getElementById('first');
 const second = document.getElementById('second');
+const third = document.getElementById('third');
+const fourth = document.getElementById('fourth');
 first.addEventListener('click', event => {
     event.preventDefault();
     const target = first.getAttribute('href');
@@ -71,6 +75,23 @@ second.addEventListener('click', event => {
     if (location.pathname + location.search !== target) throw new Error('SPA second route mismatch');
     document.title = 'Synthetic SPA route two';
     second.textContent = 'Fixture SPA route two shown';
+    third.hidden = false;
+});
+third.addEventListener('click', event => {
+    event.preventDefault();
+    const target = third.getAttribute('href');
+    history.replaceState({route: 3}, '', target);
+    if (location.pathname + location.search !== target) throw new Error('SPA collision route B mismatch');
+    document.title = 'Synthetic SPA collision route B';
+    fourth.hidden = false;
+});
+fourth.addEventListener('click', event => {
+    event.preventDefault();
+    const target = fourth.getAttribute('href');
+    history.pushState({route: 4}, '', target);
+    if (location.pathname + location.search !== target) throw new Error('SPA collision route C mismatch');
+    document.title = 'Synthetic SPA collision route C';
+    fourth.textContent = 'Fixture SPA collision route C shown';
 });
 </script>"""
         elif host == "example.net" and self.path.startswith("/spa-watch"):
