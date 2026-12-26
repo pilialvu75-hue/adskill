@@ -57,20 +57,102 @@ jobs:
                 .name == $name and .digest == $digest and .size_in_bytes > 0 and .expired == false
                 and .workflow_run.id == $run and .workflow_run.head_sha == $sha' >/dev/null
           done
-      - uses: actions/download-artifact@v4
-        with:
-          name: ADS-Kill-Windows-0.2.3-beta13
-          repository: ${{ github.repository }}
-          run-id: '51917192217'
-          github-token: ${{ github.token }}
-          path: candidate-portable
-      - uses: actions/download-artifact@v4
-        with:
-          name: ADS-Kill-Windows-Setup-0.2.3-beta13
-          repository: ${{ github.repository }}
-          run-id: '51917192217'
-          github-token: ${{ github.token }}
-          path: candidate-setup
+      - name: Download exact artifact IDs and validate raw archive bytes before extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$ZIP" "$SETUP" <<'PY'
+          import hashlib, os, pathlib, re, stat, sys, urllib.error, urllib.parse, urllib.request, zipfile
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          
+          def require(condition):
+              if not condition:
+                  raise ValueError("Artifact evidence or archive layout mismatch")
+          
+          def validated_location(location):
+              require(isinstance(location, str) and location == location.strip())
+              parsed = urllib.parse.urlsplit(location)
+              require(parsed.scheme == "https" and parsed.port in (None, 443) and
+                      not parsed.username and not parsed.password and not parsed.fragment and
+                      bool(re.fullmatch(r"[a-z0-9]+\.blob\.core\.windows\.net", parsed.hostname or "")) and
+                      bool(parsed.path and parsed.query))
+              return location
+          
+          def extract_verified(raw, expected_size, expected_digest, output, allowed):
+              require(raw.stat().st_size == expected_size)
+              with raw.open("rb") as stream:
+                  require(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest)
+              with zipfile.ZipFile(raw) as z:
+                  entries = z.infolist()
+                  require(sorted(x.filename for x in entries) == sorted(allowed))
+                  for entry in entries:
+                      kind = stat.S_IFMT(entry.external_attr >> 16)
+                      require(not entry.is_dir() and kind in (0, stat.S_IFREG) and
+                              0 < entry.file_size <= allowed[entry.filename] and
+                              not (entry.flag_bits & 1))
+                  output.mkdir(exist_ok=False)
+                  for entry in entries:
+                      with z.open(entry) as src, (output / entry.filename).open("xb") as dst:
+                          remaining = entry.file_size
+                          while remaining:
+                              data = src.read(min(remaining, 1024 * 1024))
+                              require(bool(data))
+                              dst.write(data)
+                              remaining -= len(data)
+                          require(not src.read(1))
+          
+          def download(id, expected_size, expected_digest, destination, allowed):
+              require(os.environ["GITHUB_REPOSITORY"] == "pilialvu75-hue/adskill")
+              opener = urllib.request.build_opener(NoRedirect())
+              endpoint = f"https://api.github.com/repos/pilialvu75-hue/adskill/actions/artifacts/{id}/zip"
+              request = urllib.request.Request(endpoint, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Cache-Control": "no-cache",
+                  "User-Agent": "ADS-Kill-reviewed-publisher"})
+              try:
+                  # The authenticated API must return the documented single 302.
+                  with opener.open(request, timeout=30):
+                      raise ValueError("Expected artifact redirect")
+              except urllib.error.HTTPError as response:
+                  with response:
+                      require(response.code == 302)
+                      locations = response.headers.get_all("Location") or []
+                      require(len(locations) == 1)
+                      location = validated_location(locations[0])
+              raw = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"adskill-artifact-{id}.zip"
+              # Separate request, no Authorization, no cookies, no further redirects.
+              signed_request = urllib.request.Request(location, headers={"User-Agent": "ADS-Kill-reviewed-publisher"})
+              with opener.open(signed_request, timeout=60) as response, raw.open("xb") as out:
+                  require(response.status == 200)
+                  remaining = expected_size
+                  while remaining:
+                      chunk = response.read(min(remaining, 1024 * 1024))
+                      require(bool(chunk))
+                      out.write(chunk)
+                      remaining -= len(chunk)
+                  require(not response.read(1))
+              extract_verified(raw, expected_size, expected_digest, destination, allowed)
+              print(f"Verified pinned raw artifact {id}, {expected_size} bytes and SHA-256; expected files only")
+          
+          def main():
+              zip_name, setup_name = sys.argv[1:]
+              download(17900087030, 47715121, "11259d284d73f3776b49dd8dc7023984a5d840555c048c561c95e21dfd7c2365",
+                       pathlib.Path("candidate-portable"), {zip_name: 64 * 1024 * 1024})
+              download(17899124302, 35230824, "e00c4e9317bd3e6a6ff97a5940a0b3921502506ec93adc67abe918ba948a62e8",
+                       pathlib.Path("candidate-setup"), {setup_name: 64 * 1024 * 1024, "SHA256SUMS.txt": 4096})
+          
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception:
+                  # Never print a signed redirect URL, headers or authentication.
+                  sys.exit("Pinned artifact download or validation failed; refusing promotion.")
+          PY
       - name: Validate artifacts and publish without overwriting a release
         shell: bash
         run: |
