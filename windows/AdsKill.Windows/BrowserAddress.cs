@@ -127,6 +127,41 @@ internal static class BrowserAddress
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
 }
 
+// Native address text is only presentation. Keep a submitted address or
+// genuinely completed document as the baseline for unsent user drafts.
+// A same-document change can update that baseline but never authorize a page.
+internal sealed class BrowserAddressDisplay
+{
+    private string _lastNavigatedAddress = "";
+    private bool _completedDocument;
+
+    internal void BeginDocument() => _completedDocument = false;
+    internal void MarkCompleted() => _completedDocument = true;
+
+    internal string SetNavigatedAddress(string displayed, string address, bool preserveDraft = false)
+    {
+        bool editing = preserveDraft &&
+            !string.Equals(displayed, _lastNavigatedAddress, StringComparison.Ordinal);
+        _lastNavigatedAddress = address;
+        return editing ? displayed : address;
+    }
+
+    internal string SourceChanged(string displayed, string? source, string? approvedOrigin,
+        bool isNewDocument, bool isBlank)
+    {
+        // New-document addresses are still adopted only by the existing
+        // latest successful NavigationCompleted path, not this event.
+        if (isNewDocument) {
+            BeginDocument();
+            return displayed;
+        }
+        if (!_completedDocument || isBlank ||
+            BrowserAddress.NavigationDenial(source, approvedOrigin, false) is not null)
+            return displayed;
+        return SetNavigatedAddress(displayed, source!, preserveDraft: true);
+    }
+}
+
 // A top-level policy cancellation completes asynchronously. Keep its reason
 // for that navigation only, rather than replacing it with a generic failure
 // or applying an older completion to a newer address.

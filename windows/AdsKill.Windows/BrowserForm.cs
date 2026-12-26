@@ -184,9 +184,7 @@ internal sealed class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
-    // Last address supplied by explicit submission or accepted navigation.
-    // Text differing from it is the user's unsent draft, not renderer state.
-    private string _lastNavigatedAddress = "";
+    private readonly BrowserAddressDisplay _addressDisplay = new();
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _favorite = new() {
         Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
@@ -341,6 +339,7 @@ internal sealed class BrowserTab : UserControl
                 }
                 // An actual permitted navigation invalidates the source, not a
                 // denied attempt that leaves the previous document visible.
+                _addressDisplay.BeginDocument();
                 _completedDocument = null;
                 _externalOffer = null;
                 _reopenCandidate = null;
@@ -390,13 +389,20 @@ internal sealed class BrowserTab : UserControl
             core.DownloadStarting += (_, e) => e.Cancel = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
-            core.SourceChanged += (_, _) => {
+            core.SourceChanged += (_, e) => {
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
                     _completedDocument = null;
                     _externalOffer = null;
                 }
                 if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
                     _favoriteDocument = null;
+                // SPA routes can change the browser-owned source without
+                // a new document's NavigationCompleted. Display only; do not
+                // promote the route to a completed/favorite/consent document.
+                var shown = _addressDisplay.SourceChanged(_address.Text, core.Source,
+                    _approvedOrigin, e.IsNewDocument, _isBlank);
+                if (!string.Equals(shown, _address.Text, StringComparison.Ordinal))
+                    _address.Text = shown;
                 RefreshFavorite();
             };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
@@ -435,6 +441,7 @@ internal sealed class BrowserTab : UserControl
                     SetNavigatedAddress(core.Source, preserveDraft: true);
                     _reopenCandidate = SavedSites.Page(core.Source);
                     if (e.HttpStatusCode is >= 200 and < 300) {
+                        _addressDisplay.MarkCompleted();
                         _completedDocument = core.Source;
                         if (_reopenCandidate is not null) _favoriteDocument = core.Source;
                     }
@@ -633,10 +640,8 @@ internal sealed class BrowserTab : UserControl
 
     private void SetNavigatedAddress(string address, bool preserveDraft = false)
     {
-        bool editing = preserveDraft &&
-            !string.Equals(_address.Text, _lastNavigatedAddress, StringComparison.Ordinal);
-        _lastNavigatedAddress = address;
-        if (!editing) _address.Text = address;
+        var shown = _addressDisplay.SetNavigatedAddress(_address.Text, address, preserveDraft);
+        if (!string.Equals(shown, _address.Text, StringComparison.Ordinal)) _address.Text = shown;
     }
 
     private void OpenAddress(bool allowRedirectOffer = true)
@@ -650,6 +655,7 @@ internal sealed class BrowserTab : UserControl
         _favoriteDocument = null;
         RefreshFavorite();
         _lastTopLevelNavigation = null;
+        _addressDisplay.BeginDocument();
         _navigationStatus.Reset();
         _redirectNavigation.Reset();
         _approvedOrigin = BrowserAddress.Origin(uri!);
