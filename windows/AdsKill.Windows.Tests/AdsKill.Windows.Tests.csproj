@@ -14,5 +14,6 @@
     <Compile Include="../AdsKill.Windows/HostsElevation.cs" Link="HostsElevation.cs"/>
     <Compile Include="../AdsKill.Windows/BrowserAddress.cs" Link="BrowserAddress.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGroup.cs" Link="NexusGroup.cs"/>
+    <Compile Include="../AdsKill.Windows/NexusGitHubFile.cs" Link="NexusGitHubFile.cs"/>
   </ItemGroup>
 </Project>

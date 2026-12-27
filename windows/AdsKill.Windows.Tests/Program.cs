@@ -741,3 +741,86 @@ foreach (var blockedVideo in new[] {
     "https://name@www.youtube.com/watch?v=QwErTyUiOp1", "https://www.youtube.com/redirect?v=QwErTyUiOp1" })
     Verify(BrowserAddress.DirectLinkProposal(proposalSource, blockedVideo, proposalOrigin, true, false, true) is null,
         "do not propose arbitrary YouTube or lookalike query/redirect destinations");
+
+
+// One public immutable file, never automatic repository access or dispatch.
+{
+    var lease=new NexusGitHubFile.ReadFlight();
+    var unfinished=new TaskCompletionSource<string>();int starts=0;
+    var raw=lease.TryBegin(()=>{starts++;return unfinished.Task;});
+    Verify(raw==unfinished.Task && lease.TryBegin(()=>{starts++;return Task.FromResult("forbidden");}) is null && starts==1,
+        "Nexus file raw read lease survives caller timeout or abandonment");
+    unfinished.SetResult("settled");
+    Verify(lease.TryBegin(()=>{starts++;return Task.FromResult("next");}) is {IsCompletedSuccessfully:true} && starts==2,
+        "Nexus file releases read lease only after true settle");
+    const string commit="0123456789abcdef0123456789abcdef01234567";
+    var url="https://api.github.com/repos/owner/repo/contents/src/example.cs?ref="+commit;
+    var request=NexusGitHubFile.ParseApi(url)!;
+    Verify(request is not null && request.Repository=="owner/repo" && request.Commit==commit && request.Path=="src/example.cs", "Nexus file exact public API identity");
+    foreach(var bad in new[]{url.Replace("https:","http:"),url.Replace("api.github.com","api.github.com.evil.example"),
+        url.Replace("api.github.com","name@api.github.com"),url.Replace("api.github.com","api.github.com:443"),
+        url+"&token=sample",url+"#source",url.Replace(commit,"main"),url.Replace("src/example.cs","../file.cs"),
+        url.Replace("src/example.cs","src/%2e%2e/file.cs"),url.Replace("src/example.cs",".env"),
+        url.Replace("src/example.cs","src/id_rsa"),url.Replace("src/example.cs","src//file.cs")})
+        Verify(NexusGitHubFile.ParseApi(bad) is null,"Nexus file rejects noncanonical or sensitive URI");
+    Verify(NexusGitHubFile.IsIsolatedProfile(NexusGitHubFile.IsolatedProfileName,true) &&
+        !NexusGitHubFile.IsIsolatedProfile("Default",true) &&
+        !NexusGitHubFile.IsIsolatedProfile(NexusGitHubFile.IsolatedProfileName,false),"Nexus file refuses normal and non-InPrivate profiles");
+    Verify(NexusGitHubFile.CanNavigatePinned(request,url,true,false,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,true,true,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,true,false,true,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,false,false,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url+"x",true,false,false,true),"Nexus public file only one explicit exact nonredirected navigation");
+    Verify(NexusGitHubFile.CanLoadPinned(request,url,"GET",true,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"GET",true,true) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"POST",true,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"GET",false,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url+"x","GET",true,false),"Nexus public file denies reload, non-GET, subresource and other target");
+    Verify(NexusGitHubFile.StartDocument(url,false,true,false)==request &&
+        NexusGitHubFile.StartDocument(url,true,true,false) is null &&
+        NexusGitHubFile.StartDocument(url,false,false,false) is null &&
+        NexusGitHubFile.StartDocument(url,false,true,true) is null,"Nexus file only exact permitted nonredirected document start");
+    Verify(NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,false,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,false,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,false,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,true,6,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,null,url,true,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,"draft",true,true,true,5,5),
+        "Nexus file denies offstage, HTTP failure, wrong origin, stale navigation, absent completion or typed draft");
+    string Fixture(byte[] data,string? sha=null,string? refUrl=null,string? path=null,int? size=null,string type="file") {
+        var hash=Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.ASCII.GetBytes($"blob {data.Length}\0").Concat(data).ToArray())).ToLowerInvariant();
+        return System.Text.Json.JsonSerializer.Serialize(new {type,path=path??request.Path,name="example.cs",size=size??data.Length,encoding="base64",
+            sha=sha??hash,content=Convert.ToBase64String(data),url=refUrl??url,html_url="https://github.com/owner/repo/blob/"+commit+"/"+request.Path});
+    }
+    var safeBytes=Encoding.UTF8.GetBytes("class Organizer { }\n");
+    var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
+    Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
+        NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");
+    Verify(NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,sha:new string('a',40))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,refUrl:url.Replace(commit,new string('b',40)))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,path:"other.cs")) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,size:7)) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,type:"symlink")) is null,
+        "Nexus file rejects mismatched blob, ref, path, byte count and symlink");
+    Verify(NexusGitHubFile.ParseEvidence(request,Fixture(Encoding.UTF8.GetBytes("token = dummy-secret-value"))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(Encoding.UTF8.GetBytes("text\u202e"))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(new byte[]{255})) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(new byte[NexusGitHubFile.MaxFileBytes+1])) is null &&
+        NexusGitHubFile.ParseEvidence(request,new string('x',NexusGitHubFile.MaxJsonChars+1)) is null &&
+        NexusGitHubFile.ParseEvidence(request,"{invalid") is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes).Insert(1,"\"type\":\"file\",")) is null,
+        "Nexus file rejects secret, bidi, invalid UTF8, oversized, malformed and duplicate fields");
+    var group=new NexusGroup();int[] live=[41,42,43];
+    Verify(group.Select(live,live) && group.PrepareFileAudit(41,42,request,live) is null,"Nexus file default no recipient permission");
+    Verify(group.ReplaceIntents(42,request.Repository,[NexusGroup.Scope.AuditRead],live),"Nexus file exact recipient intent");
+    var ticket=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(ticket is not null && group.FileAuditCurrent(ticket,live) && group.PrepareFileAudit(41,43,request,live) is null &&
+        group.PrepareFileAudit(42,42,request,live) is null,"Nexus file source and recipient distinct and scoped");
+    group.RevokeIntents(42,request.Repository,live);group.ReplaceIntents(42,request.Repository,[NexusGroup.Scope.AuditRead],live);
+    Verify(!group.FileAuditCurrent(ticket,live),"Nexus file revoked and regranted ticket cannot revive");
+    var fresh=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(group.SetLabel(42,NexusGroup.Alias.Gemini,live) && !group.FileAuditCurrent(fresh,live),"Nexus file recipient relabel invalidates preview");
+    fresh=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(!group.FileAuditCurrent(fresh,[42,43]),"Nexus file source close invalidates preview");
+}

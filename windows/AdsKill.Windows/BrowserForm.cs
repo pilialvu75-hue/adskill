@@ -18,6 +18,7 @@ internal sealed class BrowserForm : Form
         Width = 36, Enabled = false
     };
     private readonly NexusGroup _nexusGroup = new();
+    private object _nexusTabEpoch = new();
     private readonly Dictionary<TabPage,int> _nexusIds = [];
     private int _nextNexusId;
     private readonly Button _nexus = new() { Text = "Nexus", AccessibleName = "AIVEXUS Nexus", AutoSize = true };
@@ -51,25 +52,25 @@ internal sealed class BrowserForm : Form
         _settings.Click += (_, _) => OpenSettings();
         _nexus.Click += (_, _) => OpenNexus();
         FormClosed += (_, _) => { _nexusGroup.Clear(); _nexusIds.Clear(); };
-        _tabs.SelectedIndexChanged += (_, _) => ActivateTab();
+        _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
         AddTab(selectedPage);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
     }
 
-    private void AddTab(string? savedPage = null, bool confirmedExternal = false)
+    private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
         _nexusIds.Add(page, checked(++_nextNexusId));
-        MountTab(page, savedPage, confirmedExternal);
+        MountTab(page, savedPage, confirmedExternal, publicFile);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
         ActivateTab();
     }
 
-    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false)
+    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
     {
-        var browser = new BrowserTab(savedPage, confirmedExternal) { Dock = DockStyle.Fill };
+        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile) { Dock = DockStyle.Fill };
         browser.OpenConfirmedPage += target => {
             if (_tabs.SelectedTab != page || page.IsDisposed || IsDisposed || Disposing) return;
             if (_tabs.TabCount >= MaxTabs) {
@@ -112,10 +113,42 @@ internal sealed class BrowserForm : Form
         return true;
     }
 
+    // Explicit invocation from Nexus. Only the currently selected browser tab
+    // and its exact successful top-level API document are eligible.
+    private NexusGitHubFile.Source? CurrentNexusGitHubSource() {
+        if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
+            !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
+            browser.CurrentGitHubFile() is not { } current) return null;
+        var epoch=_nexusTabEpoch;
+        bool IsCurrent() => !IsDisposed && !Disposing && ReferenceEquals(_nexusTabEpoch,epoch) &&
+            _tabs.SelectedTab==page && !page.IsDisposed && page.Controls.Count>0 &&
+            ReferenceEquals(page.Controls[0],browser) && _nexusIds.TryGetValue(page,out var liveId) && liveId==id &&
+            browser.IsCurrentGitHubFile(current);
+        return new(id,current.Request,IsCurrent,async ()=>{
+            if (!IsCurrent()) return null;
+            var json=await browser.ReadGitHubFile(current);
+            return IsCurrent()?json:null;
+        });
+    }
+
     private void OpenNexus()
     {
-        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab);
+        var page=_tabs.SelectedTab; var epoch=_nexusTabEpoch;
+        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab, CurrentNexusGitHubSource);
         dialog.ShowDialog(this);
+        // A public file must never use the authenticated normal profile.
+        // Explicit preview opens one dedicated tab through the same browser environment.
+        if (dialog.RequestedPublicFileLink is { } request) {
+            if (!ReferenceEquals(_nexusTabEpoch,epoch) || page is null || page.IsDisposed ||
+                _tabs.SelectedTab!=page || _tabs.TabCount>=MaxTabs ||
+                _tabs.TabPages.Cast<TabPage>().Any(p=>p.Controls.Count>0 &&
+                    p.Controls[0] is BrowserTab tab && tab.IsPublicAuditTab) ||
+                NexusGitHubFile.ParseApi(request.ApiUrl)!=request) {
+                MessageBox.Show(this,"Chiudi eventuale scheda audit pubblica e riprova. Nessuna navigazione effettuata.");
+                return;
+            }
+            AddTab(publicFile:request);
+        }
     }
 
     private void OpenSettings()
@@ -216,16 +249,26 @@ internal sealed class BrowserTab : UserControl
     private bool _confirmingRedirect;
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
     private string? _completedDocument;
+    private GitHubFileDocument? _gitHubFileDocument, _gitHubFileCandidate;
+    private readonly NexusGitHubFile.ReadFlight _gitHubFileRead = new();
+    private readonly NexusGitHubFile.Request? _publicFileRequest;
+    private bool _publicProfileReady,_publicNavigationSent,_publicNavigationAccepted,_publicDocumentRequestSeen,_publicAuthBlocked;
+    private static int _publicProfileInUse;
+    private bool _ownsPublicProfile,_publicInitializing;
+    internal bool IsPublicAuditTab => _publicFileRequest is not null;
+
+    internal sealed record GitHubFileDocument(NexusGitHubFile.Request Request, ulong NavigationId);
     private ExternalOffer? _externalOffer;
     private bool _confirmingExternal;
     private long _nextExternalPrompt;
-    internal string? CanReopenPage => _reopenCandidate;
+    internal string? CanReopenPage => IsPublicAuditTab ? null : _reopenCandidate;
     private bool _started;
     internal event Action<string>? TitleChanged;
     internal event Action<string>? OpenConfirmedPage;
 
-    internal BrowserTab(string? selectedPage, bool confirmedExternal = false)
+    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null)
     {
+        _publicFileRequest=publicFile;
         _selectedPage = confirmedExternal
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
             : SavedSites.Page(selectedPage);
@@ -258,7 +301,7 @@ internal sealed class BrowserTab : UserControl
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
             if (!_applyingNavigatedAddress) _addressDisplay.AddressEdited(_address.Text);
-            _clear.Enabled = _address.TextLength != 0;
+            _clear.Enabled = !IsPublicAuditTab && _address.TextLength != 0;
             _redirectNavigation.InvalidateAddress(_address.Text);
             if (_externalOffer is { } offer &&
                 !string.Equals(offer.Source, _address.Text, StringComparison.Ordinal))
@@ -276,6 +319,11 @@ internal sealed class BrowserTab : UserControl
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
+        if (IsPublicAuditTab) {
+            _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
+            _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
+            Disposed+=(_,_)=>ReleasePublicProfile();
+        }
     }
 
     internal bool FocusAddress()
@@ -294,7 +342,14 @@ internal sealed class BrowserTab : UserControl
             _started = true;
             _ = InitializeAsync();
         } else {
-            OpenExplicitBookmarkWhenVisible();
+            if (IsPublicAuditTab) StartPublicFileWhenVisible(); else OpenExplicitBookmarkWhenVisible();
+        }
+    }
+
+    private void ReleasePublicProfile() {
+        if (_ownsPublicProfile && !_publicInitializing) {
+            _ownsPublicProfile=false;
+            Interlocked.Exchange(ref _publicProfileInUse,0);
         }
     }
 
@@ -305,7 +360,16 @@ internal sealed class BrowserTab : UserControl
             var folder = WindowsAppData.PathFor("browser-profile");
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             if (IsDisposed || Disposing) return;
-            await _view.EnsureCoreWebView2Async(env);
+            if (IsPublicAuditTab) {
+                if (Interlocked.CompareExchange(ref _publicProfileInUse,1,0)!=0) {
+                    _status.Text="Chiudi l'altra scheda audit pubblica.";return;
+                }
+                _ownsPublicProfile=true;_publicInitializing=true;
+                var options=env.CreateCoreWebView2ControllerOptions();
+                options.ProfileName=NexusGitHubFile.IsolatedProfileName;
+                options.IsInPrivateModeEnabled=true;
+                await _view.EnsureCoreWebView2Async(env,options);
+            } else await _view.EnsureCoreWebView2Async(env);
             if (IsDisposed || Disposing) return;
             var core = _view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
@@ -313,7 +377,21 @@ internal sealed class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
+            if (IsPublicAuditTab) {
+                _publicProfileReady=VerifiedPublicProfile(core);
+                if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;_gitHubFileDocument=null;};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;_gitHubFileDocument=null;};
+            }
             core.NavigationStarting += (_, e) => {
+                _gitHubFileDocument=null;_gitHubFileCandidate=null;
+                if (_publicFileRequest is { } pinned) {
+                    if (!_publicProfileReady || _publicAuthBlocked || !NexusGitHubFile.CanNavigatePinned(pinned,e.Uri,
+                        _publicNavigationSent,_publicNavigationAccepted,e.IsRedirected,e.NavigationKind==CoreWebView2NavigationKind.NewDocument)) {
+                        e.Cancel=true;return;
+                    }
+                    _publicNavigationAccepted=true;
+                }
                 // Keep the existing origin guard and the independent document
                 // request filter authoritative. A gesture only suggests UI.
                 var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
@@ -348,13 +426,25 @@ internal sealed class BrowserTab : UserControl
                 _favoriteDocument = null;
                 RefreshFavorite();
                 _lastTopLevelNavigation = e.NavigationId;
+                if (IsPublicAuditTab && NexusGitHubFile.StartDocument(e.Uri,e.IsRedirected,
+                    e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.Cancel) is { } fileRequest)
+                    _gitHubFileCandidate=new(fileRequest,e.NavigationId);
             };
-            core.FrameNavigationStarting += GuardNavigate;
+            if (IsPublicAuditTab) core.FrameNavigationStarting+=(_,e)=>{e.Cancel=true;};
+            else core.FrameNavigationStarting += GuardNavigate;
             // NavigationStarting also controls display, but may be too late
             // to prevent transport of a follow-up document request.
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document,
+            core.AddWebResourceRequestedFilter("*", IsPublicAuditTab ? CoreWebView2WebResourceContext.All : CoreWebView2WebResourceContext.Document,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) => {
+                if (_publicFileRequest is { } pinned) {
+                    if (!_publicProfileReady || _publicAuthBlocked || !_publicNavigationSent ||
+                        !NexusGitHubFile.CanLoadPinned(pinned,e.Request.Uri,e.Request.Method,
+                          e.ResourceContext==CoreWebView2WebResourceContext.Document,_publicDocumentRequestSeen)) {
+                        e.Response=env.CreateWebResourceResponse(null,403,"Navigation denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");return;
+                    }
+                    _publicDocumentRequestSeen=true;
+                }
                 if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
                     BrowserAddress.Origin(document!) == _approvedOrigin) return;
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
@@ -365,7 +455,7 @@ internal sealed class BrowserTab : UserControl
                 // any automatic target request. An explicit gesture may only
                 // propose a fresh, isolated native tab through existing policy.
                 e.Handled = true;
-                if (!e.IsUserInitiated || _isBlank || !Visible ||
+                if (IsPublicAuditTab || !e.IsUserInitiated || _isBlank || !Visible ||
                     _confirmingExternal || _confirmingRedirect || _externalOffer is not null ||
                     Environment.TickCount64 < _nextExternalPrompt ||
                     _completedDocument is not { } page || !HasApprovedDocument(core) ||
@@ -394,6 +484,7 @@ internal sealed class BrowserTab : UserControl
             core.SourceChanged += (_, e) => {
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
                     _completedDocument = null;
+                    _gitHubFileDocument = null;
                     _externalOffer = null;
                 }
                 if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
@@ -440,10 +531,13 @@ internal sealed class BrowserTab : UserControl
                     // has started typing. A stale completion also cannot
                     // adopt another navigation's source into native chrome.
                     SetNavigatedAddress(core.Source, preserveDraft: true);
-                    _reopenCandidate = SavedSites.Page(core.Source);
+                    _reopenCandidate = IsPublicAuditTab ? null : SavedSites.Page(core.Source);
                     if (e.HttpStatusCode is >= 200 and < 300) {
                         _addressDisplay.MarkCompleted();
                         _completedDocument = core.Source;
+                        if (e.HttpStatusCode==200 && IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && _publicDocumentRequestSeen && _gitHubFileCandidate is { } candidate &&
+                            candidate.NavigationId==e.NavigationId && candidate.Request.ApiUrl==core.Source)
+                            _gitHubFileDocument=candidate;
                         if (_reopenCandidate is not null) _favoriteDocument = core.Source;
                     }
                     UpdatePageTitle(core);
@@ -452,18 +546,45 @@ internal sealed class BrowserTab : UserControl
                 UpdateNavigationButtons(core);
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
-            _open.Enabled = true;
+            _open.Enabled = !IsPublicAuditTab;
             RefreshHome();
-            OpenExplicitBookmarkWhenVisible();
+            if (IsPublicAuditTab) StartPublicFileWhenVisible(); else OpenExplicitBookmarkWhenVisible();
         } catch (WebView2RuntimeNotFoundException) {
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
         } catch (Exception) {
             if (!IsDisposed) _status.Text = "Impossibile inizializzare il browser WebView2.";
+        } finally {
+            _publicInitializing=false;
+            if (IsDisposed || Disposing) ReleasePublicProfile();
         }
     }
 
+    internal GitHubFileDocument? CurrentGitHubFile() =>
+        _gitHubFileDocument is { } doc && IsCurrentGitHubFile(doc) ? doc : null;
+
+    internal bool IsCurrentGitHubFile(GitHubFileDocument doc) =>
+        IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && !IsDisposed && !Disposing && !_isBlank && ReferenceEquals(_gitHubFileDocument,doc) &&
+        _view.CoreWebView2 is { } core && VerifiedPublicProfile(core) && NexusGitHubFile.IsCurrentDocument(doc.Request,core.Source,
+            _completedDocument,_address.Text,HasApprovedDocument(core),Visible,true,
+            _lastTopLevelNavigation,doc.NavigationId);
+
+    internal async Task<string?> ReadGitHubFile(GitHubFileDocument doc) {
+        if (!IsCurrentGitHubFile(doc) || _view.CoreWebView2 is not { } core) return null;
+        try {
+            // Exactly one explicit read of a small text node on the exact API
+            // document. No new request. Reject every other page/DOM shape.
+            var actual=_gitHubFileRead.TryBegin(()=>core.ExecuteScriptAsync(NexusGitHubFile.CaptureScript(doc.Request)));
+            if (actual is null) return null;
+            var result=await actual.WaitAsync(TimeSpan.FromSeconds(4));
+            if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core) ||
+                result.Length>NexusGitHubFile.MaxJsonChars*6+2) return null;
+            var text=System.Text.Json.JsonSerializer.Deserialize<string>(result);
+            return text is not null && text.Length<=NexusGitHubFile.MaxJsonChars ? text : null;
+        } catch { return null; }
+    }
+
     private string? FavoriteCandidate() =>
-        !_isBlank && _favoriteDocument is { } document
+        !IsPublicAuditTab && !_isBlank && _favoriteDocument is { } document
         && string.Equals(document, _address.Text, StringComparison.Ordinal)
         && _view.CoreWebView2 is { } core && HasApprovedDocument(core)
         && string.Equals(document, core.Source, StringComparison.Ordinal)
@@ -498,7 +619,7 @@ internal sealed class BrowserTab : UserControl
 
     private void RefreshHome()
     {
-        if (!_isBlank) return;
+        if (IsPublicAuditTab || !_isBlank) return;
         foreach (var old in _shortcuts.Controls.Cast<Control>().ToArray()) old.Dispose();
         IEnumerable<string> pages = [];
         try {
@@ -528,7 +649,7 @@ internal sealed class BrowserTab : UserControl
 
     private void OpenExplicitBookmarkWhenVisible()
     {
-        if (!Visible || !_open.Enabled || _selectedPage is not { } page) return;
+        if (IsPublicAuditTab || !Visible || !_open.Enabled || _selectedPage is not { } page) return;
         _selectedPage = null;
         _address.Text = page;
         OpenAddress();
@@ -548,7 +669,7 @@ internal sealed class BrowserTab : UserControl
 
     private void UpdateNavigationButtons(CoreWebView2 core)
     {
-        bool approved = HasApprovedDocument(core);
+        bool approved = !IsPublicAuditTab && HasApprovedDocument(core);
         _back.Enabled = approved && core.CanGoBack;
         _forward.Enabled = approved && core.CanGoForward;
         _reload.Enabled = approved;
@@ -654,8 +775,25 @@ internal sealed class BrowserTab : UserControl
         finally { _applyingNavigatedAddress = false; }
     }
 
-    private void OpenAddress(bool allowRedirectOffer = true)
+    private static bool VerifiedPublicProfile(CoreWebView2 core) {
+        try { return NexusGitHubFile.IsIsolatedProfile(core.Profile.ProfileName,core.Profile.IsInPrivateModeEnabled); }
+        catch { return false; }
+    }
+
+    private void StartPublicFileWhenVisible() {
+        if (!Visible || !_publicProfileReady || _publicNavigationSent || _publicFileRequest is not { } request ||
+            _view.CoreWebView2 is not { } core || !VerifiedPublicProfile(core) ||
+            NexusGitHubFile.ParseApi(request.ApiUrl)!=request ||
+            !BrowserAddress.TrySubmit(request.ApiUrl,out var uri) || uri?.AbsoluteUri!=request.ApiUrl) return;
+        _address.Text=request.ApiUrl;
+        _clear.Enabled=false;
+        OpenAddress(allowRedirectOffer:false,publicAuditStart:true);
+    }
+
+    private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false)
     {
+        if (IsPublicAuditTab && (!publicAuditStart || !_publicProfileReady || _publicNavigationSent ||
+            _publicFileRequest?.ApiUrl!=_address.Text)) return;
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
@@ -674,6 +812,7 @@ internal sealed class BrowserTab : UserControl
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
         if (allowRedirectOffer) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
+        if (IsPublicAuditTab) _publicNavigationSent=true;
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }
 

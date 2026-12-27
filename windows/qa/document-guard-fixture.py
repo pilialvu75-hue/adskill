@@ -1,4 +1,4 @@
-import http.server, ssl, sys, time
+import base64, hashlib, http.server, json, ssl, sys, time
 from pathlib import Path
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -9,6 +9,39 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if self.path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
+            return
+        # Closed hosted-only synthetic profile isolation. The sentinel is
+        # deliberately non-secret, and no raw cookie/header is ever logged.
+        if host == "api.github.com" and self.path == "/nexus-cookie-seed":
+            self.send_response(200)
+            self.send_header("Set-Cookie", "nexus_fixture_sentinel=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b"<title>Normal profile seed</title><p>Synthetic sentinel seeded</p>")
+            print("NEXUS_SENTINEL_SEEDED", flush=True)
+            return
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        target = "/repos/fixture/public-repo/contents/src/example.cs?ref=" + commit
+        if host == "api.github.com" and self.path == target:
+            # Report only a fixed boolean marker; never emit cookie text.
+            present = "nexus_fixture_sentinel=1" in self.headers.get("Cookie", "").split("; ")
+            print("NEXUS_FILE_SENTINEL_PRESENT" if present else "NEXUS_FILE_SENTINEL_ABSENT", flush=True)
+            # Report header presence only, never inspect or log any values other than the synthetic sentinel comparison.
+            print("NEXUS_FILE_HEADERS cookie=" + str(int("Cookie" in self.headers)) +
+                  " authorization=" + str(int("Authorization" in self.headers)), flush=True)
+            data = b"class Organizer { }\n"
+            sha = hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+            payload = json.dumps({"type":"file","path":"src/example.cs","name":"example.cs","size":len(data),
+                "encoding":"base64","sha":sha,"content":base64.b64encode(data).decode("ascii"),
+                "url":"https://api.github.com" + target,
+                "html_url":"https://github.com/fixture/public-repo/blob/" + commit + "/src/example.cs"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
             return
         if host == "duckduckgo.com" and self.path == "/?q=fixture%20navigation":
             print("SEARCH " + self.path, flush=True)
