@@ -620,8 +620,14 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://api.github.com/nexus-cookie-seed'
     Submit-Address
     Expect-Document 'https://api.github.com/nexus-cookie-seed' 'normal profile cookie seed committed'
-    Set-Url $browser $fileUrl
-    Submit-Address
+    # Native address text + previous HTTPS status are not proof that the new
+    # page has rendered. Require its exact server receipt and click its
+    # unique visible same-origin link before checking the normal cookie.
+    $null=Wait-Until {
+        @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -ceq 'NEXUS_SENTINEL_SEEDED'}).Count -eq 1
+    } 'normal profile seed response sent'
+    if (@((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 0) {throw 'API request before seed link click'}
+    Hit-Link 'Open seeded Nexus fixture file'
     Expect-Document $fileUrl 'normal profile exact API page committed'
     $null=Wait-Until {
         @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -ceq 'NEXUS_FILE_SENTINEL_PRESENT'}).Count -eq 1

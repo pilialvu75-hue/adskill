@@ -10,19 +10,26 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        target = "/repos/fixture/public-repo/contents/src/example.cs?ref=" + commit
         # Closed hosted-only synthetic profile isolation. The sentinel is
         # deliberately non-secret, and no raw cookie/header is ever logged.
         if host == "api.github.com" and self.path == "/nexus-cookie-seed":
+            # The visible same-origin link proves the seed actually rendered,
+            # and navigates to the exact API receipt without racing a second
+            # address edit against the previous document's native status.
+            body = ('<!doctype html><title>Normal profile seed</title>'
+                    '<p>Synthetic sentinel seeded</p>'
+                    '<a href="' + target + '">Open seeded Nexus fixture file</a>').encode("utf-8")
             self.send_response(200)
             self.send_header("Set-Cookie", "nexus_fixture_sentinel=1; Path=/; Secure; HttpOnly; SameSite=Lax")
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(b"<title>Normal profile seed</title><p>Synthetic sentinel seeded</p>")
+            self.wfile.write(body)
             print("NEXUS_SENTINEL_SEEDED", flush=True)
             return
-        commit = "0123456789abcdef0123456789abcdef01234567"
-        target = "/repos/fixture/public-repo/contents/src/example.cs?ref=" + commit
         if host == "api.github.com" and self.path == target:
             # Report only a fixed boolean marker; never emit cookie text.
             present = "nexus_fixture_sentinel=1" in self.headers.get("Cookie", "").split("; ")
