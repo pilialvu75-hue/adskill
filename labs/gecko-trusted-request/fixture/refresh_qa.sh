@@ -99,6 +99,11 @@ fixture=51910894dae4c69a5cb176baf96ff52f645dace5
 git -C "$root" fetch -q --no-tags --depth=1 origin "$fixture"
 test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$fixture"
 git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" > "$d/tab_coords.py"
+# Best-effort numeric diagnostics only for this closed Classic favorite leg.
+# Do not change emulator arguments, UI operations, or the test exit status.
+if [[ "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic ]]; then
+  timeout --kill-after=1s 2s python3 -B favorite_resource_diag.py before-emulator || true
+fi
 python3 refresh_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
@@ -194,6 +199,10 @@ else
 fi
 tap() {
   local coords
+  if [[ "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic && "${favorite_resource_tap_captured:-0}" == 0 ]]; then
+    favorite_resource_tap_captured=1
+    timeout --kill-after=1s 2s python3 -B favorite_resource_diag.py before-first-tap || true
+  fi
   for i in {1..15}; do
     adb -s "$serial" shell uiautomator dump /sdcard/burst.xml >/dev/null || continue
     adb -s "$serial" pull /sdcard/burst.xml "$d/ui.xml" >/dev/null

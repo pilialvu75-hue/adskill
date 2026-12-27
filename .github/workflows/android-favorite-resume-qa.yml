@@ -124,6 +124,12 @@ jobs:
           PY
           fi
           bash refresh_qa.sh
+      - name: Record bounded Classic runner memory counters
+        if: always() && matrix.engine == 'classic'
+        env:
+          QA_FAVORITE_RESUME: '1'
+          QA_FAVORITE_ENGINE: classic
+        run: timeout --kill-after=1s 2s python3 -B favorite_resource_diag.py after-test || true
       - name: Retain only closed synthetic diagnostics (Classic only)
         if: always() && matrix.engine == 'classic'
         uses: actions/upload-artifact@v4
