@@ -847,6 +847,60 @@ foreach (var blockedVideo in new[] {
     using var canceled=new CancellationTokenSource();canceled.Cancel();
     Verify(NexusGitHubFile.ReadBoundedResponse(canceledStream,fixtureBytes.Length,canceled.Token).Stage==NexusGitHubFile.ReadStage.Timeout &&
         canceledStream.Position==0,"Nexus response canceled before any bytes");
+    // Reproduce the original nonzero-offset probe failure without relying
+    // on WebView2 or a live network. The adapter exposes no seek/length.
+    using (var priorOffsetStream=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length)) {
+        var oldDestination=new byte[fixtureBytes.Length+1];
+        var priorRead=priorOffsetStream.Read(oldDestination,0,oldDestination.Length);
+        bool originalProbeFailed=false;
+        try {priorOffsetStream.Read(oldDestination,priorRead,1);}
+        catch(NotImplementedException) {originalProbeFailed=true;}
+        Verify(priorRead==fixtureBytes.Length && originalProbeFailed && priorOffsetStream.Reads==2,
+            "Nexus legacy nonzero destination offset reproduces exact EOF probe exception");
+    }
+    foreach(var chunk in new[] {fixtureBytes.Length,7}) {
+        var offsetOnly=new NexusFixtureOffsetZeroStream(fixtureBytes,chunk);
+        var normalized=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetOnly),
+            fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+        Verify(normalized.Stage==NexusGitHubFile.ReadStage.Content && normalized.Json==fixtureJson &&
+            NexusGitHubFile.ParseEvidence(request,normalized.Json) is not null &&
+            offsetOnly.Disposed && offsetOnly.BytesRead==fixtureBytes.Length &&
+            offsetOnly.EofReads==1 && offsetOnly.NonZeroOffsets==0 && offsetOnly.LastRequested==1 &&
+            offsetOnly.MaxRequested==fixtureBytes.Length+1,
+            "Nexus offset-zero nonseekable stream supports exact and partial reads plus actual EOF");
+    }
+    var offsetShort=new NexusFixtureOffsetZeroStream(new byte[1],1);
+    var shortOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetShort),
+        2,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(shortOutcome.Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        shortOutcome.Failure==NexusGitHubFile.ReadFailureKind.ShortBody &&
+        shortOutcome.Json is null && offsetShort.Disposed && offsetShort.EofReads==1 &&
+        offsetShort.BytesRead==1 && offsetShort.NonZeroOffsets==0,
+        "Nexus nonseekable short response still fails exact declared length");
+    var offsetExcess=new NexusFixtureOffsetZeroStream(new byte[4],2);
+    var excessOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetExcess),
+        2,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(excessOutcome.Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        excessOutcome.Failure==NexusGitHubFile.ReadFailureKind.ExcessBody &&
+        excessOutcome.Json is null && offsetExcess.Disposed && offsetExcess.BytesRead==3 &&
+        offsetExcess.LastRequested==1 && offsetExcess.NonZeroOffsets==0,
+        "Nexus nonseekable extra byte remains rejected; no read beyond cap");
+    var offsetEofFault=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length,falseEof:true);
+    var eofOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetEofFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(eofOutcome.Stage==NexusGitHubFile.ReadStage.ResponseEofError &&
+        eofOutcome.Failure==NexusGitHubFile.ReadFailureKind.NotImplemented &&
+        eofOutcome.Json is null && offsetEofFault.Disposed && offsetEofFault.BytesRead==fixtureBytes.Length &&
+        offsetEofFault.EofReads==0 && offsetEofFault.Reads==2 && offsetEofFault.NonZeroOffsets==0,
+        "Nexus even zero-offset NotImplemented at EOF still denies payload");
+    using(var offsetCancel=new CancellationTokenSource()) {
+        var offsetCancelled=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length,onRead:offsetCancel.Cancel);
+        var cancelOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetCancelled),
+            fixtureBytes.Length,()=>true,offsetCancel.Token).GetAwaiter().GetResult();
+        Verify(cancelOutcome.Stage==NexusGitHubFile.ReadStage.Timeout && cancelOutcome.Json is null &&
+            offsetCancelled.Disposed && offsetCancelled.Reads==1 && offsetCancelled.EofReads==0,
+            "Nexus cancellation before EOF denies bytes and prevents another read");
+    }
     var openFailure=NexusGitHubFile.ReadResponseContent(
         ()=>Task.FromException<Stream>(new System.Runtime.InteropServices.COMException("fixture private message",unchecked((int)0x800700e8))),
         fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
@@ -1071,6 +1125,38 @@ sealed class NexusFixtureReadSequence(byte[] bytes,int chunkSize,int faultRead,b
         if (Reads==faultRead) throw new System.Runtime.InteropServices.InvalidComObjectException("fixture private message");
         if (invalidCount) return count+1;
         return base.Read(buffer,offset,Math.Min(count,chunkSize));
+    }
+    protected override void Dispose(bool disposing) {Disposed=true;base.Dispose(disposing);}
+}
+
+sealed class NexusFixtureOffsetZeroStream(byte[] bytes,int chunkSize,bool falseEof=false,Action? onRead=null) : Stream {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    internal int NonZeroOffsets { get; private set; }
+    internal int BytesRead { get; private set; }
+    internal int EofReads { get; private set; }
+    internal int MaxRequested { get; private set; }
+    internal int LastRequested { get; private set; }
+    public override bool CanRead => !Disposed;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position {get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
+    public override void Flush()=>throw new NotSupportedException();
+    public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
+    public override void SetLength(long value)=>throw new NotSupportedException();
+    public override void Write(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;LastRequested=count;MaxRequested=Math.Max(MaxRequested,count);
+        if (offset!=0) {NonZeroOffsets++;throw new NotImplementedException("fixture nonzero destination offset");}
+        if (count<=0 || count>buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
+        if (BytesRead==bytes.Length) {
+            if (falseEof) throw new NotImplementedException("fixture EOF not implemented");
+            EofReads++;return 0;
+        }
+        var actual=Math.Min(count,Math.Min(chunkSize,bytes.Length-BytesRead));
+        Buffer.BlockCopy(bytes,BytesRead,buffer,0,actual);
+        BytesRead+=actual;onRead?.Invoke();return actual;
     }
     protected override void Dispose(bool disposing) {Disposed=true;base.Dispose(disposing);}
 }

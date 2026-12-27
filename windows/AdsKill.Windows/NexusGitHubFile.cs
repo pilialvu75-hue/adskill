@@ -209,27 +209,38 @@ internal static class NexusGitHubFile
     internal static ReadOutcome ReadBoundedResponse(Stream stream,int length,CancellationToken cancel) {
         if (length is <1 or >MaxJsonChars) return new(ReadStage.ResponseSize,null,ReadFailureKind.InvalidDeclaredLength);
         var buffer=new byte[length+1];var used=0;
+        byte[]? continuationBuffer=null;
         try {
             while(used<buffer.Length) {
                 if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
+                // A stream adapter may support zero destination offset only.
+                // Keep the first call and every requested byte count unchanged.
+                // Subsequent calls use the SAME stream, a bounded scratch array
+                // and offset zero. Never interpret any exception as EOF.
+                var remaining=buffer.Length-used;
+                var target=used==0?buffer:(continuationBuffer??=new byte[remaining]);
                 int count;
-                try {count=stream.Read(buffer,used,buffer.Length-used);}
+                try {count=stream.Read(target,0,remaining);}
                 catch(Exception ex) {
-                    // Same exact read calls as before. EOF is identified only
-                    // once the declared length was actually received.
+                    // EOF is identified only once the declared length
+                    // was actually received; a thrown probe still fails.
                     return ReadFailure(used==length?ReadStage.ResponseEofError:
                         used==0?ReadStage.ResponseReadError:ReadStage.ResponseReadContinuationError,ex);
                 }
                 if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
                 if (count<0 || count>buffer.Length-used) return new(ReadStage.ResponseSize,null,ReadFailureKind.InvalidReadCount);
                 if (count==0) break;
+                if (used!=0) Buffer.BlockCopy(target,0,buffer,used,count);
                 used+=count;
             }
             if (used!=length) return new(ReadStage.ResponseSize,null,
                 used<length?ReadFailureKind.ShortBody:ReadFailureKind.ExcessBody);
             return new(ReadStage.Content,StrictUtf8.GetString(buffer,0,used));
         } catch (DecoderFallbackException) {return new(ReadStage.ResponseEncoding);}
-        finally {Array.Clear(buffer);}
+        finally {
+            Array.Clear(buffer);
+            if (continuationBuffer is not null) Array.Clear(continuationBuffer);
+        }
     }
 
     // UI-thread lease follows the entire response-open/read task, not the
