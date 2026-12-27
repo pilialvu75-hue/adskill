@@ -860,10 +860,46 @@ foreach (var blockedVideo in new[] {
     Verify(readFailure.Stage==NexusGitHubFile.ReadStage.ResponseReadError && readFailure.Failure==NexusGitHubFile.ReadFailureKind.Io &&
         readFailure.Json is null && readFault.Disposed,
         "Nexus response read error classified, stream disposed, no payload");
+    // The same declared-plus-one read pattern distinguishes a first-call
+    // SDK exception, partial-body continuation and exact-length EOF probe.
+    foreach(var (faultRead,chunkSize,stage) in new[] {
+        (1,fixtureBytes.Length,NexusGitHubFile.ReadStage.ResponseReadError),
+        (2,1,NexusGitHubFile.ReadStage.ResponseReadContinuationError),
+        (2,fixtureBytes.Length,NexusGitHubFile.ReadStage.ResponseEofError)
+    }) {
+        var fault=new NexusFixtureReadSequence(fixtureBytes,chunkSize,faultRead);
+        var failure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(fault),
+            fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+        Verify(failure.Stage==stage && failure.Failure==NexusGitHubFile.ReadFailureKind.InvalidComObject &&
+            failure.Json is null && fault.Disposed && fault.Reads==faultRead &&
+            NexusGitHubFile.ReadFailureMessage(failure.Stage,failure.Failure)==
+                "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_"+stage+"_InvalidComObject",
+            "Nexus read diagnostic distinguishes exact invocation phase; no private exception text");
+    }
+    using var invalidCount=new NexusFixtureReadSequence(fixtureBytes,fixtureBytes.Length,0,true);
+    Verify(NexusGitHubFile.ReadBoundedResponse(invalidCount,fixtureBytes.Length,CancellationToken.None).Failure==
+            NexusGitHubFile.ReadFailureKind.InvalidReadCount && invalidCount.Reads==1,
+        "Nexus impossible read count is rejected without another read");
+    using var tooShort=new MemoryStream(new byte[1]);
+    using var tooLong=new MemoryStream(new byte[4]);
+    Verify(NexusGitHubFile.ReadBoundedResponse(tooShort,2,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.ShortBody &&
+        NexusGitHubFile.ReadBoundedResponse(tooLong,2,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.ExcessBody &&
+        tooLong.Position==3 &&
+        NexusGitHubFile.ReadBoundedResponse(tooShort,0,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.InvalidDeclaredLength,
+        "Nexus length diagnostics retain exact byte and EOF bounds");
+    Verify(NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new NotSupportedException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.Unsupported &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new ArgumentException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidArgument &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new InvalidCastException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidCast &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new InvalidOperationException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidOperation,
+        "Nexus finite SDK/stream exception classes are not flattened into Other");
     var disposeFault=new NexusFixtureFaultStream(fixtureBytes,false,true);
     var disposeFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(disposeFault),
         fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
-    Verify(disposeFailure.Stage==NexusGitHubFile.ReadStage.ResponseDisposeError && disposeFailure.Failure==NexusGitHubFile.ReadFailureKind.Other &&
+    Verify(disposeFailure.Stage==NexusGitHubFile.ReadStage.ResponseDisposeError && disposeFailure.Failure==NexusGitHubFile.ReadFailureKind.InvalidOperation &&
         disposeFailure.Json is null && disposeFault.Disposed,
         "Nexus response dispose error denies previously read payload");
     var currentFault=new NexusFixtureFaultStream(fixtureBytes,false,false);
@@ -1025,4 +1061,16 @@ sealed class NexusFixtureFaultStream(byte[] bytes,bool readFault,bool disposeFau
         Disposed=true;base.Dispose(disposing);
         if (disposeFault) throw new InvalidOperationException("fixture dispose error");
     }
+}
+
+sealed class NexusFixtureReadSequence(byte[] bytes,int chunkSize,int faultRead,bool invalidCount=false) : MemoryStream(bytes) {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;
+        if (Reads==faultRead) throw new System.Runtime.InteropServices.InvalidComObjectException("fixture private message");
+        if (invalidCount) return count+1;
+        return base.Read(buffer,offset,Math.Min(count,chunkSize));
+    }
+    protected override void Dispose(bool disposing) {Disposed=true;base.Dispose(disposing);}
 }

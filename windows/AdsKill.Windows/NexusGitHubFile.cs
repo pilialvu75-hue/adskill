@@ -18,9 +18,15 @@ internal static class NexusGitHubFile
     internal sealed record Evidence(Request Request, string BlobSha, string Text, int Bytes);
     internal enum ReadStage {
         Content, ResponseUnavailable, ResponseMetadata, ResponseSize, ResponseEncoding,
-        Stale, LeaseBusy, Timeout, ResponseOpenError, ResponseReadError, ResponseDisposeError, ReadError, PayloadRejected
+        Stale, LeaseBusy, Timeout, ResponseOpenError, ResponseReadError, ResponseReadContinuationError, ResponseEofError,
+        ResponseReadWorkerError, ResponseDisposeError, ReadError, PayloadRejected
     }
-    internal enum ReadFailureKind { None, Closed, WrongThread, AccessDenied, NoData, ComFail, ComOther, Io, Disposed, Other }
+    internal enum ReadFailureKind {
+        None, Closed, WrongThread, AccessDenied, NoData, ComFail, ComOther, Io, Disposed,
+        InvalidComObject, InvalidOperation, Unsupported, NotImplemented, InvalidArgument, InvalidCast,
+        Unauthorized, Cancelled, External, NullReference, DecoderFallback,
+        InvalidDeclaredLength, InvalidReadCount, ShortBody, ExcessBody, Other
+    }
     internal sealed record ReadOutcome(ReadStage Stage, string? Json = null, ReadFailureKind Failure = ReadFailureKind.None);
     internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<bool> CompletedCurrent,
         Func<bool> CanCapture, Func<Func<bool>,CancellationToken,Task<ReadOutcome>> Capture);
@@ -41,7 +47,18 @@ internal static class NexusGitHubFile
             _ => ReadFailureKind.ComOther
         },
         ObjectDisposedException => ReadFailureKind.Disposed,
+        System.Runtime.InteropServices.InvalidComObjectException => ReadFailureKind.InvalidComObject,
+        InvalidOperationException => ReadFailureKind.InvalidOperation,
+        NotSupportedException => ReadFailureKind.Unsupported,
+        NotImplementedException => ReadFailureKind.NotImplemented,
+        DecoderFallbackException => ReadFailureKind.DecoderFallback,
+        ArgumentException => ReadFailureKind.InvalidArgument,
+        InvalidCastException => ReadFailureKind.InvalidCast,
+        UnauthorizedAccessException => ReadFailureKind.Unauthorized,
+        OperationCanceledException => ReadFailureKind.Cancelled,
         IOException => ReadFailureKind.Io,
+        System.Runtime.InteropServices.ExternalException => ReadFailureKind.External,
+        NullReferenceException => ReadFailureKind.NullReference,
         _ => ReadFailureKind.Other
     });
 
@@ -60,7 +77,7 @@ internal static class NexusGitHubFile
             else if (!current()) outcome=new(ReadStage.Stale);
             else {
                 try {outcome=await Task.Run(()=>ReadBoundedResponse(stream,length,cancel));}
-                catch(Exception ex) {outcome=ReadFailure(ReadStage.ResponseReadError,ex);}
+                catch(Exception ex) {outcome=ReadFailure(ReadStage.ResponseReadWorkerError,ex);}
             }
         } catch(Exception ex) {outcome=ReadFailure(ReadStage.ReadError,ex);}
         try {stream.Dispose();}
@@ -190,18 +207,26 @@ internal static class NexusGitHubFile
     // Runs off UI on the one response stream, reading at most declared+1
     // bytes, including EOF verification. No decompression or arbitrary stream.
     internal static ReadOutcome ReadBoundedResponse(Stream stream,int length,CancellationToken cancel) {
-        if (length is <1 or >MaxJsonChars) return new(ReadStage.ResponseSize);
+        if (length is <1 or >MaxJsonChars) return new(ReadStage.ResponseSize,null,ReadFailureKind.InvalidDeclaredLength);
         var buffer=new byte[length+1];var used=0;
         try {
             while(used<buffer.Length) {
                 if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
-                var count=stream.Read(buffer,used,buffer.Length-used);
+                int count;
+                try {count=stream.Read(buffer,used,buffer.Length-used);}
+                catch(Exception ex) {
+                    // Same exact read calls as before. EOF is identified only
+                    // once the declared length was actually received.
+                    return ReadFailure(used==length?ReadStage.ResponseEofError:
+                        used==0?ReadStage.ResponseReadError:ReadStage.ResponseReadContinuationError,ex);
+                }
                 if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
-                if (count<0 || count>buffer.Length-used) return new(ReadStage.ResponseSize);
+                if (count<0 || count>buffer.Length-used) return new(ReadStage.ResponseSize,null,ReadFailureKind.InvalidReadCount);
                 if (count==0) break;
                 used+=count;
             }
-            if (used!=length) return new(ReadStage.ResponseSize);
+            if (used!=length) return new(ReadStage.ResponseSize,null,
+                used<length?ReadFailureKind.ShortBody:ReadFailureKind.ExcessBody);
             return new(ReadStage.Content,StrictUtf8.GetString(buffer,0,used));
         } catch (DecoderFallbackException) {return new(ReadStage.ResponseEncoding);}
         finally {Array.Clear(buffer);}
