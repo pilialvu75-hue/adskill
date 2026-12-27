@@ -69,9 +69,15 @@ final class NexusGroup {
     String customLabel(int participant) { return customLabels.getOrDefault(participant, ""); }
     boolean labelCustom(int participant, String input, Collection<Integer> live) {
         if (!participants(live).contains(participant) || input == null) return false;
+        // Validate the original name before trim: edge controls must not be erased
+        // and Unicode line/paragraph separators must not split a recipient label.
+        if (input.codePoints().anyMatch(c -> {
+            int type = Character.getType(c);
+            return Character.isISOControl(c) || type == Character.FORMAT
+                    || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+        })) return false;
         String label = input.trim();
-        if (label.isEmpty() || label.length() > 32 || label.codePoints().anyMatch(c ->
-                Character.isISOControl(c) || Character.getType(c) == Character.FORMAT)
+        if (label.isEmpty() || label.length() > 32 || label.codePoints().allMatch(Character::isSpaceChar)
                 || label.contains("://") || label.contains("@") || OBVIOUS_SECRET.matcher(label).find()) return false;
         aliases.remove(participant);
         customLabels.put(participant, label);

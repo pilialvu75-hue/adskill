@@ -73,13 +73,14 @@ internal sealed class NexusGroup
     internal bool SetCustomLabel(int id, string? input, IReadOnlyCollection<int> live)
     {
         if (!Participants(live).Contains(id) || input is null) return false;
+        // Validate the original name before Trim erases edge controls or
+        // separators. Supplementary Unicode code points remain supported.
+        foreach (var rune in input.EnumerateRunes())
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return false;
         var label = input.Trim();
         if (label.Length == 0 || label.Length > 32 || label.Contains("://", StringComparison.Ordinal) ||
             label.Contains('@') || ObviousSecret.IsMatch(label)) return false;
-        // Apply the same Unicode control/format rule as Android, including
-        // supplementary code points (not only individual UTF-16 chars).
-        foreach (var rune in label.EnumerateRunes())
-            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format) return false;
         _aliases.Remove(id);
         _customLabels[id] = label;
         _revision++;

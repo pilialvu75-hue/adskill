@@ -107,6 +107,25 @@ public final class NexusGroupTest {
         check(!group.labelCustom(1, "ghp_abcdefghijklmnopqrstuvwxyz", all));
         check(!group.labelCustom(1, "x".repeat(33), all));
         check(!group.labelCustom(3, "Outside", all));
+
+        // A bad local name must not hide/split the participant label or change consent.
+        var labelPreview = group.preview(2, NexusGroup.Kind.TEXT, "synthetic", all);
+        for (String invalidLabel : List.of(
+                String.valueOf((char) 0x00a0), String.valueOf((char) 0x3000),
+                String.valueOf((char) 0x202f), " " + (char) 0x00a0 + (char) 0x3000 + " ",
+                "Dudù" + (char) 0x2028 + "Gemini", "Dudù" + (char) 0x2029 + "Gemini",
+                "\nDudù", "Dudù\r", (char) 0 + "Dudù", "Dudù" + (char) 0x200f)) {
+            check(!group.labelCustom(1, invalidLabel, all));
+            check(group.customLabel(1).equals("Dudù locale"));
+            check(group.stillCurrent(labelPreview, all));
+        }
+        check(group.labelCustom(1, "  Dudù locale  ", all));
+        check(group.customLabel(1).equals("Dudù locale"));
+        String unicodeName = "Dudù" + (char) 0x00a0 + "locale 日本語";
+        check(group.labelCustom(1, unicodeName, all));
+        check(group.customLabel(1).equals(unicodeName));
+        check(!group.stillCurrent(labelPreview, all)); // valid rename still invalidates consent
+        check(group.labelCustom(1, "Dudù locale", all));
         var customMessage = group.add(NexusGroup.Role.EXTERNAL, 1, NexusGroup.Kind.TEXT, "Selected by owner", all);
         check(customMessage != null && customMessage.customLabel().equals("Dudù locale"));
         check(group.labelCustom(1, "Gemini personale", all));

@@ -456,6 +456,29 @@ Verify(namedMessage is {Label:NexusGroup.Alias.None,CustomLabel:"Revisore locale
 var namedPreview=namedNexus.Forward(namedMessage!.Id,1,liveTabs);
 Verify(namedPreview is {Recipient:1,Payload:"Manual answer"} && namedNexus.StillCurrent(namedPreview,liveTabs),
     "Nexus exact named recipient preview");
+
+Verify(namedNexus.ReplaceIntents(3,"owner/repo",[NexusGroup.Scope.AuditRead],liveTabs),
+    "Nexus label validation fixture local intent");
+foreach (var unsafeLabel in new[] {"\u00a0","\u3000","\u202f"," \u00a0\u3000 ",
+    "\u2028","\u2029","Revisore\u2028Gemini","Revisore\u2029Gemini",
+    "\nRevisore locale","Revisore locale\r","\u0000Revisore locale","Revisore\u200f locale"}) {
+    Verify(!namedNexus.SetCustomLabel(3,unsafeLabel,liveTabs) &&
+        namedNexus.CustomLabel(3)=="Revisore locale" &&
+        namedNexus.StillCurrent(namedPreview,liveTabs) &&
+        namedNexus.Messages.Single().CustomLabel=="Revisore locale" &&
+        namedNexus.HasIntent(3,"owner/repo",NexusGroup.Scope.AuditRead,liveTabs) &&
+        !namedNexus.HasIntent(3,"owner/repo",NexusGroup.Scope.Merge,liveTabs),
+        "Nexus invalid invisible/split label leaves name, preview, history and local scopes intact");
+}
+string nexusUnicodeLabel="Revisore\u00a0日本語 \U0001F9EA";
+Verify(namedNexus.SetCustomLabel(3,"  "+nexusUnicodeLabel+"  ",liveTabs) &&
+    namedNexus.CustomLabel(3)==nexusUnicodeLabel &&
+    !namedNexus.StillCurrent(namedPreview,liveTabs) &&
+    namedNexus.Messages.Single().CustomLabel=="Revisore locale",
+    "Nexus valid Unicode name preserved, valid rename revokes preview only");
+Verify(namedNexus.SetCustomLabel(3,"Revisore locale",liveTabs),"Nexus restore named fixture");
+namedPreview=namedNexus.Forward(namedMessage!.Id,1,liveTabs);
+Verify(namedNexus.StillCurrent(namedPreview,liveTabs),"Nexus new preview after valid rename");
 Verify(namedNexus.SetCustomLabel(1,"Chat locale",liveTabs) && !namedNexus.StillCurrent(namedPreview,liveTabs),
     "Nexus destination rename invalidates prepared preview");
 Verify(namedNexus.SetLabel(3,NexusGroup.Alias.Gemini,liveTabs) &&
