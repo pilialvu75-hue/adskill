@@ -101,7 +101,7 @@ class FocusTests(unittest.TestCase):
         helper = shell_source.split("broadcast_idle_ready() {\n", 1)[1].split("\n}\n", 1)[0]
         # Execute the real shell helper with a benign timeout stub, never adb.
         stub = """timeout() {
-            [[ "$*" == '--kill-after=1s 20s adb -s fixture shell am wait-for-broadcast-idle' ]] || return 99
+            [[ "$*" == "--kill-after=1s ${EXPECTED_BUDGET}s adb -s fixture shell am wait-for-broadcast-idle" ]] || return 99
             "$PYTHON" -B -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$FIXTURE_HEX"
             return "$FIXTURE_RC"
         }
@@ -118,17 +118,22 @@ class FocusTests(unittest.TestCase):
             (b"All broadcast queues are idle!\x00\n", 0, 1, "collector_invalid_or_overflow", 4),
         ]
         import os
-        for raw, wait_rc, result, status, receipt_rc in cases:
-            with self.subTest(wait_rc=wait_rc, status=status, raw=raw[:12]):
-                env = dict(os.environ, PYTHON=sys.executable,
-                           FIXTURE_HEX=raw.hex(), FIXTURE_RC=str(wait_rc))
-                command = "set -euo pipefail\nserial=fixture\n" + stub + "\nbroadcast_idle_ready() {\n" + helper + "\n}\nbroadcast_idle_ready"
-                observed = subprocess.run(["bash", "-c", command], cwd=script.parent,
-                                          env=env, capture_output=True, timeout=2)
-                self.assertEqual(observed.returncode, result)
-                self.assertEqual(observed.stderr, b"")
-                self.assertEqual(observed.stdout.decode().strip(),
-                    f"QA_FOCUS_READY stage=boot_broadcasts status={status} wait_rc={wait_rc} receipt_rc={receipt_rc}")
+        # No arbitrary duration: only the exact screenshot flag selects 60s.
+        for flag, budget in ((None, 20), ("0", 20), ("60", 20), ("1", 60)):
+            for raw, wait_rc, result, status, receipt_rc in cases:
+                with self.subTest(flag=flag, wait_rc=wait_rc, status=status, raw=raw[:12]):
+                    env = dict(os.environ, PYTHON=sys.executable, EXPECTED_BUDGET=str(budget),
+                               FIXTURE_HEX=raw.hex(), FIXTURE_RC=str(wait_rc))
+                    env.pop("QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED", None)
+                    if flag is not None:
+                        env["QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED"] = flag
+                    command = "set -euo pipefail\nserial=fixture\n" + stub + "\nbroadcast_idle_ready() {\n" + helper + "\n}\nbroadcast_idle_ready"
+                    observed = subprocess.run(["bash", "-c", command], cwd=script.parent,
+                                              env=env, capture_output=True, timeout=2)
+                    self.assertEqual(observed.returncode, result)
+                    self.assertEqual(observed.stderr, b"")
+                    self.assertEqual(observed.stdout.decode().strip(),
+                        f"QA_FOCUS_READY stage=boot_broadcasts status={status} wait_rc={wait_rc} receipt_rc={receipt_rc} deadline_seconds={budget}")
         oversized = subprocess.run([sys.executable, "-B", str(script), "broadcast-idle-receipt"],
                                    input=b"x" * (RAW_LIMIT + 1), capture_output=True, timeout=2)
         self.assertEqual((oversized.returncode, oversized.stdout, oversized.stderr), (4, b"", b""))

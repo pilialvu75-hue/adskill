@@ -187,10 +187,17 @@ wake_fixture() {
   adb -s "$serial" shell dumpsys power | grep -Eq 'mWakefulness=Awake'
 }
 broadcast_idle_ready() {
-  # Retain exactly one bounded 20s wait. Preserve both pipeline statuses;
-  # pipefail alone could mask timeout with the receipt parser's nonzero exit.
+  # AOSP CTS allows minutes for the post-boot broadcast queue to settle.
+  # The screenshot jobs hit the 20s deadline before app launch. Give only
+  # their isolated guest one bounded 60s wait, never retry or skip the
+  # exact receipt. The toolbar retains 20s; app/window checks are unchanged.
+  # Preserve both pipeline statuses, since pipefail may mask the timeout.
   local -a states
-  if timeout --kill-after=1s 20s adb -s "$serial" shell am wait-for-broadcast-idle 2>/dev/null |
+  local wait_seconds=20
+  if [[ "${QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED:-0}" == 1 ]]; then
+    wait_seconds=60
+  fi
+  if timeout --kill-after=1s "${wait_seconds}s" adb -s "$serial" shell am wait-for-broadcast-idle 2>/dev/null |
       python3 -B focused_boot_probe.py broadcast-idle-receipt; then
     states=("${PIPESTATUS[@]}")
   else
@@ -198,7 +205,7 @@ broadcast_idle_ready() {
   fi
   local wait_rc="${states[0]}" receipt_rc="${states[1]}" status
   if [[ "$wait_rc" == 0 && "$receipt_rc" == 0 ]]; then
-    echo 'QA_FOCUS_READY stage=boot_broadcasts status=ready wait_rc=0 receipt_rc=0'
+    echo "QA_FOCUS_READY stage=boot_broadcasts status=ready wait_rc=0 receipt_rc=0 deadline_seconds=$wait_seconds"
     return 0
   elif [[ "$receipt_rc" == 4 ]]; then
     status=collector_invalid_or_overflow
@@ -211,7 +218,7 @@ broadcast_idle_ready() {
   else
     status=receipt_missing_or_unavailable
   fi
-  echo "QA_FOCUS_READY stage=boot_broadcasts status=$status wait_rc=$wait_rc receipt_rc=$receipt_rc"
+  echo "QA_FOCUS_READY stage=boot_broadcasts status=$status wait_rc=$wait_rc receipt_rc=$receipt_rc deadline_seconds=$wait_seconds"
   return 1
 }
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then

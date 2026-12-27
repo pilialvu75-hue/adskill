@@ -91,7 +91,8 @@ jobs:
           fi
           emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          qa_ime_stage=0
+          trap 'qa_exit=$?; if [[ "$qa_exit" -ne 0 && "$qa_ime_stage" -ne 0 ]]; then printf "QA_HISTORIC_IME stage=%d exit=%d\n" "$qa_ime_stage" "$qa_exit"; fi; kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
           keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
           "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
           "$bt/apksigner" verify --print-certs "$d/disposable.apk" > "$d/old-certs"
@@ -371,16 +372,27 @@ jobs:
           done
           test -n "$ime_id" || { cat "$d/ime-registered"; exit 1; }
           adb -s emulator-5554 shell ime enable "$ime_id"
+          qa_ime_stage=1
           adb -s emulator-5554 shell ime set "$ime_id"
+          qa_ime_stage=2
           adb -s emulator-5554 shell settings put secure show_ime_with_hard_keyboard 1
+          qa_ime_stage=3
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_ime_stage=4
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-start.xml"
+          qa_ime_stage=5
           tap_from "$d/ime-start.xml" 'Nouvel onglet'
+          qa_ime_stage=6
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_ime_stage=7
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-home.xml"
+          qa_ime_stage=8
           adb -s emulator-5554 logcat -c
+          qa_ime_stage=9
           tap_from "$d/ime-home.xml" 'Rechercher ou saisir une adresse'
+          qa_ime_stage=10
           adb -s emulator-5554 shell input text 'https://example.org/ime-go'
+          qa_ime_stage=11
           for attempt in {1..15}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
             point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+).*/\1/p' "$d/ime-log" | tail -n 1)"
@@ -393,19 +405,25 @@ jobs:
             cat "$d/ime-log"
             exit 1
           fi
+          qa_ime_stage=12
           read -r x y <<<"$point"
+          qa_ime_stage=13
           adb -s emulator-5554 shell input tap "$x" "$y"
+          qa_ime_stage=14
           for attempt in {1..10}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
             if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
             sleep 1
           done
+          qa_ime_stage=15
           grep -F 'GO_CLICK accepted=true' "$d/ime-log"
+          qa_ime_stage=16
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
             if ! grep -Fq 'Tous les favoris' "$d/ime-submitted.xml"; then break; fi
           done
+          qa_ime_stage=17
           python3 - "$d/ime-submitted.xml" <<'PYIME'
           import sys, xml.etree.ElementTree as ET
           nodes=list(ET.parse(sys.argv[1]).iter("node"))
@@ -414,5 +432,6 @@ jobs:
                      for n in nodes), "Go did not submit the exact HTTPS URL from the address field"
           assert not any(n.get("text") in ("QA IME Go", "Tous les favoris") for n in nodes), "Go did not dismiss the keyboard and browser home"
           PYIME
+          qa_ime_stage=0
           echo "PASS: $QA_BROWSER software IME Go submitted the exact URL through Android InputConnection." | tee -a "$GITHUB_STEP_SUMMARY"
           echo "PASS: $QA_BROWSER Android 15 upgrade 37→38 retained French settings; compact Favorites, physical Enter and exact safe bookmark opened from list and home; no production signing or publication." | tee -a "$GITHUB_STEP_SUMMARY"
