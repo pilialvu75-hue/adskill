@@ -49,6 +49,10 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h,uint command);
+    public static bool IsOwnedBy(IntPtr dialog,IntPtr owner) {
+        return dialog!=IntPtr.Zero && owner!=IntPtr.Zero && GetWindow(dialog,4)==owner; // GW_OWNER
+    }
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
     private static extern IntPtr QueryMessage(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
     public static int TabCount(IntPtr tab) {
@@ -678,6 +682,34 @@ Add-Type -TypeDefinition $native
         $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
         return $rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
     }
+    # A Win32 command ID is not a reliable receipt for these two OK notices.
+    # Require the exact owned foreground dialog and its single named,
+    # enabled visible OK control. Observe readiness, then Invoke once.
+    function Get-NexusOkInvoke([IntPtr]$modal,[IntPtr]$owner,[string]$title,[string]$body) {
+        if ([SavedSitesSmoke]::Foreground($p.Id) -ne $modal -or ![SavedSitesSmoke]::IsOwnedBy($modal,$owner) -or
+            [SavedSitesSmoke]::Text($modal) -cne $title -or
+            [SavedSitesSmoke]::Child($modal,'STATIC',$body) -eq [IntPtr]::Zero) {return $null}
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($modal)
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        $okButtons=@()
+        foreach($button in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
+            if ($button.Current.Name -ceq 'OK') {$okButtons+=,$button}
+        }
+        if ($okButtons.Count -ne 1 -or !$okButtons[0].Current.IsEnabled -or $okButtons[0].Current.IsOffscreen) {return $null}
+        return $okButtons[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    }
+    function Dismiss-NexusOkNotice([IntPtr]$modal,[IntPtr]$owner,[string]$title,[string]$body) {
+        $null=Wait-Until {
+            try {return ($null -ne (Get-NexusOkInvoke $modal $owner $title $body))} catch {return $false}
+        } 'exact owned Nexus OK notice ready'
+        $invoke=Get-NexusOkInvoke $modal $owner $title $body
+        if (!$invoke) {throw 'Exact Nexus OK notice changed before invocation'}
+        $invoke.Invoke()
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Foreground($p.Id) -eq $owner -and
+            [SavedSitesSmoke]::Child($modal,'STATIC',$body) -eq [IntPtr]::Zero
+        } 'exact Nexus OK notice dismissed to owner'
+    }
     function Focus-NexusControl([IntPtr]$parent,[string]$name) {
         $null=Wait-Until {
             $node=Find-NexusControl $parent $name
@@ -810,10 +842,12 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Revoca tutto'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni locali revocate.') -ne [IntPtr]::Zero} 'local recipient intention revoked'
     Invoke-Ui $nexus 'Audit file GitHub pubblico'
-    $null=Wait-Until {
+    $revokedBody='Includi nel gruppo la scheda GitHub attiva e un destinatario distinto. Abilita Lettura/audit per il repository esatto sul destinatario.'
+    $blockedNotice=Wait-Until {
         $blocked=[SavedSitesSmoke]::Foreground($p.Id)
         if ($blocked -eq [IntPtr]::Zero -or $blocked -eq $nexus) {return $false}
-        return [SavedSitesSmoke]::Child($blocked,'STATIC','Includi nel gruppo la scheda GitHub attiva e un destinatario distinto. Abilita Lettura/audit per il repository esatto sul destinatario.') -ne [IntPtr]::Zero
+        if ([SavedSitesSmoke]::Child($blocked,'STATIC',$revokedBody) -ne [IntPtr]::Zero) {return $blocked}
+        return $false
     } 'revoked recipient cannot start another capture'
     if (([Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n")) -cne $expectedPacket) {throw 'Revoked capture changed clipboard'}
     if (@((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2) {throw 'Revoked capture issued another file request'}
@@ -821,9 +855,8 @@ Add-Type -TypeDefinition $native
     # Fresh isolated tab after the original full-packet proof and revocation.
     # No real GitHub or Gemini service is contacted. Preserve the existing
     # custom-recipient gate above; this new leg selects the explicit preset.
-    $blocked=[SavedSitesSmoke]::Foreground($p.Id)
-    if (![SavedSitesSmoke]::Choose($blocked,1)) {throw 'Could not dismiss revoked-recipient notice'}
-    $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $nexus } 'revoked notice dismissed'
+    Dismiss-NexusOkNotice $blockedNotice $nexus 'AIVEXUS Nexus' $revokedBody
+    Mark 'NEXUS_GEMINI_REVOKED_NOTICE_OK_UIA'
     Invoke-Ui $nexus 'Chiudi'
     $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero } 'old Nexus closed'
     Invoke-Ui $browser 'Chiudi scheda'
@@ -847,8 +880,9 @@ Add-Type -TypeDefinition $native
     if ([SavedSitesSmoke]::Window($p.Id,'Link da aprire nella scheda GitHub') -ne [IntPtr]::Zero -or
         @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2 -or
         [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Invalid reference preview, request or clipboard change'}
-    if (![SavedSitesSmoke]::Choose($invalid,1)) {throw 'Could not dismiss invalid-reference notice'}
-    $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $fileSetup } 'invalid notice dismissed'
+    # The two-argument MessageBox.Show(owner,text) overload uses an empty title.
+    Dismiss-NexusOkNotice $invalid $fileSetup '' 'Riferimento non valido o percorso escluso.'
+    Mark 'NEXUS_GEMINI_INVALID_NOTICE_OK_UIA'
     Mark 'NEXUS_GEMINI_MUTABLE_REFERENCE_DENIED'
     Set-NexusFileInput $fileSetup 'Commit 40 caratteri esadecimali' $fileCommit
     Invoke-Ui $fileSetup 'Prepara anteprima link'
