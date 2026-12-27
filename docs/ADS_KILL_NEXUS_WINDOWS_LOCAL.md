@@ -46,3 +46,19 @@ capture. An already used isolated tab cannot retry; close it to start a new
 explicit audit. The event-time response read is a qualification candidate,
 not proof of real GitHub access or an automated conversation with Gemini.
 Clipboard copy remains a separate explicit confirmation of the exact preview.
+
+## Link-only handoff to Gemini (system browser)
+
+After the existing isolated public file check succeeds, choose a recipient
+with the **Gemini** preset and the existing exact repository audit intent.
+The verified file preview offers **Solo link → Gemini** or **Link + prompt →
+Gemini**. The second preview displays only the verified `github.com/.../blob/`
+commit URL, optionally followed by a fixed neutral prompt. Confirmation
+copies exactly that preview; no source text or credentials are copied. The
+optional next confirmation opens only the fixed Gemini site in the OS default
+browser, without pasting or submitting anything. The user signs in normally,
+pastes and sends, and checks Gemini's result. The recipient label is still
+local and unverified. The existing public-source consent, bounded isolated
+file read, exact live source and recipient revocation gates are unchanged.
+This does not fetch another file, import a repository, connect an account,
+prove Gemini can retrieve every URL, or bypass a failed public file check.
