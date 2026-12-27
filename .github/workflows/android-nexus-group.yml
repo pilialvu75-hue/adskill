@@ -13,6 +13,8 @@ on:
       - 'android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/EverydayBrowser.java'
       - 'android/tests/NexusGroupTest.java'
       - 'labs/gecko-trusted-request/fixture/nexus_group_qa.sh'
+      - 'labs/gecko-trusted-request/fixture/refresh_qa.sh'
+      - 'labs/gecko-trusted-request/fixture/focused_boot_probe.py'
       - '.github/workflows/android-nexus-group.yml'
 permissions:
   contents: read
@@ -90,6 +92,8 @@ jobs:
         env:
           QA_FAVORITE_RESUME: '1'
           QA_RELEASE_BETA22: '1'
+          QA_FOCUSED_BOOT_READY: '1'
+          QA_FOCUSED_BOOT_BROADCAST_EXTENDED: '1'
         run: |
           # Reuse established disposable exact beta22 harness, never alter installed app trust.
           # Only replace the temporary checkout's scenario selector, not production source.

@@ -122,7 +122,7 @@ for i in {1..90}; do
   sleep 3
 done
 test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
-# Only the screenshot and toolbar legs request this stricter preflight.
+# Focus-sensitive screenshot, toolbar and Nexus legs request this stricter preflight.
 # Boot-completed alone is not proof the actual launcher window is responsive.
 focus_ready() {
   local expected="$1" stage="$2" focus resumed result stable=0
@@ -189,7 +189,7 @@ wake_fixture() {
 broadcast_idle_ready() {
   # AOSP CTS allows minutes for the post-boot broadcast queue to settle.
   # Screenshot and toolbar jobs hit the 20s deadline before app launch.
-  # Only their focused-boot preflight opts in to one bounded 60s wait,
+  # The opted-in focused-boot legs use one bounded 60s wait,
   # never a retry or skipped receipt. App/window checks are unchanged.
   # Preserve both pipeline statuses, since pipefail may mask the timeout.
   local -a states
