@@ -2,6 +2,7 @@
 import contextlib
 import io
 import unittest
+from unittest.mock import patch
 
 import favorite_resource_diag as diag
 
@@ -37,6 +38,13 @@ class ParserTests(unittest.TestCase):
                     {"scope": [3, 10], "counts": [False, 1]},
                     {"scope": [3, 10], "counts": ["private", 1]}):
             self.assertIsNone(diag.delta(a, bad))
+
+    def test_screenshot_harness_flags_alone_do_not_collect(self):
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
+               "QA_FAVORITE_RESUME": "1", "QA_FAVORITE_ENGINE": "classic"}
+        with patch.dict(diag.os.environ, env, clear=True), patch.object(diag.sys, "platform", "linux"), patch.object(diag, "sample") as sample:
+            diag.main("before-emulator")
+            sample.assert_not_called()
 
     def test_report_never_prints_invalid_or_internal_fields(self):
         output = io.StringIO()

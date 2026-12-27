@@ -64,6 +64,7 @@ jobs:
         env:
           QA_FAVORITE_RESUME: '1'
           QA_RELEASE_BETA21: '1'
+          QA_FOCUSED_BOOT_READY: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: |
           # Reuse established disposable exact beta21 harness, never alter installed app trust.

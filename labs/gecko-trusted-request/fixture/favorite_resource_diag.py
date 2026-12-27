@@ -154,6 +154,7 @@ def main(stage):
     if (sys.platform != "linux" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_OS") != "Linux"
             or os.environ.get("QA_FAVORITE_RESUME") != "1"
+            or os.environ.get("QA_CLASSIC_RESOURCE_DIAG") != "1"
             or os.environ.get("QA_FAVORITE_ENGINE") != "classic"):
         return
     now = sample()
