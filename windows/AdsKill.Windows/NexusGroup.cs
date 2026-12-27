@@ -55,6 +55,9 @@ internal sealed class NexusGroup
         Participants(live).Contains(ticket.Source) && ticket.Source!=ticket.Recipient &&
         ticket.Revision==_revision && ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) &&
         HasIntent(ticket.Recipient,ticket.Request.Repository,Scope.AuditRead,live);
+    // Gemini is an explicit local preset, never a verified account identity.
+    internal bool GeminiFileAuditCurrent(FileAuditTicket ticket,IReadOnlyCollection<int> live) =>
+        FileAuditCurrent(ticket,live) && Label(ticket.Recipient)==Alias.Gemini;
     internal static bool PublicAuditFileTextSafe(string text) {
         if (text.Length>NexusGitHubFile.MaxFileBytes || ObviousSecret.IsMatch(text)) return false;
         foreach (var rune in text.EnumerateRunes()) {

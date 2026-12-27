@@ -295,14 +295,40 @@ internal sealed class NexusWorkspaceDialog : Form
             body.Controls.Add(AuditLine(Warning));
             body.Controls.Add(AuditLine("Controlla tutto il testo prima di copiarlo. Identità del blob verificata contro la risposta, non firma indipendente. Nessun invio automatico."));
             var packet=NexusGitHubFile.Packet(evidence);body.Controls.Add(AuditDisplay(packet,410));
+            var selectedPacket=packet;
+            var linkOnly=false;
+            bool PreviewCurrent()=>Current() && source.CompletedCurrent();
+            bool GeminiPreviewCurrent()=>PreviewCurrent() && _group.GeminiFileAuditCurrent(ticket,_live());
+            void PreviewGeminiLink(bool includePrompt) {
+                if (!GeminiPreviewCurrent() || NexusGitHubFile.LinkOnlyPacket(evidence,includePrompt) is not { } link) return;
+                using var linkPreview=AuditWindow("Anteprima link pubblico → Gemini (browser di sistema)",460);
+                var linkBody=AuditPanel(linkPreview);
+                linkBody.Controls.Add(AuditLine("Solo il riferimento GitHub immutabile verificato"+(includePrompt?" e il prompt mostrato":"")+". Il file non viene copiato. Gemini è un'etichetta locale, non un account verificato. Incolla e invia tu."));
+                linkBody.Controls.Add(AuditDisplay(link,180));
+                linkBody.Controls.Add(Row(ActionButton("Conferma copia link per Gemini",()=>linkPreview.DialogResult=DialogResult.OK),ActionButton("Annulla",linkPreview.Close)));
+                linkPreview.Activated+=(_,_)=>{if(!GeminiPreviewCurrent()){ClearAuditText(linkBody);linkPreview.Close();}};
+                var decision=linkPreview.ShowDialog(preview);ClearAuditText(linkBody);
+                if (decision!=DialogResult.OK || !GeminiPreviewCurrent()) return;
+                selectedPacket=link;linkOnly=true;preview.DialogResult=DialogResult.OK;
+            }
             var copy=ActionButton("Conferma copia per "+NameFor(target),()=>preview.DialogResult=DialogResult.OK);
             body.Controls.Add(Row(copy,ActionButton("Annulla",preview.Close)));
-            bool PreviewCurrent()=>Current() && source.CompletedCurrent();
+            if (GeminiPreviewCurrent()) body.Controls.Add(Row(ActionButton("Solo link → Gemini",()=>PreviewGeminiLink(false)),
+                ActionButton("Link + prompt → Gemini",()=>PreviewGeminiLink(true))));
             preview.Activated+=(_,_)=>{if(!PreviewCurrent()){ClearAuditText(body);preview.Close();}};
             var confirmed=preview.ShowDialog(dialog);ClearAuditText(body);
-            if(confirmed!=DialogResult.OK || !PreviewCurrent()) {status.Text="Nessuna copia.";return;}
-            try {Clipboard.SetText(packet);} catch {status.Text="Appunti non disponibili; nessuna copia.";return;}
-            Notice("File copiato per "+NameFor(target)+". Incolla e invia tu nella scheda o nel browser di sistema già autenticato. Nessun invio effettivo verificato.");
+            if(confirmed!=DialogResult.OK || !PreviewCurrent() || (linkOnly && !GeminiPreviewCurrent())) {status.Text="Nessuna copia.";return;}
+            try {Clipboard.SetText(selectedPacket);} catch {status.Text="Appunti non disponibili; nessuna copia.";return;}
+            if (linkOnly) {
+                Notice("Link copiato, non inviato. Incolla e invia tu nel browser di sistema.");
+                if (GeminiPreviewCurrent() && MessageBox.Show(dialog,
+                    "Aprire Gemini nel browser di sistema? "+NexusGitHubFile.GeminiSystemUrl+"\nIl link resta negli appunti; non viene incollato o inviato automaticamente.",
+                    "Apri Gemini nel browser di sistema",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes && GeminiPreviewCurrent()) {
+                    try { using var opened=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                        FileName=NexusGitHubFile.GeminiSystemUrl, UseShellExecute=true }); }
+                    catch {Info("Browser di sistema non aperto. Il link resta negli appunti.");}
+                }
+            } else Notice("File copiato per "+NameFor(target)+". Incolla e invia tu nella scheda o nel browser di sistema già autenticato. Nessun invio effettivo verificato.");
             dialog.DialogResult=DialogResult.OK;
         };
         dialog.ShowDialog(this);
