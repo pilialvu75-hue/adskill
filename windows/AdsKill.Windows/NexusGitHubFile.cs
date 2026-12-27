@@ -63,9 +63,23 @@ internal static class NexusGitHubFile
         if (window.top !== window.self || location.href !== {{JsonSerializer.Serialize(request.ApiUrl)}} ||
             document.readyState !== 'complete' || document.contentType !== 'application/json') return null;
         const body = document.body;
-        if (!body || body.childElementCount !== 1) return null;
+        if (!body || (body.childElementCount !== 1 && body.childElementCount !== 2) ||
+            body.childNodes.length !== body.childElementCount) return null;
         const pre = body.firstElementChild;
-        if (!pre || pre.localName !== 'pre' || pre.childNodes.length !== 1) return null;
+        if (!pre || pre.localName !== 'pre' || pre.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+            pre.childNodes.length !== 1) return null;
+        // Chromium's native JSONDocument parser can append its fixed light-DOM
+        // formatter container after PRE (its UI lives in a user-agent shadow
+        // root). Accept only that exact empty sibling, never read its content.
+        // https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/html/json_document.cc
+        if (body.childElementCount === 2) {
+          const formatter = body.children[1];
+          if (!formatter || formatter.localName !== 'div' ||
+              formatter.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+              formatter.attributes.length !== 1 ||
+              formatter.getAttribute('class') !== 'json-formatter-container' ||
+              formatter.childNodes.length !== 0) return null;
+        }
         const node = pre.firstChild;
         if (!node || node.nodeType !== 3 || node.length > {{MaxJsonChars}} || node.length === 0) return null;
         return node.data;
