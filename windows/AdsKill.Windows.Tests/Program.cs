@@ -847,6 +847,37 @@ foreach (var blockedVideo in new[] {
     using var canceled=new CancellationTokenSource();canceled.Cancel();
     Verify(NexusGitHubFile.ReadBoundedResponse(canceledStream,fixtureBytes.Length,canceled.Token).Stage==NexusGitHubFile.ReadStage.Timeout &&
         canceledStream.Position==0,"Nexus response canceled before any bytes");
+    var openFailure=NexusGitHubFile.ReadResponseContent(
+        ()=>Task.FromException<Stream>(new System.Runtime.InteropServices.COMException("fixture private message",unchecked((int)0x800700e8))),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(openFailure.Stage==NexusGitHubFile.ReadStage.ResponseOpenError && openFailure.Failure==NexusGitHubFile.ReadFailureKind.NoData &&
+        openFailure.Json is null && NexusGitHubFile.ReadFailureMessage(openFailure.Stage,openFailure.Failure)==
+        "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_ResponseOpenError_NoData",
+        "Nexus response open failure classified without exception message or raw HRESULT");
+    var readFault=new NexusFixtureFaultStream(fixtureBytes,true,false);
+    var readFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(readFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(readFailure.Stage==NexusGitHubFile.ReadStage.ResponseReadError && readFailure.Failure==NexusGitHubFile.ReadFailureKind.Io &&
+        readFailure.Json is null && readFault.Disposed,
+        "Nexus response read error classified, stream disposed, no payload");
+    var disposeFault=new NexusFixtureFaultStream(fixtureBytes,false,true);
+    var disposeFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(disposeFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(disposeFailure.Stage==NexusGitHubFile.ReadStage.ResponseDisposeError && disposeFailure.Failure==NexusGitHubFile.ReadFailureKind.Other &&
+        disposeFailure.Json is null && disposeFault.Disposed,
+        "Nexus response dispose error denies previously read payload");
+    var currentFault=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var currentFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(currentFault),
+        fixtureBytes.Length,()=>throw new ObjectDisposedException("fixture"),CancellationToken.None).GetAwaiter().GetResult();
+    Verify(currentFailure.Stage==NexusGitHubFile.ReadStage.ReadError && currentFailure.Failure==NexusGitHubFile.ReadFailureKind.Disposed &&
+        currentFailure.Json is null && currentFault.Disposed && currentFault.Reads==0,
+        "Nexus response current check error classified without reading");
+    var stageSuccessStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var stageSuccess=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(stageSuccessStream),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(stageSuccess.Stage==NexusGitHubFile.ReadStage.Content && stageSuccess.Failure==NexusGitHubFile.ReadFailureKind.None &&
+        stageSuccess.Json==fixtureJson && stageSuccessStream.Disposed,
+        "Nexus response normal open/read/dispose outcome unchanged");
     var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
     Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
         NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");
@@ -876,4 +907,18 @@ foreach (var blockedVideo in new[] {
     Verify(group.SetLabel(42,NexusGroup.Alias.Gemini,live) && !group.FileAuditCurrent(fresh,live),"Nexus file recipient relabel invalidates preview");
     fresh=group.PrepareFileAudit(41,42,request,live)!;
     Verify(!group.FileAuditCurrent(fresh,[42,43]),"Nexus file source close invalidates preview");
+}
+
+sealed class NexusFixtureFaultStream(byte[] bytes,bool readFault,bool disposeFault) : MemoryStream(bytes) {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;
+        if (readFault) throw new IOException("fixture read error");
+        return base.Read(buffer,offset,count);
+    }
+    protected override void Dispose(bool disposing) {
+        Disposed=true;base.Dispose(disposing);
+        if (disposeFault) throw new InvalidOperationException("fixture dispose error");
+    }
 }

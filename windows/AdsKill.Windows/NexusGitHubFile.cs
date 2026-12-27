@@ -18,13 +18,54 @@ internal static class NexusGitHubFile
     internal sealed record Evidence(Request Request, string BlobSha, string Text, int Bytes);
     internal enum ReadStage {
         Content, ResponseUnavailable, ResponseMetadata, ResponseSize, ResponseEncoding,
-        Stale, LeaseBusy, Timeout, ReadError, PayloadRejected
+        Stale, LeaseBusy, Timeout, ResponseOpenError, ResponseReadError, ResponseDisposeError, ReadError, PayloadRejected
     }
-    internal sealed record ReadOutcome(ReadStage Stage, string? Json = null);
+    internal enum ReadFailureKind { None, Closed, WrongThread, AccessDenied, NoData, ComFail, ComOther, Io, Disposed, Other }
+    internal sealed record ReadOutcome(ReadStage Stage, string? Json = null, ReadFailureKind Failure = ReadFailureKind.None);
     internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<Task<ReadOutcome>> Read);
 
-    internal static string ReadFailureMessage(ReadStage stage) =>
-        "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_" + stage;
+    internal static string ReadFailureMessage(ReadStage stage,ReadFailureKind kind=ReadFailureKind.None) =>
+        "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_" + stage +
+        (kind==ReadFailureKind.None?"":"_"+kind);
+
+    // Fixed categories only. Never return exception messages, stack, raw HRESULT,
+    // paths, URLs or browser/response contents in a diagnostic.
+    internal static ReadOutcome ReadFailure(ReadStage stage,Exception exception) => new(stage,null,exception switch {
+        System.Runtime.InteropServices.COMException com => unchecked((uint)com.HResult) switch {
+            0x80000013U => ReadFailureKind.Closed,
+            0x8001010eU => ReadFailureKind.WrongThread,
+            0x80070005U => ReadFailureKind.AccessDenied,
+            0x800700e8U => ReadFailureKind.NoData,
+            0x80004005U => ReadFailureKind.ComFail,
+            _ => ReadFailureKind.ComOther
+        },
+        ObjectDisposedException => ReadFailureKind.Disposed,
+        IOException => ReadFailureKind.Io,
+        _ => ReadFailureKind.Other
+    });
+
+    // Called after the existing explicit click and receipt admission, retaining
+    // the UI context for open/current/dispose and the same off-UI bounded read.
+    // The returned task remains under the existing whole-operation lease.
+    internal static async Task<ReadOutcome> ReadResponseContent(Func<Task<Stream>> open,int length,
+        Func<bool> current,CancellationToken cancel) {
+        Stream? stream;
+        try {stream=await open();}
+        catch(Exception ex) {return ReadFailure(ReadStage.ResponseOpenError,ex);}
+        if (stream is null) return new(ReadStage.ResponseUnavailable);
+        ReadOutcome outcome;
+        try {
+            if (cancel.IsCancellationRequested) outcome=new(ReadStage.Timeout);
+            else if (!current()) outcome=new(ReadStage.Stale);
+            else {
+                try {outcome=await Task.Run(()=>ReadBoundedResponse(stream,length,cancel));}
+                catch(Exception ex) {outcome=ReadFailure(ReadStage.ResponseReadError,ex);}
+            }
+        } catch(Exception ex) {outcome=ReadFailure(ReadStage.ReadError,ex);}
+        try {stream.Dispose();}
+        catch(Exception ex) {return ReadFailure(ReadStage.ResponseDisposeError,ex);}
+        return outcome;
+    }
 
     // One lifetime, one accepted document request, one exact response. The
     // native response event has no NavigationId: use only the opaque document

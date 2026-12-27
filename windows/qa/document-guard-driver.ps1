@@ -762,6 +762,12 @@ Add-Type -TypeDefinition $native
                 foreach($stage in @('ResponseUnavailable','ResponseMetadata','ResponseSize','ResponseEncoding','Stale','LeaseBusy','Timeout','ReadError','PayloadRejected')) {
                     if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$stage)) {throw ('NEXUS_CAPTURE_'+$stage)}
                 }
+                foreach($errorStage in @('ResponseOpenError','ResponseReadError','ResponseDisposeError','ReadError')) {
+                    foreach($kind in @('Closed','WrongThread','AccessDenied','NoData','ComFail','ComOther','Io','Disposed','Other')) {
+                        $category=$errorStage+'_'+$kind
+                        if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$category)) {throw ('NEXUS_CAPTURE_'+$category)}
+                    }
+                }
             }
         }
         return $false

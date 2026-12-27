@@ -279,7 +279,7 @@ internal sealed class NexusWorkspaceDialog : Form
             try {if(Current())outcome=await source.Read();} catch { }
             if (!Current()) {if(!dialog.IsDisposed)status.Text="Audit scaduto, annullato o autorizzazione cambiata.";return;}
             if (outcome.Stage!=NexusGitHubFile.ReadStage.Content) {
-                status.Text=NexusGitHubFile.ReadFailureMessage(outcome.Stage);return;
+                status.Text=NexusGitHubFile.ReadFailureMessage(outcome.Stage,outcome.Failure);return;
             }
             if (NexusGitHubFile.ParseEvidence(source.Request,outcome.Json) is not { } evidence) {
                 status.Text=NexusGitHubFile.ReadFailureMessage(NexusGitHubFile.ReadStage.PayloadRejected);return;

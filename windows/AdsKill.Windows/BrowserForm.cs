@@ -616,21 +616,16 @@ internal sealed class BrowserTab : UserControl
         try {
             // User click is the only content access. Open the already-received
             // eligible response, not a script, fetch or a fresh navigation.
-            var actual=_gitHubFileRead.TryBegin(async ()=>{
-                using var stream=await response.GetContentAsync();
-                if (stream is null) return new(NexusGitHubFile.ReadStage.ResponseUnavailable);
-                if (cancel.IsCancellationRequested) return new(NexusGitHubFile.ReadStage.Timeout);
-                if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
-                    return new(NexusGitHubFile.ReadStage.Stale);
-                return await Task.Run(()=>NexusGitHubFile.ReadBoundedResponse(stream,length,cancel));
-            });
+            var actual=_gitHubFileRead.TryBegin(()=>NexusGitHubFile.ReadResponseContent(
+                ()=>response.GetContentAsync(),length,
+                ()=>IsCurrentGitHubFile(doc) && ReferenceEquals(_view.CoreWebView2,core),cancel));
             if (actual is null) return new(NexusGitHubFile.ReadStage.LeaseBusy);
             var outcome=await actual.WaitAsync(TimeSpan.FromSeconds(4));
             if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
                 return new(NexusGitHubFile.ReadStage.Stale);
             return cancel.IsCancellationRequested?new(NexusGitHubFile.ReadStage.Timeout):outcome;
         } catch (TimeoutException) { deadline.Cancel();return new(NexusGitHubFile.ReadStage.Timeout); }
-        catch { return new(NexusGitHubFile.ReadStage.ReadError); }
+        catch(Exception ex) { return NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ReadError,ex); }
     }
 
     private string? FavoriteCandidate() =>
