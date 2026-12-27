@@ -803,9 +803,9 @@ foreach (var blockedVideo in new[] {
             NexusGitHubFile.ReadFailureMessage(stage)=="Lettura non disponibile. Nessun dato copiato. NEXUS_READ_"+stage,
             "Nexus file finite renderer rejection, no payload");
     }
-    var raw=Fixture(safeBytes);
-    var captured=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize(raw));
-    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==raw && NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
+    var rawFixtureJson=Fixture(safeBytes);
+    var captured=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize(rawFixtureJson));
+    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==rawFixtureJson && NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
         "Nexus file diagnostic keeps valid payload and same strict parser");
     foreach(var malformed in new[]{"null","{}","[1]","{invalid",new string('x',NexusGitHubFile.MaxJsonChars*6+3),
         System.Text.Json.JsonSerializer.Serialize(new string('x',NexusGitHubFile.MaxJsonChars+1))}) {
