@@ -113,21 +113,23 @@ internal sealed class BrowserForm : Form
         return true;
     }
 
-    // Explicit invocation from Nexus. Only the currently selected browser tab
-    // and its exact successful top-level API document are eligible.
+    // Only the currently selected blank isolated pinned tab is eligible.
+    // Consent and recipient are established before its first navigation.
     private NexusGitHubFile.Source? CurrentNexusGitHubSource() {
         if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
             !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
-            browser.CurrentGitHubFile() is not { } current) return null;
+            browser.PublicGitHubFileRequest() is not { } request) return null;
         var epoch=_nexusTabEpoch;
         bool IsCurrent() => !IsDisposed && !Disposing && ReferenceEquals(_nexusTabEpoch,epoch) &&
             _tabs.SelectedTab==page && !page.IsDisposed && page.Controls.Count>0 &&
             ReferenceEquals(page.Controls[0],browser) && _nexusIds.TryGetValue(page,out var liveId) && liveId==id &&
-            browser.IsCurrentGitHubFile(current);
-        return new(id,current.Request,IsCurrent,async ()=>{
-            if (!IsCurrent()) return new(NexusGitHubFile.ReadStage.Stale);
-            var outcome=await browser.ReadGitHubFile(current);
-            return IsCurrent()?outcome:new(NexusGitHubFile.ReadStage.Stale);
+            browser.IsPublicCaptureIdentity(request);
+        bool CompletedCurrent()=>IsCurrent() && browser.CurrentGitHubFile() is { } current && current.Request==request;
+        return new(id,request,IsCurrent,CompletedCurrent,
+            ()=>IsCurrent() && browser.PendingGitHubFileRequest()==request,async (authorized,cancel)=>{
+            if (!IsCurrent() || !authorized()) return new(NexusGitHubFile.ReadStage.Stale);
+            var outcome=await browser.CaptureGitHubFile(request,()=>IsCurrent() && authorized(),cancel);
+            return IsCurrent()&&authorized()?outcome:new(NexusGitHubFile.ReadStage.Stale);
         });
     }
 
@@ -250,10 +252,14 @@ internal sealed class BrowserTab : UserControl
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
     private string? _completedDocument;
     private GitHubFileDocument? _gitHubFileDocument, _gitHubFileCandidate;
-    private readonly NexusGitHubFile.ReadFlight<NexusGitHubFile.ReadOutcome> _gitHubFileRead = new();
-    private readonly NexusGitHubFile.ResponseReceipt<CoreWebView2WebResourceResponseView> _publicResponse = new();
+    // Native open/read lease is shared even if a timed-out isolated tab closes.
+    // Never open a second stream while the original native I/O is still pending.
+    private static readonly NexusGitHubFile.ReadFlight<bool> _gitHubFileRead = new();
+    private readonly NexusGitHubFile.ResponseReceipt<object> _publicResponse = new();
+    private NexusGitHubFile.EventCapture? _publicCapture;
+    private CancellationTokenSource? _publicCaptureCancellation;
     private readonly NexusGitHubFile.Request? _publicFileRequest;
-    private bool _publicProfileReady,_publicNavigationSent,_publicNavigationAccepted,_publicDocumentRequestSeen,_publicAuthBlocked;
+    private bool _publicProfileReady,_publicNavigationSent,_publicNavigationAccepted,_publicDocumentRequestSeen,_publicAuthBlocked,_publicCaptureAttempted;
     private static int _publicProfileInUse;
     private bool _ownsPublicProfile,_publicInitializing;
     internal bool IsPublicAuditTab => _publicFileRequest is not null;
@@ -313,6 +319,7 @@ internal sealed class BrowserTab : UserControl
             if (!Visible) {
                 _externalOffer = null;
                 _redirectNavigation.Reset();
+                if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
             }
         };
         _favorite.Click += (_, _) => OpenFavorite();
@@ -323,7 +330,7 @@ internal sealed class BrowserTab : UserControl
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
             _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
-            Disposed+=(_,_)=>ReleasePublicProfile();
+            Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);ReleasePublicProfile();};
         }
     }
 
@@ -343,7 +350,7 @@ internal sealed class BrowserTab : UserControl
             _started = true;
             _ = InitializeAsync();
         } else {
-            if (IsPublicAuditTab) StartPublicFileWhenVisible(); else OpenExplicitBookmarkWhenVisible();
+            if (IsPublicAuditTab) ShowPublicFileReady(); else OpenExplicitBookmarkWhenVisible();
         }
     }
 
@@ -381,34 +388,50 @@ internal sealed class BrowserTab : UserControl
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
-                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;_gitHubFileDocument=null;_publicResponse.Invalidate();};
-                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;_gitHubFileDocument=null;_publicResponse.Invalidate();};
-                // Dedicated one-file profile only. Observe metadata of its
-                // exact response, never request headers/cookies or body here.
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);};
+                // The exact owner-consented navigation is armed before transport.
+                // Open the response on this event's STA, not from a later click.
+                // Never inspect request headers/cookies; retain no COM response.
                 core.WebResourceResponseReceived+=(_,e)=>{
                     try {
                         if (e.Request.Uri!=_publicFileRequest!.ApiUrl) return;
-                        if (!_publicProfileReady || _publicAuthBlocked || !_publicDocumentRequestSeen ||
+                        if (_publicCapture is not { } capture || !capture.CanContinue() ||
+                            !_publicProfileReady || _publicAuthBlocked || !_publicDocumentRequestSeen ||
                             !VerifiedPublicProfile(core) || !_publicResponse.BeginResponse(_gitHubFileCandidate) ||
-                            e.Request.Method!="GET" || e.Response.StatusCode!=200) {
-                            _publicResponse.Invalidate();return;
+                            e.Request.Method!="GET" || e.Response.StatusCode!=200 ||
+                            _gitHubFileCandidate is not { } candidate ||
+                            candidate.Request!=_publicFileRequest || _lastTopLevelNavigation!=candidate.NavigationId) {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return;
                         }
                         var response=e.Response;
                         var headers=response.Headers;
                         if (!TrySingleHeader(headers,"Content-Type",out var type) ||
                             !TrySingleHeader(headers,"Content-Length",out var length) ||
-                            !TrySingleHeader(headers,"Content-Encoding",out var encoding)) return;
-                        _publicResponse.Record(response,NexusGitHubFile.AdmitResponseLength(type,length,encoding,headers.Contains("Transfer-Encoding")));
-                    } catch { _publicResponse.Invalidate(); }
+                            !TrySingleHeader(headers,"Content-Encoding",out var encoding)) {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.ResponseMetadata);return;
+                        }
+                        var admitted=NexusGitHubFile.AdmitResponseLength(type,length,encoding,headers.Contains("Transfer-Encoding"));
+                        _publicResponse.Record(new object(),admitted);
+                        if (admitted is not int count) {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.ResponseMetadata);return;
+                        }
+                        bool ResponseCurrent()=>ReferenceEquals(_publicCapture,capture) &&
+                            IsPublicCaptureIdentity(candidate.Request) && ReferenceEquals(_view.CoreWebView2,core) &&
+                            ReferenceEquals(_gitHubFileCandidate,candidate) && _publicResponse.IsBound(candidate) &&
+                            _lastTopLevelNavigation==candidate.NavigationId &&
+                            string.Equals(_address.Text,candidate.Request.ApiUrl,StringComparison.Ordinal);
+                        capture.BeginResponse(candidate.Request,count,()=>response.GetContentAsync(),ResponseCurrent,_gitHubFileRead);
+                    } catch { AbortPublicCapture(NexusGitHubFile.ReadStage.Stale); }
                 };
             }
             core.NavigationStarting += (_, e) => {
-                if (IsPublicAuditTab && _publicNavigationAccepted) _publicResponse.Invalidate();
+                if (IsPublicAuditTab && _publicNavigationAccepted) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
                 _gitHubFileDocument=null;_gitHubFileCandidate=null;
                 if (_publicFileRequest is { } pinned) {
-                    if (!_publicProfileReady || _publicAuthBlocked || !NexusGitHubFile.CanNavigatePinned(pinned,e.Uri,
+                    if (_publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicAuthBlocked || !NexusGitHubFile.CanNavigatePinned(pinned,e.Uri,
                         _publicNavigationSent,_publicNavigationAccepted,e.IsRedirected,e.NavigationKind==CoreWebView2NavigationKind.NewDocument)) {
-                        e.Cancel=true;return;
+                        e.Cancel=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return;
                     }
                     _publicNavigationAccepted=true;
                 }
@@ -458,10 +481,10 @@ internal sealed class BrowserTab : UserControl
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) => {
                 if (_publicFileRequest is { } pinned) {
-                    if (!_publicProfileReady || _publicAuthBlocked || !_publicNavigationSent ||
+                    if (_publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicAuthBlocked || !_publicNavigationSent ||
                         !NexusGitHubFile.CanLoadPinned(pinned,e.Request.Uri,e.Request.Method,
                           e.ResourceContext==CoreWebView2WebResourceContext.Document,_publicDocumentRequestSeen)) {
-                        if (e.Request.Uri==pinned.ApiUrl) _publicResponse.Invalidate();
+                        if (e.Request.Uri==pinned.ApiUrl) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
                         e.Response=env.CreateWebResourceResponse(null,403,"Navigation denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");return;
                     }
                     _publicDocumentRequestSeen=true;
@@ -566,13 +589,18 @@ internal sealed class BrowserTab : UserControl
                     }
                     UpdatePageTitle(core);
                 }
+                if (IsPublicAuditTab && _publicCapture is { } capture && _publicFileRequest is { } pinned) {
+                    var exact=_gitHubFileDocument is { } completed && completed.Request==pinned &&
+                        completed.NavigationId==e.NavigationId && IsCurrentGitHubFile(completed);
+                    if (!capture.NavigationCompleted(pinned,exact)) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
+                }
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
             };
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = !IsPublicAuditTab;
             RefreshHome();
-            if (IsPublicAuditTab) StartPublicFileWhenVisible(); else OpenExplicitBookmarkWhenVisible();
+            if (IsPublicAuditTab) ShowPublicFileReady(); else OpenExplicitBookmarkWhenVisible();
         } catch (WebView2RuntimeNotFoundException) {
             if (!IsDisposed) _status.Text = "Microsoft Edge WebView2 Runtime non trovato.";
         } catch (Exception) {
@@ -581,6 +609,23 @@ internal sealed class BrowserTab : UserControl
             _publicInitializing=false;
             if (IsDisposed || Disposing) ReleasePublicProfile();
         }
+    }
+
+    internal NexusGitHubFile.Request? PublicGitHubFileRequest() =>
+        _publicFileRequest is { } request && IsPublicCaptureIdentity(request)?request:null;
+
+    internal NexusGitHubFile.Request? PendingGitHubFileRequest() =>
+        !_publicCaptureAttempted && !_publicNavigationSent ? PublicGitHubFileRequest():null;
+
+    internal bool IsPublicCaptureIdentity(NexusGitHubFile.Request request) =>
+        IsPublicAuditTab && _publicFileRequest==request && NexusGitHubFile.ParseApi(request.ApiUrl)==request &&
+        _publicProfileReady && !_publicAuthBlocked &&
+        Visible && !IsDisposed && !Disposing && _view.CoreWebView2 is { } core && VerifiedPublicProfile(core);
+
+    private void AbortPublicCapture(NexusGitHubFile.ReadStage stage) {
+        _gitHubFileDocument=null;_publicResponse.Invalidate();
+        _publicCapture?.Reject(new(stage));
+        _publicCaptureCancellation?.Cancel();
     }
 
     internal GitHubFileDocument? CurrentGitHubFile() =>
@@ -606,26 +651,43 @@ internal sealed class BrowserTab : UserControl
         return true;
     }
 
-    internal async Task<NexusGitHubFile.ReadOutcome> ReadGitHubFile(GitHubFileDocument doc) {
-        if (!IsCurrentGitHubFile(doc) || _view.CoreWebView2 is not { } core) return new(NexusGitHubFile.ReadStage.Stale);
-        var stage=_publicResponse.Select(doc,out var response,out var length);
-        if (stage!=NexusGitHubFile.ReadStage.Content || response is null)
-            return new(stage==NexusGitHubFile.ReadStage.Content?NexusGitHubFile.ReadStage.ResponseUnavailable:stage);
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+    internal async Task<NexusGitHubFile.ReadOutcome> CaptureGitHubFile(NexusGitHubFile.Request request,
+        Func<bool> authorized,CancellationToken ownerCancel) {
+        if (PendingGitHubFileRequest()!=request || !authorized() || ownerCancel.IsCancellationRequested)
+            return new(NexusGitHubFile.ReadStage.Stale);
+        if (_gitHubFileRead.IsBusy) return new(NexusGitHubFile.ReadStage.LeaseBusy);
+        _publicCaptureAttempted=true;
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ownerCancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(4));
         var cancel=deadline.Token;
+        var capture=new NexusGitHubFile.EventCapture(request,()=>IsPublicCaptureIdentity(request)&&authorized(),cancel);
+        _publicCapture=capture;_publicCaptureCancellation=deadline;
         try {
-            // User click is the only content access. Open the already-received
-            // eligible response, not a script, fetch or a fresh navigation.
-            var actual=_gitHubFileRead.TryBegin(()=>NexusGitHubFile.ReadResponseContent(
-                ()=>response.GetContentAsync(),length,
-                ()=>IsCurrentGitHubFile(doc) && ReferenceEquals(_view.CoreWebView2,core),cancel));
-            if (actual is null) return new(NexusGitHubFile.ReadStage.LeaseBusy);
-            var outcome=await actual.WaitAsync(TimeSpan.FromSeconds(4));
-            if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
-                return new(NexusGitHubFile.ReadStage.Stale);
-            return cancel.IsCancellationRequested?new(NexusGitHubFile.ReadStage.Timeout):outcome;
-        } catch (TimeoutException) { deadline.Cancel();return new(NexusGitHubFile.ReadStage.Timeout); }
-        catch(Exception ex) { return NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ReadError,ex); }
+            _address.Text=request.ApiUrl;
+            OpenAddress(allowRedirectOffer:false,publicAuditStart:true);
+            if (!_publicNavigationSent) {AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return new(NexusGitHubFile.ReadStage.Stale);}
+            var outcome=await capture.Completion.WaitAsync(TimeSpan.FromSeconds(4),ownerCancel);
+            var current=authorized() && IsPublicCaptureIdentity(request);
+            var completedExactDocument=outcome.Stage==NexusGitHubFile.ReadStage.Content &&
+                current && !cancel.IsCancellationRequested &&
+                CurrentGitHubFile() is { } doc && doc.Request==request;
+            var delivery=NexusGitHubFile.ValidateCaptureDelivery(outcome,current,
+                completedExactDocument,cancel.IsCancellationRequested,ownerCancel.IsCancellationRequested);
+            if (outcome.Stage==NexusGitHubFile.ReadStage.Content && delivery.Stage!=NexusGitHubFile.ReadStage.Content)
+                AbortPublicCapture(delivery.Stage);
+            return delivery;
+        } catch(TimeoutException) {
+            AbortPublicCapture(NexusGitHubFile.ReadStage.Timeout);return new(NexusGitHubFile.ReadStage.Timeout);
+        } catch(OperationCanceledException) {
+            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return new(NexusGitHubFile.ReadStage.Stale);
+        } catch(Exception ex) {
+            AbortPublicCapture(NexusGitHubFile.ReadStage.ReadError);
+            return NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ReadError,ex);
+        } finally {
+            // The one navigation is consumed. The static lease continues to
+            // own any unfinished native open/read; no later click can reopen it.
+            _publicCapture=null;_publicCaptureCancellation=null;
+        }
     }
 
     private string? FavoriteCandidate() =>
@@ -825,19 +887,19 @@ internal sealed class BrowserTab : UserControl
         catch { return false; }
     }
 
-    private void StartPublicFileWhenVisible() {
-        if (!Visible || !_publicProfileReady || _publicNavigationSent || _publicFileRequest is not { } request ||
-            _view.CoreWebView2 is not { } core || !VerifiedPublicProfile(core) ||
+    private void ShowPublicFileReady() {
+        if (PendingGitHubFileRequest() is not { } request ||
             NexusGitHubFile.ParseApi(request.ApiUrl)!=request ||
             !BrowserAddress.TrySubmit(request.ApiUrl,out var uri) || uri?.AbsoluteUri!=request.ApiUrl) return;
         _address.Text=request.ApiUrl;
         _clear.Enabled=false;
-        OpenAddress(allowRedirectOffer:false,publicAuditStart:true);
+        _status.Text="Scheda pubblica isolata pronta. Apri Nexus e conferma file e destinatario prima di navigare.";
+        TitleChanged?.Invoke("Audit pubblico da confermare");
     }
 
     private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false)
     {
-        if (IsPublicAuditTab && (!publicAuditStart || !_publicProfileReady || _publicNavigationSent ||
+        if (IsPublicAuditTab && (!publicAuditStart || _publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicNavigationSent ||
             _publicFileRequest?.ApiUrl!=_address.Text)) return;
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;

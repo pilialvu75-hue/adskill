@@ -22,7 +22,8 @@ internal static class NexusGitHubFile
     }
     internal enum ReadFailureKind { None, Closed, WrongThread, AccessDenied, NoData, ComFail, ComOther, Io, Disposed, Other }
     internal sealed record ReadOutcome(ReadStage Stage, string? Json = null, ReadFailureKind Failure = ReadFailureKind.None);
-    internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<Task<ReadOutcome>> Read);
+    internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<bool> CompletedCurrent,
+        Func<bool> CanCapture, Func<Func<bool>,CancellationToken,Task<ReadOutcome>> Capture);
 
     internal static string ReadFailureMessage(ReadStage stage,ReadFailureKind kind=ReadFailureKind.None) =>
         "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_" + stage +
@@ -44,7 +45,7 @@ internal static class NexusGitHubFile
         _ => ReadFailureKind.Other
     });
 
-    // Called after the existing explicit click and receipt admission, retaining
+    // Called during the exact authorized response event, retaining
     // the UI context for open/current/dispose and the same off-UI bounded read.
     // The returned task remains under the existing whole-operation lease.
     internal static async Task<ReadOutcome> ReadResponseContent(Func<Task<Stream>> open,int length,
@@ -65,6 +66,79 @@ internal static class NexusGitHubFile
         try {stream.Dispose();}
         catch(Exception ex) {return ReadFailure(ReadStage.ResponseDisposeError,ex);}
         return outcome;
+    }
+
+    // The UI continuation may be delayed after the completion promise settles.
+    // Recheck the linked deadline before delivering a successful body. Preserve
+    // an already classified failure: internal abort may also cancel that token.
+    internal static ReadOutcome ValidateCaptureDelivery(ReadOutcome outcome,bool current,
+        bool completedExactDocument,bool linkedCancelled,bool ownerCancelled) {
+        if (ownerCancelled || !current) return new(ReadStage.Stale);
+        if (outcome.Stage!=ReadStage.Content) return outcome with {Json=null};
+        if (linkedCancelled) return new(ReadStage.Timeout);
+        return completedExactDocument?outcome:new(ReadStage.Stale);
+    }
+
+    // One owner-authorized capture. Neither response nor navigation completion
+    // is sufficient by itself. A response body is held only until the other
+    // event confirms the exact document, or authorization/deadline is revoked.
+    // All state transitions occur on the WebView owner UI context.
+    internal sealed class EventCapture(Request pinned,Func<bool> ownerCurrent,CancellationToken cancel) {
+        private readonly TaskCompletionSource<ReadOutcome> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _failed,_responseStarted,_navigationCompleted;
+        private ReadOutcome? _body;
+        private Func<bool>? _responseCurrent;
+        internal Task<ReadOutcome> Completion => _completion.Task;
+        internal bool CanContinue() {
+            if (_failed || cancel.IsCancellationRequested) return false;
+            try {return ownerCurrent();} catch {return false;}
+        }
+        internal void Reject(ReadOutcome outcome) {
+            _failed=true;_body=null;_responseCurrent=null;
+            _completion.TrySetResult(outcome with {Json=null});
+        }
+        internal bool BeginResponse(Request request,int length,Func<Task<Stream>> open,
+            Func<bool> responseCurrent,ReadFlight<bool> lease) {
+            if (_responseStarted || request!=pinned || !CanContinue()) {
+                Reject(new(ReadStage.Stale));return false;
+            }
+            if (length is <1 or >MaxJsonChars) {Reject(new(ReadStage.ResponseMetadata));return false;}
+            bool Current()=>CanContinue() && responseCurrent();
+            try {
+                if (!Current()) {Reject(new(ReadStage.Stale));return false;}
+                _responseStarted=true;_responseCurrent=responseCurrent;
+                // The async delegate enters open() immediately on the event's
+                // UI thread. Only the bounded response stream read is off UI.
+                // Lease retains a bool, never a body, after the operation settles.
+                var actual=lease.TryBegin(async ()=>{
+                    ReadOutcome outcome;
+                    try {outcome=await ReadResponseContent(open,length,Current,cancel);}
+                    catch(Exception ex) {outcome=ReadFailure(ReadStage.ReadError,ex);}
+                    bool stillCurrent;
+                    try {stillCurrent=Current();} catch {stillCurrent=false;}
+                    if (!stillCurrent) Reject(new(cancel.IsCancellationRequested?ReadStage.Timeout:ReadStage.Stale));
+                    else if (outcome.Stage!=ReadStage.Content) Reject(outcome);
+                    else {_body=outcome;Publish();}
+                    return true;
+                });
+                if(actual is null) {Reject(new(ReadStage.LeaseBusy));return false;}
+                return true;
+            } catch(Exception ex) {Reject(ReadFailure(ReadStage.ReadError,ex));return false;}
+        }
+        internal bool NavigationCompleted(Request request,bool exact) {
+            if (_navigationCompleted || request!=pinned || !exact || !CanContinue()) {
+                Reject(new(ReadStage.Stale));return false;
+            }
+            _navigationCompleted=true;Publish();return !_failed;
+        }
+        private void Publish() {
+            if (!CanContinue()) {Reject(new(cancel.IsCancellationRequested?ReadStage.Timeout:ReadStage.Stale));return;}
+            if (!_navigationCompleted || _body is not { } body) return;
+            bool exactResponse;
+            try {exactResponse=_responseCurrent?.Invoke()==true;} catch {exactResponse=false;}
+            if (!exactResponse) {Reject(new(ReadStage.Stale));return;}
+            _body=null;_responseCurrent=null;_completion.TrySetResult(body);
+        }
     }
 
     // One lifetime, one accepted document request, one exact response. The
@@ -137,6 +211,7 @@ internal static class NexusGitHubFile
     // shorter caller wait; a timed-out native stream cannot accumulate.
     internal sealed class ReadFlight<T> {
         private Task<T>? _pending;
+        internal bool IsBusy => _pending is {IsCompleted:false};
         internal Task<T>? TryBegin(Func<Task<T>> start) {
             if (_pending is { IsCompleted:false }) return null;
             if (_pending?.IsFaulted==true) _ = _pending.Exception;

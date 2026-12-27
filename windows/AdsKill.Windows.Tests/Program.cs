@@ -878,6 +878,110 @@ foreach (var blockedVideo in new[] {
     Verify(stageSuccess.Stage==NexusGitHubFile.ReadStage.Content && stageSuccess.Failure==NexusGitHubFile.ReadFailureKind.None &&
         stageSuccess.Json==fixtureJson && stageSuccessStream.Disposed,
         "Nexus response normal open/read/dispose outcome unchanged");
+    // Event-time capture: opening belongs to the confirmed response event;
+    // exact navigation completion and live authorization independently gate publication.
+    var eventLease=new NexusGitHubFile.ReadFlight<bool>();
+    int eventOpens=0;
+    Func<Task<Stream>> eventOpen=()=>{eventOpens++;return Task.FromResult<Stream>(new MemoryStream(fixtureBytes));};
+    var deniedEvent=new NexusGitHubFile.EventCapture(request,()=>false,CancellationToken.None);
+    Verify(!deniedEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        deniedEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale && eventOpens==0,
+        "Nexus event capture denied without explicit owner authority");
+    var wrongEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!wrongEvent.BeginResponse(request with {ApiUrl=url+"x"},fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        eventOpens==0 && wrongEvent.Completion.GetAwaiter().GetResult().Json is null,
+        "Nexus event capture wrong exact reference never opens");
+    var staleEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!staleEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>false,eventLease) &&
+        eventOpens==0,"Nexus event capture wrong navigation identity never opens");
+    var unboundedEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!unboundedEvent.BeginResponse(request,NexusGitHubFile.MaxJsonChars+1,eventOpen,()=>true,eventLease) &&
+        eventOpens==0 && unboundedEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.ResponseMetadata,
+        "Nexus event capture missing or oversized metadata never opens");
+    var badNavigation=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    badNavigation.NavigationCompleted(request,false);
+    Verify(!badNavigation.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        eventOpens==0,"Nexus event capture redirect or failed exact navigation never opens");
+
+    var firstNav=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    firstNav.NavigationCompleted(request,true);
+    Verify(!firstNav.Completion.IsCompleted,"Nexus exact navigation alone cannot publish");
+    Verify(firstNav.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==1,
+        "Nexus opens authorized response immediately at event");
+    Verify(firstNav.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Json==fixtureJson,
+        "Nexus navigation-before-response order publishes exact bounded body");
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000),"Nexus event lease settles");
+
+    var firstResponse=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(firstResponse.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==2,
+        "Nexus response-before-navigation opens once");
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && !firstResponse.Completion.IsCompleted,
+        "Nexus body alone never publishes before exact navigation");
+    firstResponse.NavigationCompleted(request,true);
+    Verify(firstResponse.Completion.GetAwaiter().GetResult().Json==fixtureJson,
+        "Nexus response-before-navigation order publishes exact bounded body");
+
+    var delayedOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var duplicateStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var duplicateEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(duplicateEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return delayedOpen.Task;},()=>true,eventLease) &&
+        !duplicateEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==3 &&
+        duplicateEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale,
+        "Nexus duplicate matching response invalidates capture without a second open");
+    var anotherCapture=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!anotherCapture.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        anotherCapture.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.LeaseBusy && eventOpens==3,
+        "Nexus abandoned open retains the shared native lease");
+    delayedOpen.SetResult(duplicateStream);
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && duplicateStream.Disposed && duplicateStream.Reads==0,
+        "Nexus stale open disposed without reading after duplicate");
+
+    var revokedOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var revokedStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var eventGroup=new NexusGroup();int[] eventLive=[51,52];
+    Verify(eventGroup.Select(eventLive,eventLive) && eventGroup.ReplaceIntents(52,request.Repository,[NexusGroup.Scope.AuditRead],eventLive),
+        "Nexus event test exact distinct recipient intent granted");
+    var eventTicket=eventGroup.PrepareFileAudit(51,52,request,eventLive)!;
+    Verify(eventTicket is not null,"Nexus event test owner can bind exact file ticket before navigation");
+    var revokedEvent=new NexusGitHubFile.EventCapture(request,()=>eventGroup.FileAuditCurrent(eventTicket,eventLive),CancellationToken.None);
+    Verify(revokedEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return revokedOpen.Task;},()=>true,eventLease),
+        "Nexus owner ticket initially current");
+    eventGroup.RevokeIntents(52,request.Repository,eventLive);
+    revokedOpen.SetResult(revokedStream);
+    Verify(revokedEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale &&
+        SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && revokedStream.Disposed && revokedStream.Reads==0,
+        "Nexus revoked recipient during open cannot read or receive a body");
+
+    using var eventCancel=new CancellationTokenSource();
+    var canceledOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var canceledEventStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var canceledEvent=new NexusGitHubFile.EventCapture(request,()=>true,eventCancel.Token);
+    Verify(canceledEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return canceledOpen.Task;},()=>true,eventLease),
+        "Nexus cancel fixture native open starts");
+    eventCancel.Cancel();
+    Verify(eventLease.IsBusy && !canceledEvent.Completion.IsCompleted,"Nexus timeout does not release unfinished native open");
+    canceledOpen.SetResult(canceledEventStream);
+    Verify(canceledEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Timeout &&
+        SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && canceledEventStream.Disposed && canceledEventStream.Reads==0 && eventOpens==5,
+        "Nexus canceled response cannot read or publish and actual lease settles");
+
+    var readyBody=new NexusGitHubFile.ReadOutcome(NexusGitHubFile.ReadStage.Content,fixtureJson);
+    using var deliveryDeadline=new CancellationTokenSource();
+    // Model the completed result followed by a delayed UI continuation.
+    deliveryDeadline.Cancel();
+    var lateDelivery=NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,
+        deliveryDeadline.IsCancellationRequested,false);
+    Verify(lateDelivery.Stage==NexusGitHubFile.ReadStage.Timeout && lateDelivery.Json is null,
+        "Nexus deadline after result creation but before UI delivery discards body");
+    Verify(NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,true,true).Stage==NexusGitHubFile.ReadStage.Stale &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,false,false,false).Stage==NexusGitHubFile.ReadStage.Stale &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,false,false).Json==fixtureJson,
+        "Nexus delivery rechecks owner cancellation and final exact document");
+    var classified=NexusGitHubFile.ValidateCaptureDelivery(openFailure,true,false,true,false);
+    Verify(classified.Stage==NexusGitHubFile.ReadStage.ResponseOpenError &&
+        classified.Failure==NexusGitHubFile.ReadFailureKind.NoData && classified.Json is null,
+        "Nexus internal abort cancellation preserves finite prior error classification");
+
     var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
     Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
         NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");
