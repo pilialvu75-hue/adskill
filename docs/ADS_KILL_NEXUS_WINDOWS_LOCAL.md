@@ -30,3 +30,19 @@ GitHub permission grant, or connected Dudù/AI Coder channel. The existing
 owner-only synthetic AI Coder Web pilot is a distinct service with its own
 limited command contract; Nexus cannot turn this into arbitrary repository
 dispatch. No private content or browser context is forwarded automatically.
+
+## Explicit public-file audit timing candidate
+
+The Windows public-file action prepares an isolated InPrivate tab without
+navigating. Include that exact tab and a distinct recipient in the group,
+select the recipient's local audit intent for the exact repository, then
+confirm the public file and recipient. Only this click permits one pinned
+HTTPS document GET; its matching response event may open the single bounded
+JSON stream. A matching successful top-level completion and the still-live
+recipient ticket are also necessary before a preview can be shown. No login,
+extra request, normal-tab read, automatic paste or submission is added.
+Cancel, timeout, invalid metadata, incorrect document, or revocation deny the
+capture. An already used isolated tab cannot retry; close it to start a new
+explicit audit. The event-time response read is a qualification candidate,
+not proof of real GitHub access or an automated conversation with Gemini.
+Clipboard copy remains a separate explicit confirmation of the exact preview.

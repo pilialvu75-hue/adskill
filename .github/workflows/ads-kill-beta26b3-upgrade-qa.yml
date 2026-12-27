@@ -1,7 +1,7 @@
 name: ADS Kill .26 beta5 to beta6 exact upgrade and French browser QA
 on:
   pull_request:
-    paths: ['.github/workflows/ads-kill-beta26b3-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+    paths: ['.github/workflows/ads-kill-beta26b3-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh', 'labs/gecko-trusted-request/fixture/historic_settings_qa.sh']
 permissions:
   contents: read
 jobs:
@@ -29,6 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/labs/gecko-trusted-request/fixture/historic_settings_qa.sh"
+          qa_settings_predecessor=33
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           d="$RUNNER_TEMP/one-feed"
@@ -91,7 +93,7 @@ jobs:
           fi
           emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          trap 'qa_exit=$?; qa_historic_settings_report "$qa_exit" "$qa_settings_predecessor" "$QA_BROWSER";kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
           keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
           "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
           "$bt/apksigner" verify --print-certs "$d/disposable.apk" > "$d/old-certs"
@@ -259,32 +261,7 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
-          # Open settings by the real browser menu and check the French report.
-          tap_from "$d/opened.xml" 'Menu du navigateur'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/browser-menu.xml"
-          tap_from "$d/browser-menu.xml" 'Paramètres' row
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings.xml"
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
-          python3 - "$d/settings.xml" <<'PYSET'
-          import sys, xml.etree.ElementTree as ET
-          nodes=list(ET.parse(sys.argv[1]).iter("node"))
-          settings=[n for n in nodes if n.get("text") == "Paramètres"]
-          assert len(settings)==1 and settings[0].get("clickable")=="false", "Settings should be a heading only"
-          assert any(n.get("text")=="Navigateur par défaut" for n in nodes), "Settings content absent"
-          assert any(n.get("text")=="PROTECTION" and n.get("clickable")=="true" for n in nodes), "Protection navigation absent"
-          PYSET
-          tap_from "$d/settings.xml" 'PROTECTION'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/protection.xml"
-          tap_from "$d/protection.xml" 'Paramètres'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
-          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"
-          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
-          echo 'PASS: one Settings heading, direct browser options, and working Protection navigation.'
+          qa_historic_settings_roundtrip
           # Install a disposable, offline IME to exercise the editor action via the
           # actual Android InputConnection. No key event or ADS Kill test build.
           ime="$d/qa-ime"
@@ -305,43 +282,103 @@ jobs:
           IME_XML
           cat >"$ime/QaIme.java" <<'IME_JAVA'
           package dev.aivexus.adsqaime;
+          import android.graphics.Rect;
           import android.inputmethodservice.InputMethodService;
+          import android.view.MotionEvent;
           import android.view.View;
           import android.view.inputmethod.EditorInfo;
           import android.view.inputmethod.InputConnection;
           import android.widget.Button;
           public final class QaIme extends InputMethodService {
               private Button go;
-              private void render() {
-                  if (go == null) return;
+              private long renderGeneration;
+              private boolean inputViewActive;
+              private static void log(String message) {
+                  android.util.Log.i("AdsQaIme", message);
+              }
+              private boolean eligible() {
                   EditorInfo editor = getCurrentInputEditorInfo();
-                  boolean eligible = editor != null && "dev.aivexus.adskill.beta".equals(editor.packageName)
+                  return editor != null && "dev.aivexus.adskill.beta".equals(editor.packageName)
                           && (editor.imeOptions & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_GO;
-                  go.setEnabled(eligible);
-                  go.setText(eligible ? "QA IME Go" : "QA IME action unavailable");
-                  if (eligible) go.post(() -> {
+              }
+              private String rejection(Button button) {
+                  if (button != go) return "stale_button";
+                  if (!inputViewActive) return "inactive_input_view";
+                  if (!eligible()) return "editor_ineligible";
+                  if (getCurrentInputConnection() == null) return "no_connection";
+                  if (!button.isEnabled()) return "disabled";
+                  if (!button.isAttachedToWindow() || !button.isShown()
+                          || button.getWindowVisibility() != View.VISIBLE
+                          || button.getWidth() <= 0 || button.getHeight() <= 0)
+                      return "not_visible";
+                  Rect visible = new Rect();
+                  if (!button.getLocalVisibleRect(visible)
+                          || !visible.contains(button.getWidth()/2, button.getHeight()/2))
+                      return "center_clipped";
+                  return null;
+              }
+              private void render() {
+                  final Button button = go;
+                  final long generation = ++renderGeneration;
+                  log("GO_UNAVAILABLE pending");
+                  if (button == null) return;
+                  boolean allowed = eligible();
+                  button.setEnabled(allowed);
+                  button.setText(allowed ? "QA IME Go" : "QA IME action unavailable");
+                  button.post(() -> {
+                      if (generation != renderGeneration || button != go) return;
+                      String reason = rejection(button);
+                      if (reason != null) {
+                          log("GO_UNAVAILABLE " + reason);
+                          return;
+                      }
                       int[] origin = new int[2];
-                      go.getLocationOnScreen(origin);
-                      if (go.isShown() && go.getWidth() > 0 && go.getHeight() > 0)
-                          android.util.Log.i("AdsQaIme", "GO_BUTTON " + (origin[0] + go.getWidth()/2)
-                                  + " " + (origin[1] + go.getHeight()/2));
+                      button.getLocationOnScreen(origin);
+                      log("GO_BUTTON " + (origin[0] + button.getWidth()/2)
+                              + " " + (origin[1] + button.getHeight()/2));
                   });
               }
               @Override public View onCreateInputView() {
-                  go = new Button(this);
-                  go.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> render());
-                  go.setOnClickListener(v -> {
+                  final Button button = new Button(this);
+                  go = button;
+                  button.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> {
+                      if (button == go) render();
+                  });
+                  button.setOnTouchListener((v, event) -> {
+                      switch (event.getActionMasked()) {
+                          case MotionEvent.ACTION_DOWN: log("GO_TOUCH down"); break;
+                          case MotionEvent.ACTION_UP: log("GO_TOUCH up"); break;
+                          case MotionEvent.ACTION_CANCEL: log("GO_TOUCH cancel"); break;
+                      }
+                      return false;
+                  });
+                  button.setOnClickListener(v -> {
+                      String reason = rejection(button);
+                      if (reason != null) {
+                          log("GO_REJECT " + reason);
+                          return;
+                      }
                       InputConnection connection = getCurrentInputConnection();
-                      if (connection != null && go.isEnabled())
-                          android.util.Log.i("AdsQaIme", "GO_CLICK accepted="
-                                  + connection.performEditorAction(EditorInfo.IME_ACTION_GO));
+                      if (connection == null) {
+                          log("GO_REJECT no_connection");
+                          return;
+                      }
+                      log("GO_CLICK accepted="
+                              + connection.performEditorAction(EditorInfo.IME_ACTION_GO));
                   });
                   render();
-                  return go;
+                  return button;
               }
               @Override public void onStartInputView(EditorInfo info, boolean restarting) {
                   super.onStartInputView(info, restarting);
+                  inputViewActive = true;
                   render();
+              }
+              @Override public void onFinishInputView(boolean finishingInput) {
+                  inputViewActive = false;
+                  ++renderGeneration;
+                  log("GO_UNAVAILABLE finished");
+                  super.onFinishInputView(finishingInput);
               }
           }
           IME_JAVA
@@ -376,13 +413,14 @@ jobs:
           adb -s emulator-5554 shell input text 'https://example.org/ime-go'
           for attempt in {1..15}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
-            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+).*/\1/p' "$d/ime-log" | tail -n 1)"
+            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+)$/\1/p; s/.*GO_UNAVAILABLE (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)$/unavailable/p' "$d/ime-log" | tail -n 1)"
+            if [[ "$point" == unavailable ]]; then point=""; fi
             if [[ -n "$point" ]]; then break; fi
             sleep 1
           done
           if [[ -z "$point" ]]; then
             echo "QA IME Go: no visible fixture button coordinates observed" >&2
-            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)' "$d/ime-log" | tail -n 12 || true
+            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)' "$d/ime-log" | tail -n 12 || true
             exit 1
           fi
           read -r x y <<<"$point"
@@ -394,7 +432,7 @@ jobs:
           done
           if ! grep -F 'GO_CLICK accepted=true' "$d/ime-log"; then
             echo "QA IME Go: fixture tap sent at ($x,$y), but InputConnection acceptance was not observed" >&2
-            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)' "$d/ime-log" | tail -n 12 || true
+            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)' "$d/ime-log" | tail -n 12 || true
             exit 1
           fi
           for attempt in {1..5}; do

@@ -1,7 +1,8 @@
 namespace AdsKill.Windows;
 
 /// Native, in-memory workspace. Receives only browser-assigned tab serials and
-/// a callback selecting an existing tab. Never receives browser documents.
+/// a callback selecting an existing tab. The explicit GitHub file audit
+/// receives only one bounded, validated public API document via the browser.
 internal sealed class NexusWorkspaceDialog : Form
 {
     private sealed record Member(int Id, string Name) { public override string ToString() => Name; }
@@ -9,6 +10,8 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly NexusGroup _group;
     private readonly Func<IReadOnlyList<int>> _live;
     private readonly Func<int, bool> _open;
+    private readonly Func<NexusGitHubFile.Source?>? _fileSource;
+    internal NexusGitHubFile.Request? RequestedPublicFileLink { get; private set; }
     private readonly CheckedListBox _tabs = new() { Width = 650, Height = 85, CheckOnClick = true, AccessibleName = "Schede del gruppo" };
     private readonly ComboBox _member = Choice("Scheda partecipante");
     private readonly ComboBox _source = Choice("Fonte indicata da te");
@@ -25,9 +28,10 @@ internal sealed class NexusWorkspaceDialog : Form
     private (int Member, string Repo)? _loadedScopes;
     private const string Warning = "Solo contenuto scelto da te. Non inserire credenziali o dati privati. Il copia usa gli appunti di sistema: nessun invio o incollaggio automatico.";
 
-    internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open)
+    internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open,
+        Func<NexusGitHubFile.Source?>? fileSource = null)
     {
-        _group = group; _live = live; _open = open;
+        _group = group; _live = live; _open = open; _fileSource=fileSource;
         Text = "AIVEXUS Nexus"; Width = 735; Height = 760; MinimumSize = new(700,500);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
@@ -50,6 +54,7 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Row(_scopes.Values.Cast<Control>().ToArray()));
         panel.Controls.Add(Row(ActionButton("Salva intenti in memoria", SaveIntents),ActionButton("Revoca tutto", RevokeIntents)));
         panel.Controls.Add(Row(ActionButton("Audit a due (manuale)", OpenAudit)));
+        if (_fileSource is not null) panel.Controls.Add(Row(ActionButton("Audit file GitHub pubblico", OpenPublicFileAudit)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
         _role.SelectedIndex = 0;
@@ -216,6 +221,93 @@ internal sealed class NexusWorkspaceDialog : Form
         Text = title, Width = 705, Height = height, MinimumSize = new(675,420),
         StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false
     };
+    private void PreparePublicFileLink() {
+        using var setup=AuditWindow("Apri un file GitHub pubblico · riferimento esatto",460);
+        var panel=AuditPanel(setup);
+        panel.Controls.Add(AuditLine("Prepara il link ufficiale a un solo file pubblico (max 8 KiB). Prepara una nuova scheda pubblica isolata senza login, oppure copia il riferimento. Nessuna navigazione automatica: prima conferma il file e il destinatario in Nexus. Non usare repo private, credenziali o dati sensibili."));
+        var repo=AuditInput("owner/repository",140); var commit=AuditInput("Commit 40 caratteri esadecimali",40);
+        var path=AuditInput("Percorso esatto del file",400);
+        panel.Controls.Add(repo);panel.Controls.Add(commit);panel.Controls.Add(path);
+        panel.Controls.Add(Row(ActionButton("Prepara anteprima link",()=>{
+            var url="https://api.github.com/repos/"+repo.Text+"/contents/"+path.Text+"?ref="+commit.Text.ToLowerInvariant();
+            if (NexusGitHubFile.ParseApi(url) is not { } request) {MessageBox.Show(setup,"Riferimento non valido o percorso escluso.");return;}
+            using var preview=AuditWindow("Link da aprire nella scheda GitHub",330);
+            var body=AuditPanel(preview);body.Controls.Add(AuditDisplay(url,90));
+            body.Controls.Add(AuditLine("Apri prepara una scheda dedicata InPrivate senza navigare. Includila nel gruppo, poi conferma il file e il destinatario autorizzato. Le schede normali non cambiano."));
+            body.Controls.Add(Row(ActionButton("Apri scheda pubblica isolata",()=>preview.DialogResult=DialogResult.Yes),
+                ActionButton("Conferma copia link",()=>preview.DialogResult=DialogResult.OK),ActionButton("Annulla",preview.Close)));
+            var result=preview.ShowDialog(setup);ClearAuditText(body);
+            if (result==DialogResult.Yes) { RequestedPublicFileLink=request;setup.DialogResult=DialogResult.Yes;return; }
+            if (result!=DialogResult.OK) return;
+            try {Clipboard.SetText(url);} catch {MessageBox.Show(setup,"Appunti non disponibili.");return;}
+            setup.DialogResult=DialogResult.OK;
+        }),ActionButton("Annulla",setup.Close)));
+        var chosen=setup.ShowDialog(this);
+        if (chosen==DialogResult.Yes) {DialogResult=DialogResult.OK;return;}
+        if (chosen==DialogResult.OK) { Notice("Link copiato come riferimento. Per leggere con Nexus, apri la scheda pubblica isolata."); Close(); }
+    }
+
+    private void OpenPublicFileAudit() {
+        var source=_fileSource?.Invoke();
+        if (source is null) {PreparePublicFileLink();return;}
+        var recipients=_group.Participants(_live()).Where(id=>id!=source.Tab &&
+            _group.HasIntent(id,source.Request.Repository,NexusGroup.Scope.AuditRead,_live())).ToArray();
+        if (!_group.Participants(_live()).Contains(source.Tab) || recipients.Length==0) {
+            Info("Includi nel gruppo la scheda GitHub attiva e un destinatario distinto. Abilita Lettura/audit per il repository esatto sul destinatario.");return;
+        }
+        if (!source.CanCapture()) {Info("Questa scheda audit è già stata utilizzata. Chiudila per un nuovo tentativo esplicito.");return;}
+        using var dialog=AuditWindow("Audit file GitHub · un solo destinatario",660);
+        var panel=AuditPanel(dialog);
+        panel.Controls.Add(AuditLine("File richiesto: "+source.Request.Repository+" · "+source.Request.Commit+" · "+source.Request.Path));
+        panel.Controls.Add(AuditLine("Fonte: "+NameFor(source.Tab)+" · riferimento API HTTPS nella scheda InPrivate isolata. Le identità locali non sono verificate."));
+        var recipient=Choice("Destinatario audit");foreach(var id in recipients)recipient.Items.Add(new Member(id,NameFor(id)));
+        panel.Controls.Add(recipient);
+        var consent=new CheckBox{Text="Confermo: repository e file pubblici, nessuna credenziale o dato privato.",AutoSize=true};
+        panel.Controls.Add(consent);
+        var status=AuditLine("Solo dopo il consenso apriremo una volta il riferimento esatto e leggeremo la relativa risposta JSON. Lunghezza piccola verificabile, nessuna compressione, nessuna richiesta aggiuntiva.");
+        status.AccessibleName="Esito lettura file pubblico";panel.Controls.Add(status);
+        var capture=new Button{Text="Leggi questo file (max 8 KiB)",AutoSize=true};
+        panel.Controls.Add(Row(capture,ActionButton("Annulla",dialog.Close)));
+        bool reading=false;
+        using var ownerCancel=new CancellationTokenSource();
+        dialog.FormClosed+=(_,_)=>ownerCancel.Cancel();
+        capture.Click+=async (_,_)=>{
+            if (reading || !consent.Checked || Selected(recipient) is not int target || !source.Current() ||
+                _group.PrepareFileAudit(source.Tab,target,source.Request,_live()) is not { } ticket) {
+                status.Text="Conferma il file pubblico e seleziona un destinatario autorizzato; verifica la scheda.";return;
+            }
+            reading=true;capture.Enabled=false;recipient.Enabled=false;consent.Enabled=false;
+            status.Text="Caricamento autorizzato del file pubblico…";
+            bool Current()=>!IsDisposed && !dialog.IsDisposed && !dialog.Disposing && dialog.Visible && source.Current() && _group.FileAuditCurrent(ticket,_live());
+            NexusGitHubFile.ReadOutcome outcome=new(NexusGitHubFile.ReadStage.ReadError);
+            try {if(Current())outcome=await source.Capture(Current,ownerCancel.Token);} catch { }
+            if (!Current()) {if(!dialog.IsDisposed)status.Text="Audit scaduto, annullato o autorizzazione cambiata.";return;}
+            if (outcome.Stage!=NexusGitHubFile.ReadStage.Content) {
+                status.Text=NexusGitHubFile.ReadFailureMessage(outcome.Stage,outcome.Failure);return;
+            }
+            if (!source.CompletedCurrent()) {status.Text="Documento pubblico non verificato; nessuna copia.";return;}
+            if (NexusGitHubFile.ParseEvidence(source.Request,outcome.Json) is not { } evidence) {
+                status.Text=NexusGitHubFile.ReadFailureMessage(NexusGitHubFile.ReadStage.PayloadRejected);return;
+            }
+            outcome=new(NexusGitHubFile.ReadStage.Content);
+            using var preview=AuditWindow("Anteprima file → "+NameFor(target),680);
+            var body=AuditPanel(preview);
+            body.Controls.Add(AuditLine(Warning));
+            body.Controls.Add(AuditLine("Controlla tutto il testo prima di copiarlo. Identità del blob verificata contro la risposta, non firma indipendente. Nessun invio automatico."));
+            var packet=NexusGitHubFile.Packet(evidence);body.Controls.Add(AuditDisplay(packet,410));
+            var copy=ActionButton("Conferma copia per "+NameFor(target),()=>preview.DialogResult=DialogResult.OK);
+            body.Controls.Add(Row(copy,ActionButton("Annulla",preview.Close)));
+            bool PreviewCurrent()=>Current() && source.CompletedCurrent();
+            preview.Activated+=(_,_)=>{if(!PreviewCurrent()){ClearAuditText(body);preview.Close();}};
+            var confirmed=preview.ShowDialog(dialog);ClearAuditText(body);
+            if(confirmed!=DialogResult.OK || !PreviewCurrent()) {status.Text="Nessuna copia.";return;}
+            try {Clipboard.SetText(packet);} catch {status.Text="Appunti non disponibili; nessuna copia.";return;}
+            Notice("File copiato per "+NameFor(target)+". Incolla e invia tu nella scheda o nel browser di sistema già autenticato. Nessun invio effettivo verificato.");
+            dialog.DialogResult=DialogResult.OK;
+        };
+        dialog.ShowDialog(this);
+    }
+
     private void OpenAudit()
     {
         var state = _group.GetAuditStatus(_live());

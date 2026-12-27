@@ -63,7 +63,9 @@ Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta12+next") == "0.2.3 beta 1
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta13+next") == "0.2.3 beta 13",
     "installed beta13 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta14+next") == "0.2.3 beta 14",
-    "candidate beta14 visible version matches assembly");
+    "installed beta14 visible version matches assembly");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta15+next") == "0.2.3 beta 15",
+    "candidate beta15 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3") == "0.2.3",
     "stable product label does not claim a beta");
 Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
@@ -72,7 +74,9 @@ Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta14"), "ignore current beta14");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta15"), "ignore current beta15");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta14"), "never downgrade to beta14");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta15", "adskill-windows-v0.2.3-beta14"), "installed beta14 discovers candidate beta15");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta13"), "never downgrade to beta13");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta14", "adskill-windows-v0.2.3-beta13"), "installed beta13 discovers candidate beta14");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta12"), "never downgrade to beta12");
@@ -101,17 +105,17 @@ Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
 Verify(GithubReleaseUpdater.GetSetupReleasePage()?.AbsoluteUri ==
-    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta14",
-    "Setup opens the official release for the installed version even without an update");
-Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta15")?.AbsoluteUri ==
     "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta15",
+    "Setup opens the official release for the installed version even without an update");
+Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta16")?.AbsoluteUri ==
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta16",
     "Setup uses the official release page for a detected update");
 foreach (var invalidSetupTag in new[] { "https://example.net", "adskill-windows-v0.2.3-beta6/../x",
     "adskill-windows-v0.2.3-beta4\n", "adskill-windows-v0.2.3-beta6?x=y", "adskill-windows-v0.2.3-beta0" })
     Verify(GithubReleaseUpdater.GetSetupReleasePage(invalidSetupTag) is null, "reject malformed Setup tag");
 
-const string setupTag = "adskill-windows-v0.2.3-beta15";
-const string setupFilename = "AdsKill-Windows-v0.2.3-beta15-win-x64-Setup.exe";
+const string setupTag = "adskill-windows-v0.2.3-beta16";
+const string setupFilename = "AdsKill-Windows-v0.2.3-beta16-win-x64-Setup.exe";
 const string setupUrl = "https://github.com/pilialvu75-hue/adskill/releases/download/" + setupTag + "/" + setupFilename;
 byte[] setupBytes = [10, 20, 30, 40];
 string setupDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setupBytes)).ToLowerInvariant();
@@ -737,3 +741,422 @@ foreach (var blockedVideo in new[] {
     "https://name@www.youtube.com/watch?v=QwErTyUiOp1", "https://www.youtube.com/redirect?v=QwErTyUiOp1" })
     Verify(BrowserAddress.DirectLinkProposal(proposalSource, blockedVideo, proposalOrigin, true, false, true) is null,
         "do not propose arbitrary YouTube or lookalike query/redirect destinations");
+
+
+// One public immutable file, never automatic repository access or dispatch.
+{
+    var lease=new NexusGitHubFile.ReadFlight<string>();
+    var unfinished=new TaskCompletionSource<string>();int starts=0;
+    var raw=lease.TryBegin(()=>{starts++;return unfinished.Task;});
+    Verify(raw==unfinished.Task && lease.TryBegin(()=>{starts++;return Task.FromResult("forbidden");}) is null && starts==1,
+        "Nexus file raw read lease survives caller timeout or abandonment");
+    unfinished.SetResult("settled");
+    Verify(lease.TryBegin(()=>{starts++;return Task.FromResult("next");}) is {IsCompletedSuccessfully:true} && starts==2,
+        "Nexus file releases read lease only after true settle");
+    const string commit="0123456789abcdef0123456789abcdef01234567";
+    var url="https://api.github.com/repos/owner/repo/contents/src/example.cs?ref="+commit;
+    var request=NexusGitHubFile.ParseApi(url)!;
+    Verify(request is not null && request.Repository=="owner/repo" && request.Commit==commit && request.Path=="src/example.cs", "Nexus file exact public API identity");
+    foreach(var bad in new[]{url.Replace("https:","http:"),url.Replace("api.github.com","api.github.com.evil.example"),
+        url.Replace("api.github.com","name@api.github.com"),url.Replace("api.github.com","api.github.com:443"),
+        url+"&token=sample",url+"#source",url.Replace(commit,"main"),url.Replace("src/example.cs","../file.cs"),
+        url.Replace("src/example.cs","src/%2e%2e/file.cs"),url.Replace("src/example.cs",".env"),
+        url.Replace("src/example.cs","src/id_rsa"),url.Replace("src/example.cs","src//file.cs")})
+        Verify(NexusGitHubFile.ParseApi(bad) is null,"Nexus file rejects noncanonical or sensitive URI");
+    Verify(NexusGitHubFile.IsIsolatedProfile(NexusGitHubFile.IsolatedProfileName,true) &&
+        !NexusGitHubFile.IsIsolatedProfile("Default",true) &&
+        !NexusGitHubFile.IsIsolatedProfile(NexusGitHubFile.IsolatedProfileName,false),"Nexus file refuses normal and non-InPrivate profiles");
+    Verify(NexusGitHubFile.CanNavigatePinned(request,url,true,false,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,true,true,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,true,false,true,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url,false,false,false,true) &&
+        !NexusGitHubFile.CanNavigatePinned(request,url+"x",true,false,false,true),"Nexus public file only one explicit exact nonredirected navigation");
+    Verify(NexusGitHubFile.CanLoadPinned(request,url,"GET",true,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"GET",true,true) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"POST",true,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url,"GET",false,false) &&
+        !NexusGitHubFile.CanLoadPinned(request,url+"x","GET",true,false),"Nexus public file denies reload, non-GET, subresource and other target");
+    Verify(NexusGitHubFile.StartDocument(url,false,true,false)==request &&
+        NexusGitHubFile.StartDocument(url,true,true,false) is null &&
+        NexusGitHubFile.StartDocument(url,false,false,false) is null &&
+        NexusGitHubFile.StartDocument(url,false,true,true) is null,"Nexus file only exact permitted nonredirected document start");
+    Verify(NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,false,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,false,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,false,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,url,true,true,true,6,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,null,url,true,true,true,5,5) &&
+        !NexusGitHubFile.IsCurrentDocument(request,url,url,"draft",true,true,true,5,5),
+        "Nexus file denies offstage, HTTP failure, wrong origin, stale navigation, absent completion or typed draft");
+    string Fixture(byte[] data,string? sha=null,string? refUrl=null,string? path=null,int? size=null,string type="file") {
+        var hash=Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.ASCII.GetBytes($"blob {data.Length}\0").Concat(data).ToArray())).ToLowerInvariant();
+        return System.Text.Json.JsonSerializer.Serialize(new {type,path=path??request.Path,name="example.cs",size=size??data.Length,encoding="base64",
+            sha=sha??hash,content=Convert.ToBase64String(data),url=refUrl??url,html_url="https://github.com/owner/repo/blob/"+commit+"/"+request.Path});
+    }
+    var safeBytes=Encoding.UTF8.GetBytes("class Organizer { }\n");
+    var receipt=new NexusGitHubFile.ResponseReceipt<object>();
+    var nav=new object();var otherNav=new object();var response=new object();
+    Verify(receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus response requires allowed request identity");
+    receipt.NoteAllowed(nav);
+    Verify(receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.ResponseUnavailable &&
+        receipt.Select(otherNav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus response cannot capture before actual receipt or from another navigation");
+    Verify(receipt.BeginResponse(nav),"Nexus response accepts exact opaque navigation once");
+    receipt.Record(response,20);
+    Verify(receipt.Select(nav,out var selectedResponse,out var selectedLength)==NexusGitHubFile.ReadStage.Content &&
+        ReferenceEquals(selectedResponse,response) && selectedLength==20,
+        "Nexus response retains only bounded receipt, not body");
+    Verify(!receipt.BeginResponse(nav) && receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus duplicate matching response invalidates capture");
+    var noMetadata=new NexusGitHubFile.ResponseReceipt<object>();
+    noMetadata.NoteAllowed(nav);Verify(noMetadata.BeginResponse(nav),"Nexus response metadata precondition");
+    noMetadata.Record(response,null);
+    Verify(noMetadata.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.ResponseMetadata,
+        "Nexus response unknown size never selects a stream");
+    var deniedRepeat=new NexusGitHubFile.ResponseReceipt<object>();
+    deniedRepeat.NoteAllowed(nav);deniedRepeat.Invalidate();
+    Verify(!deniedRepeat.BeginResponse(nav),"Nexus response revoked or ambiguous receipt remains denied");
+
+    Verify(NexusGitHubFile.AdmitResponseLength("application/json","20",null,false)==20 &&
+        NexusGitHubFile.AdmitResponseLength("application/json; charset=utf-8","32768","identity",false)==32768,
+        "Nexus response positive bounded unencoded JSON metadata admitted");
+    foreach(var rejectedLength in new string?[]{null,"0","-1","32769","20,20","20 ","+20","999999"})
+        Verify(NexusGitHubFile.AdmitResponseLength("application/json",rejectedLength,null,false) is null,
+            "Nexus response missing, conflicting, malformed or oversized length rejected");
+    Verify(NexusGitHubFile.AdmitResponseLength("text/html","20",null,false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20","gzip",false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20","identity,identity",false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20",null,true) is null,
+        "Nexus response non-JSON, compressed, ambiguous or chunked metadata rejected");
+    var fixtureJson=Fixture(safeBytes);var fixtureBytes=Encoding.UTF8.GetBytes(fixtureJson);
+    using var exactStream=new MemoryStream(fixtureBytes);
+    var captured=NexusGitHubFile.ReadBoundedResponse(exactStream,fixtureBytes.Length,CancellationToken.None);
+    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==fixtureJson &&
+        NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
+        "Nexus response exact bounded UTF8 stream retains same strict parser");
+    using var shortStream=new MemoryStream(new byte[1]);
+    using var longStream=new MemoryStream(new byte[10]);
+    using var invalidUtf8Stream=new MemoryStream(new byte[]{255});
+    Verify(NexusGitHubFile.ReadBoundedResponse(shortStream,2,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        NexusGitHubFile.ReadBoundedResponse(longStream,2,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        longStream.Position==3 &&
+        NexusGitHubFile.ReadBoundedResponse(invalidUtf8Stream,1,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseEncoding,
+        "Nexus response short, long or malformed stream rejected with declared plus one read cap");
+    using var canceledStream=new MemoryStream(fixtureBytes);
+    using var canceled=new CancellationTokenSource();canceled.Cancel();
+    Verify(NexusGitHubFile.ReadBoundedResponse(canceledStream,fixtureBytes.Length,canceled.Token).Stage==NexusGitHubFile.ReadStage.Timeout &&
+        canceledStream.Position==0,"Nexus response canceled before any bytes");
+    // Reproduce the original nonzero-offset probe failure without relying
+    // on WebView2 or a live network. The adapter exposes no seek/length.
+    using (var priorOffsetStream=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length)) {
+        var oldDestination=new byte[fixtureBytes.Length+1];
+        var priorRead=priorOffsetStream.Read(oldDestination,0,oldDestination.Length);
+        bool originalProbeFailed=false;
+        try {priorOffsetStream.Read(oldDestination,priorRead,1);}
+        catch(NotImplementedException) {originalProbeFailed=true;}
+        Verify(priorRead==fixtureBytes.Length && originalProbeFailed && priorOffsetStream.Reads==2,
+            "Nexus legacy nonzero destination offset reproduces exact EOF probe exception");
+    }
+    foreach(var chunk in new[] {fixtureBytes.Length,7}) {
+        var offsetOnly=new NexusFixtureOffsetZeroStream(fixtureBytes,chunk);
+        var normalized=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetOnly),
+            fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+        Verify(normalized.Stage==NexusGitHubFile.ReadStage.Content && normalized.Json==fixtureJson &&
+            NexusGitHubFile.ParseEvidence(request,normalized.Json) is not null &&
+            offsetOnly.Disposed && offsetOnly.BytesRead==fixtureBytes.Length &&
+            offsetOnly.EofReads==1 && offsetOnly.NonZeroOffsets==0 && offsetOnly.LastRequested==1 &&
+            offsetOnly.MaxRequested==fixtureBytes.Length+1,
+            "Nexus offset-zero nonseekable stream supports exact and partial reads plus actual EOF");
+    }
+    var offsetShort=new NexusFixtureOffsetZeroStream(new byte[1],1);
+    var shortOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetShort),
+        2,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(shortOutcome.Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        shortOutcome.Failure==NexusGitHubFile.ReadFailureKind.ShortBody &&
+        shortOutcome.Json is null && offsetShort.Disposed && offsetShort.EofReads==1 &&
+        offsetShort.BytesRead==1 && offsetShort.NonZeroOffsets==0,
+        "Nexus nonseekable short response still fails exact declared length");
+    var offsetExcess=new NexusFixtureOffsetZeroStream(new byte[4],2);
+    var excessOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetExcess),
+        2,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(excessOutcome.Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        excessOutcome.Failure==NexusGitHubFile.ReadFailureKind.ExcessBody &&
+        excessOutcome.Json is null && offsetExcess.Disposed && offsetExcess.BytesRead==3 &&
+        offsetExcess.LastRequested==1 && offsetExcess.NonZeroOffsets==0,
+        "Nexus nonseekable extra byte remains rejected; no read beyond cap");
+    var offsetEofFault=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length,falseEof:true);
+    var eofOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetEofFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(eofOutcome.Stage==NexusGitHubFile.ReadStage.ResponseEofError &&
+        eofOutcome.Failure==NexusGitHubFile.ReadFailureKind.NotImplemented &&
+        eofOutcome.Json is null && offsetEofFault.Disposed && offsetEofFault.BytesRead==fixtureBytes.Length &&
+        offsetEofFault.EofReads==0 && offsetEofFault.Reads==2 && offsetEofFault.NonZeroOffsets==0,
+        "Nexus even zero-offset NotImplemented at EOF still denies payload");
+    using(var offsetCancel=new CancellationTokenSource()) {
+        var offsetCancelled=new NexusFixtureOffsetZeroStream(fixtureBytes,fixtureBytes.Length,onRead:offsetCancel.Cancel);
+        var cancelOutcome=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(offsetCancelled),
+            fixtureBytes.Length,()=>true,offsetCancel.Token).GetAwaiter().GetResult();
+        Verify(cancelOutcome.Stage==NexusGitHubFile.ReadStage.Timeout && cancelOutcome.Json is null &&
+            offsetCancelled.Disposed && offsetCancelled.Reads==1 && offsetCancelled.EofReads==0,
+            "Nexus cancellation before EOF denies bytes and prevents another read");
+    }
+    var openFailure=NexusGitHubFile.ReadResponseContent(
+        ()=>Task.FromException<Stream>(new System.Runtime.InteropServices.COMException("fixture private message",unchecked((int)0x800700e8))),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(openFailure.Stage==NexusGitHubFile.ReadStage.ResponseOpenError && openFailure.Failure==NexusGitHubFile.ReadFailureKind.NoData &&
+        openFailure.Json is null && NexusGitHubFile.ReadFailureMessage(openFailure.Stage,openFailure.Failure)==
+        "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_ResponseOpenError_NoData",
+        "Nexus response open failure classified without exception message or raw HRESULT");
+    var readFault=new NexusFixtureFaultStream(fixtureBytes,true,false);
+    var readFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(readFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(readFailure.Stage==NexusGitHubFile.ReadStage.ResponseReadError && readFailure.Failure==NexusGitHubFile.ReadFailureKind.Io &&
+        readFailure.Json is null && readFault.Disposed,
+        "Nexus response read error classified, stream disposed, no payload");
+    // The same declared-plus-one read pattern distinguishes a first-call
+    // SDK exception, partial-body continuation and exact-length EOF probe.
+    foreach(var (faultRead,chunkSize,stage) in new[] {
+        (1,fixtureBytes.Length,NexusGitHubFile.ReadStage.ResponseReadError),
+        (2,1,NexusGitHubFile.ReadStage.ResponseReadContinuationError),
+        (2,fixtureBytes.Length,NexusGitHubFile.ReadStage.ResponseEofError)
+    }) {
+        var fault=new NexusFixtureReadSequence(fixtureBytes,chunkSize,faultRead);
+        var failure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(fault),
+            fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+        Verify(failure.Stage==stage && failure.Failure==NexusGitHubFile.ReadFailureKind.InvalidComObject &&
+            failure.Json is null && fault.Disposed && fault.Reads==faultRead &&
+            NexusGitHubFile.ReadFailureMessage(failure.Stage,failure.Failure)==
+                "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_"+stage+"_InvalidComObject",
+            "Nexus read diagnostic distinguishes exact invocation phase; no private exception text");
+    }
+    using var invalidCount=new NexusFixtureReadSequence(fixtureBytes,fixtureBytes.Length,0,true);
+    Verify(NexusGitHubFile.ReadBoundedResponse(invalidCount,fixtureBytes.Length,CancellationToken.None).Failure==
+            NexusGitHubFile.ReadFailureKind.InvalidReadCount && invalidCount.Reads==1,
+        "Nexus impossible read count is rejected without another read");
+    using var tooShort=new MemoryStream(new byte[1]);
+    using var tooLong=new MemoryStream(new byte[4]);
+    Verify(NexusGitHubFile.ReadBoundedResponse(tooShort,2,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.ShortBody &&
+        NexusGitHubFile.ReadBoundedResponse(tooLong,2,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.ExcessBody &&
+        tooLong.Position==3 &&
+        NexusGitHubFile.ReadBoundedResponse(tooShort,0,CancellationToken.None).Failure==NexusGitHubFile.ReadFailureKind.InvalidDeclaredLength,
+        "Nexus length diagnostics retain exact byte and EOF bounds");
+    Verify(NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new NotSupportedException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.Unsupported &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new ArgumentException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidArgument &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new InvalidCastException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidCast &&
+        NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ResponseReadError,
+            new InvalidOperationException("fixture private message")).Failure==NexusGitHubFile.ReadFailureKind.InvalidOperation,
+        "Nexus finite SDK/stream exception classes are not flattened into Other");
+    var disposeFault=new NexusFixtureFaultStream(fixtureBytes,false,true);
+    var disposeFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(disposeFault),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(disposeFailure.Stage==NexusGitHubFile.ReadStage.ResponseDisposeError && disposeFailure.Failure==NexusGitHubFile.ReadFailureKind.InvalidOperation &&
+        disposeFailure.Json is null && disposeFault.Disposed,
+        "Nexus response dispose error denies previously read payload");
+    var currentFault=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var currentFailure=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(currentFault),
+        fixtureBytes.Length,()=>throw new ObjectDisposedException("fixture"),CancellationToken.None).GetAwaiter().GetResult();
+    Verify(currentFailure.Stage==NexusGitHubFile.ReadStage.ReadError && currentFailure.Failure==NexusGitHubFile.ReadFailureKind.Disposed &&
+        currentFailure.Json is null && currentFault.Disposed && currentFault.Reads==0,
+        "Nexus response current check error classified without reading");
+    var stageSuccessStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var stageSuccess=NexusGitHubFile.ReadResponseContent(()=>Task.FromResult<Stream>(stageSuccessStream),
+        fixtureBytes.Length,()=>true,CancellationToken.None).GetAwaiter().GetResult();
+    Verify(stageSuccess.Stage==NexusGitHubFile.ReadStage.Content && stageSuccess.Failure==NexusGitHubFile.ReadFailureKind.None &&
+        stageSuccess.Json==fixtureJson && stageSuccessStream.Disposed,
+        "Nexus response normal open/read/dispose outcome unchanged");
+    // Event-time capture: opening belongs to the confirmed response event;
+    // exact navigation completion and live authorization independently gate publication.
+    var eventLease=new NexusGitHubFile.ReadFlight<bool>();
+    int eventOpens=0;
+    Func<Task<Stream>> eventOpen=()=>{eventOpens++;return Task.FromResult<Stream>(new MemoryStream(fixtureBytes));};
+    var deniedEvent=new NexusGitHubFile.EventCapture(request,()=>false,CancellationToken.None);
+    Verify(!deniedEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        deniedEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale && eventOpens==0,
+        "Nexus event capture denied without explicit owner authority");
+    var wrongEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!wrongEvent.BeginResponse(request with {ApiUrl=url+"x"},fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        eventOpens==0 && wrongEvent.Completion.GetAwaiter().GetResult().Json is null,
+        "Nexus event capture wrong exact reference never opens");
+    var staleEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!staleEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>false,eventLease) &&
+        eventOpens==0,"Nexus event capture wrong navigation identity never opens");
+    var unboundedEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!unboundedEvent.BeginResponse(request,NexusGitHubFile.MaxJsonChars+1,eventOpen,()=>true,eventLease) &&
+        eventOpens==0 && unboundedEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.ResponseMetadata,
+        "Nexus event capture missing or oversized metadata never opens");
+    var badNavigation=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    badNavigation.NavigationCompleted(request,false);
+    Verify(!badNavigation.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        eventOpens==0,"Nexus event capture redirect or failed exact navigation never opens");
+
+    var firstNav=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    firstNav.NavigationCompleted(request,true);
+    Verify(!firstNav.Completion.IsCompleted,"Nexus exact navigation alone cannot publish");
+    Verify(firstNav.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==1,
+        "Nexus opens authorized response immediately at event");
+    Verify(firstNav.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Json==fixtureJson,
+        "Nexus navigation-before-response order publishes exact bounded body");
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000),"Nexus event lease settles");
+
+    var firstResponse=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(firstResponse.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==2,
+        "Nexus response-before-navigation opens once");
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && !firstResponse.Completion.IsCompleted,
+        "Nexus body alone never publishes before exact navigation");
+    firstResponse.NavigationCompleted(request,true);
+    Verify(firstResponse.Completion.GetAwaiter().GetResult().Json==fixtureJson,
+        "Nexus response-before-navigation order publishes exact bounded body");
+
+    var delayedOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var duplicateStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var duplicateEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(duplicateEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return delayedOpen.Task;},()=>true,eventLease) &&
+        !duplicateEvent.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) && eventOpens==3 &&
+        duplicateEvent.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale,
+        "Nexus duplicate matching response invalidates capture without a second open");
+    var anotherCapture=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!anotherCapture.BeginResponse(request,fixtureBytes.Length,eventOpen,()=>true,eventLease) &&
+        anotherCapture.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.LeaseBusy && eventOpens==3,
+        "Nexus abandoned open retains the shared native lease");
+    delayedOpen.SetResult(duplicateStream);
+    Verify(SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && duplicateStream.Disposed && duplicateStream.Reads==0,
+        "Nexus stale open disposed without reading after duplicate");
+
+    var revokedOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var revokedStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var eventGroup=new NexusGroup();int[] eventLive=[51,52];
+    Verify(eventGroup.Select(eventLive,eventLive) && eventGroup.ReplaceIntents(52,request.Repository,[NexusGroup.Scope.AuditRead],eventLive),
+        "Nexus event test exact distinct recipient intent granted");
+    var eventTicket=eventGroup.PrepareFileAudit(51,52,request,eventLive)!;
+    Verify(eventTicket is not null,"Nexus event test owner can bind exact file ticket before navigation");
+    var revokedEvent=new NexusGitHubFile.EventCapture(request,()=>eventGroup.FileAuditCurrent(eventTicket,eventLive),CancellationToken.None);
+    Verify(revokedEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return revokedOpen.Task;},()=>true,eventLease),
+        "Nexus owner ticket initially current");
+    eventGroup.RevokeIntents(52,request.Repository,eventLive);
+    revokedOpen.SetResult(revokedStream);
+    Verify(revokedEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Stale &&
+        SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && revokedStream.Disposed && revokedStream.Reads==0,
+        "Nexus revoked recipient during open cannot read or receive a body");
+
+    using var eventCancel=new CancellationTokenSource();
+    var canceledOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var canceledEventStream=new NexusFixtureFaultStream(fixtureBytes,false,false);
+    var canceledEvent=new NexusGitHubFile.EventCapture(request,()=>true,eventCancel.Token);
+    Verify(canceledEvent.BeginResponse(request,fixtureBytes.Length,()=>{eventOpens++;return canceledOpen.Task;},()=>true,eventLease),
+        "Nexus cancel fixture native open starts");
+    eventCancel.Cancel();
+    Verify(eventLease.IsBusy && !canceledEvent.Completion.IsCompleted,"Nexus timeout does not release unfinished native open");
+    canceledOpen.SetResult(canceledEventStream);
+    Verify(canceledEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Timeout &&
+        SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && canceledEventStream.Disposed && canceledEventStream.Reads==0 && eventOpens==5,
+        "Nexus canceled response cannot read or publish and actual lease settles");
+
+    var readyBody=new NexusGitHubFile.ReadOutcome(NexusGitHubFile.ReadStage.Content,fixtureJson);
+    using var deliveryDeadline=new CancellationTokenSource();
+    // Model the completed result followed by a delayed UI continuation.
+    deliveryDeadline.Cancel();
+    var lateDelivery=NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,
+        deliveryDeadline.IsCancellationRequested,false);
+    Verify(lateDelivery.Stage==NexusGitHubFile.ReadStage.Timeout && lateDelivery.Json is null,
+        "Nexus deadline after result creation but before UI delivery discards body");
+    Verify(NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,true,true).Stage==NexusGitHubFile.ReadStage.Stale &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,false,false,false).Stage==NexusGitHubFile.ReadStage.Stale &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,false,false).Json==fixtureJson,
+        "Nexus delivery rechecks owner cancellation and final exact document");
+    var classified=NexusGitHubFile.ValidateCaptureDelivery(openFailure,true,false,true,false);
+    Verify(classified.Stage==NexusGitHubFile.ReadStage.ResponseOpenError &&
+        classified.Failure==NexusGitHubFile.ReadFailureKind.NoData && classified.Json is null,
+        "Nexus internal abort cancellation preserves finite prior error classification");
+
+    var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
+    Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
+        NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");
+    Verify(NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,sha:new string('a',40))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,refUrl:url.Replace(commit,new string('b',40)))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,path:"other.cs")) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,size:7)) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes,type:"symlink")) is null,
+        "Nexus file rejects mismatched blob, ref, path, byte count and symlink");
+    Verify(NexusGitHubFile.ParseEvidence(request,Fixture(Encoding.UTF8.GetBytes("token = dummy-secret-value"))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(Encoding.UTF8.GetBytes("text\u202e"))) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(new byte[]{255})) is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(new byte[NexusGitHubFile.MaxFileBytes+1])) is null &&
+        NexusGitHubFile.ParseEvidence(request,new string('x',NexusGitHubFile.MaxJsonChars+1)) is null &&
+        NexusGitHubFile.ParseEvidence(request,"{invalid") is null &&
+        NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes).Insert(1,"\"type\":\"file\",")) is null,
+        "Nexus file rejects secret, bidi, invalid UTF8, oversized, malformed and duplicate fields");
+    var group=new NexusGroup();int[] live=[41,42,43];
+    Verify(group.Select(live,live) && group.PrepareFileAudit(41,42,request,live) is null,"Nexus file default no recipient permission");
+    Verify(group.ReplaceIntents(42,request.Repository,[NexusGroup.Scope.AuditRead],live),"Nexus file exact recipient intent");
+    var ticket=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(ticket is not null && group.FileAuditCurrent(ticket,live) && group.PrepareFileAudit(41,43,request,live) is null &&
+        group.PrepareFileAudit(42,42,request,live) is null,"Nexus file source and recipient distinct and scoped");
+    group.RevokeIntents(42,request.Repository,live);group.ReplaceIntents(42,request.Repository,[NexusGroup.Scope.AuditRead],live);
+    Verify(!group.FileAuditCurrent(ticket,live),"Nexus file revoked and regranted ticket cannot revive");
+    var fresh=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(group.SetLabel(42,NexusGroup.Alias.Gemini,live) && !group.FileAuditCurrent(fresh,live),"Nexus file recipient relabel invalidates preview");
+    fresh=group.PrepareFileAudit(41,42,request,live)!;
+    Verify(!group.FileAuditCurrent(fresh,[42,43]),"Nexus file source close invalidates preview");
+}
+
+sealed class NexusFixtureFaultStream(byte[] bytes,bool readFault,bool disposeFault) : MemoryStream(bytes) {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;
+        if (readFault) throw new IOException("fixture read error");
+        return base.Read(buffer,offset,count);
+    }
+    protected override void Dispose(bool disposing) {
+        Disposed=true;base.Dispose(disposing);
+        if (disposeFault) throw new InvalidOperationException("fixture dispose error");
+    }
+}
+
+sealed class NexusFixtureReadSequence(byte[] bytes,int chunkSize,int faultRead,bool invalidCount=false) : MemoryStream(bytes) {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;
+        if (Reads==faultRead) throw new System.Runtime.InteropServices.InvalidComObjectException("fixture private message");
+        if (invalidCount) return count+1;
+        return base.Read(buffer,offset,Math.Min(count,chunkSize));
+    }
+    protected override void Dispose(bool disposing) {Disposed=true;base.Dispose(disposing);}
+}
+
+sealed class NexusFixtureOffsetZeroStream(byte[] bytes,int chunkSize,bool falseEof=false,Action? onRead=null) : Stream {
+    internal bool Disposed { get; private set; }
+    internal int Reads { get; private set; }
+    internal int NonZeroOffsets { get; private set; }
+    internal int BytesRead { get; private set; }
+    internal int EofReads { get; private set; }
+    internal int MaxRequested { get; private set; }
+    internal int LastRequested { get; private set; }
+    public override bool CanRead => !Disposed;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position {get=>throw new NotSupportedException();set=>throw new NotSupportedException();}
+    public override void Flush()=>throw new NotSupportedException();
+    public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
+    public override void SetLength(long value)=>throw new NotSupportedException();
+    public override void Write(byte[] buffer,int offset,int count)=>throw new NotSupportedException();
+    public override int Read(byte[] buffer,int offset,int count) {
+        Reads++;LastRequested=count;MaxRequested=Math.Max(MaxRequested,count);
+        if (offset!=0) {NonZeroOffsets++;throw new NotImplementedException("fixture nonzero destination offset");}
+        if (count<=0 || count>buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
+        if (BytesRead==bytes.Length) {
+            if (falseEof) throw new NotImplementedException("fixture EOF not implemented");
+            EofReads++;return 0;
+        }
+        var actual=Math.Min(count,Math.Min(chunkSize,bytes.Length-BytesRead));
+        Buffer.BlockCopy(bytes,BytesRead,buffer,0,actual);
+        BytesRead+=actual;onRead?.Invoke();return actual;
+    }
+    protected override void Dispose(bool disposing) {Disposed=true;base.Dispose(disposing);}
+}

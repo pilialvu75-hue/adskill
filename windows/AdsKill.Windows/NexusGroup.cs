@@ -41,6 +41,30 @@ internal sealed class NexusGroup
     private Audit? _audit;
     private static readonly UTF8Encoding AuditUtf8 = new(false, true);
 
+    // File audit has separate revocation identity: existing generic preview
+    // semantics are unchanged. Only the exact live recipient can receive it.
+    internal sealed record FileAuditTicket(int Source, int Recipient, NexusGitHubFile.Request Request, long Revision, object IntentEpoch);
+    private object _fileIntentEpoch = new();
+    internal FileAuditTicket? PrepareFileAudit(int source, int recipient, NexusGitHubFile.Request request, IReadOnlyCollection<int> live) {
+        if (source == recipient || !Participants(live).Contains(source) ||
+            NexusGitHubFile.ParseApi(request.ApiUrl) != request ||
+            !HasIntent(recipient,request.Repository,Scope.AuditRead,live)) return null;
+        return new(source,recipient,request,_revision,_fileIntentEpoch);
+    }
+    internal bool FileAuditCurrent(FileAuditTicket ticket,IReadOnlyCollection<int> live) =>
+        Participants(live).Contains(ticket.Source) && ticket.Source!=ticket.Recipient &&
+        ticket.Revision==_revision && ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) &&
+        HasIntent(ticket.Recipient,ticket.Request.Repository,Scope.AuditRead,live);
+    internal static bool PublicAuditFileTextSafe(string text) {
+        if (text.Length>NexusGitHubFile.MaxFileBytes || ObviousSecret.IsMatch(text)) return false;
+        foreach (var rune in text.EnumerateRunes()) {
+            var category=Rune.GetUnicodeCategory(rune);
+            if (category is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator ||
+                (category==UnicodeCategory.Control && rune.Value is not (9 or 10 or 13))) return false;
+        }
+        return true;
+    }
+
     private const int MaxTabs = 4;
     private const int MaxText = 2000;
     private const int MaxMessages = 20;
@@ -149,7 +173,7 @@ internal sealed class NexusGroup
         var next = _intents.Where(i => i.Participant != member || i.Repository != canonical).ToHashSet();
         foreach (var scope in scopes) next.Add(new(member, canonical, scope));
         if (next.Count > MaxIntents) return false;
-        if (!_intents.SetEquals(next)) _audit = null;
+        if (!_intents.SetEquals(next)) { _audit = null; _fileIntentEpoch = new(); }
         _intents.Clear(); _intents.UnionWith(next);
         return true;
     }
@@ -160,7 +184,7 @@ internal sealed class NexusGroup
     {
         if (Participants(live).Contains(member) && RepositoryValid(repo) &&
             _intents.RemoveWhere(i => i.Participant == member && i.Repository.Equals(repo, StringComparison.OrdinalIgnoreCase)) != 0)
-            _audit = null;
+            { _audit = null; _fileIntentEpoch = new(); }
     }
     // Freeze *only* user-entered evidence. The same canonical packet goes to A and B.
     // These are local planning permissions; no external access or send is granted.

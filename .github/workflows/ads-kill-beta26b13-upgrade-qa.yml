@@ -1,7 +1,7 @@
 name: ADS Kill .26 beta12 to beta13 exact upgrade and French browser QA
 on:
   pull_request:
-    paths: ['.github/workflows/ads-kill-beta26b13-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+    paths: ['.github/workflows/ads-kill-beta26b13-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh', 'labs/gecko-trusted-request/fixture/historic_settings_qa.sh']
 permissions:
   contents: read
 jobs:
@@ -29,6 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/labs/gecko-trusted-request/fixture/historic_settings_qa.sh"
+          qa_settings_predecessor=40
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           d="$RUNNER_TEMP/one-feed"
@@ -91,7 +93,7 @@ jobs:
           fi
           emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          trap 'qa_exit=$?; qa_historic_settings_report "$qa_exit" "$qa_settings_predecessor" "$QA_BROWSER";kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
           keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
           "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
           "$bt/apksigner" verify --print-certs "$d/disposable.apk" > "$d/old-certs"
@@ -259,32 +261,7 @@ jobs:
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
-          # Open settings by the real browser menu and check the French report.
-          tap_from "$d/opened.xml" 'Menu du navigateur'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/browser-menu.xml"
-          tap_from "$d/browser-menu.xml" 'Paramètres' row
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings.xml"
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity.*MainActivity'
-          python3 - "$d/settings.xml" <<'PYSET'
-          import sys, xml.etree.ElementTree as ET
-          nodes=list(ET.parse(sys.argv[1]).iter("node"))
-          settings=[n for n in nodes if n.get("text") == "Paramètres"]
-          assert len(settings)==1 and settings[0].get("clickable")=="false", "Settings should be a heading only"
-          assert any(n.get("text")=="Navigateur par défaut" for n in nodes), "Settings content absent"
-          assert any(n.get("text")=="PROTECTION" and n.get("clickable")=="true" for n in nodes), "Protection navigation absent"
-          PYSET
-          tap_from "$d/settings.xml" 'PROTECTION'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/protection.xml"
-          tap_from "$d/protection.xml" 'Paramètres'
-          adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
-          adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/settings-return.xml"
-          grep -Fq 'Navigateur par défaut' "$d/settings-return.xml"
-          adb -s emulator-5554 shell input keyevent KEYCODE_BACK
-          adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
-          echo 'PASS: one Settings heading, direct browser options, and working Protection navigation.'
+          qa_historic_settings_roundtrip
           # Install a disposable, offline IME to exercise the editor action via the
           # actual Android InputConnection. No key event or ADS Kill test build.
           ime="$d/qa-ime"
