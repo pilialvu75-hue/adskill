@@ -76,7 +76,9 @@ try {
         $lines -cnotcontains 'NEXUS_FILE_EXPLICIT_COPY_EXACT_PACKET' -or
         $lines -cnotcontains 'NEXUS_FILE_REVOKED_RECIPIENT_BLOCKS_COPY' -or
         $lines -cnotcontains 'NEXUS_GEMINI_WRONG_PRESET_NO_LINK' -or
+        $lines -cnotcontains 'NEXUS_GEMINI_REVOKED_FIXTURE_PROCESS_SETTLED' -or
         $lines -cnotcontains 'NEXUS_GEMINI_MUTABLE_REFERENCE_DENIED' -or
+        $lines -cnotcontains 'NEXUS_GEMINI_INVALID_FIXTURE_PROCESS_SETTLED' -or
         $lines -cnotcontains 'NEXUS_GEMINI_FIXED_PROMPT_PREVIEW_CANCEL_NO_COPY' -or
         $lines -cnotcontains 'NEXUS_GEMINI_LINK_ONLY_PREVIEW_CANCEL_NO_COPY' -or
         $lines -cnotcontains 'NEXUS_GEMINI_LINK_ONLY_COPY_AND_DEFAULT_NO_BROWSER' -or

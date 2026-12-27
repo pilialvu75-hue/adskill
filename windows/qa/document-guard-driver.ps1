@@ -49,10 +49,6 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr h,int id);
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h,uint command);
-    public static bool IsOwnedBy(IntPtr dialog,IntPtr owner) {
-        return dialog!=IntPtr.Zero && owner!=IntPtr.Zero && GetWindow(dialog,4)==owner; // GW_OWNER
-    }
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")]
     private static extern IntPtr QueryMessage(IntPtr h,uint msg,UIntPtr w,IntPtr l,uint flags,uint ms,out UIntPtr result);
     public static int TabCount(IntPtr tab) {
@@ -89,6 +85,9 @@ public static class SavedSitesSmoke {
     public static IntPtr Foreground(uint process) {
         var h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
         return pid==process?h:IntPtr.Zero;
+    }
+    public static bool IsProcessWindow(IntPtr window,uint process) {
+        uint owner;return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out owner)!=0 && owner==process;
     }
     public static bool Pointer(IntPtr expected,int x,int y) {
         if (GetForegroundWindow()!=expected || !SetCursorPos(x,y)) return false;
@@ -682,34 +681,6 @@ Add-Type -TypeDefinition $native
         $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
         return $rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
     }
-    # A Win32 command ID is not a reliable receipt for these two OK notices.
-    # Require the exact owned foreground dialog and its single named,
-    # enabled visible OK control. Observe readiness, then Invoke once.
-    function Get-NexusOkInvoke([IntPtr]$modal,[IntPtr]$owner,[string]$title,[string]$body) {
-        if ([SavedSitesSmoke]::Foreground($p.Id) -ne $modal -or ![SavedSitesSmoke]::IsOwnedBy($modal,$owner) -or
-            [SavedSitesSmoke]::Text($modal) -cne $title -or
-            [SavedSitesSmoke]::Child($modal,'STATIC',$body) -eq [IntPtr]::Zero) {return $null}
-        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($modal)
-        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
-        $okButtons=@()
-        foreach($button in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
-            if ($button.Current.Name -ceq 'OK') {$okButtons+=,$button}
-        }
-        if ($okButtons.Count -ne 1 -or !$okButtons[0].Current.IsEnabled -or $okButtons[0].Current.IsOffscreen) {return $null}
-        return $okButtons[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-    }
-    function Dismiss-NexusOkNotice([IntPtr]$modal,[IntPtr]$owner,[string]$title,[string]$body) {
-        $null=Wait-Until {
-            try {return ($null -ne (Get-NexusOkInvoke $modal $owner $title $body))} catch {return $false}
-        } 'exact owned Nexus OK notice ready'
-        $invoke=Get-NexusOkInvoke $modal $owner $title $body
-        if (!$invoke) {throw 'Exact Nexus OK notice changed before invocation'}
-        $invoke.Invoke()
-        $null=Wait-Until {
-            [SavedSitesSmoke]::Foreground($p.Id) -eq $owner -and
-            [SavedSitesSmoke]::Child($modal,'STATIC',$body) -eq [IntPtr]::Zero
-        } 'exact Nexus OK notice dismissed to owner'
-    }
     function Focus-NexusControl([IntPtr]$parent,[string]$name) {
         $null=Wait-Until {
             $node=Find-NexusControl $parent $name
@@ -852,15 +823,43 @@ Add-Type -TypeDefinition $native
     if (([Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n")) -cne $expectedPacket) {throw 'Revoked capture changed clipboard'}
     if (@((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2) {throw 'Revoked capture issued another file request'}
     Mark 'NEXUS_FILE_REVOKED_RECIPIENT_BLOCKS_COPY'
-    # Fresh isolated tab after the original full-packet proof and revocation.
-    # No real GitHub or Gemini service is contacted. Preserve the existing
-    # custom-recipient gate above; this new leg selects the explicit preset.
-    Dismiss-NexusOkNotice $blockedNotice $nexus 'AIVEXUS Nexus' $revokedBody
-    Mark 'NEXUS_GEMINI_REVOKED_NOTICE_OK_UIA'
-    Invoke-Ui $nexus 'Chiudi'
-    $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero } 'old Nexus closed'
-    Invoke-Ui $browser 'Chiudi scheda'
-    $null=Wait-Until { [SavedSitesSmoke]::TabCount($fileTabs) -eq $fileCount } 'spent isolated tab closed'
+    # Each denial is a complete, independently witnessed negative fixture.
+    # Do not try to dismiss a modal that already proved denial. End only the
+    # exact disposable process launched by this driver (same cleanup as
+    # finally), wait for exit and launch the same package/profile again.
+    # No user data, profile files, trust or transport overrides are changed.
+    function Assert-NexusFixtureProcess([System.Diagnostics.Process]$process) {
+        $expectedExe=Join-Path $Root 'AdsKill.Windows.exe'
+        if ($process.HasExited -or ![string]::Equals($process.MainModule.FileName,$expectedExe,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Unexpected disposable packaged process identity'
+        }
+    }
+    function Stop-NexusDeniedFixture([System.Diagnostics.Process]$process,[IntPtr]$notice,[string]$body) {
+        Assert-NexusFixtureProcess $process
+        if (![SavedSitesSmoke]::IsProcessWindow($notice,$process.Id) -or
+            [SavedSitesSmoke]::Child($notice,'STATIC',$body) -eq [IntPtr]::Zero) {throw 'Expected witnessed denial before fixture teardown'}
+        Stop-Process -InputObject $process -ErrorAction Stop
+        if (!$process.WaitForExit(5000) -or !$process.HasExited) {throw 'Denied fixture process did not settle'}
+    }
+    function Assert-FreshNexusFixture([IntPtr]$window,[string]$expectedClipboard) {
+        Assert-NexusFixtureProcess $p
+        if (![SavedSitesSmoke]::IsProcessWindow($window,$p.Id)) {throw 'Unexpected fresh browser process window'}
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($window,'BUTTON','Apri')) -and
+            [SavedSitesSmoke]::Child($window,'STATIC','Schede: 1/8') -ne [IntPtr]::Zero -and
+            [SavedSitesSmoke]::Child($window,'STATIC','ADS Kill') -ne [IntPtr]::Zero
+        } 'fresh packaged browser one blank tab'
+        $tabs=[SavedSitesSmoke]::Child($window,'SysTabControl32','')
+        if ([SavedSitesSmoke]::TabCount($tabs) -ne 1 -or
+            @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2 -or
+            [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $expectedClipboard.Replace("`r`n","`n")) {throw 'Fresh fixture changed tab count, clipboard or request count'}
+        No-Star 'fresh Nexus fixture home'
+    }
+    Stop-NexusDeniedFixture $p $blockedNotice $revokedBody
+    $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    Assert-FreshNexusFixture $browser $expectedPacket
+    Mark 'NEXUS_GEMINI_REVOKED_FIXTURE_PROCESS_SETTLED'
     $sentinel='NEXUS-QA-GEMINI-LINK-SENTINEL'
     [Windows.Forms.Clipboard]::SetText($sentinel)
     Invoke-Ui $browser 'Nexus'
@@ -880,10 +879,22 @@ Add-Type -TypeDefinition $native
     if ([SavedSitesSmoke]::Window($p.Id,'Link da aprire nella scheda GitHub') -ne [IntPtr]::Zero -or
         @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2 -or
         [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Invalid reference preview, request or clipboard change'}
-    # The two-argument MessageBox.Show(owner,text) overload uses an empty title.
-    Dismiss-NexusOkNotice $invalid $fileSetup '' 'Riferimento non valido o percorso escluso.'
-    Mark 'NEXUS_GEMINI_INVALID_NOTICE_OK_UIA'
     Mark 'NEXUS_GEMINI_MUTABLE_REFERENCE_DENIED'
+    Stop-NexusDeniedFixture $p $invalid 'Riferimento non valido o percorso escluso.'
+    $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    Assert-FreshNexusFixture $browser $sentinel
+    Mark 'NEXUS_GEMINI_INVALID_FIXTURE_PROCESS_SETTLED'
+    # Positive link-only leg begins from a fresh in-memory group, same
+    # synthetic account and exact packaged executable. No network before consent.
+    $fileTabs=[SavedSitesSmoke]::Child($browser,'SysTabControl32','')
+    $fileCount=[SavedSitesSmoke]::TabCount($fileTabs)
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit file GitHub pubblico'
+    $fileSetup=Window 'Apri un file GitHub pubblico'
+    Set-NexusFileInput $fileSetup 'owner/repository' 'fixture/public-repo'
+    Set-NexusFileInput $fileSetup 'Percorso esatto del file' 'src/example.cs'
     Set-NexusFileInput $fileSetup 'Commit 40 caratteri esadecimali' $fileCommit
     Invoke-Ui $fileSetup 'Prepara anteprima link'
     $filePreview=Window 'Link da aprire nella scheda GitHub'
@@ -895,9 +906,10 @@ Add-Type -TypeDefinition $native
     if (@((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2) {throw 'Fresh public file fetched before consent'}
     Invoke-Ui $browser 'Nexus'
     $nexus=Window 'AIVEXUS Nexus'
-    # Closing the spent last tab pruned only its membership. The original
-    # first member remains checked. Add the fresh last tab and verify count.
+    # A restarted process has no saved Nexus membership. Select the first
+    # normal and last isolated tab explicitly; check two exact members.
     $null=Focus-NexusControl $nexus 'Schede del gruppo'
+    [Windows.Forms.SendKeys]::SendWait('{HOME} ')
     [Windows.Forms.SendKeys]::SendWait('{END} ')
     Invoke-Ui $nexus 'Applica gruppo'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'fresh exact group applied'
