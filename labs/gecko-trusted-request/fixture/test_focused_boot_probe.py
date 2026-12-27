@@ -118,15 +118,15 @@ class FocusTests(unittest.TestCase):
             (b"All broadcast queues are idle!\x00\n", 0, 1, "collector_invalid_or_overflow", 4),
         ]
         import os
-        # No arbitrary duration: only the exact screenshot flag selects 60s.
+        # No arbitrary duration: only the exact focused-boot flag selects 60s.
         for flag, budget in ((None, 20), ("0", 20), ("60", 20), ("1", 60)):
             for raw, wait_rc, result, status, receipt_rc in cases:
                 with self.subTest(flag=flag, wait_rc=wait_rc, status=status, raw=raw[:12]):
                     env = dict(os.environ, PYTHON=sys.executable, EXPECTED_BUDGET=str(budget),
                                FIXTURE_HEX=raw.hex(), FIXTURE_RC=str(wait_rc))
-                    env.pop("QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED", None)
+                    env.pop("QA_FOCUSED_BOOT_BROADCAST_EXTENDED", None)
                     if flag is not None:
-                        env["QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED"] = flag
+                        env["QA_FOCUSED_BOOT_BROADCAST_EXTENDED"] = flag
                     command = "set -euo pipefail\nserial=fixture\n" + stub + "\nbroadcast_idle_ready() {\n" + helper + "\n}\nbroadcast_idle_ready"
                     observed = subprocess.run(["bash", "-c", command], cwd=script.parent,
                                               env=env, capture_output=True, timeout=2)

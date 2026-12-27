@@ -66,7 +66,7 @@ jobs:
           QA_FAVORITE_RESUME: '1'
           QA_RELEASE_BETA22: '1'
           QA_FOCUSED_BOOT_READY: '1'
-          QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED: '1'
+          QA_FOCUSED_BOOT_BROADCAST_EXTENDED: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: |
           # Reuse established disposable exact beta22 harness, never alter installed app trust.

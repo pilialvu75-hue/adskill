@@ -188,13 +188,13 @@ wake_fixture() {
 }
 broadcast_idle_ready() {
   # AOSP CTS allows minutes for the post-boot broadcast queue to settle.
-  # The screenshot jobs hit the 20s deadline before app launch. Give only
-  # their isolated guest one bounded 60s wait, never retry or skip the
-  # exact receipt. The toolbar retains 20s; app/window checks are unchanged.
+  # Screenshot and toolbar jobs hit the 20s deadline before app launch.
+  # Only their focused-boot preflight opts in to one bounded 60s wait,
+  # never a retry or skipped receipt. App/window checks are unchanged.
   # Preserve both pipeline statuses, since pipefail may mask the timeout.
   local -a states
   local wait_seconds=20
-  if [[ "${QA_SCREENSHOT_BOOT_BROADCAST_EXTENDED:-0}" == 1 ]]; then
+  if [[ "${QA_FOCUSED_BOOT_BROADCAST_EXTENDED:-0}" == 1 ]]; then
     wait_seconds=60
   fi
   if timeout --kill-after=1s "${wait_seconds}s" adb -s "$serial" shell am wait-for-broadcast-idle 2>/dev/null |
