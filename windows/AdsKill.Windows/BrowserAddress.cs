@@ -93,6 +93,13 @@ internal static class BrowserAddress
             return redirected
                 ? "Reindirizzamento non consentito. Verifica l'indirizzo HTTPS."
                 : "Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.";
+        // Diagnostic only: Google Authentication is not supported in
+        // embedded WebView2 (Microsoft webview2/concepts/browser-features).
+        // Never forward the sign-in URI or query, grant an origin, or imply
+        // that the system browser session will be available inside ADS Kill.
+        if (approvedOrigin == "https://gemini.google.com" &&
+            Origin(uri!) == "https://accounts.google.com")
+            return "Accedi a Gemini nel browser di sistema (es. Edge): Google non supporta l'accesso in WebView2. La sessione resta separata da ADS Kill.";
         if (Origin(uri!) != approvedOrigin)
             return redirected
                 ? "Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale."

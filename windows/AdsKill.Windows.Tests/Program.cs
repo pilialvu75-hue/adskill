@@ -656,6 +656,33 @@ static void TestNexusManualAudit()
 }
 TestNexusManualAudit();
 
+// Gemini authentication is a provider limitation, not an origin exception.
+const string geminiOriginFixture = "https://gemini.google.com";
+const string googleLoginFixture = "https://accounts.google.com/v3/signin/identifier?flow=synthetic-fixture";
+var googleLoginDenial = BrowserAddress.NavigationDenial(googleLoginFixture,geminiOriginFixture,true);
+Verify(googleLoginDenial is not null && googleLoginDenial.Contains("browser di sistema") &&
+    googleLoginDenial.Contains("sessione resta separata") && !googleLoginDenial.Contains("synthetic-fixture"),
+    "Gemini blocked Google redirect gives safe diagnostic without query");
+Verify(BrowserAddress.NavigationDenial(googleLoginFixture,geminiOriginFixture,false)==googleLoginDenial,
+    "Gemini direct account navigation still denied");
+Verify(BrowserAddress.NavigationDenial("https://accounts.google.com.evil.invalid/signin",geminiOriginFixture,true)
+    !=googleLoginDenial, "Gemini diagnostic exact account origin only");
+Verify(BrowserAddress.NavigationDenial("https://accounts.google.com:444/signin",geminiOriginFixture,true)
+    !=googleLoginDenial, "Gemini diagnostic never relaxes strict HTTPS port");
+Verify(BrowserAddress.NavigationDenial(googleLoginFixture,"https://other.invalid",true)!=googleLoginDenial,
+    "Gemini diagnostic exact approved source only");
+Verify(BrowserAddress.NavigationDenial("https://gemini.google.com/app",geminiOriginFixture,false) is null,
+    "Gemini same origin unchanged");
+Verify(BrowserAddress.NavigationDenial("https://example.net/read",geminiOriginFixture,true) ==
+    "Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale.",
+    "Gemini unrelated cross-origin redirect remains blocked");
+Verify(BrowserAddress.DirectLinkProposal("https://gemini.google.com/app",googleLoginFixture,geminiOriginFixture,true,false,true) is null &&
+    BrowserAddress.RedirectProposal("https://gemini.google.com/app",googleLoginFixture,geminiOriginFixture) is null,
+    "Gemini no direct or redirect proposal for authentication query");
+Verify(BrowserAddress.DirectLinkProposal("https://gemini.google.com/app","https://accounts.google.com/signin",geminiOriginFixture,true,false,true) is null &&
+    BrowserAddress.RedirectProposal("https://gemini.google.com/app","https://accounts.google.com/signin",geminiOriginFixture) is null,
+    "Gemini no proposal for authentication even without query");
+
 const string proposalOrigin = "https://duckduckgo.com";
 const string proposalSource = "https://duckduckgo.com/?q=fixture%20navigation";
 const string proposalTarget = "https://example.net/read/1";

@@ -96,7 +96,7 @@ assert_capture_flag() {
   nexus_xml
   sleep .5
   adb -s "$serial" shell dumpsys window > "$d/nexus-windows.txt"
-  python3 - "$d/nexus-windows.txt" "$required" <<'PY_FLAG'
+  python3 - "$d/nexus-windows.txt" "$required" "$d/nexus.xml" <<'PY_FLAG'
 import re,sys
 s=open(sys.argv[1]).read()
 focus=re.search(r'mCurrentFocus=Window\{([0-9a-fA-F]+)\s',s)
@@ -113,6 +113,73 @@ assert flags, "No flags in focused window attributes"
 raw=flags.group(1).strip()
 num=re.match(r'(?:0x)?([0-9a-fA-F]+)(?:\s|$)',raw)
 secure = bool(re.search(r'\b(?:FLAG_)?SECURE\b',raw)) or (bool(int(num.group(1),16)&0x2000) if num else False)
+if secure != (sys.argv[2]=="secure"):
+    # Closed synthetic fixture: emit only explicitly allowed identities/labels and structural metadata.
+    try:
+        import xml.etree.ElementTree as ET
+        packages={"android","com.android.systemui","com.google.android.apps.nexuslauncher",
+                  "com.google.android.permissioncontroller","com.android.permissioncontroller","dev.aivexus.adskill.beta"}
+        classes={"android.widget.FrameLayout","android.widget.LinearLayout","android.widget.TextView",
+                 "android.widget.Button","android.widget.ScrollView","android.app.AlertDialog","android.view.View","android.view.ViewGroup"}
+        components={"dev.aivexus.adskill.beta/"+c for c in ("dev.aivexus.geckoprobe.EverydayBrowser",
+                    "dev.aivexus.adskill.MainActivity","dev.aivexus.adskill.SavedLinksActivity","dev.aivexus.adskill.ProtectedBrowserActivity")}
+        titles={"Application Not Responding: com.google.android.apps.nexuslauncher","Application Not Responding: dev.aivexus.adskill.beta"}
+        labels={"Application Not Responding","ADS Kill","ADS Kill isn't responding","Pixel Launcher isn't responding",
+                "Close app","Wait","Pause screenshot protection","Allow for this session","Restore screenshot protection","Cancel","OK"}
+        allowed_flags={"SECURE","FLAG_SECURE","DIM_BEHIND","ALT_FOCUSABLE_IM","SPLIT_TOUCH","HARDWARE_ACCELERATED",
+                       "NOT_FOCUSABLE","NOT_TOUCHABLE","NOT_TOUCH_MODAL","LAYOUT_IN_SCREEN","LAYOUT_NO_LIMITS",
+                       "FULLSCREEN","KEEP_SCREEN_ON","DRAWS_SYSTEM_BAR_BACKGROUNDS","SHOW_WHEN_LOCKED","TURN_SCREEN_ON"}
+        types={"BASE_APPLICATION","APPLICATION","APPLICATION_PANEL","APPLICATION_ATTACHED_DIALOG","APPLICATION_STARTING",
+               "SYSTEM_ALERT","SYSTEM_DIALOG","APPLICATION_OVERLAY","INPUT_METHOD","TOAST","KEYGUARD_DIALOG"}
+        dialog_ids={"alertTitle","message","button1","button2","button3"}
+        def exact(value, allowed):
+            return value if value in allowed else "<unknown>"
+        def field(pattern,src):
+            m=re.search(pattern,src)
+            return m.group(1).strip() if m else ""
+        def hex_id(value):
+            return value if re.fullmatch(r'[0-9a-fA-F]{1,16}',value) else "<unknown>"
+        def numeric(value):
+            return value if re.fullmatch(r'(?:0x[0-9a-fA-F]{1,8}|[0-9]{1,6})',value) else "<unknown>"
+        def flags_summary(value):
+            if re.fullmatch(r'(?:0x)?[0-9a-fA-F]{1,8}',value):
+                return {"numeric":value}
+            tokens=value.split()
+            return {"known":sorted(set(tokens)&allowed_flags),"unknown_count":min(100,sum(t not in allowed_flags for t in tokens))}
+        def describe(window):
+            header=window.splitlines()[0]
+            wa=re.search(r'mAttrs=\{(.*?)(?:\n\s*\}|\}\s*\n)',window,re.S)
+            if wa is None: wa=re.search(r'mAttrs=(.*)',window)
+            at=wa.group(1) if wa else ""
+            title=field(r'^[0-9a-fA-F]+\s+u\d+\s+(.*?)\}\s*:?\s*$',header)
+            typ=field(r'\bty=([^\s,}]+)',at)
+            return {
+                "window_id":hex_id(field(r'^([0-9a-fA-F]+)\s',header)),
+                "package":exact(field(r'\bpackageName=([^\s,}]+)',at),packages),
+                "known_title":exact(title,titles), "known_component":exact(title,components),
+                "type":typ if typ in types else numeric(typ),
+                "flags":flags_summary(field(r'\bfl=([^\n}]*)',at)),
+                "activity_id":hex_id(field(r'(?m)^\s*mActivityRecord=ActivityRecord\{([0-9a-fA-F]+)\b',window)),
+                "window_token_id":hex_id(field(r'(?m)^\s*mToken=(?:WindowToken|ActivityRecord)\{([0-9a-fA-F]+)\b',window)),
+                "viewVisibility":numeric(field(r'\bmViewVisibility=([^\s,}]+)',window)),
+                "hasSurface":exact(field(r'\bmHasSurface=([^\s,}]+)',window),{"true","false"}),
+                "isVisible":exact(field(r'\bisVisible=([^\s,}]+)',window),{"true","false"}),
+            }
+        print("SCREENSHOT_GATE_DIAGNOSTIC focus",describe(block),flush=True)
+        for app_window in [w for w in blocks[1:] if "dev.aivexus.adskill.beta" in w.splitlines()[0]
+                           or re.search(r'\bpackageName=dev\.aivexus\.adskill\.beta(?:\s|,|})',w)][:16]:
+            print("SCREENSHOT_GATE_DIAGNOSTIC app-window",describe(app_window),flush=True)
+        xml=ET.parse(sys.argv[3]).getroot()
+        for node in list(xml.iter("node"))[:1]:
+            print("SCREENSHOT_GATE_DIAGNOSTIC AX root", {
+                "package":exact(node.get("package"),packages), "class":exact(node.get("class"),classes)},flush=True)
+        for node in [n for n in xml.iter("node") if n.get("resource-id","").rsplit("/",1)[-1] in dialog_ids][:12]:
+            print("SCREENSHOT_GATE_DIAGNOSTIC AX dialog", {
+                "package":exact(node.get("package"),packages), "class":exact(node.get("class"),classes),
+                "resource":exact(node.get("resource-id"),{pkg+":id/"+part for pkg in packages for part in dialog_ids}),
+                "known_label":exact(node.get("text"),labels)},flush=True)
+    except Exception:
+        print("SCREENSHOT_GATE_DIAGNOSTIC incomplete",flush=True)
 assert secure == (sys.argv[2]=="secure"), (sys.argv[2],raw)
 print("PASS: focused ordinary browser/Nexus screen screenshot policy",sys.argv[2])
 PY_FLAG
