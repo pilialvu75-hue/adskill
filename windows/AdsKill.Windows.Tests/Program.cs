@@ -794,6 +794,28 @@ foreach (var blockedVideo in new[] {
             sha=sha??hash,content=Convert.ToBase64String(data),url=refUrl??url,html_url="https://github.com/owner/repo/blob/"+commit+"/"+request.Path});
     }
     var safeBytes=Encoding.UTF8.GetBytes("class Organizer { }\n");
+    foreach(var stage in new[]{NexusGitHubFile.ReadStage.Frame,NexusGitHubFile.ReadStage.Address,
+        NexusGitHubFile.ReadStage.NotReady,NexusGitHubFile.ReadStage.ContentType,NexusGitHubFile.ReadStage.BodyShape,
+        NexusGitHubFile.ReadStage.PreShape,NexusGitHubFile.ReadStage.FormatterShape,NexusGitHubFile.ReadStage.TextShape,
+        NexusGitHubFile.ReadStage.TextSize}) {
+        var declined=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize("NEXUS_READ_"+stage));
+        Verify(declined.Stage==stage && declined.Json is null &&
+            NexusGitHubFile.ReadFailureMessage(stage)=="Lettura non disponibile. Nessun dato copiato. NEXUS_READ_"+stage,
+            "Nexus file finite renderer rejection, no payload");
+    }
+    var raw=Fixture(safeBytes);
+    var captured=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize(raw));
+    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==raw && NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
+        "Nexus file diagnostic keeps valid payload and same strict parser");
+    foreach(var malformed in new[]{"null","{}","[1]","{invalid",new string('x',NexusGitHubFile.MaxJsonChars*6+3),
+        System.Text.Json.JsonSerializer.Serialize(new string('x',NexusGitHubFile.MaxJsonChars+1))}) {
+        var declined=NexusGitHubFile.DecodeCaptureResult(malformed);
+        Verify(declined.Stage==NexusGitHubFile.ReadStage.ResultInvalid && declined.Json is null,
+            "Nexus file malformed or oversize result envelope rejected");
+    }
+    var unknown=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize("NEXUS_READ_untrusted"));
+    Verify(NexusGitHubFile.ParseEvidence(request,unknown.Json) is null,
+        "Nexus file unknown text cannot select diagnostic or bypass strict parser");
     var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
     Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
         NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");

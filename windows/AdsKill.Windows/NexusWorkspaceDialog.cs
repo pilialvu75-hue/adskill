@@ -263,7 +263,8 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(recipient);
         var consent=new CheckBox{Text="Confermo: repository e file pubblici, nessuna credenziale o dato privato.",AutoSize=true};
         panel.Controls.Add(consent);
-        var status=AuditLine("Leggeremo solo la risposta JSON della pagina esatta già aperta, senza richieste aggiuntive.");panel.Controls.Add(status);
+        var status=AuditLine("Leggeremo solo la risposta JSON della pagina esatta già aperta, senza richieste aggiuntive.");
+        status.AccessibleName="Esito lettura file pubblico";panel.Controls.Add(status);
         var capture=new Button{Text="Leggi questo file (max 8 KiB)",AutoSize=true};
         panel.Controls.Add(Row(capture,ActionButton("Annulla",dialog.Close)));
         bool reading=false;
@@ -274,13 +275,16 @@ internal sealed class NexusWorkspaceDialog : Form
             }
             reading=true;capture.Enabled=false;recipient.Enabled=false;consent.Enabled=false;
             bool Current()=>!IsDisposed && !dialog.IsDisposed && !dialog.Disposing && dialog.Visible && source.Current() && _group.FileAuditCurrent(ticket,_live());
-            string? json=null;
-            try {if(Current())json=await source.Read();} catch { }
+            NexusGitHubFile.ReadOutcome outcome=new(NexusGitHubFile.ReadStage.ReadError);
+            try {if(Current())outcome=await source.Read();} catch { }
             if (!Current()) {if(!dialog.IsDisposed)status.Text="Audit scaduto, annullato o autorizzazione cambiata.";return;}
-            if (NexusGitHubFile.ParseEvidence(source.Request,json) is not { } evidence) {
-                status.Text="Lettura non disponibile: pagina/JSON non compatibile, file troppo grande, contenuto sensibile o hash non conforme. Nessun dato copiato.";return;
+            if (outcome.Stage!=NexusGitHubFile.ReadStage.Content) {
+                status.Text=NexusGitHubFile.ReadFailureMessage(outcome.Stage);return;
             }
-            json=null;
+            if (NexusGitHubFile.ParseEvidence(source.Request,outcome.Json) is not { } evidence) {
+                status.Text=NexusGitHubFile.ReadFailureMessage(NexusGitHubFile.ReadStage.PayloadRejected);return;
+            }
+            outcome=new(NexusGitHubFile.ReadStage.Content);
             using var preview=AuditWindow("Anteprima file → "+NameFor(target),680);
             var body=AuditPanel(preview);
             body.Controls.Add(AuditLine(Warning));

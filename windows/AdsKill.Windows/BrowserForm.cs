@@ -125,9 +125,9 @@ internal sealed class BrowserForm : Form
             ReferenceEquals(page.Controls[0],browser) && _nexusIds.TryGetValue(page,out var liveId) && liveId==id &&
             browser.IsCurrentGitHubFile(current);
         return new(id,current.Request,IsCurrent,async ()=>{
-            if (!IsCurrent()) return null;
-            var json=await browser.ReadGitHubFile(current);
-            return IsCurrent()?json:null;
+            if (!IsCurrent()) return new(NexusGitHubFile.ReadStage.Stale);
+            var outcome=await browser.ReadGitHubFile(current);
+            return IsCurrent()?outcome:new(NexusGitHubFile.ReadStage.Stale);
         });
     }
 
@@ -568,19 +568,19 @@ internal sealed class BrowserTab : UserControl
             _completedDocument,_address.Text,HasApprovedDocument(core),Visible,true,
             _lastTopLevelNavigation,doc.NavigationId);
 
-    internal async Task<string?> ReadGitHubFile(GitHubFileDocument doc) {
-        if (!IsCurrentGitHubFile(doc) || _view.CoreWebView2 is not { } core) return null;
+    internal async Task<NexusGitHubFile.ReadOutcome> ReadGitHubFile(GitHubFileDocument doc) {
+        if (!IsCurrentGitHubFile(doc) || _view.CoreWebView2 is not { } core) return new(NexusGitHubFile.ReadStage.Stale);
         try {
             // Exactly one explicit read of a small text node on the exact API
             // document. No new request. Reject every other page/DOM shape.
             var actual=_gitHubFileRead.TryBegin(()=>core.ExecuteScriptAsync(NexusGitHubFile.CaptureScript(doc.Request)));
-            if (actual is null) return null;
+            if (actual is null) return new(NexusGitHubFile.ReadStage.LeaseBusy);
             var result=await actual.WaitAsync(TimeSpan.FromSeconds(4));
-            if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core) ||
-                result.Length>NexusGitHubFile.MaxJsonChars*6+2) return null;
-            var text=System.Text.Json.JsonSerializer.Deserialize<string>(result);
-            return text is not null && text.Length<=NexusGitHubFile.MaxJsonChars ? text : null;
-        } catch { return null; }
+            if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
+                return new(NexusGitHubFile.ReadStage.Stale);
+            return NexusGitHubFile.DecodeCaptureResult(result);
+        } catch (TimeoutException) { return new(NexusGitHubFile.ReadStage.Timeout); }
+        catch { return new(NexusGitHubFile.ReadStage.ReadError); }
     }
 
     private string? FavoriteCandidate() =>

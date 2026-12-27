@@ -16,7 +16,36 @@ internal static class NexusGitHubFile
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     internal sealed record Request(string Repository, string Commit, string Path, string ApiUrl);
     internal sealed record Evidence(Request Request, string BlobSha, string Text, int Bytes);
-    internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<Task<string?>> Read);
+    internal enum ReadStage {
+        Content, Frame, Address, NotReady, ContentType, BodyShape, PreShape, FormatterShape,
+        TextShape, TextSize, Stale, LeaseBusy, Timeout, ResultInvalid, ReadError, PayloadRejected
+    }
+    internal sealed record ReadOutcome(ReadStage Stage, string? Json = null);
+    internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<Task<ReadOutcome>> Read);
+
+    // All rejection dispositions are fixed categories, never renderer text or exception details.
+    internal static ReadOutcome DecodeCaptureResult(string result) {
+        if (result.Length>MaxJsonChars*6+2) return new(ReadStage.ResultInvalid);
+        try {
+            var text=JsonSerializer.Deserialize<string>(result);
+            if (text is null || text.Length>MaxJsonChars) return new(ReadStage.ResultInvalid);
+            return text switch {
+                "NEXUS_READ_Frame" => new(ReadStage.Frame),
+                "NEXUS_READ_Address" => new(ReadStage.Address),
+                "NEXUS_READ_NotReady" => new(ReadStage.NotReady),
+                "NEXUS_READ_ContentType" => new(ReadStage.ContentType),
+                "NEXUS_READ_BodyShape" => new(ReadStage.BodyShape),
+                "NEXUS_READ_PreShape" => new(ReadStage.PreShape),
+                "NEXUS_READ_FormatterShape" => new(ReadStage.FormatterShape),
+                "NEXUS_READ_TextShape" => new(ReadStage.TextShape),
+                "NEXUS_READ_TextSize" => new(ReadStage.TextSize),
+                _ => new(ReadStage.Content,text)
+            };
+        } catch (JsonException) { return new(ReadStage.ResultInvalid); }
+    }
+
+    internal static string ReadFailureMessage(ReadStage stage) =>
+        "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_" + stage;
     // UI-thread lease follows the actual raw WebView2 task, not the caller's
     // shorter wait. A timeout cannot accumulate forgotten pending scripts.
     internal sealed class ReadFlight {
@@ -60,14 +89,16 @@ internal static class NexusGitHubFile
     // cookies, headers, arbitrary document collection or frame traversal.
     internal static string CaptureScript(Request request) => $$"""
       (() => {
-        if (window.top !== window.self || location.href !== {{JsonSerializer.Serialize(request.ApiUrl)}} ||
-            document.readyState !== 'complete' || document.contentType !== 'application/json') return null;
+        if (window.top !== window.self) return "NEXUS_READ_Frame";
+        if (location.href !== {{JsonSerializer.Serialize(request.ApiUrl)}}) return "NEXUS_READ_Address";
+        if (document.readyState !== 'complete') return "NEXUS_READ_NotReady";
+        if (document.contentType !== 'application/json') return "NEXUS_READ_ContentType";
         const body = document.body;
         if (!body || (body.childElementCount !== 1 && body.childElementCount !== 2) ||
-            body.childNodes.length !== body.childElementCount) return null;
+            body.childNodes.length !== body.childElementCount) return "NEXUS_READ_BodyShape";
         const pre = body.firstElementChild;
         if (!pre || pre.localName !== 'pre' || pre.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-            pre.childNodes.length !== 1) return null;
+            pre.childNodes.length !== 1) return "NEXUS_READ_PreShape";
         // Chromium's native JSONDocument parser can append its fixed light-DOM
         // formatter container after PRE (its UI lives in a user-agent shadow
         // root). Accept only that exact empty sibling, never read its content.
@@ -78,10 +109,11 @@ internal static class NexusGitHubFile
               formatter.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
               formatter.attributes.length !== 1 ||
               formatter.getAttribute('class') !== 'json-formatter-container' ||
-              formatter.childNodes.length !== 0) return null;
+              formatter.childNodes.length !== 0) return "NEXUS_READ_FormatterShape";
         }
         const node = pre.firstChild;
-        if (!node || node.nodeType !== 3 || node.length > {{MaxJsonChars}} || node.length === 0) return null;
+        if (!node || node.nodeType !== 3) return "NEXUS_READ_TextShape";
+        if (node.length > {{MaxJsonChars}} || node.length === 0) return "NEXUS_READ_TextSize";
         return node.data;
       })()
       """;
