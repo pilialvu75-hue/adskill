@@ -35,14 +35,17 @@ final class NexusGroupDialog {
     private final Supplier<List<Integer>> live;
     private final IntConsumer openTab;
     private final BooleanSupplier ordinaryCaptureContext;
+    private final BooleanSupplier auditForeground;
     private final SummaryLauncher summaryLauncher;
     record Summary(int[] ids, int[] presets, boolean[] members, boolean[] custom, int count) {}
     interface SummaryLauncher { void open(Summary summary, Runnable back); }
     private Dialog captureWindow;
     NexusGroupDialog(Activity host, NexusGroup group, Supplier<List<Integer>> live, IntConsumer openTab,
-                     BooleanSupplier ordinaryCaptureContext, SummaryLauncher summaryLauncher) {
+                     BooleanSupplier ordinaryCaptureContext, BooleanSupplier auditForeground,
+                     SummaryLauncher summaryLauncher) {
         this.host = host; this.group = group; this.live = live; this.openTab = openTab;
-        this.ordinaryCaptureContext = ordinaryCaptureContext; this.summaryLauncher = summaryLauncher;
+        this.ordinaryCaptureContext = ordinaryCaptureContext; this.auditForeground = auditForeground;
+        this.summaryLauncher = summaryLauncher;
     }
     private String tr(String it, String fr, String en, String es) {
         return switch (BrowserStart.language(host)) {
@@ -202,6 +205,8 @@ final class NexusGroupDialog {
                 this::confirmClearGroup);
         action(panel, dialog, tr("Permessi repository · promemoria locali", "Droits dépôt · notes locales",
                 "Repository permissions · local intentions", "Permisos repositorio · intenciones locales"), this::choosePermission);
+        action(panel, dialog, tr("Audit a due revisori · manuale", "Audit à deux relecteurs · manuel",
+                "Two-reviewer audit · manual", "Auditoría de dos revisores · manual"), this::auditHome);
         line(panel, tr("Conversazione (max 20 messaggi · solo memoria)", "Discussion (20 messages max · mémoire seule)",
                 "Conversation (max 20 messages · memory only)", "Conversación (máx. 20 mensajes · solo memoria)"));
         action(panel, dialog, tr("Scrivi il mio messaggio", "Écrire mon message", "Write my message", "Escribir mi mensaje"),
@@ -437,6 +442,247 @@ final class NexusGroupDialog {
                 }).setNegativeButton(cancel(), (dlg,w) -> workspace()).create();
         secure(d); d.show(); secure(d);
     }
+    // Audit dialogs are always secure, even when ordinary group screenshots
+    // are enabled. All source/recipient identity is the owner-selected local
+    // tab serial; no browser document, title, account or clipboard is read.
+    private boolean auditActive() { return active() && auditForeground.getAsBoolean(); }
+    private String auditChanged() {
+        return tr("Audit assente o autorizzazioni/schede cambiate. Riprova.",
+                "Audit absent ou autorisations/onglets modifiés. Réessayez.",
+                "Audit missing or permissions/tabs changed. Try again.",
+                "Auditoría ausente o permisos/pestañas cambiados. Reintenta.");
+    }
+    private void auditNotice() { if (auditActive()) { notice(auditChanged()); workspace(); } }
+    private String auditWarning() {
+        return manualWarning() + "\n" + tr(
+                "Due schede distinte, identità non verificate. Nessun accesso al repository. Le risposte sono incollate da te; nessun verdetto automatico.",
+                "Deux onglets distincts, identités non vérifiées. Aucun accès au dépôt. Vous collez les réponses ; aucun verdict automatique.",
+                "Two distinct tabs, identities unverified. No repository access. You paste the responses; no automatic verdict.",
+                "Dos pestañas distintas, identidades no verificadas. Sin acceso al repositorio. Pegas las respuestas; sin veredicto automático.");
+    }
+    private LinearLayout auditPanel() {
+        var panel = new LinearLayout(host);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(16, 8, 16, 12);
+        return panel;
+    }
+    private ScrollView auditScroll(LinearLayout panel) {
+        var scroll = new ScrollView(host);
+        scroll.setSaveEnabled(false);
+        scroll.addView(panel);
+        return scroll;
+    }
+    private void showAudit(AlertDialog dialog) {
+        if (!auditActive()) return;
+        secure(dialog); dialog.show(); secure(dialog);
+    }
+    private String auditMemberLabel(NexusGroup.AuditMember member) {
+        return tr("Scheda ", "Onglet ", "Tab ", "Pestaña ") + member.serial()
+                + (!member.customLabel().isEmpty() ? " · " + member.customLabel()
+                    : member.alias() == NexusGroup.Alias.NONE ? "" : " · " + aliasName(member.alias()));
+    }
+    private String auditPacket(NexusGroup.AuditBrief packet) {
+        // Exactly the same canonical brief to both reviewer slots. The local
+        // recipient label is deliberately outside the copied packet.
+        return "Nexus manual audit v1\nRepository: " + packet.repository()
+                + "\nCommit: " + packet.commit() + "\nSHA-256: " + packet.sha256()
+                + "\n\n" + packet.brief();
+    }
+    private void auditHome() {
+        if (!auditActive()) return;
+        var progress = group.auditProgress(live.get());
+        if (progress == null) { auditStart(); return; }
+        var packet = progress.brief();
+        var panel = auditPanel();
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Audit manuale", "Audit manuel", "Manual audit", "Auditoría manual"))
+                .setView(auditScroll(panel))
+                .setNegativeButton(tr("Indietro", "Retour", "Back", "Atrás"), (dlg,w) -> workspace())
+                .setPositiveButton(tr("Annulla audit", "Annuler l’audit", "Cancel audit", "Cancelar auditoría"),
+                        (dlg,w) -> auditCancel(packet)).create();
+        line(panel, auditWarning());
+        line(panel, auditPacket(packet));
+        auditSlot(panel, d, packet, progress.a(), progress.copiedA(), progress.reviewedA());
+        auditSlot(panel, d, packet, progress.b(), progress.copiedB(), progress.reviewedB());
+        if (progress.reviewedA() && progress.reviewedB()) {
+            action(panel, d, tr("Confronta le due risposte", "Comparer les deux réponses",
+                    "Compare both responses", "Comparar las dos respuestas"), () -> auditCompare(packet));
+        } else {
+            line(panel, tr("Il confronto è disponibile solo dopo entrambe le risposte.",
+                    "La comparaison est disponible après les deux réponses.",
+                    "Comparison is available only after both responses.",
+                    "La comparación está disponible tras ambas respuestas."));
+        }
+        d.setOnDismissListener(ignored -> panel.removeAllViews());
+        showAudit(d);
+    }
+    private void auditSlot(LinearLayout panel, AlertDialog dialog, NexusGroup.AuditBrief packet,
+                           NexusGroup.AuditMember member, boolean copied, boolean reviewed) {
+        line(panel, auditMemberLabel(member) + " · " + (reviewed
+                ? tr("risposta acquisita (da te)", "réponse ajoutée (par vous)", "response added (by you)", "respuesta añadida (por ti)")
+                : copied
+                ? tr("brief copiato, invio non verificato", "brief copié, envoi non vérifié", "brief copied, send unverified", "brief copiado, envío no verificado")
+                : tr("brief da copiare", "brief à copier", "brief to copy", "brief por copiar")));
+        if (reviewed) return;
+        action(panel, dialog, tr("Prepara copia → ", "Préparer copie → ", "Prepare copy → ", "Preparar copia → ")
+                + auditMemberLabel(member), () -> auditPrepare(packet, member));
+        var input = action(panel, dialog, tr("Importa risposta ← ", "Importer réponse ← ",
+                "Import response ← ", "Importar respuesta ← ") + auditMemberLabel(member),
+                () -> auditImport(packet, member));
+        input.setEnabled(copied);
+    }
+    private void auditStart() {
+        if (!auditActive()) return;
+        var panel = auditPanel();
+        var repo = manualInput(141);
+        repo.setSingleLine(true); repo.setHint("owner/repository");
+        var commit = manualInput(41);
+        commit.setSingleLine(true); commit.setHint("SHA-1 (40 hex)");
+        var brief = manualInput(2001);
+        brief.setHint(tr("Brief / evidenze scelte", "Brief / éléments choisis", "Brief / chosen evidence", "Brief / evidencia elegida"));
+        line(panel, auditWarning());
+        line(panel, tr("Repository e commit esatti; massimo 2000 caratteri di brief. Entrambi i revisori devono già avere l’intento locale Lettura / audit.",
+                "Dépôt et commit exacts ; 2000 caractères maximum. Les deux relecteurs doivent déjà avoir l’intention locale Lecture / audit.",
+                "Exact repository and commit; maximum 2000 brief characters. Both reviewers must already have the local Read / audit intention.",
+                "Repositorio y commit exactos; máximo 2000 caracteres. Ambos revisores deben tener la intención local Lectura / auditoría."));
+        panel.addView(repo); panel.addView(commit); panel.addView(brief);
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Nuovo audit manuale", "Nouvel audit manuel", "New manual audit", "Nueva auditoría manual"))
+                .setView(auditScroll(panel))
+                .setNegativeButton(cancel(), (dlg,w) -> workspace())
+                .setPositiveButton(tr("Scegli revisori", "Choisir les relecteurs", "Choose reviewers", "Elegir revisores"),
+                        (dlg,w) -> {
+                            if (!auditActive()) return;
+                            String r = repo.getText().toString().trim();
+                            String c = commit.getText().toString().trim();
+                            String b = brief.getText().toString();
+                            if (!NexusGroup.repositoryValid(r) || !c.matches("[0-9a-fA-F]{40}") || b.length() > 2000) {
+                                auditNotice(); return;
+                            }
+                            auditChooseReviewers(r, c, b);
+                        }).create();
+        d.setOnDismissListener(ignored -> { repo.setText(""); commit.setText(""); brief.setText(""); panel.removeAllViews(); });
+        showAudit(d);
+    }
+    private void auditChooseReviewers(String repository, String commit, String brief) {
+        if (!auditActive()) return;
+        var now = live.get();
+        var ids = new ArrayList<Integer>();
+        for (int id : group.participants(now)) {
+            if (group.hasIntent(id, repository, NexusGroup.Scope.AUDIT_READ, now)) ids.add(id);
+        }
+        if (ids.size() < 2) {
+            notice(tr("Servono due schede con Lettura / audit già indicato per il repository.",
+                    "Deux onglets avec Lecture / audit sont requis pour ce dépôt.",
+                    "Two tabs with existing Read / audit intention are required for this repository.",
+                    "Se requieren dos pestañas con Lectura / auditoría para este repositorio."));
+            workspace(); return;
+        }
+        var selected = new LinkedHashSet<Integer>();
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Scegli esattamente due schede distinte", "Choisir exactement deux onglets distincts",
+                        "Choose exactly two distinct tabs", "Elegir exactamente dos pestañas distintas"))
+                .setMultiChoiceItems(ids.stream().map(this::label).toArray(String[]::new),
+                        new boolean[ids.size()], (dlg, which, checked) -> {
+                            if (checked) selected.add(ids.get(which)); else selected.remove(ids.get(which));
+                        })
+                .setNegativeButton(cancel(), (dlg,w) -> workspace())
+                .setPositiveButton(tr("Blocca il brief", "Figer le brief", "Freeze brief", "Fijar brief"), (dlg,w) -> {
+                    if (!auditActive()) return;
+                    if (selected.size() != 2) { auditNotice(); return; }
+                    var ordered = new ArrayList<>(selected);
+                    var packet = group.startAudit(repository, commit, brief, ordered.get(0), ordered.get(1), live.get());
+                    if (packet == null) auditNotice(); else auditHome();
+                }).create();
+        showAudit(d);
+    }
+    private void auditPrepare(NexusGroup.AuditBrief original, NexusGroup.AuditMember member) {
+        if (!auditActive()) return;
+        var packet = group.prepareAuditBrief(original.id(), original.sha256(), member.serial(), live.get());
+        if (packet == null) { auditNotice(); return; }
+        var panel = auditPanel();
+        line(panel, auditWarning());
+        line(panel, auditPacket(packet));
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Anteprima → ", "Aperçu → ", "Preview → ", "Vista previa → ") + auditMemberLabel(member))
+                .setView(auditScroll(panel)).setNegativeButton(cancel(), (dlg,w) -> auditHome())
+                .setPositiveButton(tr("Copia e apri scheda", "Copier et ouvrir l’onglet", "Copy and open tab",
+                        "Copiar y abrir pestaña"), (dlg,w) -> {
+                    if (!auditActive()) return;
+                    var clipboard = host.getSystemService(ClipboardManager.class);
+                    if (clipboard == null) { auditNotice(); return; }
+                    var clip = ClipData.newPlainText("Nexus audit", auditPacket(packet));
+                    var extras = new PersistableBundle();
+                    extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                    clip.getDescription().setExtras(extras);
+                    // Recheck immediately before the single explicit clipboard operation.
+                    if (!auditActive() || !group.auditBriefCurrent(packet.id(), packet.sha256(), member.serial(), live.get())) {
+                        auditNotice(); return;
+                    }
+                    try { clipboard.setPrimaryClip(clip); }
+                    catch (RuntimeException error) { auditNotice(); return; }
+                    if (!auditActive() || !group.recordAuditCopy(packet.id(), packet.sha256(), member.serial(), live.get())) {
+                        auditNotice(); return;
+                    }
+                    openTab.accept(member.serial());
+                    notice(tr("Copiato. Incolla tu, se vuoi.", "Copié. Collez vous-même si vous le souhaitez.",
+                            "Copied. Paste yourself if you want.", "Copiado. Pega tú si quieres."));
+                }).create();
+        d.setOnDismissListener(ignored -> panel.removeAllViews());
+        showAudit(d);
+    }
+    private void auditImport(NexusGroup.AuditBrief packet, NexusGroup.AuditMember member) {
+        if (!auditActive()) return;
+        var current = group.auditProgress(live.get());
+        if (current == null || current.brief().id() != packet.id()
+                || !current.brief().sha256().equals(packet.sha256())
+                || !(current.a().equals(member) && current.copiedA() && !current.reviewedA()
+                    || current.b().equals(member) && current.copiedB() && !current.reviewedB())) {
+            auditNotice(); return;
+        }
+        var input = manualInput(2001);
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Risposta indicata da te ← ", "Réponse indiquée par vous ← ",
+                        "Response indicated by you ← ", "Respuesta indicada por ti ← ") + auditMemberLabel(member))
+                .setMessage(auditWarning()).setView(input)
+                .setNegativeButton(cancel(), (dlg,w) -> auditHome())
+                .setPositiveButton(tr("Accetta risposta", "Accepter réponse", "Accept response", "Aceptar respuesta"), (dlg,w) -> {
+                    if (!auditActive()) return;
+                    // The owner pastes text manually. No clipboard read and no
+                    // acceptance if current scope/member/brief/copy is invalid.
+                    boolean accepted = group.importCopiedAuditReview(packet.id(), packet.sha256(), member.serial(),
+                            input.getText().toString(), live.get());
+                    input.setText("");
+                    if (!accepted) auditNotice(); else auditHome();
+                }).create();
+        d.setOnDismissListener(ignored -> input.setText(""));
+        showAudit(d);
+    }
+    private void auditCompare(NexusGroup.AuditBrief packet) {
+        if (!auditActive()) return;
+        var pair = group.auditPair(packet.id(), packet.sha256(), live.get());
+        if (pair == null) { auditNotice(); return; }
+        var panel = auditPanel();
+        line(panel, auditWarning());
+        line(panel, auditPacket(pair.brief()));
+        line(panel, auditMemberLabel(pair.reviewerA().member()) + "\n" + pair.reviewerA().ownerImportedText());
+        line(panel, auditMemberLabel(pair.reviewerB().member()) + "\n" + pair.reviewerB().ownerImportedText());
+        var d = new AlertDialog.Builder(host)
+                .setTitle(tr("Confronto manuale · due risposte", "Comparaison manuelle · deux réponses",
+                        "Manual comparison · two responses", "Comparación manual · dos respuestas"))
+                .setView(auditScroll(panel))
+                .setPositiveButton(tr("Indietro", "Retour", "Back", "Atrás"), (dlg,w) -> auditHome()).create();
+        d.setOnDismissListener(ignored -> panel.removeAllViews());
+        showAudit(d);
+    }
+    private void auditCancel(NexusGroup.AuditBrief packet) {
+        if (!auditActive()) return;
+        var current = group.auditProgress(live.get());
+        if (current != null && current.brief().id() == packet.id()
+                && current.brief().sha256().equals(packet.sha256())) group.cancelAudit();
+        workspace();
+    }
+
     private String scopeLabel(NexusGroup.Scope scope) {
         return switch (scope) {
             case AUDIT_READ -> tr("Lettura / audit", "Lecture / audit", "Read / audit", "Lectura / auditoría");

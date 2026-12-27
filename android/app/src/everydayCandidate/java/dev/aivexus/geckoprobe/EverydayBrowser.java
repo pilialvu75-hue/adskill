@@ -511,7 +511,9 @@ public final class EverydayBrowser extends Activity {
                     for (var entry : tabs.entrySet()) {
                         if (entry.getValue().label == id) { chooseTab(entry.getKey()); return; }
                     }
-                }, this::nexusOrdinaryCaptureContext, this::launchNexusSummary);
+                }, this::nexusOrdinaryCaptureContext,
+                () -> visible && !isFinishing() && !isDestroyed() && session != null && tabs.containsKey(session),
+                this::launchNexusSummary);
         nexusInterface.show();
     }
 
