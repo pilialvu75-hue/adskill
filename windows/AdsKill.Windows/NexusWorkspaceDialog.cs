@@ -49,6 +49,7 @@ internal sealed class NexusWorkspaceDialog : Form
         }
         panel.Controls.Add(Row(_scopes.Values.Cast<Control>().ToArray()));
         panel.Controls.Add(Row(ActionButton("Salva intenti in memoria", SaveIntents),ActionButton("Revoca tutto", RevokeIntents)));
+        panel.Controls.Add(Row(ActionButton("Audit a due (manuale)", OpenAudit)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
         _role.SelectedIndex = 0;
@@ -173,6 +174,209 @@ internal sealed class NexusWorkspaceDialog : Form
             _loadedScopes != (member,repo.ToLowerInvariant())) { Info("Prima leggi gli intenti per questa scheda e repository."); return; }
         if (!_group.ReplaceIntents(member,repo,_scopes.Where(p=>p.Value.Checked).Select(p=>p.Key),_live())) { Info("Limite locale o scheda assente."); return; }
         Notice("Intenzioni salvate solo in memoria.");
+    }
+    private static string AuditMemberName(NexusGroup.AuditMember member) =>
+        "Scheda " + member.Serial + LabelSuffix(member.Label, member.CustomLabel);
+
+    // Keep an invalid over-limit paste invalid, rather than silently truncating
+    // into an admissible packet. This is intentionally one character over the
+    // model limit; nothing is retrieved from the clipboard or browser.
+    private static TextBox AuditInput(string name, int maximum, bool multiline = false) => new() {
+        Width = 620, Height = multiline ? 125 : 28, Multiline = multiline,
+        ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None,
+        MaxLength = maximum + 1, AccessibleName = name, PlaceholderText = name
+    };
+    private static Label AuditLine(string text) => new() {
+        Text = text, AutoSize = true, UseMnemonic = false, MaximumSize = new(620,0), Margin = new(3,8,3,3)
+    };
+    // Not a selectable text control: the one application clipboard route is the
+    // checked, explicitly confirmed CopyBrief action below.
+    private static Panel AuditDisplay(string text, int height = 145)
+    {
+        var display = new Panel { Width = 620, Height = height, AutoScroll = true, BorderStyle = BorderStyle.FixedSingle };
+        var label = AuditLine(text); label.MaximumSize = new(590,0); label.Location = new(5,5);
+        display.Controls.Add(label);
+        return display;
+    }
+    // Clear only controls owned by this transient audit window. This does not
+    // touch the system clipboard or read any browser state.
+    private static void ClearAuditText(Control control)
+    {
+        if (control is Label or TextBox) control.Text = "";
+        foreach (Control child in control.Controls) ClearAuditText(child);
+    }
+    private static FlowLayoutPanel AuditPanel(Form dialog)
+    {
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, AutoScroll = true, Padding = new(12) };
+        dialog.Controls.Add(panel);
+        return panel;
+    }
+    private static Form AuditWindow(string title, int height = 640) => new() {
+        Text = title, Width = 705, Height = height, MinimumSize = new(675,420),
+        StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false
+    };
+    private void OpenAudit()
+    {
+        var state = _group.GetAuditStatus(_live());
+        if (state is null) {
+            var ids = _group.Participants(_live());
+            if (ids.Count < 2) { Info("Seleziona almeno due schede del gruppo."); return; }
+            using var setup = AuditWindow("Nuovo audit a due · solo locale", 560);
+            var panel = AuditPanel(setup);
+            panel.Controls.Add(AuditLine("Due schede distinte. Prima abilita Lettura / audit per ciascuna nel repository esatto. Sono solo intenti locali, non accessi GitHub."));
+            var a = Choice("Revisore A"); var b = Choice("Revisore B");
+            foreach (var id in ids) {
+                a.Items.Add(new Member(id,NameFor(id))); b.Items.Add(new Member(id,NameFor(id)));
+            }
+            panel.Controls.Add(Row(AuditLine("A"),a,AuditLine("B"),b));
+            var repo = AuditInput("owner/repository",140); var commit = AuditInput("Commit esatto (40 caratteri esadecimali)",40);
+            var brief = AuditInput("Brief ed evidenza scelti da te (max 2000 caratteri)",2000,true);
+            panel.Controls.Add(repo); panel.Controls.Add(commit); panel.Controls.Add(AuditLine(Warning)); panel.Controls.Add(brief);
+            panel.Controls.Add(Row(ActionButton("Fissa brief", () => {
+                if (Selected(a) is not int first || Selected(b) is not int second ||
+                    _group.StartAudit(repo.Text,commit.Text,brief.Text,first,second,_live()) is null) {
+                    MessageBox.Show(setup,"Scegli due schede distinte ancora aperte con intento Lettura/audit sul repository esatto. Verifica commit e testo.","AIVEXUS Nexus",
+                        MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    return;
+                }
+                setup.DialogResult = DialogResult.OK;
+            }), ActionButton("Annulla",setup.Close)));
+            if (setup.ShowDialog(this) != DialogResult.OK) return;
+            state = _group.GetAuditStatus(_live());
+            if (state is null) { Info("Audit non più valido."); return; }
+        }
+        ShowAudit(state);
+    }
+    private static string AuditPacketText(NexusGroup.AuditBrief packet) =>
+        "Repository: " + packet.Repository + "\r\nCommit: " + packet.Commit +
+        "\r\nSHA256 brief: " + packet.Sha256 +
+        "\r\n\r\nEsegui una revisione indipendente del brief. Indica prove, problemi e incertezze.\r\n\r\n" + packet.Brief;
+
+    private void ShowAudit(NexusGroup.AuditStatus initial)
+    {
+        using var dialog = AuditWindow("Audit a due · risposte inserite da te");
+        var panel = AuditPanel(dialog);
+        panel.Controls.Add(AuditLine("Nessuna identità è verificata. Copia lo stesso brief in ciascuna scheda, incolla e invia tu. Torna in Nexus per importare separatamente le risposte."));
+        var briefDisplay = AuditDisplay(AuditPacketText(initial.Brief)); panel.Controls.Add(briefDisplay);
+        var auditActions = new List<Control>();
+        var status = AuditLine(""); panel.Controls.Add(status);
+        var id = initial.Brief.Id; var digest = initial.Brief.Sha256;
+        bool opened = false;
+        NexusGroup.AuditStatus? Current()
+        {
+            var current = _group.GetAuditStatus(_live());
+            if (current is not null && current.Brief.Id == id && current.Brief.Sha256 == digest) return current;
+            ClearAuditText(briefDisplay);
+            briefDisplay.Visible = false;
+            foreach (var action in auditActions) action.Enabled = false;
+            status.Text = "Audit revocato, scaduto o sostituito. Chiudi questa finestra.";
+            return null;
+        }
+        void Refresh()
+        {
+            if (Current() is not { } current) return;
+            status.Text = "A · " + AuditMemberName(current.A) +
+                (current.ImportedA ? " · risposta importata" : current.CopiedA ? " · brief copiato localmente" : current.PreparedA ? " · preparato, non copiato" : " · da preparare") +
+                "\r\nB · " + AuditMemberName(current.B) +
+                (current.ImportedB ? " · risposta importata" : current.CopiedB ? " · brief copiato localmente" : current.PreparedB ? " · preparato, non copiato" : " · da preparare");
+        }
+        void CopyBrief(NexusGroup.AuditMember member)
+        {
+            if (Current() is not { } current) return;
+            using var preview = AuditWindow("Anteprima → " + AuditMemberName(member), 470);
+            var body = AuditPanel(preview);
+            body.Controls.Add(AuditLine(Warning)); body.Controls.Add(AuditDisplay(AuditPacketText(current.Brief),220));
+            body.Controls.Add(Row(ActionButton("Conferma copia e apri scheda", () => preview.DialogResult = DialogResult.OK),
+                ActionButton("Annulla",preview.Close)));
+            preview.Activated += (_,_) => {
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; preview.Close(); }
+            };
+            var confirmation = preview.ShowDialog(dialog);
+            ClearAuditText(body);
+            if (Current() is null || confirmation != DialogResult.OK) return;
+            // Bind the live opaque recipient and exact packet again *after* the
+            // modal preview, then recheck read intentions immediately before copy.
+            var live = _live();
+            var prepared = _group.PrepareAuditBrief(id,digest,member.Serial,live);
+            if (prepared is null || prepared != current.Brief || !_group.AuditBriefCurrent(id,digest,member.Serial,_live())) { Refresh(); return; }
+            try { Clipboard.SetText(AuditPacketText(prepared)); }
+            catch (System.Runtime.InteropServices.ExternalException) {
+                Refresh();
+                if (Current() is not null) status.Text += "\r\nAppunti non disponibili. Nessun invio; riprova.";
+                return;
+            }
+            if (!_group.RecordAuditCopy(id,digest,member.Serial,_live())) { Refresh(); return; }
+            if (_open(member.Serial)) { opened = true; dialog.Close(); }
+            else status.Text = "Brief copiato, scheda non disponibile. Nessun invio automatico.";
+        }
+        void Import(NexusGroup.AuditMember member)
+        {
+            if (Current() is not { } current) return;
+            bool copied = member.Serial == current.A.Serial ? current.CopiedA : current.CopiedB;
+            bool imported = member.Serial == current.A.Serial ? current.ImportedA : current.ImportedB;
+            if (!copied || imported) { status.Text = "Prima copia il brief per questa scheda; una sola risposta per revisore."; return; }
+            using var entry = AuditWindow("Importa manualmente → " + AuditMemberName(member),435);
+            var body = AuditPanel(entry);
+            body.Controls.Add(AuditLine("Incolla tu la risposta di questa scheda al brief indicato. Fonte e indipendenza sono dichiarate da te, non verificate."));
+            body.Controls.Add(AuditLine("SHA256 brief: "+digest)); body.Controls.Add(AuditLine(Warning));
+            var response = AuditInput("Risposta (max 2000 caratteri)",2000,true); body.Controls.Add(response);
+            body.Controls.Add(Row(ActionButton("Importa risposta dichiarata", () => {
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; entry.Close(); return; }
+                if (!_group.ImportAuditReview(id,digest,member.Serial,response.Text,_live())) {
+                    if (Current() is null) { ClearAuditText(body); body.Enabled = false; entry.Close(); return; }
+                    MessageBox.Show(entry,"Audit non più valido oppure testo non idoneo. Nessuna risposta aggiunta.","AIVEXUS Nexus",
+                        MessageBoxButtons.OK,MessageBoxIcon.Information); return;
+                }
+                entry.DialogResult = DialogResult.OK;
+            }), ActionButton("Annulla",entry.Close)));
+            entry.Activated += (_,_) => {
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; entry.Close(); }
+            };
+            entry.ShowDialog(dialog); ClearAuditText(body); Refresh();
+        }
+        void Compare()
+        {
+            if (Current() is null) return;
+            var pair = _group.GetAuditPair(id,digest,_live());
+            if (pair is null) { if (Current() is not null) status.Text = "Importa entrambe le risposte indipendenti prima di confrontarle."; return; }
+            using var comparison = AuditWindow("Confronto A/B · fonti dichiarate");
+            var body = AuditPanel(comparison);
+            body.Controls.Add(AuditLine("A · "+AuditMemberName(pair.ReviewerA.Member)));
+            body.Controls.Add(AuditDisplay(pair.ReviewerA.OwnerImportedText,145));
+            body.Controls.Add(AuditLine("B · "+AuditMemberName(pair.ReviewerB.Member)));
+            body.Controls.Add(AuditDisplay(pair.ReviewerB.OwnerImportedText,145));
+            body.Controls.Add(AuditLine("Confronto manuale: nessun verdetto o modifica automatica."));
+            var agreement = AuditInput("Accordi (scrivi tu)",2000,true);
+            var dissent = AuditInput("Divergenze (scrivi tu)",2000,true);
+            body.Controls.Add(agreement); body.Controls.Add(dissent);
+            body.Controls.Add(Row(ActionButton("Controlla sintesi locale", () => {
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; comparison.Close(); return; }
+                var result = _group.ReconcileAudit(id,digest,agreement.Text,dissent.Text,_live());
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; comparison.Close(); return; }
+                MessageBox.Show(comparison,result is null ? "Audit non valido o sintesi non idonea."
+                    : "Limiti e testo accettati. Non è un verdetto verificato; sintesi non salvata né inviata.","AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            }),ActionButton("Chiudi",comparison.Close)));
+            comparison.Activated += (_,_) => {
+                if (Current() is null) { ClearAuditText(body); body.Enabled = false; comparison.Close(); }
+            };
+            comparison.ShowDialog(dialog); ClearAuditText(body); Refresh();
+        }
+        void AddActions(params Control[] controls)
+        {
+            auditActions.AddRange(controls); panel.Controls.Add(Row(controls));
+        }
+        AddActions(ActionButton("Copia brief → A", () => CopyBrief(initial.A)), ActionButton("Importa risposta A", () => Import(initial.A)));
+        AddActions(ActionButton("Copia brief → B", () => CopyBrief(initial.B)), ActionButton("Importa risposta B", () => Import(initial.B)));
+        AddActions(ActionButton("Confronta A/B",Compare), ActionButton("Annulla audit", () => {
+            if (Current() is not null && MessageBox.Show(dialog,"Eliminare l'audit locale e le risposte importate?","AIVEXUS Nexus",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2) == DialogResult.Yes &&
+                Current() is not null) { _group.CancelAudit(); Refresh(); dialog.Close(); }
+        }));
+        panel.Controls.Add(ActionButton("Chiudi (mantieni audit)",dialog.Close));
+        dialog.Activated += (_,_) => Refresh();
+        Refresh(); dialog.ShowDialog(this); ClearAuditText(briefDisplay); ClearAuditText(status);
+        if (opened) Close();
     }
     private void RevokeIntents()
     {
