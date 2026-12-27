@@ -759,7 +759,7 @@ Add-Type -TypeDefinition $native
             $statusHandle=[IntPtr]$statusNode.Current.NativeWindowHandle
             if ($statusHandle -ne [IntPtr]::Zero) {
                 $readStatus=[SavedSitesSmoke]::Text($statusHandle)
-                foreach($stage in @('Frame','Address','NotReady','ContentType','BodyShape','PreShape','FormatterShape','TextShape','TextSize','Stale','LeaseBusy','Timeout','ResultInvalid','ReadError','PayloadRejected')) {
+                foreach($stage in @('ResponseUnavailable','ResponseMetadata','ResponseSize','ResponseEncoding','Stale','LeaseBusy','Timeout','ReadError','PayloadRejected')) {
                     if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$stage)) {throw ('NEXUS_CAPTURE_'+$stage)}
                 }
             }

@@ -263,7 +263,7 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(recipient);
         var consent=new CheckBox{Text="Confermo: repository e file pubblici, nessuna credenziale o dato privato.",AutoSize=true};
         panel.Controls.Add(consent);
-        var status=AuditLine("Leggeremo solo la risposta JSON della pagina esatta già aperta, senza richieste aggiuntive.");
+        var status=AuditLine("Leggeremo solo la risposta JSON già ricevuta della pagina esatta; è necessaria una lunghezza piccola verificabile e nessuna compressione. Nessuna richiesta aggiuntiva.");
         status.AccessibleName="Esito lettura file pubblico";panel.Controls.Add(status);
         var capture=new Button{Text="Leggi questo file (max 8 KiB)",AutoSize=true};
         panel.Controls.Add(Row(capture,ActionButton("Annulla",dialog.Close)));

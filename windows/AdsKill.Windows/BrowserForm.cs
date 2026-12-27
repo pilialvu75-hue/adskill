@@ -250,7 +250,8 @@ internal sealed class BrowserTab : UserControl
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
     private string? _completedDocument;
     private GitHubFileDocument? _gitHubFileDocument, _gitHubFileCandidate;
-    private readonly NexusGitHubFile.ReadFlight _gitHubFileRead = new();
+    private readonly NexusGitHubFile.ReadFlight<NexusGitHubFile.ReadOutcome> _gitHubFileRead = new();
+    private readonly NexusGitHubFile.ResponseReceipt<CoreWebView2WebResourceResponseView> _publicResponse = new();
     private readonly NexusGitHubFile.Request? _publicFileRequest;
     private bool _publicProfileReady,_publicNavigationSent,_publicNavigationAccepted,_publicDocumentRequestSeen,_publicAuthBlocked;
     private static int _publicProfileInUse;
@@ -380,10 +381,29 @@ internal sealed class BrowserTab : UserControl
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
-                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;_gitHubFileDocument=null;};
-                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;_gitHubFileDocument=null;};
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;_gitHubFileDocument=null;_publicResponse.Invalidate();};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;_gitHubFileDocument=null;_publicResponse.Invalidate();};
+                // Dedicated one-file profile only. Observe metadata of its
+                // exact response, never request headers/cookies or body here.
+                core.WebResourceResponseReceived+=(_,e)=>{
+                    try {
+                        if (e.Request.Uri!=_publicFileRequest!.ApiUrl) return;
+                        if (!_publicProfileReady || _publicAuthBlocked || !_publicDocumentRequestSeen ||
+                            !VerifiedPublicProfile(core) || !_publicResponse.BeginResponse(_gitHubFileCandidate) ||
+                            e.Request.Method!="GET" || e.Response.StatusCode!=200) {
+                            _publicResponse.Invalidate();return;
+                        }
+                        var response=e.Response;
+                        var headers=response.Headers;
+                        if (!TrySingleHeader(headers,"Content-Type",out var type) ||
+                            !TrySingleHeader(headers,"Content-Length",out var length) ||
+                            !TrySingleHeader(headers,"Content-Encoding",out var encoding)) return;
+                        _publicResponse.Record(response,NexusGitHubFile.AdmitResponseLength(type,length,encoding,headers.Contains("Transfer-Encoding")));
+                    } catch { _publicResponse.Invalidate(); }
+                };
             }
             core.NavigationStarting += (_, e) => {
+                if (IsPublicAuditTab && _publicNavigationAccepted) _publicResponse.Invalidate();
                 _gitHubFileDocument=null;_gitHubFileCandidate=null;
                 if (_publicFileRequest is { } pinned) {
                     if (!_publicProfileReady || _publicAuthBlocked || !NexusGitHubFile.CanNavigatePinned(pinned,e.Uri,
@@ -441,12 +461,16 @@ internal sealed class BrowserTab : UserControl
                     if (!_publicProfileReady || _publicAuthBlocked || !_publicNavigationSent ||
                         !NexusGitHubFile.CanLoadPinned(pinned,e.Request.Uri,e.Request.Method,
                           e.ResourceContext==CoreWebView2WebResourceContext.Document,_publicDocumentRequestSeen)) {
+                        if (e.Request.Uri==pinned.ApiUrl) _publicResponse.Invalidate();
                         e.Response=env.CreateWebResourceResponse(null,403,"Navigation denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");return;
                     }
                     _publicDocumentRequestSeen=true;
                 }
                 if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
-                    BrowserAddress.Origin(document!) == _approvedOrigin) return;
+                    BrowserAddress.Origin(document!) == _approvedOrigin) {
+                    if (IsPublicAuditTab) _publicResponse.NoteAllowed(_gitHubFileCandidate);
+                    return;
+                }
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
                     "Content-Type: text/plain\r\nCache-Control: no-store\r\n");
             };
@@ -564,22 +588,48 @@ internal sealed class BrowserTab : UserControl
 
     internal bool IsCurrentGitHubFile(GitHubFileDocument doc) =>
         IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && !IsDisposed && !Disposing && !_isBlank && ReferenceEquals(_gitHubFileDocument,doc) &&
+        _publicResponse.IsBound(doc) &&
         _view.CoreWebView2 is { } core && VerifiedPublicProfile(core) && NexusGitHubFile.IsCurrentDocument(doc.Request,core.Source,
             _completedDocument,_address.Text,HasApprovedDocument(core),Visible,true,
             _lastTopLevelNavigation,doc.NavigationId);
 
+    private static bool TrySingleHeader(CoreWebView2HttpResponseHeaders headers,string name,out string? value) {
+        value=null;
+        if (!headers.Contains(name)) return true;
+        using var iter=headers.GetHeaders(name);
+        if (!iter.MoveNext()) return false;
+        var item=iter.Current;
+        if (!string.Equals(item.Key,name,StringComparison.OrdinalIgnoreCase) || iter.MoveNext()) return false;
+        // A combined duplicate header value is rejected by the strict value
+        // grammar. No enumeration of unrelated headers or raw logging.
+        value=item.Value;
+        return true;
+    }
+
     internal async Task<NexusGitHubFile.ReadOutcome> ReadGitHubFile(GitHubFileDocument doc) {
         if (!IsCurrentGitHubFile(doc) || _view.CoreWebView2 is not { } core) return new(NexusGitHubFile.ReadStage.Stale);
+        var stage=_publicResponse.Select(doc,out var response,out var length);
+        if (stage!=NexusGitHubFile.ReadStage.Content || response is null)
+            return new(stage==NexusGitHubFile.ReadStage.Content?NexusGitHubFile.ReadStage.ResponseUnavailable:stage);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        var cancel=deadline.Token;
         try {
-            // Exactly one explicit read of a small text node on the exact API
-            // document. No new request. Reject every other page/DOM shape.
-            var actual=_gitHubFileRead.TryBegin(()=>core.ExecuteScriptAsync(NexusGitHubFile.CaptureScript(doc.Request)));
+            // User click is the only content access. Open the already-received
+            // eligible response, not a script, fetch or a fresh navigation.
+            var actual=_gitHubFileRead.TryBegin(async ()=>{
+                using var stream=await response.GetContentAsync();
+                if (stream is null) return new(NexusGitHubFile.ReadStage.ResponseUnavailable);
+                if (cancel.IsCancellationRequested) return new(NexusGitHubFile.ReadStage.Timeout);
+                if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
+                    return new(NexusGitHubFile.ReadStage.Stale);
+                return await Task.Run(()=>NexusGitHubFile.ReadBoundedResponse(stream,length,cancel));
+            });
             if (actual is null) return new(NexusGitHubFile.ReadStage.LeaseBusy);
-            var result=await actual.WaitAsync(TimeSpan.FromSeconds(4));
+            var outcome=await actual.WaitAsync(TimeSpan.FromSeconds(4));
             if (!IsCurrentGitHubFile(doc) || !ReferenceEquals(_view.CoreWebView2,core))
                 return new(NexusGitHubFile.ReadStage.Stale);
-            return NexusGitHubFile.DecodeCaptureResult(result);
-        } catch (TimeoutException) { return new(NexusGitHubFile.ReadStage.Timeout); }
+            return cancel.IsCancellationRequested?new(NexusGitHubFile.ReadStage.Timeout):outcome;
+        } catch (TimeoutException) { deadline.Cancel();return new(NexusGitHubFile.ReadStage.Timeout); }
         catch { return new(NexusGitHubFile.ReadStage.ReadError); }
     }
 

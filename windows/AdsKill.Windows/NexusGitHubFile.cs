@@ -17,45 +17,90 @@ internal static class NexusGitHubFile
     internal sealed record Request(string Repository, string Commit, string Path, string ApiUrl);
     internal sealed record Evidence(Request Request, string BlobSha, string Text, int Bytes);
     internal enum ReadStage {
-        Content, Frame, Address, NotReady, ContentType, BodyShape, PreShape, FormatterShape,
-        TextShape, TextSize, Stale, LeaseBusy, Timeout, ResultInvalid, ReadError, PayloadRejected
+        Content, ResponseUnavailable, ResponseMetadata, ResponseSize, ResponseEncoding,
+        Stale, LeaseBusy, Timeout, ReadError, PayloadRejected
     }
     internal sealed record ReadOutcome(ReadStage Stage, string? Json = null);
     internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<Task<ReadOutcome>> Read);
 
-    // All rejection dispositions are fixed categories, never renderer text or exception details.
-    internal static ReadOutcome DecodeCaptureResult(string result) {
-        if (result.Length>MaxJsonChars*6+2) return new(ReadStage.ResultInvalid);
-        try {
-            var text=JsonSerializer.Deserialize<string>(result);
-            if (text is null || text.Length>MaxJsonChars) return new(ReadStage.ResultInvalid);
-            return text switch {
-                "NEXUS_READ_Frame" => new(ReadStage.Frame),
-                "NEXUS_READ_Address" => new(ReadStage.Address),
-                "NEXUS_READ_NotReady" => new(ReadStage.NotReady),
-                "NEXUS_READ_ContentType" => new(ReadStage.ContentType),
-                "NEXUS_READ_BodyShape" => new(ReadStage.BodyShape),
-                "NEXUS_READ_PreShape" => new(ReadStage.PreShape),
-                "NEXUS_READ_FormatterShape" => new(ReadStage.FormatterShape),
-                "NEXUS_READ_TextShape" => new(ReadStage.TextShape),
-                "NEXUS_READ_TextSize" => new(ReadStage.TextSize),
-                _ => new(ReadStage.Content,text)
-            };
-        } catch (JsonException) { return new(ReadStage.ResultInvalid); }
-    }
-
     internal static string ReadFailureMessage(ReadStage stage) =>
         "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_" + stage;
-    // UI-thread lease follows the actual raw WebView2 task, not the caller's
-    // shorter wait. A timeout cannot accumulate forgotten pending scripts.
-    internal sealed class ReadFlight {
-        private Task<string>? _pending;
-        internal Task<string>? TryBegin(Func<Task<string>> start) {
+
+    // One lifetime, one accepted document request, one exact response. The
+    // native response event has no NavigationId: use only the opaque document
+    // identity captured by the existing one-request gate, never a URL alone.
+    internal sealed class ResponseReceipt<T> where T:class {
+        private object? _document;
+        private bool _invalid,_seen,_recorded;
+        private T? _response;
+        private int _length;
+        internal void Invalidate() {_invalid=true;_response=null;_document=null;}
+        internal void NoteAllowed(object? document) {
+            if (_invalid || _document is not null || document is null) {Invalidate();return;}
+            _document=document;
+        }
+        internal bool IsBound(object? document) => !_invalid && document is not null && ReferenceEquals(document,_document);
+        internal bool BeginResponse(object? document) {
+            if (_seen || !IsBound(document)) {Invalidate();return false;}
+            _seen=true;return true;
+        }
+        internal void Record(T response,int? length) {
+            if (_invalid || !_seen || _recorded) {Invalidate();return;}
+            _recorded=true;
+            if (length is >0 and <=MaxJsonChars) {_response=response;_length=length.Value;}
+        }
+        internal ReadStage Select(object? document,out T? response,out int length) {
+            response=null;length=0;
+            if (!IsBound(document)) return ReadStage.Stale;
+            if (!_seen) return ReadStage.ResponseUnavailable;
+            if (_response is null) return ReadStage.ResponseMetadata;
+            response=_response;length=_length;return ReadStage.Content;
+        }
+    }
+
+    // Only identity-encoded, unchunked, singleton header values with an exact
+    // bounded positive Content-Length qualify before GetContentAsync is called.
+    // The browser enforces HTTP response framing; the stream is checked again.
+    internal static int? AdmitResponseLength(string? contentType,string? contentLength,string? contentEncoding,bool transferEncoding) {
+        if (transferEncoding ||
+            (!string.Equals(contentType,"application/json",StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(contentType,"application/json; charset=utf-8",StringComparison.OrdinalIgnoreCase)) ||
+            (contentEncoding is not null && !string.Equals(contentEncoding,"identity",StringComparison.OrdinalIgnoreCase)) ||
+            contentLength is null || contentLength.Length is <1 or >5 ||
+            contentLength.Any(c=>c is <'0' or >'9') ||
+            !int.TryParse(contentLength,out var size) || size is <1 or >MaxJsonChars) return null;
+        return size;
+    }
+
+    // Runs off UI on the one response stream, reading at most declared+1
+    // bytes, including EOF verification. No decompression or arbitrary stream.
+    internal static ReadOutcome ReadBoundedResponse(Stream stream,int length,CancellationToken cancel) {
+        if (length is <1 or >MaxJsonChars) return new(ReadStage.ResponseSize);
+        var buffer=new byte[length+1];var used=0;
+        try {
+            while(used<buffer.Length) {
+                if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
+                var count=stream.Read(buffer,used,buffer.Length-used);
+                if (cancel.IsCancellationRequested) return new(ReadStage.Timeout);
+                if (count<0 || count>buffer.Length-used) return new(ReadStage.ResponseSize);
+                if (count==0) break;
+                used+=count;
+            }
+            if (used!=length) return new(ReadStage.ResponseSize);
+            return new(ReadStage.Content,StrictUtf8.GetString(buffer,0,used));
+        } catch (DecoderFallbackException) {return new(ReadStage.ResponseEncoding);}
+        finally {Array.Clear(buffer);}
+    }
+
+    // UI-thread lease follows the entire response-open/read task, not the
+    // shorter caller wait; a timed-out native stream cannot accumulate.
+    internal sealed class ReadFlight<T> {
+        private Task<T>? _pending;
+        internal Task<T>? TryBegin(Func<Task<T>> start) {
             if (_pending is { IsCompleted:false }) return null;
             if (_pending?.IsFaulted==true) _ = _pending.Exception;
             var actual=start();
             _pending=actual;
-            // Observe eventual faults even if the bounded caller already left.
             _=actual.ContinueWith(task=>{_ = task.Exception;},CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
             return actual;
@@ -84,39 +129,6 @@ internal static class NexusGitHubFile
 
     internal static Request? StartDocument(string? url, bool redirected,bool newDocument,bool denied) =>
         !redirected && newDocument && !denied ? ParseApi(url) : null;
-
-    // Only the already-loaded top-level JSON viewer. No script fetch,
-    // cookies, headers, arbitrary document collection or frame traversal.
-    internal static string CaptureScript(Request request) => $$"""
-      (() => {
-        if (window.top !== window.self) return "NEXUS_READ_Frame";
-        if (location.href !== {{JsonSerializer.Serialize(request.ApiUrl)}}) return "NEXUS_READ_Address";
-        if (document.readyState !== 'complete') return "NEXUS_READ_NotReady";
-        if (document.contentType !== 'application/json') return "NEXUS_READ_ContentType";
-        const body = document.body;
-        if (!body || (body.childElementCount !== 1 && body.childElementCount !== 2) ||
-            body.childNodes.length !== body.childElementCount) return "NEXUS_READ_BodyShape";
-        const pre = body.firstElementChild;
-        if (!pre || pre.localName !== 'pre' || pre.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-            pre.childNodes.length !== 1) return "NEXUS_READ_PreShape";
-        // Chromium's native JSONDocument parser can append its fixed light-DOM
-        // formatter container after PRE (its UI lives in a user-agent shadow
-        // root). Accept only that exact empty sibling, never read its content.
-        // https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/html/json_document.cc
-        if (body.childElementCount === 2) {
-          const formatter = body.children[1];
-          if (!formatter || formatter.localName !== 'div' ||
-              formatter.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-              formatter.attributes.length !== 1 ||
-              formatter.getAttribute('class') !== 'json-formatter-container' ||
-              formatter.childNodes.length !== 0) return "NEXUS_READ_FormatterShape";
-        }
-        const node = pre.firstChild;
-        if (!node || node.nodeType !== 3) return "NEXUS_READ_TextShape";
-        if (node.length > {{MaxJsonChars}} || node.length === 0) return "NEXUS_READ_TextSize";
-        return node.data;
-      })()
-      """;
 
     internal static bool IsCurrentDocument(Request request, string? source, string? completed,
         string? address, bool approved, bool active, bool http200,

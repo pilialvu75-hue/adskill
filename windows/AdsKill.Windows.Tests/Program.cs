@@ -745,7 +745,7 @@ foreach (var blockedVideo in new[] {
 
 // One public immutable file, never automatic repository access or dispatch.
 {
-    var lease=new NexusGitHubFile.ReadFlight();
+    var lease=new NexusGitHubFile.ReadFlight<string>();
     var unfinished=new TaskCompletionSource<string>();int starts=0;
     var raw=lease.TryBegin(()=>{starts++;return unfinished.Task;});
     Verify(raw==unfinished.Task && lease.TryBegin(()=>{starts++;return Task.FromResult("forbidden");}) is null && starts==1,
@@ -794,28 +794,59 @@ foreach (var blockedVideo in new[] {
             sha=sha??hash,content=Convert.ToBase64String(data),url=refUrl??url,html_url="https://github.com/owner/repo/blob/"+commit+"/"+request.Path});
     }
     var safeBytes=Encoding.UTF8.GetBytes("class Organizer { }\n");
-    foreach(var stage in new[]{NexusGitHubFile.ReadStage.Frame,NexusGitHubFile.ReadStage.Address,
-        NexusGitHubFile.ReadStage.NotReady,NexusGitHubFile.ReadStage.ContentType,NexusGitHubFile.ReadStage.BodyShape,
-        NexusGitHubFile.ReadStage.PreShape,NexusGitHubFile.ReadStage.FormatterShape,NexusGitHubFile.ReadStage.TextShape,
-        NexusGitHubFile.ReadStage.TextSize}) {
-        var declined=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize("NEXUS_READ_"+stage));
-        Verify(declined.Stage==stage && declined.Json is null &&
-            NexusGitHubFile.ReadFailureMessage(stage)=="Lettura non disponibile. Nessun dato copiato. NEXUS_READ_"+stage,
-            "Nexus file finite renderer rejection, no payload");
-    }
-    var rawFixtureJson=Fixture(safeBytes);
-    var captured=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize(rawFixtureJson));
-    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==rawFixtureJson && NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
-        "Nexus file diagnostic keeps valid payload and same strict parser");
-    foreach(var malformed in new[]{"null","{}","[1]","{invalid",new string('x',NexusGitHubFile.MaxJsonChars*6+3),
-        System.Text.Json.JsonSerializer.Serialize(new string('x',NexusGitHubFile.MaxJsonChars+1))}) {
-        var declined=NexusGitHubFile.DecodeCaptureResult(malformed);
-        Verify(declined.Stage==NexusGitHubFile.ReadStage.ResultInvalid && declined.Json is null,
-            "Nexus file malformed or oversize result envelope rejected");
-    }
-    var unknown=NexusGitHubFile.DecodeCaptureResult(System.Text.Json.JsonSerializer.Serialize("NEXUS_READ_untrusted"));
-    Verify(NexusGitHubFile.ParseEvidence(request,unknown.Json) is null,
-        "Nexus file unknown text cannot select diagnostic or bypass strict parser");
+    var receipt=new NexusGitHubFile.ResponseReceipt<object>();
+    var nav=new object();var otherNav=new object();var response=new object();
+    Verify(receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus response requires allowed request identity");
+    receipt.NoteAllowed(nav);
+    Verify(receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.ResponseUnavailable &&
+        receipt.Select(otherNav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus response cannot capture before actual receipt or from another navigation");
+    Verify(receipt.BeginResponse(nav),"Nexus response accepts exact opaque navigation once");
+    receipt.Record(response,20);
+    Verify(receipt.Select(nav,out var selectedResponse,out var selectedLength)==NexusGitHubFile.ReadStage.Content &&
+        ReferenceEquals(selectedResponse,response) && selectedLength==20,
+        "Nexus response retains only bounded receipt, not body");
+    Verify(!receipt.BeginResponse(nav) && receipt.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.Stale,
+        "Nexus duplicate matching response invalidates capture");
+    var noMetadata=new NexusGitHubFile.ResponseReceipt<object>();
+    noMetadata.NoteAllowed(nav);Verify(noMetadata.BeginResponse(nav),"Nexus response metadata precondition");
+    noMetadata.Record(response,null);
+    Verify(noMetadata.Select(nav,out _,out _)==NexusGitHubFile.ReadStage.ResponseMetadata,
+        "Nexus response unknown size never selects a stream");
+    var deniedRepeat=new NexusGitHubFile.ResponseReceipt<object>();
+    deniedRepeat.NoteAllowed(nav);deniedRepeat.Invalidate();
+    Verify(!deniedRepeat.BeginResponse(nav),"Nexus response revoked or ambiguous receipt remains denied");
+
+    Verify(NexusGitHubFile.AdmitResponseLength("application/json","20",null,false)==20 &&
+        NexusGitHubFile.AdmitResponseLength("application/json; charset=utf-8","32768","identity",false)==32768,
+        "Nexus response positive bounded unencoded JSON metadata admitted");
+    foreach(var rejectedLength in new string?[]{null,"0","-1","32769","20,20","20 ","+20","999999"})
+        Verify(NexusGitHubFile.AdmitResponseLength("application/json",rejectedLength,null,false) is null,
+            "Nexus response missing, conflicting, malformed or oversized length rejected");
+    Verify(NexusGitHubFile.AdmitResponseLength("text/html","20",null,false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20","gzip",false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20","identity,identity",false) is null &&
+        NexusGitHubFile.AdmitResponseLength("application/json","20",null,true) is null,
+        "Nexus response non-JSON, compressed, ambiguous or chunked metadata rejected");
+    var fixtureJson=Fixture(safeBytes);var fixtureBytes=Encoding.UTF8.GetBytes(fixtureJson);
+    using var exactStream=new MemoryStream(fixtureBytes);
+    var captured=NexusGitHubFile.ReadBoundedResponse(exactStream,fixtureBytes.Length,CancellationToken.None);
+    Verify(captured.Stage==NexusGitHubFile.ReadStage.Content && captured.Json==fixtureJson &&
+        NexusGitHubFile.ParseEvidence(request,captured.Json) is not null,
+        "Nexus response exact bounded UTF8 stream retains same strict parser");
+    using var shortStream=new MemoryStream(new byte[1]);
+    using var longStream=new MemoryStream(new byte[10]);
+    using var invalidUtf8Stream=new MemoryStream(new byte[]{255});
+    Verify(NexusGitHubFile.ReadBoundedResponse(shortStream,2,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        NexusGitHubFile.ReadBoundedResponse(longStream,2,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseSize &&
+        longStream.Position==3 &&
+        NexusGitHubFile.ReadBoundedResponse(invalidUtf8Stream,1,CancellationToken.None).Stage==NexusGitHubFile.ReadStage.ResponseEncoding,
+        "Nexus response short, long or malformed stream rejected with declared plus one read cap");
+    using var canceledStream=new MemoryStream(fixtureBytes);
+    using var canceled=new CancellationTokenSource();canceled.Cancel();
+    Verify(NexusGitHubFile.ReadBoundedResponse(canceledStream,fixtureBytes.Length,canceled.Token).Stage==NexusGitHubFile.ReadStage.Timeout &&
+        canceledStream.Position==0,"Nexus response canceled before any bytes");
     var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
     Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
         NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");
