@@ -40,6 +40,16 @@ def collect(stream, kind):
     return bytes(selected)
 
 
+def broadcast_idle_receipt(stream):
+    # Android emits this exact success line when all broadcast queues are idle.
+    # Consume bounded bytes only and emit no guest contents.
+    raw = stream.read(RAW_LIMIT + 1)
+    if len(raw) > RAW_LIMIT or b"\x00" in raw:
+        return 4
+    marker = b"All broadcast queues are idle!"
+    return 0 if raw.splitlines().count(marker) == 1 else 1
+
+
 def classify(text, expected):
     if expected not in COMPONENTS or len(text) > LIMIT:
         return 1
@@ -69,6 +79,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 2:
             sys.exit(1)
+        if sys.argv[1] == "broadcast-idle-receipt":
+            sys.exit(broadcast_idle_receipt(sys.stdin.buffer))
         if sys.argv[1] in PREFIXES:
             selected = collect(sys.stdin.buffer, sys.argv[1])
             if selected is None:

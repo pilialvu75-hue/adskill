@@ -95,6 +95,44 @@ class FocusTests(unittest.TestCase):
                 capture_output=True, timeout=2)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (4, b"", b""))
 
+    def test_broadcast_receipt_and_shell_status_preserve_gate(self):
+        script = Path(__file__).with_name("focused_boot_probe.py")
+        shell_source = script.with_name("refresh_qa.sh").read_text()
+        helper = shell_source.split("broadcast_idle_ready() {\n", 1)[1].split("\n}\n", 1)[0]
+        # Execute the real shell helper with a benign timeout stub, never adb.
+        stub = """timeout() {
+            [[ "$*" == '--kill-after=1s 20s adb -s fixture shell am wait-for-broadcast-idle' ]] || return 99
+            "$PYTHON" -B -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$FIXTURE_HEX"
+            return "$FIXTURE_RC"
+        }
+        """
+        cases = [
+            (b"All broadcast queues are idle!\n", 0, 0, "ready", 0),
+            (b"waiting\nAll broadcast queues are idle!\r\n", 0, 0, "ready", 0),
+            (b"unrelated-private-token\n", 124, 1, "timeout", 1),
+            (b"All broadcast queues are idle!\n", 124, 1, "timeout", 0),
+            (b"", 137, 1, "killed_or_unavailable", 1),
+            (b"unsupported-private-token\n", 2, 1, "command_failed", 1),
+            (b"no-marker\n", 0, 1, "receipt_missing_or_unavailable", 1),
+            (b"All broadcast queues are idle!\n" * 2, 0, 1, "receipt_missing_or_unavailable", 1),
+            (b"All broadcast queues are idle!\x00\n", 0, 1, "collector_invalid_or_overflow", 4),
+        ]
+        import os
+        for raw, wait_rc, result, status, receipt_rc in cases:
+            with self.subTest(wait_rc=wait_rc, status=status, raw=raw[:12]):
+                env = dict(os.environ, PYTHON=sys.executable,
+                           FIXTURE_HEX=raw.hex(), FIXTURE_RC=str(wait_rc))
+                command = "set -euo pipefail\nserial=fixture\n" + stub + "\nbroadcast_idle_ready() {\n" + helper + "\n}\nbroadcast_idle_ready"
+                observed = subprocess.run(["bash", "-c", command], cwd=script.parent,
+                                          env=env, capture_output=True, timeout=2)
+                self.assertEqual(observed.returncode, result)
+                self.assertEqual(observed.stderr, b"")
+                self.assertEqual(observed.stdout.decode().strip(),
+                    f"QA_FOCUS_READY stage=boot_broadcasts status={status} wait_rc={wait_rc} receipt_rc={receipt_rc}")
+        oversized = subprocess.run([sys.executable, "-B", str(script), "broadcast-idle-receipt"],
+                                   input=b"x" * (RAW_LIMIT + 1), capture_output=True, timeout=2)
+        self.assertEqual((oversized.returncode, oversized.stdout, oversized.stderr), (4, b"", b""))
+
     def test_invalid_ambiguous_and_oversized(self):
         self.assertEqual(classify(fields(CLASSIC, CLASSIC)*2, "classic"), 1)
         self.assertEqual(classify(fields(CLASSIC, CLASSIC)+"x"*4096, "classic"), 1)

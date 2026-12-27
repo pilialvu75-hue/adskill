@@ -181,14 +181,39 @@ wake_fixture() {
   adb -s "$serial" shell input keyevent 82
   adb -s "$serial" shell dumpsys power | grep -Eq 'mWakefulness=Awake'
 }
+broadcast_idle_ready() {
+  # Retain exactly one bounded 20s wait. Preserve both pipeline statuses;
+  # pipefail alone could mask timeout with the receipt parser's nonzero exit.
+  local -a states
+  if timeout --kill-after=1s 20s adb -s "$serial" shell am wait-for-broadcast-idle 2>/dev/null |
+      python3 -B focused_boot_probe.py broadcast-idle-receipt; then
+    states=("${PIPESTATUS[@]}")
+  else
+    states=("${PIPESTATUS[@]}")
+  fi
+  local wait_rc="${states[0]}" receipt_rc="${states[1]}" status
+  if [[ "$wait_rc" == 0 && "$receipt_rc" == 0 ]]; then
+    echo 'QA_FOCUS_READY stage=boot_broadcasts status=ready wait_rc=0 receipt_rc=0'
+    return 0
+  elif [[ "$receipt_rc" == 4 ]]; then
+    status=collector_invalid_or_overflow
+  elif [[ "$wait_rc" == 124 ]]; then
+    status=timeout
+  elif [[ "$wait_rc" == 137 ]]; then
+    status=killed_or_unavailable
+  elif [[ "$wait_rc" != 0 ]]; then
+    status=command_failed
+  else
+    status=receipt_missing_or_unavailable
+  fi
+  echo "QA_FOCUS_READY stage=boot_broadcasts status=$status wait_rc=$wait_rc receipt_rc=$receipt_rc"
+  return 1
+}
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then
   wake_fixture
   # The AOSP shell exposes a read-only wait for the boot broadcast backlog.
   # A timeout/failure is a preflight failure, never an excuse to skip the UI.
-  if ! timeout --kill-after=1s 20s adb -s "$serial" shell am wait-for-broadcast-idle >/dev/null 2>&1; then
-    echo 'QA_FOCUS_READY stage=boot_broadcasts status=unavailable_or_unsettled'
-    exit 1
-  fi
+  broadcast_idle_ready
   focus_ready launcher before-initial-size
 fi
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
