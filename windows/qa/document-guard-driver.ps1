@@ -127,6 +127,25 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public sealed class WindowMatch {
+        public IntPtr Handle { get; private set; }
+        public string Title { get; private set; }
+        public WindowMatch(IntPtr handle,string title) { Handle=handle; Title=title; }
+    }
+    // A single observation: classify the exact caption captured during the
+    // same enumeration, never an exact search followed by a prefix search.
+    public static WindowMatch WindowSnapshot(uint process,string titleStart) {
+        WindowMatch found=null;
+        EnumWindows(delegate(IntPtr h, IntPtr _) {
+            uint owner;
+            GetWindowThreadProcessId(h,out owner);
+            if (owner!=process || !IsWindowVisible(h)) return true;
+            var caption=Caption(h);
+            if (!caption.StartsWith(titleStart,StringComparison.Ordinal)) return true;
+            found=new WindowMatch(h,caption); return false;
+        },IntPtr.Zero);
+        return found;
+    }
     public static IntPtr Child(IntPtr window, string type, string name) {
         IntPtr found=IntPtr.Zero;
         EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
@@ -753,12 +772,11 @@ Add-Type -TypeDefinition $native
     # Finite synthetic failure categories only, not arbitrary title/body data.
     # Preserve the same bounded wait and require the exact selected recipient.
     $preview=Wait-Until {
-        $window=[SavedSitesSmoke]::Window($p.Id,$previewTitle)
-        if ($window -ne [IntPtr]::Zero) {
-            if ([SavedSitesSmoke]::Text($window) -cne $previewTitle) {throw 'NEXUS_CAPTURE_WRONG_PREVIEW_TITLE'}
-            return $window
+        $snapshot=[SavedSitesSmoke]::WindowSnapshot($p.Id,'Anteprima file')
+        if ($snapshot) {
+            if ($snapshot.Title -cne $previewTitle) {throw 'NEXUS_CAPTURE_WRONG_PREVIEW_TITLE'}
+            return $snapshot.Handle
         }
-        if ([SavedSitesSmoke]::Window($p.Id,'Anteprima file') -ne [IntPtr]::Zero) {throw 'NEXUS_CAPTURE_WRONG_PREVIEW_TITLE'}
         if ([SavedSitesSmoke]::Child($audit,'STATIC','Conferma il file pubblico e seleziona un destinatario autorizzato; verifica la scheda.') -ne [IntPtr]::Zero) {throw 'NEXUS_CAPTURE_DENIED_PRECONDITION'}
         if ([SavedSitesSmoke]::Child($audit,'STATIC','Audit scaduto, annullato o autorizzazione cambiata.') -ne [IntPtr]::Zero) {throw 'NEXUS_CAPTURE_STALE_OR_REVOKED'}
         # This specific native label only ever contains fixed dispositions.
