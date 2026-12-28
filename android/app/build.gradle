@@ -3,35 +3,6 @@ plugins {
 }
 def otaBeta = providers.gradleProperty('adskillOtaBeta').orNull == 'true'
 
-// Parameterized release version (beta23 onwards), e.g.
-//   -PadskillVersionCode=51 -PadskillVersionName=0.1.26-beta23
-// Both properties must be supplied together; when present they take
-// precedence over the legacy beta flag cascade below (which is left
-// untouched, so builds without these properties behave exactly as before).
-// When absent, defaultConfig keeps 26 / 0.1.24-beta1 and the direct
-// release variant keeps deriving its version from the beta flags.
-def adskillVersionCodeProperty = providers.gradleProperty('adskillVersionCode').orNull
-def adskillVersionNameProperty = providers.gradleProperty('adskillVersionName').orNull
-if ((adskillVersionCodeProperty == null) != (adskillVersionNameProperty == null))
-    throw new GradleException('ADS Kill version override requires both -PadskillVersionCode and -PadskillVersionName (only one was supplied)')
-def explicitVersionCode = null
-def explicitVersionName = null
-if (adskillVersionCodeProperty != null) {
-    if (!(adskillVersionCodeProperty ==~ /[0-9]+/))
-        throw new GradleException("ADS Kill -PadskillVersionCode must be a positive integer, got '${adskillVersionCodeProperty}'")
-    try {
-        explicitVersionCode = Integer.parseInt(adskillVersionCodeProperty)
-    } catch (NumberFormatException ignored) {
-        throw new GradleException("ADS Kill -PadskillVersionCode is out of range: '${adskillVersionCodeProperty}'")
-    }
-    // Android versionCode must be positive and at most 2100000000.
-    if (explicitVersionCode <= 0 || explicitVersionCode > 2100000000)
-        throw new GradleException("ADS Kill -PadskillVersionCode must be between 1 and 2100000000, got ${explicitVersionCode}")
-    if (!(adskillVersionNameProperty ==~ /[A-Za-z0-9][A-Za-z0-9._+\-]*/))
-        throw new GradleException("ADS Kill -PadskillVersionName must be non-empty and use only letters, digits, '.', '_', '+' or '-', got '${adskillVersionNameProperty}'")
-    explicitVersionName = adskillVersionNameProperty
-}
-
 def directArm64 = providers.gradleProperty('adskillDirectArm64').orNull == 'true'
 def singleFeedBeta2 = providers.gradleProperty('adskillSingleFeedBeta2').orNull == 'true'
 def beta26Seventh = providers.gradleProperty('adskillBeta26Seventh').orNull == 'true'
@@ -139,8 +110,8 @@ android {
         }
         minSdk 29
         targetSdk 35
-        versionCode(explicitVersionCode != null ? explicitVersionCode : 26)
-        versionName(explicitVersionName != null ? explicitVersionName : '0.1.24-beta1')
+        versionCode 26
+        versionName '0.1.24-beta1'
     }
 
     // Dedicated Ads Kill key supplied through GitHub repository secrets.
@@ -203,8 +174,8 @@ androidComponents {
         beforeVariants(selector().withBuildType("debug")) { it.enable = false }
         onVariants(selector().withBuildType("release")) { variant ->
             variant.outputs.each {
-                it.versionCode.set(explicitVersionCode != null ? explicitVersionCode : (beta26TwentySecond ? 50 : beta26TwentyFirst ? 49 : beta26Twentieth ? 48 : beta26Nineteenth ? 47 : beta26Eighteenth ? 46 : beta26Seventeenth ? 45 : beta26Sixteenth ? 44 : beta26Fifteenth ? 43 : beta26Fourteenth ? 42 : beta26Thirteenth ? 41 : beta26Twelfth ? 40 : beta26Eleventh ? 39 : beta26Tenth ? 38 : beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27))))))))
-                it.versionName.set(explicitVersionName != null ? explicitVersionName : (beta26TwentySecond ? '0.1.26-beta22' : beta26TwentyFirst ? '0.1.26-beta21' : beta26Twentieth ? '0.1.26-beta20' : beta26Nineteenth ? '0.1.26-beta19' : beta26Eighteenth ? '0.1.26-beta18' : beta26Seventeenth ? '0.1.26-beta17' : beta26Sixteenth ? '0.1.26-beta16' : beta26Fifteenth ? '0.1.26-beta15' : beta26Fourteenth ? '0.1.26-beta14' : beta26Thirteenth ? '0.1.26-beta13' : beta26Twelfth ? '0.1.26-beta12' : beta26Eleventh ? '0.1.26-beta11' : beta26Tenth ? '0.1.26-beta10' : beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1'))))))))
+                it.versionCode.set(beta26TwentySecond ? 50 : beta26TwentyFirst ? 49 : beta26Twentieth ? 48 : beta26Nineteenth ? 47 : beta26Eighteenth ? 46 : beta26Seventeenth ? 45 : beta26Sixteenth ? 44 : beta26Fifteenth ? 43 : beta26Fourteenth ? 42 : beta26Thirteenth ? 41 : beta26Twelfth ? 40 : beta26Eleventh ? 39 : beta26Tenth ? 38 : beta26Ninth ? 37 : beta26Eighth ? 36 : beta26Seventh ? 35 : beta26Sixth ? 34 : (beta26Fifth ? 33 : (beta26Fourth ? 32 : (beta26Third ? 31 : (beta26Second ? 30 : (nextBeta26 ? 29 : (singleFeedBeta2 ? 28 : 27)))))))
+                it.versionName.set(beta26TwentySecond ? '0.1.26-beta22' : beta26TwentyFirst ? '0.1.26-beta21' : beta26Twentieth ? '0.1.26-beta20' : beta26Nineteenth ? '0.1.26-beta19' : beta26Eighteenth ? '0.1.26-beta18' : beta26Seventeenth ? '0.1.26-beta17' : beta26Sixteenth ? '0.1.26-beta16' : beta26Fifteenth ? '0.1.26-beta15' : beta26Fourteenth ? '0.1.26-beta14' : beta26Thirteenth ? '0.1.26-beta13' : beta26Twelfth ? '0.1.26-beta12' : beta26Eleventh ? '0.1.26-beta11' : beta26Tenth ? '0.1.26-beta10' : beta26Ninth ? '0.1.26-beta9' : beta26Eighth ? '0.1.26-beta8' : beta26Seventh ? '0.1.26-beta7' : beta26Sixth ? '0.1.26-beta6' : (beta26Fifth ? '0.1.26-beta5' : (beta26Fourth ? '0.1.26-beta4' : (beta26Third ? '0.1.26-beta3' : (beta26Second ? '0.1.26-beta2' : (nextBeta26 ? '0.1.26-beta1' : (singleFeedBeta2 ? '0.1.25-beta2' : '0.1.25-beta1')))))))
             }
         }
     }
