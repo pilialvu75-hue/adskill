@@ -21,6 +21,7 @@ import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * DNS-only VPN. Android's resolver targets 10.88.0.2 via the TUN;
@@ -42,7 +43,27 @@ public final class AdsVpnService extends VpnService {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private static final int DNS_WORKERS = 6;
     private static final int DNS_PENDING_LIMIT = 48;
+    // Per-upstream deadline; two upstreams => worst case ~2.4s per query
+    // (was 2s + 2s), after which an explicit SERVFAIL is returned.
+    private static final int UPSTREAM_TIMEOUT_MS = 1200;
+    private static final long STATS_PERSIST_INTERVAL_MS = 10_000L;
+    private static final long STATUS_BROADCAST_INTERVAL_MS = 1_000L;
     private final Object statsLock = new Object();
+    // Hot-path state kept in memory: counters are persisted at most every
+    // STATS_PERSIST_INTERVAL_MS and at shutdown (a process kill can lose
+    // up to that interval of counts), status broadcasts from the query
+    // path are throttled to 1/s. Start/stop/allow/block broadcasts stay
+    // immediate. allowUntilMillis mirrors the "allow_until" preference:
+    // every writer of that key lives in this class (allowAdsFor60Seconds,
+    // blockAdsNow, shutdownVpn; RewardAdvisor goes through
+    // allowAdsFor60Seconds), so the volatile copy cannot go stale.
+    private final AtomicLong queryCount = new AtomicLong(0L);
+    private final AtomicLong blockedCount = new AtomicLong(0L);
+    private final AtomicLong lastStatusBroadcastMillis = new AtomicLong(0L);
+    private volatile long allowUntilMillis = 0L;
+    private volatile long lastStatsPersistMillis = 0L;
+    private volatile boolean statsInitialized = false;
+    private final DnsResponseCache dnsCache = new DnsResponseCache();
     private volatile ExecutorService workers;
     private ParcelFileDescriptor tun;
     private FileOutputStream out;
@@ -66,6 +87,7 @@ public final class AdsVpnService extends VpnService {
     void allowAdsFor60Seconds() {
         if (!isFilteringActive()) return;
         long until = System.currentTimeMillis() + 60000L;
+        allowUntilMillis = until;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putLong("allow_until", until).apply();
         if (sessionAudio != null) sessionAudio.begin(until);
@@ -74,6 +96,7 @@ public final class AdsVpnService extends VpnService {
     }
 
     void blockAdsNow() {
+        allowUntilMillis = 0L;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         SharedPreferences.Editor edit = prefs.edit()
             .putLong("allow_until", 0L)
@@ -117,6 +140,15 @@ public final class AdsVpnService extends VpnService {
         }
         if (!running.compareAndSet(false, true)) return START_NOT_STICKY;
         active = true;
+        SharedPreferences sessionPrefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        synchronized (statsLock) {
+            queryCount.set(sessionPrefs.getLong("queries", 0L));
+            blockedCount.set(sessionPrefs.getLong("blocked", 0L));
+            statsInitialized = true;
+        }
+        allowUntilMillis = sessionPrefs.getLong("allow_until", 0L);
+        lastStatsPersistMillis = System.currentTimeMillis();
+        dnsCache.clear();
         try {
             createChannel();
             startForeground(17, makeNotification());
@@ -168,14 +200,36 @@ public final class AdsVpnService extends VpnService {
 
     private void respond(DnsPackets p, ExecutorService sessionWorkers) {
         if (!running.get() || workers != sessionWorkers) return;
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean adDomain = BlockRules.shouldBlock(p.domain);
-        boolean allow = System.currentTimeMillis() < prefs.getLong("allow_until", 0L);
+        boolean allow = System.currentTimeMillis() < allowUntilMillis;
         if (!allow && adDomain && rewardAdvisor != null) {
             allow = rewardAdvisor.autoAllowIfRemembered();
         }
         boolean block = !allow && adDomain;
-        byte[] response = block ? p.blockedResponse() : forwardDns(p.query);
+        byte[] response;
+        if (block) {
+            // Locally blocked replies are never cached and the cache is
+            // never consulted for a blocked domain, even if an earlier
+            // allowed window cached an upstream answer for it.
+            response = p.blockedResponse();
+        } else {
+            // Cache only for plain recursive queries: EDNS/DO or CD
+            // queries bypass it entirely (see DnsPackets.isCacheableQuery).
+            boolean cacheable = DnsPackets.isCacheableQuery(p.query, p.endOfQuestion);
+            response = cacheable
+                    ? dnsCache.get(p.domain, p.qtype, p.qclass,
+                            p.query, System.currentTimeMillis())
+                    : null;
+            if (response == null) {
+                response = forwardDns(p);
+                if (cacheable && response != null) {
+                    // put() itself rejects SERVFAIL/error/truncated/empty
+                    // answers, so only valid upstream answers are stored.
+                    dnsCache.put(p.domain, p.qtype, p.qclass, response,
+                            System.currentTimeMillis());
+                }
+            }
+        }
         if (response != null && response.length >= 12) {
             byte[] reply = p.packetForResponse(response);
             if (reply != null) {
@@ -190,38 +244,72 @@ public final class AdsVpnService extends VpnService {
             }
         }
         synchronized (statsLock) {
+            // Session check + increment are atomic w.r.t. the shutdown
+            // persist, so a count is never lost between the two.
             if (!running.get() || workers != sessionWorkers) return;
-            prefs.edit()
-                .putLong("queries", prefs.getLong("queries", 0) + 1)
-                .putLong("blocked", prefs.getLong("blocked", 0) + (block ? 1 : 0))
-                .apply();
+            queryCount.incrementAndGet();
+            if (block) blockedCount.incrementAndGet();
         }
-        notifyStatus();
+        persistStatsThrottled();
+        notifyStatusThrottled();
         if (block && rewardAdvisor != null) rewardAdvisor.onBlockedAdvertisingDomain(p.domain);
     }
 
-    private byte[] forwardDns(byte[] query) {
+    /**
+     * Forwards to Cloudflare and returns the first response that provably
+     * answers this query, or an explicit SERVFAIL if both upstreams fail
+     * (never null/silence: the resolver would otherwise wait out its own
+     * much longer timeout).
+     *
+     * <p>Anti-spoofing: the socket is connect()ed to the upstream before
+     * sending, so the kernel only delivers datagrams from that exact
+     * address/port; each candidate must additionally pass
+     * {@link DnsPackets#isResponseToQuery} (ID, QR, QDCOUNT, identical
+     * question). Non-matching datagrams are discarded and receiving
+     * continues until the per-upstream deadline, so one injected packet
+     * cannot win the race or kill the query.
+     */
+    private byte[] forwardDns(DnsPackets p) {
+        byte[] query = p.query;
         String[] upstream = {"1.1.1.1", "1.0.0.1"};
         for (String address : upstream) {
             try (DatagramSocket socket = new DatagramSocket()) {
-                if (!protect(socket)) return null;
-                socket.setSoTimeout(2000);
-                byte[] ip = InetAddress.getByName(address).getAddress();
-                socket.send(new DatagramPacket(query, query.length, InetAddress.getByAddress(ip), 53));
+                if (!protect(socket)) return p.servFailResponse();
+                InetAddress upstreamAddress = InetAddress.getByName(address);
+                socket.connect(upstreamAddress, 53);
+                // Connected socket: no destination needed on the packet.
+                socket.send(new DatagramPacket(query, query.length));
+                long deadlineNanos = System.nanoTime()
+                        + UPSTREAM_TIMEOUT_MS * 1_000_000L;
                 byte[] data = new byte[4096];
-                DatagramPacket answer = new DatagramPacket(data, data.length);
-                socket.receive(answer);
-                byte[] response = Arrays.copyOf(data, answer.getLength());
-                if (response.length >= 12
-                    && response[0] == query[0] && response[1] == query[1]
-                    && (response[2] & 0x80) != 0) return response;
-            } catch (SocketTimeoutException e) {
-                Log.w("AdsKill", "DNS upstream timeout: " + address);
+                while (true) {
+                    long remainingMs = (deadlineNanos - System.nanoTime()
+                            + 999_999L) / 1_000_000L;
+                    if (remainingMs <= 0) {
+                        Log.w("AdsKill", "DNS upstream timeout: " + address);
+                        break;
+                    }
+                    socket.setSoTimeout((int) remainingMs);
+                    DatagramPacket answer = new DatagramPacket(data, data.length);
+                    try {
+                        socket.receive(answer);
+                    } catch (SocketTimeoutException e) {
+                        Log.w("AdsKill", "DNS upstream timeout: " + address);
+                        break;
+                    }
+                    byte[] response = Arrays.copyOf(data, answer.getLength());
+                    if (DnsPackets.isResponseToQuery(query, response)) return response;
+                    // Spoofed or stale datagram: discard, keep waiting
+                    // for the genuine answer within the same deadline.
+                }
             } catch (Exception e) {
+                // Includes PortUnreachableException from the connected
+                // socket (ICMP refusal): fail over to the next upstream
+                // immediately instead of waiting out the deadline.
                 Log.w("AdsKill", "DNS upstream unavailable: " + address, e);
             }
         }
-        return null;
+        return p.servFailResponse();
     }
 
     private void createChannel() {
@@ -249,8 +337,55 @@ public final class AdsVpnService extends VpnService {
             .build();
     }
 
+    /** Immediate status broadcast (start/stop/allow/block transitions). */
     private void notifyStatus() {
+        lastStatusBroadcastMillis.set(System.currentTimeMillis());
         sendBroadcast(new Intent(STATUS).setPackage(getPackageName()));
+    }
+
+    /** Query-path status broadcast, throttled to at most one per second. */
+    private void notifyStatusThrottled() {
+        long now = System.currentTimeMillis();
+        long last = lastStatusBroadcastMillis.get();
+        if (now - last >= STATUS_BROADCAST_INTERVAL_MS
+                && lastStatusBroadcastMillis.compareAndSet(last, now)) {
+            sendBroadcast(new Intent(STATUS).setPackage(getPackageName()));
+        }
+    }
+
+    /** Persists counters at most once per STATS_PERSIST_INTERVAL_MS. */
+    private void persistStatsThrottled() {
+        if (System.currentTimeMillis() - lastStatsPersistMillis
+                < STATS_PERSIST_INTERVAL_MS) return;
+        synchronized (statsLock) {
+            if (!statsInitialized) return; // session already shut down
+            long now = System.currentTimeMillis();
+            if (now - lastStatsPersistMillis < STATS_PERSIST_INTERVAL_MS) return;
+            lastStatsPersistMillis = now;
+            writeStatsLocked();
+        }
+    }
+
+    /**
+     * Final counter persist at shutdown. Guarded by statsInitialized so a
+     * shutdown that never started a session (stale stop, onDestroy after
+     * stop) cannot overwrite the stored counters with zeroes, and repeated
+     * shutdowns persist only once.
+     */
+    private void persistStatsAtShutdown() {
+        synchronized (statsLock) {
+            if (!statsInitialized) return;
+            statsInitialized = false;
+            lastStatsPersistMillis = System.currentTimeMillis();
+            writeStatsLocked();
+        }
+    }
+
+    private void writeStatsLocked() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putLong("queries", queryCount.get())
+            .putLong("blocked", blockedCount.get())
+            .apply();
     }
 
     /**
@@ -270,6 +405,8 @@ public final class AdsVpnService extends VpnService {
         ExecutorService oldWorkers = workers;
         workers = null;
         if (oldWorkers != null) oldWorkers.shutdownNow();
+        allowUntilMillis = 0L;
+        persistStatsAtShutdown();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putLong("allow_until", 0L).apply();
         if (sessionAudio != null) sessionAudio.restore();

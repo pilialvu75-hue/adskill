@@ -214,6 +214,42 @@ try {
     Verify(HostsStore.SetProtectedCore(testHosts, testBackups, true, File.Replace, () => null).Changed, "enable fixture");
     Verify(HostsStore.SetProtectedCore(testHosts, testBackups, false, File.Replace, () => null).Changed, "remove fixture rules");
     Verify(File.ReadAllBytes(testHosts).SequenceEqual(utf8), "fixture hosts round trip");
+
+    // IsProtected cache: keyed by (path, LastWriteTimeUtc, Length).
+    var cacheStamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    File.WriteAllBytes(testHosts, HostsSections.Encode(protectedHosts));
+    File.SetLastWriteTimeUtc(testHosts, cacheStamp);
+    Verify(HostsStore.IsProtectedCore(testHosts), "hosts cache reads protected fixture");
+    // Same length, same mtime, markers removed: still the cached result.
+    // This documents the metadata-cache trade-off; real enable/disable writes
+    // change the length, and SetProtectedCore invalidates (checked below).
+    string mangled = protectedHosts
+        .Replace(HostsSections.StartMarker, new string('#', HostsSections.StartMarker.Length))
+        .Replace(HostsSections.EndMarker, new string('#', HostsSections.EndMarker.Length));
+    Verify(mangled.Length == protectedHosts.Length && !HostsSections.IsEnabled(mangled),
+        "mangled fixture keeps length but drops protection");
+    File.WriteAllBytes(testHosts, HostsSections.Encode(mangled));
+    File.SetLastWriteTimeUtc(testHosts, cacheStamp);
+    Verify(HostsStore.IsProtectedCore(testHosts),
+        "hosts cache serves result while mtime and length are unchanged");
+    File.SetLastWriteTimeUtc(testHosts, cacheStamp.AddSeconds(2));
+    Verify(!HostsStore.IsProtectedCore(testHosts),
+        "hosts cache re-reads when mtime changes");
+    // A SetProtectedCore call invalidates even when it writes nothing
+    // (already disabled), so the next poll re-reads instead of trusting cache.
+    File.WriteAllBytes(testHosts, HostsSections.Encode(protectedHosts));
+    File.SetLastWriteTimeUtc(testHosts, cacheStamp.AddSeconds(4));
+    Verify(HostsStore.IsProtectedCore(testHosts), "hosts cache repopulates after re-read");
+    File.WriteAllBytes(testHosts, HostsSections.Encode(mangled));
+    File.SetLastWriteTimeUtc(testHosts, cacheStamp.AddSeconds(4));
+    Verify(!HostsStore.SetProtectedCore(testHosts, testBackups, false, File.Replace, () => null).Changed,
+        "disable already-disabled fixture writes nothing");
+    Verify(!HostsStore.IsProtectedCore(testHosts),
+        "SetProtectedCore invalidates the hosts cache");
+    bool missingThrew = false;
+    try { HostsStore.IsProtectedCore(Path.Combine(rollback, "missing-hosts")); }
+    catch (IOException) { missingThrew = true; }
+    Verify(missingThrew, "hosts cache propagates missing-file error");
 }
 finally { Directory.Delete(rollback, true); }
 
