@@ -11,6 +11,8 @@ internal static class InventoryNativeQa
 {
     private const string Commit="0123456789abcdef0123456789abcdef01234567";
     private const string ClosedArgs="--host-resolver-rules=\"MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
+    private enum QaPhase { EnvironmentGuard, IdentityGuard, EnvironmentCreate, NormalControl, Inventory, PrivateRefusal, Revocation }
+    private static void NoteFailure(QaPhase phase)=>Console.WriteLine("NEXUS_INDEX_NATIVE_FAILURE_"+phase);
     [STAThread]
     private static int Main()
     {
@@ -19,24 +21,29 @@ internal static class InventoryNativeQa
            Environment.GetEnvironmentVariable("ADS_NEXUS_INVENTORY_QA")!="closed-tls" ||
            Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")!=ClosedArgs ||
            Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER") is not null ||
-           Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") is not null) return 2;
+           Environment.GetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER") is not null) {NoteFailure(QaPhase.EnvironmentGuard);return 2;}
         using var id=WindowsIdentity.GetCurrent();
         if(new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator)||
-           !Regex.IsMatch(id.Name.Split('\\')[^1],@"\AAKWinQA[a-f0-9]{8}\z")) return 2;
+           !Regex.IsMatch(id.Name.Split('\\')[^1],@"\AAKWinQA[a-f0-9]{8}\z")) {NoteFailure(QaPhase.IdentityGuard);return 2;}
         ApplicationConfiguration.Initialize();
         using var form=new Form { Text="Disposable Nexus inventory QA",Width=480,Height=320 };
         var result=1;
         form.Shown+=async (_,_)=>{
+            var phase=QaPhase.EnvironmentCreate;
             try {
                 var folder=Path.Combine(Path.GetTempPath(),"AdsKillInventoryQA-"+Guid.NewGuid().ToString("N"));
                 if(Directory.Exists(folder)) throw new InvalidOperationException();
                 var env=await CoreWebView2Environment.CreateAsync(userDataFolder:folder);
-                var normal=await RunNormalPositiveControl(env,form.Handle);
-                var pass=normal&&await Run(env,form.Handle,"fixture/inventory",true);
-                var rejected=pass&&await Run(env,form.Handle,"fixture/inventory-fail",false);
-                var revoked=rejected&&await Run(env,form.Handle,"fixture/inventory-revoke",true,revokeAfterMetadata:true);
-                if(pass&&rejected&&revoked) {Console.WriteLine("NEXUS_INDEX_NATIVE_PASS");result=0;}
-            } catch {Console.WriteLine("NEXUS_INDEX_NATIVE_FAILURE");}
+                phase=QaPhase.NormalControl;
+                if(!await RunNormalPositiveControl(env,form.Handle)){NoteFailure(phase);return;}
+                phase=QaPhase.Inventory;
+                if(!await Run(env,form.Handle,"fixture/inventory",true)){NoteFailure(phase);return;}
+                phase=QaPhase.PrivateRefusal;
+                if(!await Run(env,form.Handle,"fixture/inventory-fail",false)){NoteFailure(phase);return;}
+                phase=QaPhase.Revocation;
+                if(!await Run(env,form.Handle,"fixture/inventory-revoke",true,revokeAfterMetadata:true)){NoteFailure(phase);return;}
+                Console.WriteLine("NEXUS_INDEX_NATIVE_PASS");result=0;
+            } catch {NoteFailure(phase);}
             finally {form.Close();}
         };
         Application.Run(form);

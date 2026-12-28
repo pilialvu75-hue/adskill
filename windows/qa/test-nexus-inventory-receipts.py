@@ -98,5 +98,28 @@ class ReceiptTests(unittest.TestCase):
         self.assertTrue(FIXTURE["ClosedFixtureServer"].block_on_close)
         self.assertFalse(RECEIPTS["verify"]("\n".join(["NEXUS_INDEX_FIXTURE_READY",*RECEIPTS["EXPECTED"]])+"\n","NEXUS_INDEX_NATIVE_PASS\n"))
 
+    def test_failure_diagnostic_is_finite_and_never_qualifies(self):
+        diagnose=RECEIPTS["diagnose"]
+        expected=RECEIPTS["EXPECTED"]
+        invalid="secret-token https://untrusted.invalid/private"
+        for stage in RECEIPTS["DRIVER_STAGES"]:
+            for phase in RECEIPTS["NATIVE_PHASES"]:
+                server="\n".join(["NEXUS_INDEX_FIXTURE_READY",expected[0],invalid,"NEXUS_INDEX_UNEXPECTED"])+"\n"
+                native="NEXUS_INDEX_NATIVE_FAILURE_"+phase+"\n"
+                output=diagnose(("Observed",server),("Observed",native),("Observed",stage+"\n"))
+                self.assertEqual(output,f"NEXUS_INDEX_DIAG driver={stage} native={phase} wire=Observed prefix=1 other=1 unexpected=1 stopped=0 exact=0")
+                self.assertNotIn(invalid,output)
+                self.assertFalse(RECEIPTS["verify"](server,native))
+        output=diagnose(("Observed",invalid+"\n"*70),("Observed",invalid),("Observed",invalid))
+        self.assertEqual(output,"NEXUS_INDEX_DIAG driver=Invalid native=Invalid wire=Observed prefix=0 other=32 unexpected=0 stopped=0 exact=0")
+        self.assertEqual(diagnose(("Invalid",""),("Missing",""),("Missing","")),
+            "NEXUS_INDEX_DIAG driver=Missing native=Missing wire=Invalid prefix=0 other=0 unexpected=0 stopped=0 exact=0")
+        success="\n".join(["NEXUS_INDEX_FIXTURE_READY",*expected,"NEXUS_INDEX_FIXTURE_STOPPED"])+"\n"
+        self.assertEqual(diagnose(("Observed",success),("Observed","NEXUS_INDEX_NATIVE_PASS\n"),("Observed","NativeReaped\n")),
+            "NEXUS_INDEX_DIAG driver=NativeReaped native=Pass wire=Observed prefix=7 other=0 unexpected=0 stopped=1 exact=1")
+        self.assertTrue(RECEIPTS["verify"](success,"NEXUS_INDEX_NATIVE_PASS\n"))
+        duplicate=success.replace("NEXUS_INDEX_FIXTURE_STOPPED",expected[-1]+"\nNEXUS_INDEX_FIXTURE_STOPPED")
+        self.assertTrue(diagnose(("Observed",duplicate),("Observed","NEXUS_INDEX_NATIVE_PASS\n"),("Observed","NativeReaped\n")).endswith("stopped=1 exact=0"))
+
 if __name__=="__main__":
     unittest.main()

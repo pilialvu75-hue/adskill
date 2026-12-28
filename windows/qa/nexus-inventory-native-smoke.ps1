@@ -50,7 +50,7 @@ try {
     $sid=$account.SID.Value
     & icacls $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' ("*"+$sid+":(OI)(CI)RX") | Out-Null
     if ($LASTEXITCODE) { throw 'Synthetic folder ACL failed' }
-    foreach ($log in @('native.log','native.err')) {
+    foreach ($log in @('native.log','native.err','driver.status')) {
         New-Item (Join-Path $root $log) -ItemType File | Out-Null
         & icacls (Join-Path $root $log) /grant:r ("*"+$sid+":(M)") | Out-Null
         if ($LASTEXITCODE) { throw 'Synthetic result ACL failed' }
@@ -91,6 +91,15 @@ try {
         }
     } catch { $cleanupFailed=$true }
     try { Stop-Reap $server } catch { $cleanupFailed=$true }
+    if (!$verified) {
+        try {
+            $diag=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose "$temp/fixture.log" "$root/native.log" "$root/driver.status" 2>$null)
+            # Strict finite grammar before reporting failure-only context.
+            if ($LASTEXITCODE -eq 0 -and $diag.Count -eq 1 -and $diag[0] -cmatch '^NEXUS_INDEX_DIAG driver=(Missing|Invalid|Profile|InheritedTransport|Policy|TempPaths|RouteSetup|Digest|ProcessStart|WaitNative|NativeExit1|NativeExit2|NativeExitOther|NativeReaped|Reap) native=(Missing|Invalid|Pass|EnvironmentGuard|IdentityGuard|EnvironmentCreate|NormalControl|Inventory|PrivateRefusal|Revocation) wire=(Missing|Invalid|Observed) prefix=[0-7] other=([0-9]|[12][0-9]|3[0-2]) unexpected=([0-9]|[12][0-9]|3[0-2]) stopped=[01] exact=[01]$') {
+                Write-Host $diag[0]
+            } else { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
+        } catch { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
+    }
     try {
         if ($cert) {
             $certPath="Cert:\LocalMachine\Root\"+$cert.Thumbprint
