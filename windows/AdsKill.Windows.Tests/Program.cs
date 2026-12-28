@@ -1207,6 +1207,8 @@ foreach (var blockedVideo in new[] {
 
 }
 
+await NexusGitHubTreeIndexTests.Run(Verify);
+
 sealed class NexusFixtureFaultStream(byte[] bytes,bool readFault,bool disposeFault) : MemoryStream(bytes) {
     internal bool Disposed { get; private set; }
     internal int Reads { get; private set; }
