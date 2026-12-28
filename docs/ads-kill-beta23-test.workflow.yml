@@ -1,0 +1,303 @@
+# COPIA PRONTA DA AGGIUNGERE — workflow di test beta23
+# L'integrazione GitHub non può scrivere in .github/workflows/ (403), quindi
+# questo file sta in docs/ solo come copia: il proprietario deve crearlo con
+# percorso esatto .github/workflows/ads-kill-beta23-test.yml e contenuto
+# identico a quanto segue (senza questo blocco di intestazione).
+# Produce artifact di test (debug firmato con chiave debug + release non
+# firmata): NON pubblica release e NON rende la beta23 aggiornabile dal
+# pulsante Aggiorna dell'app (per quello serve la pubblicazione firmata
+# descritta in docs/CORREZIONI_2026-12-28.md, sezione aggiornamento OTA).
+#
+# ADS Kill 0.1.26-beta23 (versionCode 51) test/qualification workflow.
+#
+# Purpose: one clean, minimal pipeline for the beta23 corrections instead of
+# another copied per-beta dry/sign/publish set. It uses no secrets and never
+# publishes anything: permissions are read-only and the only outputs are two
+# short-lived artifacts (see below).
+#
+# Two Android jobs are deliberate, because this repo has two toolchains:
+#   * without -PadskillDirectArm64: AGP 8.7.3 (android/build.gradle),
+#     compileSdk 35, proven in CI with JDK 17 + Gradle 8.10.2
+#     (ads-kill-android.yml). AGP 8.7.3 is not supported on JDK 25/Gradle 9.
+#   * with -PadskillDirectArm64=true: AGP 9.4.0 (settings.gradle),
+#     compileSdk 37.2, proven in CI with JDK 25 + Gradle 9.6.0
+#     (ads-kill-beta26b22-generic-dry.yml).
+# Running the non-direct build on the direct toolchain (or vice versa) would
+# be an unverified combination, so each job keeps its proven toolchain.
+#
+# Version identity comes from -PadskillVersionCode/-PadskillVersionName
+# (android/app/build.gradle), which take precedence over the legacy beta
+# flag cascade. The release job still passes the full beta22 flag cascade,
+# exactly as the beta22 dry workflow does, so this also proves the new
+# properties win over the cascade (51/beta23, not 50/beta22).
+#
+# Artifacts:
+#   * AdsKill-0.1.26-beta23-debug-test.apk
+#       assembleDebug, package dev.aivexus.adskill.beta, signed with the
+#       Android debug key. Installable for manual testing, but it can NOT
+#       update an installation signed with a different key (uninstall first,
+#       which deletes app data).
+#   * AdsKill-0.1.26-beta23-release-unsigned.apk
+#       Direct assembleRelease with no signing credentials. NOT installable;
+#       qualification only (badging/ABI/zipalign checks).
+#
+# Actions are pinned by tag, like every other workflow in this repo.
+# Pinning by full commit SHA (analysis P1-6) is deferred: it should be done
+# repo-wide with Dependabot, not invented for this file alone.
+name: ADS Kill 0.1.26-beta23 test
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'windows/**'
+      - '.github/workflows/ads-kill-beta23-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ads-kill-beta23-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ADSKILL_VERSION_CODE: '51'
+  ADSKILL_VERSION_NAME: '0.1.26-beta23'
+
+jobs:
+  android-debug-test:
+    name: Android standalone + unit tests, debug APK (beta23)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android SDK 35 (non-direct compileSdk)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Standalone pure-Java tests (android/tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adskill-tests"
+          mkdir -p "$out"
+          main=android/app/src/main/java/dev/aivexus/adskill
+          every=android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe
+
+          # DNS work queue under saturation.
+          javac -d "$out" "$main/DnsWorkQueue.java" android/tests/DnsWorkQueueTest.java
+          java -cp "$out" dev.aivexus.adskill.DnsWorkQueueTest
+
+          # Block rules, protected-browser guard/bookmarks/tracker shield.
+          javac -d "$out" \
+            "$main/BlockRules.java" "$main/BrowserGuard.java" "$main/BrowserBookmarks.java" \
+            android/tests/BrowserGuardTest.java android/tests/BrowserBookmarksTest.java
+          java -cp "$out" dev.aivexus.adskill.BrowserGuardTest
+          java -cp "$out" dev.aivexus.adskill.BrowserBookmarksTest
+          javac -d "$out" -cp "$out" \
+            "$main/BrowserTrackerShield.java" android/tests/BrowserTrackerShieldTest.java
+          java -cp "$out" dev.aivexus.adskill.BrowserTrackerShieldTest
+          node android/tests/reader-overlay.test.cjs
+
+          # Starter diagnostics, update channel, favorite-site fallback.
+          javac -d "$out" "$main/StarterDiagnostics.java" android/tests/StarterDiagnosticsTest.java
+          java -cp "$out" dev.aivexus.adskill.StarterDiagnosticsTest
+          javac -d "$out" "$main/UpdateChannel.java" android/tests/UpdateChannelTest.java
+          java -cp "$out" dev.aivexus.adskill.UpdateChannelTest
+          javac -d "$out" \
+            "$main/BrowserGuard.java" "$main/BlockRules.java" "$main/SavedHomeShortcut.java" \
+            android/tests/FavoriteSiteFallbackTest.java
+          java -cp "$out" dev.aivexus.adskill.FavoriteSiteFallbackTest
+
+          # Everyday-candidate pure logic (GeckoView UI classes excluded).
+          javac -d "$out" \
+            "$every/HttpsNavigation.java" "$every/EverydayAddress.java" \
+            "$every/CommittedPublicDocument.java" "$every/CleanPublicCopy.java" \
+            "$every/NexusGroup.java" "$every/NexusCapturePolicy.java" \
+            android/tests/NexusGroupTest.java
+          java -cp "$out" dev.aivexus.geckoprobe.NexusGroupTest
+          javac -d "$out" \
+            "$every/HttpsNavigation.java" "$every/EverydayAddress.java" \
+            "$every/CommittedPublicDocument.java" "$every/RecentlyClosedTab.java" \
+            android/tests/RecentlyClosedTabTest.java
+          java -cp "$out" dev.aivexus.geckoprobe.RecentlyClosedTabTest
+          javac -d "$out" "$every/RefreshReleaseDecision.java" android/tests/RefreshReleaseDecisionTest.java
+          java -cp "$out" dev.aivexus.geckoprobe.RefreshReleaseDecisionTest
+
+          # New beta23 DNS tests, if/when they land in android/tests.
+          # Controlled list only: each known pure DNS class that exists is
+          # compiled with the test; a test needing anything else fails the
+          # compile loudly here instead of being silently skipped, and this
+          # list must then be extended explicitly.
+          for test in DnsHardeningTest; do
+            if [ -f "android/tests/$test.java" ]; then
+              sources=()
+              for cls in DnsResponseCache DnsPackets BlockRules DnsWorkQueue; do
+                if [ -f "$main/$cls.java" ]; then
+                  sources+=("$main/$cls.java")
+                fi
+              done
+              echo "Running standalone android/tests/$test.java with: ${sources[*]}"
+              javac -d "$out" -cp "$out" "${sources[@]}" "android/tests/$test.java"
+              java -cp "$out" "dev.aivexus.adskill.$test"
+            else
+              echo "android/tests/$test.java not present; skipping"
+            fi
+          done
+      - name: Prime the pinned Robolectric SDKs for the unit tests
+        shell: bash
+        run: bash android/tests/prefetch-robolectric-sdks.sh
+      - name: Unit tests (testDebugUnitTest, beta23 version properties)
+        shell: bash
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+        # No -PadskillOtaBeta here: the proven unit-test configuration in
+        # ads-kill-android.yml runs with the standard applicationId. The
+        # version properties only change versionCode/versionName. The beta
+        # applicationId is exercised by assembleDebug below instead.
+        run: |
+          set -euo pipefail
+          gradle -p android --no-daemon --stacktrace :app:testDebugUnitTest \
+            -PadskillVersionCode="$ADSKILL_VERSION_CODE" \
+            -PadskillVersionName="$ADSKILL_VERSION_NAME"
+      - name: Assemble debug APK (beta identity, debug-key signed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle -p android --no-daemon --stacktrace :app:assembleDebug \
+            -PadskillOtaBeta=true \
+            -PadskillVersionCode="$ADSKILL_VERSION_CODE" \
+            -PadskillVersionName="$ADSKILL_VERSION_NAME"
+      - name: Verify debug APK badging
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/beta23-debug.badging"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$ADSKILL_VERSION_CODE' versionName='$ADSKILL_VERSION_NAME'" \
+            "$RUNNER_TEMP/beta23-debug.badging"
+          grep -F 'application-debuggable' "$RUNNER_TEMP/beta23-debug.badging"
+          cp "$apk" "AdsKill-$ADSKILL_VERSION_NAME-debug-test.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdsKill-0.1.26-beta23-debug-test
+          path: AdsKill-0.1.26-beta23-debug-test.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  android-release-qualification:
+    name: Android direct release APK, unsigned qualification (beta23)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Install Android SDK for direct build (as beta22 dry)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.2" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Assemble direct release APK (unsigned, beta23 version properties)
+        shell: bash
+        # Full beta22 flag cascade, identical to
+        # ads-kill-beta26b22-generic-dry.yml, plus the beta23 version
+        # properties. No signing environment is provided, so the output
+        # must be app-release-unsigned.apk.
+        run: |
+          set -euo pipefail
+          bash android/signing/build_classic_x86.sh
+          gradle -p android --no-daemon :app:assembleRelease \
+            -PadskillOtaBeta=true \
+            -PadskillDirectArm64=true \
+            -PadskillSingleFeedBeta2=true \
+            -PadskillBeta26=true \
+            -PadskillBeta26Second=true \
+            -PadskillBeta26Third=true \
+            -PadskillBeta26Fourth=true \
+            -PadskillBeta26Fifth=true \
+            -PadskillBeta26Sixth=true \
+            -PadskillBeta26Seventh=true \
+            -PadskillBeta26Eighth=true \
+            -PadskillBeta26Ninth=true \
+            -PadskillBeta26Tenth=true \
+            -PadskillBeta26Eleventh=true \
+            -PadskillBeta26Twelfth=true \
+            -PadskillBeta26Thirteenth=true \
+            -PadskillBeta26Fourteenth=true \
+            -PadskillBeta26Fifteenth=true \
+            -PadskillBeta26Sixteenth=true \
+            -PadskillBeta26Seventeenth=true \
+            -PadskillBeta26Eighteenth=true \
+            -PadskillBeta26Nineteenth=true \
+            -PadskillBeta26Twentieth=true \
+            -PadskillBeta26TwentyFirst=true \
+            -PadskillBeta26TwentySecond=true \
+            -PadskillVersionCode="$ADSKILL_VERSION_CODE" \
+            -PadskillVersionName="$ADSKILL_VERSION_NAME"
+      - name: Verify unsigned release APK badging, ABIs and alignment
+        shell: bash
+        # Inline equivalent of the generic checks in
+        # android/signing/check_single_feed_beta2.sh: that script has no
+        # 26-beta23 case yet (it stops at beta22 and exits 64), so it cannot
+        # be called for beta23 until a case is added there.
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/beta23-release.badging"
+          grep -F "package: name='dev.aivexus.adskill.beta' versionCode='$ADSKILL_VERSION_CODE' versionName='$ADSKILL_VERSION_NAME'" \
+            "$RUNNER_TEMP/beta23-release.badging"
+          grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" \
+            "$RUNNER_TEMP/beta23-release.badging"
+          if grep -F 'application-debuggable' "$RUNNER_TEMP/beta23-release.badging"; then
+            echo 'Release APK must not be debuggable' >&2
+            exit 1
+          fi
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          cp "$apk" "AdsKill-$ADSKILL_VERSION_NAME-release-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdsKill-0.1.26-beta23-release-unsigned
+          path: AdsKill-0.1.26-beta23-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-tests:
+    name: Windows tests (AdsKill.Windows.Tests)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run Windows test project (as existing Windows workflows)
+        shell: pwsh
+        run: dotnet run --project windows/AdsKill.Windows.Tests/AdsKill.Windows.Tests.csproj -c Release

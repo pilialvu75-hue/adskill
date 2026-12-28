@@ -160,6 +160,38 @@ contiene.
      via OTA richiede il percorso di firma con la chiave dedicata, fuori da
      questo workflow.
 
+## Aggiornamento dal pulsante Aggiorna dell'app (OTA)
+
+**Allo stato attuale no**: la beta23 non è aggiornabile dal pulsante
+Aggiorna. L'updater (`UpdateClient`/`UpdateChannel`) cerca un tag
+`adskill-android-beta-v<versione>` più nuovo dell'installato e una release
+pubblicata con asset esatto `AdsKill-Android-Beta-v<versione>-signed.apk`
+(digest SHA-256 GitHub, dimensione entro 120 MB), firmato con lo stesso
+certificato dell'installazione e versionCode superiore. Oggi non esiste né
+tag né release beta23, e l'APK debug di test è esplicitamente escluso
+dall'aggiornamento in-place.
+
+Passi esatti che mancano, in ordine:
+
+1. CI verde e test manuali sulla beta23, poi merge della PR in `main`
+   (decisione del proprietario).
+2. Il proprietario aggiunge `.github/workflows/ads-kill-beta23-test.yml`
+   (copia pronta in `docs/ads-kill-beta23-test.workflow.yml`) per gli
+   artifact di test, e i workflow di firma/pubblicazione beta23 analoghi a
+   quelli beta22 (sign + publish), incluso il caso `26-beta23` in
+   `android/signing/check_single_feed_beta2.sh`.
+3. QA di upgrade beta22 → beta23 (analoga a `upgrade-qa` beta22).
+4. Firma con la chiave dedicata esistente (stesso certificato della
+   beta22), package `dev.aivexus.adskill.beta`, versionCode 51,
+   versionName `0.1.26-beta23`, build non debuggable.
+5. Pubblicazione release (prerelease, non bozza) con tag
+   `adskill-android-beta-v0.1.26-beta23` e asset
+   `AdsKill-Android-Beta-v0.1.26-beta23-signed.apk` più ricevuta
+   `ads-kill-ota-receipt.json`, verificando SHA-256 e certificato come nel
+   workflow di pubblicazione beta22.
+6. Solo dopo la pubblicazione il pulsante Aggiorna della beta22 installata
+   troverà e installerà la beta23 in-place, conservando i dati.
+
 ## Procedura di rollback
 
 Punto di ripristino: branch `punto-ripristino/pre-correzioni-2026-12-28`,
