@@ -288,6 +288,9 @@ internal sealed class NexusWorkspaceDialog : Form
                     !_group.BeginFileBatch(target,source.Request.Repository,source.Request.Commit,true,_live())) {
                     status.Text="Un altro lotto è attivo. Apri Audit multifile per copiarlo o chiuderlo.";return;
                 }
+                if (!_group.PlannedRetentionAllowed(target,source.Request,_live())) {
+                    status.Text="Il file non è in attesa nel piano selezionato. Nessuna lettura.";return;
+                }
                 // Obtain a fresh ticket bound to this exact batch before capture.
                 if (_group.PrepareFileAudit(source.Tab,target,source.Request,_live()) is not { } batchTicket) {
                     status.Text="Impossibile preparare il lotto per questo file.";return;
@@ -335,10 +338,71 @@ internal sealed class NexusWorkspaceDialog : Form
         dialog.ShowDialog(this);
     }
 
+    private bool PrepareNewFileBatchPlan(Form owner) {
+        using var setup=AuditWindow("Piano file GitHub pubblici · scelta manuale",610);
+        var panel=AuditPanel(setup);
+        panel.Controls.Add(AuditLine("Seleziona fino a sei percorsi esatti dello stesso repository pubblico e commit. Non inserire dati privati. Il piano non legge file e non certifica la copertura del repository."));
+        var recipient=Choice("Destinatario piano");foreach(var id in _group.Participants(_live())) recipient.Items.Add(new Member(id,NameFor(id)));
+        var repo=AuditInput("Repository esatto del piano",140);
+        var commit=AuditInput("Commit esatto del piano (40 caratteri)",40);
+        var paths=AuditInput("Percorsi esatti del piano, uno per riga",NexusGroup.MaxPlannedPathsChars,true);
+        panel.Controls.Add(recipient);panel.Controls.Add(repo);panel.Controls.Add(commit);panel.Controls.Add(paths);
+        var status=AuditLine("");panel.Controls.Add(status);
+        panel.Controls.Add(Row(ActionButton("Prepara anteprima piano",()=>{
+            if (Selected(recipient) is not int target ||
+                _group.PrepareFileBatchPlanSelection(target,repo.Text,commit.Text,paths.Text,_live()) is not { } selection ||
+                NexusGroup.ParsePlannedFileRequests(selection.Repository,selection.Commit,selection.RawPaths) is not { } requests) {
+                status.Text="Riferimento o destinatario non valido, piano già attivo, percorsi duplicati o esclusi.";return;
+            }
+            using var confirm=AuditWindow("Anteprima piano · nessuna lettura",530);
+            var contents=AuditPanel(confirm);
+            contents.Controls.Add(AuditLine("Destinatario locale non verificato: "+NameFor(target)));
+            contents.Controls.Add(AuditDisplay("Repository: "+selection.Repository+"\nCommit: "+selection.Commit+"\n"+
+                string.Join("\n",requests.Select(request=>request.Path+" · non letto, non verificato")),220));
+            contents.Controls.Add(AuditLine("Conferma solo per repository e file pubblici, senza credenziali o dati privati. Questo non apre schede, non legge file e non copia nulla."));
+            contents.Controls.Add(Row(ActionButton("Confermo piano pubblico",()=>confirm.DialogResult=DialogResult.OK),ActionButton("Annulla",confirm.Close)));
+            var decision=confirm.ShowDialog(setup);ClearAuditText(contents);
+            if (decision!=DialogResult.OK) {_group.CancelFileBatchPlanSelection(selection);return;}
+            if (!_group.BeginPlannedFileBatch(selection,true,_live())) {
+                _group.CancelFileBatchPlanSelection(selection);
+                status.Text="Piano non più autorizzato; nessun dato letto.";return;
+            }
+            setup.DialogResult=DialogResult.OK;
+        }),ActionButton("Annulla",setup.Close)));
+        var result=setup.ShowDialog(owner);ClearAuditText(panel);
+        return result==DialogResult.OK;
+    }
+
     private void OpenFileBatch()
     {
         using var dialog=AuditWindow("Audit multifile · lotto verificato",740);
         var body=AuditPanel(dialog);
+        var plan=_group.PreparePlannedFileBatch(_live());
+        bool refresh=false;
+        if (plan is not null) {
+            body.Controls.Add(AuditLine("Piano per "+NameFor(plan.Recipient)+" · "+plan.Repository+" · "+plan.Commit));
+            body.Controls.Add(AuditDisplay(plan.Manifest,155));
+            dialog.Activated+=(_,_)=>{
+                if (_group.PreparePlannedFileBatch(_live())!=plan) {ClearAuditText(body);dialog.Close();}
+            };
+            if (plan.PendingPaths.Length!=0) {
+                var pending=Choice("Percorso in attesa nel piano");
+                pending.Width=620;pending.Items.AddRange(plan.PendingPaths.Split('\n'));
+                body.Controls.Add(pending);
+                body.Controls.Add(AuditLine("Scegli un file in attesa: prepara solo la scheda pubblica isolata vuota. Prima della lettura conferma ancora il file, il destinatario e l'aggiunta al lotto."));
+                body.Controls.Add(Row(ActionButton("Prepara file scelto",()=>{
+                    if (pending.SelectedItem is not string path ||
+                        _group.PreparePlannedFile(plan,path,true,_live()) is not { } request) {
+                        MessageBox.Show(dialog,"Seleziona un percorso in attesa del piano autorizzato.");return;
+                    }
+                    RequestedPublicFileLink=request;dialog.DialogResult=DialogResult.Yes;
+                })));
+            }
+        } else if (!_group.HasFileBatch(_live())) {
+            body.Controls.Add(Row(ActionButton("Crea piano di file selezionati",()=>{
+                if (PrepareNewFileBatchPlan(dialog)) {refresh=true;dialog.Close();}
+            })));
+        }
         var preview=_group.PrepareFileBatchPreview(_live());
         if (preview is null) {
             body.Controls.Add(AuditLine("Nessun file verificato nel lotto. Apri Audit file GitHub pubblico, seleziona Prepara aggiunta al lotto prima della lettura e conferma l'aggiunta. Puoi poi ripetere sullo stesso repository, commit e destinatario."));
@@ -374,7 +438,9 @@ internal sealed class NexusWorkspaceDialog : Form
             _group.ClearFileBatch();ClearAuditText(body);dialog.Close();
         })));
         body.Controls.Add(Row(ActionButton("Chiudi",dialog.Close)));
-        dialog.ShowDialog(this);ClearAuditText(body);
+        var result=dialog.ShowDialog(this);ClearAuditText(body);
+        if (result==DialogResult.Yes && RequestedPublicFileLink is not null) {DialogResult=DialogResult.OK;return;}
+        if (refresh) OpenFileBatch();
     }
 
     private void OpenAudit()

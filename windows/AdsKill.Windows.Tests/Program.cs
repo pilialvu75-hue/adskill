@@ -1236,6 +1236,103 @@ foreach (var blockedVideo in new[] {
     Verify(cappedBatch.Files==3 && cappedBatch.PacketBytes<=NexusGroup.MaxFileBatchPacketBytes &&
         fileBatch.ConfirmFileBatchCopy(cappedBatch,true,[63,64])==null,"Nexus batch recipient closure invalidates capped packet");
 
+    // Planned public-file batch: selection itself is never evidence, file
+    // authority, a transport call, or a clipboard operation.
+    var planned=new NexusGroup();int[] plannedLive=[71,72,73];
+    const int plannedRecipient=72;
+    const string paths="src/a.cs\r\nsrc/b.cs\r\n";
+    Verify(planned.Select(plannedLive,plannedLive) &&
+        planned.PrepareFileBatchPlanSelection(plannedRecipient,request.Repository,commit,paths,plannedLive)==null &&
+        planned.ReplaceIntents(plannedRecipient,request.Repository,[NexusGroup.Scope.AuditRead],plannedLive),
+        "Nexus plan requires exact recipient audit intent");
+    foreach(var bad in new[]{"","src/a.cs\nsrc/a.cs","src/a.cs\n\nsrc/b.cs","src/a.cs\rsrc/b.cs","src/../b.cs","src/.env","src/api-key.cs",
+        "src/a.cs?token=fixture"," src/a.cs","src/a.cs\n"+string.Join("\n",Enumerable.Range(0,6).Select(i=>$"src/{i}.cs")),
+        new string('x',NexusGroup.MaxPlannedPathsChars+1)})
+        Verify(NexusGroup.ParsePlannedFileRequests(request.Repository,commit,bad)==null,"Nexus rejects entire invalid or overlong plan");
+    Verify(NexusGroup.ParsePlannedFileRequests(request.Repository,"main",paths)==null &&
+        NexusGroup.ParsePlannedFileRequests("https://example.com",commit,paths)==null &&
+        NexusGroup.ParsePlannedFileRequests(request.Repository,commit,paths) is { Count:2 },
+        "Nexus plan only accepts exact immutable bounded references");
+    var cancelled=planned.PrepareFileBatchPlanSelection(plannedRecipient,request.Repository,commit,paths,plannedLive)!;
+    planned.CancelFileBatchPlanSelection(cancelled);
+    Verify(!planned.BeginPlannedFileBatch(cancelled,true,plannedLive),"Nexus plan cancellation invalidates consent selection");
+    var revokedPlan=planned.PrepareFileBatchPlanSelection(plannedRecipient,request.Repository,commit,paths,plannedLive)!;
+    planned.RevokeIntents(plannedRecipient,request.Repository,plannedLive);
+    planned.ReplaceIntents(plannedRecipient,request.Repository,[NexusGroup.Scope.AuditRead],plannedLive);
+    Verify(!planned.BeginPlannedFileBatch(revokedPlan,true,plannedLive),"Nexus plan revoke/regrant before confirmation denies old selection");
+    var selection=planned.PrepareFileBatchPlanSelection(plannedRecipient,request.Repository,commit,paths,plannedLive)!;
+    Verify(!planned.BeginPlannedFileBatch(selection,false,plannedLive) && !planned.HasFileBatch(plannedLive) &&
+        planned.BeginPlannedFileBatch(selection,true,plannedLive) &&
+        !planned.BeginPlannedFileBatch(selection,true,plannedLive),"Nexus plan explicit single-use confirmation");
+    var plannedPreview=planned.PreparePlannedFileBatch(plannedLive)!;
+    var planFirst=BatchRequest("src/a.cs");var planSecond=BatchRequest("src/b.cs");
+    Verify(plannedPreview is { Selected:2,Verified:0 } && plannedPreview.Manifest.Contains("totale repository sconosciuto") &&
+        plannedPreview.Manifest.Contains("src/a.cs · non letto, non verificato") &&
+        plannedPreview.PendingPaths=="src/a.cs\nsrc/b.cs" &&
+        planned.PrepareFileBatchPreview(plannedLive)==null &&
+        planned.PreparePlannedFile(plannedPreview,planFirst.Path,false,plannedLive)==null &&
+        planned.PreparePlannedFile(plannedPreview,"src/unselected.cs",true,plannedLive)==null &&
+        planned.PreparePlannedFile(plannedPreview,planFirst.Path,true,plannedLive)==planFirst,
+        "Nexus plan selection only prepares exact pending reference without evidence");
+    var unselected=BatchRequest("src/unselected.cs");
+    var unselectedTicket=planned.PrepareFileAudit(71,plannedRecipient,unselected,plannedLive)!;
+    var plannedTicket=planned.PrepareFileAudit(71,plannedRecipient,planFirst,plannedLive)!;
+    Verify(!planned.PlannedRetentionAllowed(plannedRecipient,unselected,plannedLive) &&
+        !planned.AppendFileBatch(unselectedTicket,BatchJson(unselected,"unselected"),true,plannedLive) &&
+        planned.PlannedRetentionAllowed(plannedRecipient,planFirst,plannedLive) &&
+        !planned.AppendFileBatch(plannedTicket,BatchJson(planFirst,"first"),false,plannedLive) &&
+        planned.AppendFileBatch(plannedTicket,BatchJson(planFirst,"first"),true,plannedLive) &&
+        !planned.PlannedRetentionAllowed(plannedRecipient,planFirst,plannedLive),
+        "Nexus plan retains only explicitly authorized verified pending paths");
+    var planPartial=planned.PrepareFileBatchPreview(plannedLive)!;
+    var planProgress=planned.PreparePlannedFileBatch(plannedLive)!;
+    Verify(planProgress is {Selected:2,Verified:1} && planProgress.PendingPaths==planSecond.Path &&
+        planPartial.Packet.Contains("Piano scelto da te: 1/2 file selezionati verificati") &&
+        planPartial.Packet.Contains("src/b.cs · non letto, non verificato") &&
+        planPartial.Packet.Contains("copertura parziale, totale repository sconosciuto") &&
+        !planPartial.Packet.Contains("src/b.cs · righe") &&
+        planned.FileBatchCitation(planPartial,planSecond.Path,1,1,plannedLive)==null &&
+        planned.ConfirmFileBatchCopy(planPartial,false,plannedLive)==null &&
+        planned.PreparePlannedFile(plannedPreview,planSecond.Path,true,plannedLive)==null &&
+        planned.PreparePlannedFile(planProgress,planSecond.Path,true,plannedLive)==planSecond,
+        "Nexus plan partial coverage is explicit and unread paths are not evidence");
+    planned.Forget(71);plannedLive=[plannedRecipient,73,74];
+    Verify(planned.Select(plannedLive,plannedLive) && planned.PreparePlannedFileBatch(plannedLive)==planProgress,
+        "Nexus plan and verified evidence survive old source closing, not recipient revocation");
+    var secondPlanTicket=planned.PrepareFileAudit(74,plannedRecipient,planSecond,plannedLive)!;
+    Verify(planned.AppendFileBatch(secondPlanTicket,BatchJson(planSecond,"second"),true,plannedLive),
+        "Nexus plan next source still requires exact file ticket and retention");
+    var completePlan=planned.PrepareFileBatchPreview(plannedLive)!;
+    Verify(completePlan.Packet.Contains("Piano scelto da te: 2/2 file selezionati verificati") &&
+        completePlan.Packet.Contains("totale repository sconosciuto") &&
+        planned.ConfirmFileBatchCopy(planPartial,true,plannedLive)==null &&
+        planned.ConfirmFileBatchCopy(completePlan,true,plannedLive)==completePlan.Packet &&
+        planned.PreparePlannedFileBatch(plannedLive) is { PendingPaths:"" },
+        "Nexus all selected paths does not mean repository-wide coverage");
+    planned.RevokeIntents(plannedRecipient,request.Repository,plannedLive);
+    planned.ReplaceIntents(plannedRecipient,request.Repository,[NexusGroup.Scope.AuditRead],plannedLive);
+    Verify(planned.PreparePlannedFileBatch(plannedLive)==null &&
+        planned.PreparePlannedFile(planProgress,planSecond.Path,true,plannedLive)==null &&
+        !planned.BeginPlannedFileBatch(selection,true,plannedLive) &&
+        planned.ConfirmFileBatchCopy(completePlan,true,plannedLive)==null,
+        "Nexus plan revocation clears selection, evidence and pending reference");
+    string largePlanPaths=string.Join("\n",Enumerable.Range(0,4).Select(i=>$"src/large{i}.cs"));
+    var largePlan=planned.PrepareFileBatchPlanSelection(plannedRecipient,request.Repository,commit,largePlanPaths,plannedLive)!;
+    Verify(planned.BeginPlannedFileBatch(largePlan,true,plannedLive),"Nexus planned packet byte cap fixture");
+    for(int i=0;i<4;i++) {
+        var item=BatchRequest($"src/large{i}.cs");
+        var permit=planned.PrepareFileAudit(74,plannedRecipient,item,plannedLive)!;
+        Verify(planned.AppendFileBatch(permit,BatchJson(item,new string('x',NexusGitHubFile.MaxFileBytes)),true,plannedLive)==(i<3),
+            "Nexus planned packet rejects overflow including plan manifest bytes");
+    }
+    var largePreview=planned.PrepareFileBatchPreview(plannedLive)!;
+    Verify(largePreview.Files==3 && largePreview.PacketBytes==Encoding.UTF8.GetByteCount(largePreview.Packet) &&
+        largePreview.PacketBytes<=NexusGroup.MaxFileBatchPacketBytes &&
+        planned.SetLabel(plannedRecipient,NexusGroup.Alias.Gemini,plannedLive) &&
+        planned.PreparePlannedFileBatch(plannedLive)==null &&
+        planned.ConfirmFileBatchCopy(largePreview,true,plannedLive)==null,
+        "Nexus planned cap exact and recipient relabel clears plan");
+
 }
 
 await NexusGitHubTreeIndexTests.Run(Verify);

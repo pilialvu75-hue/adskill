@@ -84,6 +84,33 @@ try {
         $lines -cnotcontains 'NEXUS_BATCH_CANCEL_NO_COPY' -or
         $lines -cnotcontains 'NEXUS_BATCH_EXPLICIT_COPY_EXACT' -or
         $lines -cnotcontains 'NEXUS_BATCH_REVOKE_NO_NEW_COPY') { throw 'Missing document guard gates' }
+    # New finite planned receipts in exact execution order, once each.
+    $expectedPlanMarkers=@(
+        'NEXUS_PLAN_SELECTION_CANCEL_NO_TRANSFER',
+        'NEXUS_PLAN_CONFIRMED_ZERO_VERIFIED_NO_TRANSFER',
+        'NEXUS_PLAN_FIRST_BLANK_NO_TRANSFER',
+        'NEXUS_PLAN_NO_CONSENT_NO_READ',
+        'NEXUS_PLAN_SOURCE_CLOSED_PARTIAL_MANIFEST',
+        'NEXUS_PLAN_TWO_OF_TWO_STILL_PARTIAL_NO_COPY',
+        'NEXUS_PLAN_EXACT_COPY_NO_SEND',
+        'NEXUS_PLAN_REVOKE_BEFORE_SECOND_CAPTURE',
+        'NEXUS_PLAN_REGRANT_NO_STALE_PLAN_OR_CAPTURE'
+    )
+    $actualPlanMarkers=@($lines | Where-Object {$_ -clike 'NEXUS_PLAN_*'})
+    if ([string]::Join("`n",$actualPlanMarkers) -cne [string]::Join("`n",$expectedPlanMarkers)) {throw 'Unexpected planned batch gate receipts'}
+    # Preserve the exact old four-response prefix (normal A, isolated A,
+    # retained A, retained B) and require only three new isolated responses.
+    $expectedFileReceipts=@(
+        'NEXUS_FILE_SENTINEL_PRESENT','NEXUS_FILE_HEADERS cookie=1 authorization=0','NEXUS_FILE_PATH_A',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_A',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_A',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_B',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_A',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_B',
+        'NEXUS_FILE_SENTINEL_ABSENT','NEXUS_FILE_HEADERS cookie=0 authorization=0','NEXUS_FILE_PATH_A'
+    )
+    $actualFileReceipts=@($hits | Where-Object {$_ -clike 'NEXUS_FILE_*'})
+    if ([string]::Join("`n",$actualFileReceipts) -cne [string]::Join("`n",$expectedFileReceipts)) {throw 'Unexpected ordered file boundary receipts'}
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
@@ -104,12 +131,12 @@ try {
         @($hits | Where-Object { $_ -clike 'SPA_UNEXPECTED_DOCUMENT *' }).Count -ne 0 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_SENTINEL_SEEDED' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_PRESENT' }).Count -ne 1 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_ABSENT' }).Count -ne 3 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_ABSENT' }).Count -ne 6 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=1 authorization=0' }).Count -ne 1 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=0 authorization=0' }).Count -ne 3 -or
-        @($hits | Where-Object { $_ -clike 'NEXUS_FILE_HEADERS *' }).Count -ne 4 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_A' }).Count -ne 3 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_B' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=0 authorization=0' }).Count -ne 6 -or
+        @($hits | Where-Object { $_ -clike 'NEXUS_FILE_HEADERS *' }).Count -ne 7 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_A' }).Count -ne 5 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_B' }).Count -ne 2 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }
