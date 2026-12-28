@@ -19,6 +19,16 @@ viene eseguito un workflow di firma/pubblicazione. Il nuovo workflow
 permessi `contents: read`, nessun secret, nessuna pubblicazione; produce due
 artifact temporanei (30 giorni), descritti sotto in "Come testare la beta23".
 
+**Blocco noto (2026-12-28):** l'integrazione GitHub usata per preparare
+questa PR non ha il permesso di scrivere file in `.github/workflows/`
+(GitHub risponde `403 Resource not accessible by integration`), quindi il
+workflow beta23 **non è ancora nel repository**: va aggiunto dal
+proprietario (interfaccia web GitHub o concessione del permesso
+"workflows" all'app) usando il file preparato insieme a questa PR, con
+esatto percorso `.github/workflows/ads-kill-beta23-test.yml`. Finché non
+viene aggiunto, gli artifact beta23 descritti sotto non vengono prodotti;
+restano attivi i workflow esistenti sulle pull request.
+
 Nota sulle due toolchain Android esistenti, che il nuovo workflow rispetta
 con due job separati invece di forzarne una sola:
 
