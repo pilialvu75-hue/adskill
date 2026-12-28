@@ -789,6 +789,9 @@ Add-Type -TypeDefinition $native
                 foreach($stage in @('ResponseUnavailable','ResponseMetadata','ResponseSize','ResponseEncoding','Stale','LeaseBusy','Timeout','ReadError','PayloadRejected')) {
                     if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$stage)) {throw ('NEXUS_CAPTURE_'+$stage)}
                 }
+                foreach($cause in @('SourceAuthority','PendingAuthority','HiddenOrDisposed','AuthenticationBlocked','ResponseIdentity','ResponseMethod','ResponseStatus','ResponseEvent','NavigationRejected','RequestRejected','CompletionIdentity','NavigationNotSent','CaptureCancelled','ReadAuthority','EventAuthority','PublishIdentity')) {
+                    if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_Stale_'+$cause)) {throw ('NEXUS_CAPTURE_Stale_'+$cause)}
+                }
                 foreach($errorStage in @('ResponseOpenError','ResponseReadError','ResponseReadContinuationError','ResponseEofError','ResponseReadWorkerError','ResponseDisposeError','ReadError','ResponseSize')) {
                     foreach($kind in @('Closed','WrongThread','AccessDenied','NoData','ComFail','ComOther','Io','Disposed','InvalidComObject','InvalidOperation','Unsupported','NotImplemented','InvalidArgument','InvalidCast','Unauthorized','Cancelled','External','NullReference','DecoderFallback','InvalidDeclaredLength','InvalidReadCount','ShortBody','ExcessBody','Other')) {
                         $category=$errorStage+'_'+$kind

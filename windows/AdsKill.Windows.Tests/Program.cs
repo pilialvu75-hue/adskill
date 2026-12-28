@@ -1076,6 +1076,37 @@ foreach (var blockedVideo in new[] {
         classified.Failure==NexusGitHubFile.ReadFailureKind.NoData && classified.Json is null,
         "Nexus internal abort cancellation preserves finite prior error classification");
 
+    // Finite stale-origin evidence is diagnostic only: same refusal stage,
+    // no body and no overwrite of an already observed origin at delivery.
+    foreach(var origin in new[]{NexusGitHubFile.ReadFailureKind.SourceAuthority,
+        NexusGitHubFile.ReadFailureKind.PendingAuthority,
+        NexusGitHubFile.ReadFailureKind.HiddenOrDisposed,
+        NexusGitHubFile.ReadFailureKind.AuthenticationBlocked,
+        NexusGitHubFile.ReadFailureKind.ResponseIdentity,
+        NexusGitHubFile.ReadFailureKind.ResponseMethod,
+        NexusGitHubFile.ReadFailureKind.ResponseStatus,
+        NexusGitHubFile.ReadFailureKind.ResponseEvent,
+        NexusGitHubFile.ReadFailureKind.NavigationRejected,
+        NexusGitHubFile.ReadFailureKind.RequestRejected,
+        NexusGitHubFile.ReadFailureKind.CompletionIdentity,
+        NexusGitHubFile.ReadFailureKind.NavigationNotSent,
+        NexusGitHubFile.ReadFailureKind.CaptureCancelled,
+        NexusGitHubFile.ReadFailureKind.ReadAuthority,
+        NexusGitHubFile.ReadFailureKind.EventAuthority,
+        NexusGitHubFile.ReadFailureKind.PublishIdentity}) {
+        var denied=NexusGitHubFile.Stale(origin);
+        Verify(denied.Stage==NexusGitHubFile.ReadStage.Stale && denied.Json is null &&
+            NexusGitHubFile.ReadFailureMessage(denied.Stage,denied.Failure)==
+                "Lettura non disponibile. Nessun dato copiato. NEXUS_READ_Stale_"+origin &&
+            NexusGitHubFile.ValidateCaptureDelivery(denied with {Json=fixtureJson},false,false,true,true)==denied,
+            "Nexus stale origin finite message and no late body");
+    }
+    Verify(NexusGitHubFile.ValidateCaptureDelivery(readyBody,false,false,false,false).Failure==NexusGitHubFile.ReadFailureKind.SourceAuthority &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,false,false,false).Failure==NexusGitHubFile.ReadFailureKind.CompletionIdentity &&
+        NexusGitHubFile.ValidateCaptureDelivery(readyBody,true,true,false,true).Failure==NexusGitHubFile.ReadFailureKind.CaptureCancelled &&
+        NexusGitHubFile.StaleAtDelivery(openFailure,NexusGitHubFile.ReadFailureKind.SourceAuthority).Stage==NexusGitHubFile.ReadStage.Stale,
+        "Nexus previously stale delivery rejection preserved with finite cause");
+
     var file=NexusGitHubFile.ParseEvidence(request,Fixture(safeBytes));
     Verify(file is not null && file.Text=="class Organizer { }\n" && file.Bytes==safeBytes.Length &&
         NexusGitHubFile.Packet(file).Contains("Path: src/example.cs\n") && NexusGitHubFile.Packet(file).EndsWith(file.Text), "Nexus file exact bytes, identity and owner preview packet");

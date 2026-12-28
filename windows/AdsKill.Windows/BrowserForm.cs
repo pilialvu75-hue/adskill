@@ -127,9 +127,9 @@ internal sealed class BrowserForm : Form
         bool CompletedCurrent()=>IsCurrent() && browser.CurrentGitHubFile() is { } current && current.Request==request;
         return new(id,request,IsCurrent,CompletedCurrent,
             ()=>IsCurrent() && browser.PendingGitHubFileRequest()==request,async (authorized,cancel)=>{
-            if (!IsCurrent() || !authorized()) return new(NexusGitHubFile.ReadStage.Stale);
+            if (!IsCurrent() || !authorized()) return NexusGitHubFile.Stale(NexusGitHubFile.ReadFailureKind.SourceAuthority);
             var outcome=await browser.CaptureGitHubFile(request,()=>IsCurrent() && authorized(),cancel);
-            return IsCurrent()&&authorized()?outcome:new(NexusGitHubFile.ReadStage.Stale);
+            return IsCurrent()&&authorized()?outcome:NexusGitHubFile.StaleAtDelivery(outcome,NexusGitHubFile.ReadFailureKind.SourceAuthority);
         });
     }
 
@@ -319,7 +319,7 @@ internal sealed class BrowserTab : UserControl
             if (!Visible) {
                 _externalOffer = null;
                 _redirectNavigation.Reset();
-                if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
+                if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);
             }
         };
         _favorite.Click += (_, _) => OpenFavorite();
@@ -330,7 +330,7 @@ internal sealed class BrowserTab : UserControl
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
             _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
-            Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);ReleasePublicProfile();};
+            Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);ReleasePublicProfile();};
         }
     }
 
@@ -388,8 +388,8 @@ internal sealed class BrowserTab : UserControl
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
-                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);};
-                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);};
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.AuthenticationBlocked);};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;_publicAuthBlocked=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.AuthenticationBlocked);};
                 // The exact owner-consented navigation is armed before transport.
                 // Open the response on this event's STA, not from a later click.
                 // Never inspect request headers/cookies; retain no COM response.
@@ -398,11 +398,18 @@ internal sealed class BrowserTab : UserControl
                         if (e.Request.Uri!=_publicFileRequest!.ApiUrl) return;
                         if (_publicCapture is not { } capture || !capture.CanContinue() ||
                             !_publicProfileReady || _publicAuthBlocked || !_publicDocumentRequestSeen ||
-                            !VerifiedPublicProfile(core) || !_publicResponse.BeginResponse(_gitHubFileCandidate) ||
-                            e.Request.Method!="GET" || e.Response.StatusCode!=200 ||
-                            _gitHubFileCandidate is not { } candidate ||
+                            !VerifiedPublicProfile(core) || !_publicResponse.BeginResponse(_gitHubFileCandidate)) {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.ResponseIdentity);return;
+                        }
+                        if (e.Request.Method!="GET") {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.ResponseMethod);return;
+                        }
+                        if (e.Response.StatusCode!=200) {
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.ResponseStatus);return;
+                        }
+                        if (_gitHubFileCandidate is not { } candidate ||
                             candidate.Request!=_publicFileRequest || _lastTopLevelNavigation!=candidate.NavigationId) {
-                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return;
+                            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.ResponseIdentity);return;
                         }
                         var response=e.Response;
                         var headers=response.Headers;
@@ -422,16 +429,16 @@ internal sealed class BrowserTab : UserControl
                             _lastTopLevelNavigation==candidate.NavigationId &&
                             string.Equals(_address.Text,candidate.Request.ApiUrl,StringComparison.Ordinal);
                         capture.BeginResponse(candidate.Request,count,()=>response.GetContentAsync(),ResponseCurrent,_gitHubFileRead);
-                    } catch { AbortPublicCapture(NexusGitHubFile.ReadStage.Stale); }
+                    } catch { AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.ResponseEvent); }
                 };
             }
             core.NavigationStarting += (_, e) => {
-                if (IsPublicAuditTab && _publicNavigationAccepted) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
+                if (IsPublicAuditTab && _publicNavigationAccepted) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.NavigationRejected);
                 _gitHubFileDocument=null;_gitHubFileCandidate=null;
                 if (_publicFileRequest is { } pinned) {
                     if (_publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicAuthBlocked || !NexusGitHubFile.CanNavigatePinned(pinned,e.Uri,
                         _publicNavigationSent,_publicNavigationAccepted,e.IsRedirected,e.NavigationKind==CoreWebView2NavigationKind.NewDocument)) {
-                        e.Cancel=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return;
+                        e.Cancel=true;AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.NavigationRejected);return;
                     }
                     _publicNavigationAccepted=true;
                 }
@@ -484,7 +491,7 @@ internal sealed class BrowserTab : UserControl
                     if (_publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicAuthBlocked || !_publicNavigationSent ||
                         !NexusGitHubFile.CanLoadPinned(pinned,e.Request.Uri,e.Request.Method,
                           e.ResourceContext==CoreWebView2WebResourceContext.Document,_publicDocumentRequestSeen)) {
-                        if (e.Request.Uri==pinned.ApiUrl) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
+                        if (e.Request.Uri==pinned.ApiUrl) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.RequestRejected);
                         e.Response=env.CreateWebResourceResponse(null,403,"Navigation denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");return;
                     }
                     _publicDocumentRequestSeen=true;
@@ -592,7 +599,7 @@ internal sealed class BrowserTab : UserControl
                 if (IsPublicAuditTab && _publicCapture is { } capture && _publicFileRequest is { } pinned) {
                     var exact=_gitHubFileDocument is { } completed && completed.Request==pinned &&
                         completed.NavigationId==e.NavigationId && IsCurrentGitHubFile(completed);
-                    if (!capture.NavigationCompleted(pinned,exact)) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);
+                    if (!capture.NavigationCompleted(pinned,exact)) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.CompletionIdentity);
                 }
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
@@ -622,9 +629,9 @@ internal sealed class BrowserTab : UserControl
         _publicProfileReady && !_publicAuthBlocked &&
         Visible && !IsDisposed && !Disposing && _view.CoreWebView2 is { } core && VerifiedPublicProfile(core);
 
-    private void AbortPublicCapture(NexusGitHubFile.ReadStage stage) {
+    private void AbortPublicCapture(NexusGitHubFile.ReadStage stage,NexusGitHubFile.ReadFailureKind kind=NexusGitHubFile.ReadFailureKind.None) {
         _gitHubFileDocument=null;_publicResponse.Invalidate();
-        _publicCapture?.Reject(new(stage));
+        _publicCapture?.Reject(new(stage,null,kind));
         _publicCaptureCancellation?.Cancel();
     }
 
@@ -654,7 +661,7 @@ internal sealed class BrowserTab : UserControl
     internal async Task<NexusGitHubFile.ReadOutcome> CaptureGitHubFile(NexusGitHubFile.Request request,
         Func<bool> authorized,CancellationToken ownerCancel) {
         if (PendingGitHubFileRequest()!=request || !authorized() || ownerCancel.IsCancellationRequested)
-            return new(NexusGitHubFile.ReadStage.Stale);
+            return NexusGitHubFile.Stale(NexusGitHubFile.ReadFailureKind.PendingAuthority);
         if (_gitHubFileRead.IsBusy) return new(NexusGitHubFile.ReadStage.LeaseBusy);
         _publicCaptureAttempted=true;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ownerCancel);
@@ -665,7 +672,7 @@ internal sealed class BrowserTab : UserControl
         try {
             _address.Text=request.ApiUrl;
             OpenAddress(allowRedirectOffer:false,publicAuditStart:true);
-            if (!_publicNavigationSent) {AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return new(NexusGitHubFile.ReadStage.Stale);}
+            if (!_publicNavigationSent) {AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.NavigationNotSent);return NexusGitHubFile.Stale(NexusGitHubFile.ReadFailureKind.NavigationNotSent);}
             var outcome=await capture.Completion.WaitAsync(TimeSpan.FromSeconds(4),ownerCancel);
             var current=authorized() && IsPublicCaptureIdentity(request);
             var completedExactDocument=outcome.Stage==NexusGitHubFile.ReadStage.Content &&
@@ -679,7 +686,7 @@ internal sealed class BrowserTab : UserControl
         } catch(TimeoutException) {
             AbortPublicCapture(NexusGitHubFile.ReadStage.Timeout);return new(NexusGitHubFile.ReadStage.Timeout);
         } catch(OperationCanceledException) {
-            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale);return new(NexusGitHubFile.ReadStage.Stale);
+            AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.CaptureCancelled);return NexusGitHubFile.Stale(NexusGitHubFile.ReadFailureKind.CaptureCancelled);
         } catch(Exception ex) {
             AbortPublicCapture(NexusGitHubFile.ReadStage.ReadError);
             return NexusGitHubFile.ReadFailure(NexusGitHubFile.ReadStage.ReadError,ex);

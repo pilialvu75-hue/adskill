@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Compile Include="../../AdsKill.Windows/NexusGroup.cs" Link="NexusGroup.cs"/>
+    <Compile Include="../../AdsKill.Windows/NexusGitHubFile.cs" Link="NexusGitHubFile.cs"/>
+    <Compile Include="../../AdsKill.Windows/NexusGitHubTreeIndex.cs" Link="NexusGitHubTreeIndex.cs"/>
+    <Compile Include="../../AdsKill.Windows/NexusGitHubTreeBrowserPlan.cs" Link="NexusGitHubTreeBrowserPlan.cs"/>
+    <Compile Include="../../AdsKill.Windows/BrowserAddress.cs" Link="BrowserAddress.cs"/>
+    <Compile Include="../../AdsKill.Windows/SavedSites.cs" Link="SavedSites.cs"/>
+  </ItemGroup>
+</Project>
