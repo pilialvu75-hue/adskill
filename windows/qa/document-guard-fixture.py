@@ -12,6 +12,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             return
         commit = "0123456789abcdef0123456789abcdef01234567"
         target = "/repos/fixture/public-repo/contents/src/example.cs?ref=" + commit
+        target_b = "/repos/fixture/public-repo/contents/src/helper.cs?ref=" + commit
         # Closed hosted-only synthetic profile isolation. The sentinel is
         # deliberately non-secret, and no raw cookie/header is ever logged.
         if host == "api.github.com" and self.path == "/nexus-cookie-seed":
@@ -30,19 +31,22 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
             print("NEXUS_SENTINEL_SEEDED", flush=True)
             return
-        if host == "api.github.com" and self.path == target:
+        if host == "api.github.com" and self.path in (target, target_b):
             # Report only a fixed boolean marker; never emit cookie text.
             present = "nexus_fixture_sentinel=1" in self.headers.get("Cookie", "").split("; ")
             print("NEXUS_FILE_SENTINEL_PRESENT" if present else "NEXUS_FILE_SENTINEL_ABSENT", flush=True)
             # Report header presence only, never inspect or log any values other than the synthetic sentinel comparison.
             print("NEXUS_FILE_HEADERS cookie=" + str(int("Cookie" in self.headers)) +
                   " authorization=" + str(int("Authorization" in self.headers)), flush=True)
-            data = b"class Organizer { }\n"
+            first = self.path == target
+            print("NEXUS_FILE_PATH_A" if first else "NEXUS_FILE_PATH_B", flush=True)
+            data = b"class Organizer { }\n" if first else b"static class Helper {\n    const int Size = 2;\n}\n"
+            path = "src/example.cs" if first else "src/helper.cs"
             sha = hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
-            payload = json.dumps({"type":"file","path":"src/example.cs","name":"example.cs","size":len(data),
+            payload = json.dumps({"type":"file","path":path,"name":path.rsplit("/", 1)[-1],"size":len(data),
                 "encoding":"base64","sha":sha,"content":base64.b64encode(data).decode("ascii"),
-                "url":"https://api.github.com" + target,
-                "html_url":"https://github.com/fixture/public-repo/blob/" + commit + "/src/example.cs"}).encode("utf-8")
+                "url":"https://api.github.com" + self.path,
+                "html_url":"https://github.com/fixture/public-repo/blob/" + commit + "/" + path}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

@@ -86,6 +86,10 @@ public static class SavedSitesSmoke {
         var h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
         return pid==process?h:IntPtr.Zero;
     }
+    public static bool IsProcessWindow(IntPtr window,uint process) {
+        uint pid;
+        return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out pid)!=0 && pid==process && IsWindowVisible(window);
+    }
     public static bool Pointer(IntPtr expected,int x,int y) {
         if (GetForegroundWindow()!=expected || !SetCursorPos(x,y)) return false;
         mouse_event(2u,0,0,0,UIntPtr.Zero);
@@ -814,6 +818,179 @@ Add-Type -TypeDefinition $native
     if (([Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n")) -cne $expectedPacket) {throw 'Revoked capture changed clipboard'}
     if (@((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2) {throw 'Revoked capture issued another file request'}
     Mark 'NEXUS_FILE_REVOKED_RECIPIENT_BLOCKS_COPY'
+    # Existing terminal denial remains witnessed. Restart only this exact
+    # non-admin synthetic packaged process, not another app or profile.
+    $denial=[SavedSitesSmoke]::Foreground($p.Id)
+    $denialBody='Includi nel gruppo la scheda GitHub attiva e un destinatario distinto. Abilita Lettura/audit per il repository esatto sul destinatario.'
+    $expectedExe=Join-Path $Root 'AdsKill.Windows.exe'
+    if ($p.HasExited -or ![string]::Equals($p.MainModule.FileName,$expectedExe,[StringComparison]::OrdinalIgnoreCase) -or
+        ![SavedSitesSmoke]::IsProcessWindow($denial,$p.Id) -or
+        [SavedSitesSmoke]::Child($denial,'STATIC',$denialBody) -eq [IntPtr]::Zero) {throw 'Expected exact witnessed disposable denial before batch fixture'}
+    Stop-Process -InputObject $p -ErrorAction Stop
+    if (!$p.WaitForExit(5000) -or !$p.HasExited) {throw 'Disposable denied fixture did not settle'}
+    $p=Start-Process -FilePath $expectedExe -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    if ($p.HasExited -or ![string]::Equals($p.MainModule.FileName,$expectedExe,[StringComparison]::OrdinalIgnoreCase) -or
+        ![SavedSitesSmoke]::IsProcessWindow($browser,$p.Id)) {throw 'Unexpected fresh packaged process'}
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 1/8') -ne [IntPtr]::Zero -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') -ne [IntPtr]::Zero
+    } 'fresh blank synthetic browser'
+    $fileTabs=[SavedSitesSmoke]::Child($browser,'SysTabControl32','')
+    if ([SavedSitesSmoke]::TabCount($fileTabs) -ne 1 -or
+        @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count -ne 2 -or
+        [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $expectedPacket) {throw 'Fresh fixture changed prior evidence'}
+    No-Star 'fresh batch fixture home'
+    Mark 'NEXUS_BATCH_FRESH_FIXTURE'
+    $sentinel='NEXUS-QA-BATCH-CLIPBOARD-SENTINEL'
+    [Windows.Forms.Clipboard]::SetText($sentinel)
+    function File-ReceiptCount {
+        return @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object {$_ -clike 'NEXUS_FILE_HEADERS *'}).Count
+    }
+    function Expect-ExactLabel([IntPtr]$window,[string]$expected,[string]$stage) {
+        $null=Wait-Until {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($window)
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text)
+            foreach($label in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
+                if ($label.Current.Name.Replace("`r`n","`n") -ceq $expected) {return $true}
+            }
+            return $false
+        } $stage
+    }
+    function Open-BatchSource([string]$path,[int]$before) {
+        Invoke-Ui $browser 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        Invoke-Ui $nw 'Audit file GitHub pubblico'
+        $setup=Window 'Apri un file GitHub pubblico'
+        Set-NexusFileInput $setup 'owner/repository' 'fixture/public-repo'
+        Set-NexusFileInput $setup 'Commit 40 caratteri esadecimali' $fileCommit
+        Set-NexusFileInput $setup 'Percorso esatto del file' $path
+        Invoke-Ui $setup 'Prepara anteprima link'
+        $link=Window 'Link da aprire nella scheda GitHub'
+        if ((File-ReceiptCount) -ne $before) {throw 'Batch request before explicit capture'}
+        Invoke-Ui $link 'Apri scheda pubblica isolata'
+        $null=Wait-Until { [SavedSitesSmoke]::TabCount($fileTabs) -eq 2 } 'new isolated batch source'
+        $null=Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Scheda pubblica isolata pronta. Apri Nexus e conferma file e destinatario prima di navigare.') -ne [IntPtr]::Zero } 'isolated batch source ready'
+        if ((File-ReceiptCount) -ne $before -or [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Batch source opened without consent changed request count or clipboard'}
+    }
+    function Retain-BatchSource([string]$path,[string]$recipientName,[string]$expectedFilePacket,[int]$before,[bool]$first) {
+        Open-BatchSource $path $before
+        Invoke-Ui $browser 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $null=Focus-NexusControl $nw 'Schede del gruppo'
+        if ($first) {[Windows.Forms.SendKeys]::SendWait('{HOME} ')}
+        [Windows.Forms.SendKeys]::SendWait('{END} ')
+        Invoke-Ui $nw 'Applica gruppo'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'two group tabs applied for batch'
+        $combo=Find-NexusControl $nw 'Scheda partecipante'
+        if (!$combo -or [SavedSitesSmoke]::ComboCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two selected Nexus batch tabs'}
+        if ($first) {
+            $null=First-NexusChoice $nw 'Scheda partecipante'
+            Set-NexusFileInput $nw 'Etichetta personalizzata' 'Gemini QA'
+            Invoke-Ui $nw 'Salva nome personalizzato'
+            $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'synthetic label saved'
+            $recipientName=First-NexusChoice $nw 'Scheda partecipante'
+            if (!$recipientName.EndsWith(' · Gemini QA')) {throw 'Expected local synthetic recipient name'}
+            Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
+            Invoke-Ui $nw 'Leggi intenti locali'
+            Check-Nexus $nw 'Lettura / audit'
+            Invoke-Ui $nw 'Salva intenti in memoria'
+            $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Intenzioni salvate solo in memoria.') -ne [IntPtr]::Zero} 'batch recipient intent saved'
+        }
+        Invoke-Ui $nw 'Audit file GitHub pubblico'
+        $a=Window 'Audit file GitHub · un solo destinatario'
+        if ((First-NexusChoice $a 'Destinatario audit') -cne $recipientName) {throw 'Unexpected batch recipient'}
+        $retain=Find-NexusControl $a 'Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).'
+        if (!$retain -or $retain.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {throw 'Batch retention must default off'}
+        Check-Nexus $a 'Confermo: repository e file pubblici, nessuna credenziale o dato privato.'
+        Check-Nexus $a 'Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).'
+        Invoke-Ui $a 'Leggi questo file (max 8 KiB)'
+        $pv=Window ('Anteprima file → '+$recipientName)
+        if ([SavedSitesSmoke]::Text($pv) -cne ('Anteprima file → '+$recipientName)) {throw 'Unexpected batch capture recipient'}
+        Expect-Document ('https://api.github.com/repos/fixture/public-repo/contents/'+$path+'?ref='+$fileCommit) 'isolated batch file committed'
+        Expect-ExactLabel $pv $expectedFilePacket 'exact batch source preview'
+        if ((File-ReceiptCount) -ne ($before+1) -or [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Batch preview changed clipboard or exact request count'}
+        Invoke-Ui $pv 'Conferma aggiunta al lotto'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit file GitHub · un solo destinatario') -eq [IntPtr]::Zero} 'batch child closed after explicit retention'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','File aggiunto al lotto in memoria. Apri Audit multifile per l''anteprima completa.') -ne [IntPtr]::Zero} 'batch retained status'
+        if ([Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Retention must not copy'}
+        Invoke-Ui $nw 'Chiudi'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'batch parent closed'
+        Invoke-Ui $browser 'Chiudi scheda'
+        $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 1} 'isolated batch source closed'
+        return $recipientName
+    }
+    $batchRecipient=Retain-BatchSource 'src/example.cs' '' $expectedPacket 2 $true
+    Mark 'NEXUS_BATCH_FIRST_RETAIN_NO_COPY'
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    $batchHeader="Audit file pubblici selezionati · copertura parziale, totale repository sconosciuto.`nRepository: fixture/public-repo`nCommit richiesto: $fileCommit`n"
+    $prompt="`nEsamina soltanto i file riportati. Non dichiarare una copertura completa del repository. Per ogni osservazione cita percorso esatto, intervallo L1-Ln e breve testo esatto; i risultati del modello restano da verificare. Nessuna modifica automatica.`n"
+    $numbered="Righe numerate (terminatori normalizzati nel testo; byte e hash del file originale sopra):`n"
+    $sourceA=$expectedPacket.Substring(0,$expectedPacket.Length-"class Organizer { }`n".Length)
+    $sectionA="`n--- File selezionato ---`n"+$sourceA+$numbered+"L1: class Organizer { }`n"
+    $manifestHeader="Manifest (righe, byte, Git blob SHA-1; non firma indipendente):`n"
+    $manifestA="src/example.cs · righe 1-1 · byte 20 · 2411de668b4436f1e56edc5574f794ba613c527f`n"
+    $expectedOne=$batchHeader+"File verificati localmente: 1`nByte sorgente: 20`n"+$manifestHeader+$manifestA+$prompt+$sectionA
+    Expect-ExactLabel $batch $expectedOne 'retained first file after source closure'
+    if ((File-ReceiptCount) -ne 3 -or [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Retained preview changed request count or clipboard'}
+    Mark 'NEXUS_BATCH_SOURCE_CLOSED_RETAINED'
+    Invoke-Ui $batch 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'first batch preview closed'
+    Invoke-Ui $nexus 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'first batch parent closed'
+    $expectedB=$expectedPacket.Replace('src/example.cs','src/helper.cs').Replace('2411de668b4436f1e56edc5574f794ba613c527f','8922dd7b7af335b4f493f05e53772f81d8e8c0d1').Replace('Bytes: 20','Bytes: 48').Replace("class Organizer { }`n","static class Helper {`n    const int Size = 2;`n}`n")
+    $null=Retain-BatchSource 'src/helper.cs' $batchRecipient $expectedB 3 $false
+    Mark 'NEXUS_BATCH_SECOND_RETAIN_NO_COPY'
+    $sourceB=$expectedB.Substring(0,$expectedB.Length-"static class Helper {`n    const int Size = 2;`n}`n".Length)
+    $sectionB="`n--- File selezionato ---`n"+$sourceB+$numbered+"L1: static class Helper {`nL2:     const int Size = 2;`nL3: }`n"
+    $expectedBatch=$batchHeader+"File verificati localmente: 2`nByte sorgente: 68`n"+$manifestHeader+$manifestA+"src/helper.cs · righe 1-3 · byte 48 · 8922dd7b7af335b4f493f05e53772f81d8e8c0d1`n"+$prompt+$sectionA+$sectionB
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch $expectedBatch 'exact numbered whole batch'
+    $byteCount=[Text.Encoding]::UTF8.GetByteCount($expectedBatch)
+    Expect-ExactLabel $batch ("Destinatario: "+$batchRecipient+". File selezionati: 2; byte pacchetto: "+$byteCount+". Copertura parziale, non audit dell'intero repository.") 'exact batch coverage and destination'
+    Mark 'NEXUS_BATCH_EXACT_PACKET_PARTIAL_COVERAGE'
+    Set-NexusFileInput $batch 'Percorso esatto della citazione' 'src/helper.cs'
+    Set-NexusFileInput $batch 'Prima riga L' '2'
+    Set-NexusFileInput $batch 'Ultima riga L' '3'
+    Invoke-Ui $batch 'Verifica righe'
+    Expect-ExactLabel $batch "Estratto verificato; la conclusione IA resta da valutare:`n    const int Size = 2;`n}" 'valid exact citation'
+    Set-NexusFileInput $batch 'Ultima riga L' '4'
+    Invoke-Ui $batch 'Verifica righe'
+    Expect-ExactLabel $batch 'Citazione non presente nel lotto.' 'invalid range denied'
+    if ((File-ReceiptCount) -ne 4 -or [Windows.Forms.Clipboard]::GetText() -cne $sentinel) {throw 'Citation altered clipboard or network'}
+    Mark 'NEXUS_BATCH_CITATION_VALID_INVALID_NO_COPY'
+    Invoke-Ui $batch 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'batch cancel closed'
+    if ([Windows.Forms.Clipboard]::GetText() -cne $sentinel -or (File-ReceiptCount) -ne 4) {throw 'Closing batch changed clipboard or network'}
+    Mark 'NEXUS_BATCH_CANCEL_NO_COPY'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch $expectedBatch 'reopened unchanged batch'
+    Invoke-Ui $batch 'Conferma copia lotto completo'
+    $null=Wait-Until {([Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n")) -ceq $expectedBatch} 'exact batch copied once only after action'
+    Expect-ExactLabel $batch ("Lotto copiato. Incolla e invia tu nella scheda "+$batchRecipient+". Nessun invio verificato.") 'explicit copy acknowledgement'
+    if ([SavedSitesSmoke]::TabCount($fileTabs) -ne 1 -or (File-ReceiptCount) -ne 4) {throw 'Copy opened a page or extra request'}
+    Mark 'NEXUS_BATCH_EXPLICIT_COPY_EXACT'
+    Invoke-Ui $batch 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'copied batch closed'
+    if ((First-NexusChoice $nexus 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected revocation recipient'}
+    Set-NexusFileInput $nexus 'Repository esatto' 'fixture/public-repo'
+    Invoke-Ui $nexus 'Revoca tutto'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni locali revocate.') -ne [IntPtr]::Zero} 'batch recipient revoked'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch 'Nessun file verificato nel lotto. Apri Audit file GitHub pubblico, seleziona Prepara aggiunta al lotto prima della lettura e conferma l''aggiunta. Puoi poi ripetere sullo stesso repository, commit e destinatario.' 'revoked batch unavailable'
+    if ([SavedSitesSmoke]::Child($batch,'BUTTON','Conferma copia lotto completo') -ne [IntPtr]::Zero -or
+        [SavedSitesSmoke]::Child($batch,'BUTTON','Verifica righe') -ne [IntPtr]::Zero -or
+        [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $expectedBatch -or (File-ReceiptCount) -ne 4) {throw 'Revoked batch provided copy or changed evidence'}
+    Mark 'NEXUS_BATCH_REVOKE_NO_NEW_COPY'
     [Windows.Forms.Clipboard]::Clear()
 
 
