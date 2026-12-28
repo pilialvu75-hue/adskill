@@ -2,6 +2,7 @@ name: ADS Kill - Nexus local group contract
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - 'android/app/build.gradle'
       - 'android/app/src/everydayCandidate/AndroidManifest.xml'
       - '.github/workflows/ads-kill-beta26b22-generic-sign.yml'

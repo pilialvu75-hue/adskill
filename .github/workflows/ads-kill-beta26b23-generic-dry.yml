@@ -1,7 +1,7 @@
 name: ADS Kill .26 beta23 generic unsigned qualification
 on:
   pull_request:
-    paths: ['android/**', '.github/workflows/ads-kill-beta26b23-generic-dry.yml']
+    paths: ['android/**', '.github/workflows/ads-kill-beta26b23-generic-dry.yml', '.github/workflows/ads-kill-beta26b23-generic-sign.yml']
 permissions:
   contents: read
 jobs:

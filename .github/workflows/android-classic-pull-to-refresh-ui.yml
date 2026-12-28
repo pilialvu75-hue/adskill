@@ -2,6 +2,7 @@ name: ADS Kill Classic pull-to-refresh (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - android/app/build.gradle
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ProtectedBrowserActivity.java
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/ClassicPullRefresh.java
