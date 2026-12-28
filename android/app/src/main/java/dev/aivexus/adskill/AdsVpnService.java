@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.net.VpnService;
 import android.system.OsConstants;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.FileInputStream;
@@ -42,6 +43,10 @@ public final class AdsVpnService extends VpnService {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private static final int DNS_WORKERS = 6;
     private static final int DNS_PENDING_LIMIT = 48;
+    // Two protected, connected upstreams; explicit SERVFAIL after the
+    // bounded receive deadline (not the client's full resolver timeout).
+    private static final int UPSTREAM_TIMEOUT_MS = 1200;
+    private final DnsResponseCache dnsCache = new DnsResponseCache();
     private final Object statsLock = new Object();
     private volatile ExecutorService workers;
     private ParcelFileDescriptor tun;
@@ -117,6 +122,7 @@ public final class AdsVpnService extends VpnService {
         }
         if (!running.compareAndSet(false, true)) return START_NOT_STICKY;
         active = true;
+        long sessionCacheGeneration = dnsCache.beginSession();
         try {
             createChannel();
             startForeground(17, makeNotification());
@@ -134,7 +140,8 @@ public final class AdsVpnService extends VpnService {
             ParcelFileDescriptor sessionTun = tun;
             ExecutorService sessionWorkers = DnsWorkQueue.create(DNS_WORKERS, DNS_PENDING_LIMIT);
             workers = sessionWorkers;
-            new Thread(() -> serve(sessionTun, sessionWorkers), "ads-kill-dns").start();
+            new Thread(() -> serve(sessionTun, sessionWorkers, sessionCacheGeneration),
+                    "ads-kill-dns").start();
             notifyStatus();
         } catch (Exception e) {
             Log.e("AdsKill", "Could not start DNS VPN", e);
@@ -146,7 +153,8 @@ public final class AdsVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    private void serve(ParcelFileDescriptor sessionTun, ExecutorService sessionWorkers) {
+    private void serve(ParcelFileDescriptor sessionTun, ExecutorService sessionWorkers,
+                       long sessionCacheGeneration) {
         try {
             FileInputStream in = new FileInputStream(sessionTun.getFileDescriptor());
             byte[] buf = new byte[8192];
@@ -156,7 +164,8 @@ public final class AdsVpnService extends VpnService {
                 DnsPackets request = DnsPackets.decode(buf, n);
                 if (request == null) continue;
                 // Drop under saturation; do not block Android's TUN reader.
-                sessionWorkers.execute(() -> respond(request, sessionWorkers));
+                sessionWorkers.execute(() -> respond(request, sessionWorkers,
+                        sessionCacheGeneration));
             }
         } catch (Exception e) {
             if (running.get() && workers == sessionWorkers)
@@ -166,7 +175,8 @@ public final class AdsVpnService extends VpnService {
         }
     }
 
-    private void respond(DnsPackets p, ExecutorService sessionWorkers) {
+    private void respond(DnsPackets p, ExecutorService sessionWorkers,
+                         long sessionCacheGeneration) {
         if (!running.get() || workers != sessionWorkers) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean adDomain = BlockRules.shouldBlock(p.domain);
@@ -175,7 +185,35 @@ public final class AdsVpnService extends VpnService {
             allow = rewardAdvisor.autoAllowIfRemembered();
         }
         boolean block = !allow && adDomain;
-        byte[] response = block ? p.blockedResponse() : forwardDns(p.query);
+        byte[] response;
+        if (block) {
+            // Locally blocked replies are never cached and the cache is
+            // never consulted for a blocked domain, even if an earlier
+            // allowed window cached an upstream answer for it.
+            response = p.blockedResponse();
+        } else {
+            // Cache only for plain recursive queries: EDNS/DO or CD
+            // queries bypass it entirely (see DnsPackets.isCacheableQuery).
+            boolean cacheable = DnsPackets.isCacheableQuery(p.query, p.endOfQuestion);
+            // Monotonic clock for cache TTLs: wall-clock changes must
+            // never extend a cached answer. The generation token ties
+            // get/put to this VPN session (see DnsResponseCache).
+            response = cacheable
+                    ? dnsCache.get(p.domain, p.qtype, p.qclass, p.query,
+                            SystemClock.elapsedRealtime(), sessionCacheGeneration)
+                    : null;
+            if (response == null) {
+                response = forwardDns(p);
+                if (cacheable && response != null) {
+                    // put() itself rejects SERVFAIL/error/truncated/empty
+                    // answers, so only valid upstream answers are stored;
+                    // a late put from a previous session is rejected by
+                    // the generation check.
+                    dnsCache.put(p.domain, p.qtype, p.qclass, response,
+                            SystemClock.elapsedRealtime(), sessionCacheGeneration);
+                }
+            }
+        }
         if (response != null && response.length >= 12) {
             byte[] reply = p.packetForResponse(response);
             if (reply != null) {
@@ -200,28 +238,61 @@ public final class AdsVpnService extends VpnService {
         if (block && rewardAdvisor != null) rewardAdvisor.onBlockedAdvertisingDomain(p.domain);
     }
 
-    private byte[] forwardDns(byte[] query) {
+    /**
+     * Forwards to Cloudflare and returns the first response that provably
+     * answers this query, or an explicit SERVFAIL if both upstreams fail
+     * (never null/silence: the resolver would otherwise wait out its own
+     * much longer timeout).
+     *
+     * <p>Anti-spoofing: the socket is connect()ed to the upstream before
+     * sending, so the kernel only delivers datagrams from that exact
+     * address/port; each candidate must additionally pass
+     * {@link DnsPackets#isResponseToQuery} (ID, QR, QDCOUNT, identical
+     * question). Non-matching datagrams are discarded and receiving
+     * continues until the per-upstream deadline, so one injected packet
+     * cannot win the race or kill the query.
+     */
+    private byte[] forwardDns(DnsPackets p) {
+        byte[] query = p.query;
         String[] upstream = {"1.1.1.1", "1.0.0.1"};
         for (String address : upstream) {
             try (DatagramSocket socket = new DatagramSocket()) {
-                if (!protect(socket)) return null;
-                socket.setSoTimeout(2000);
-                byte[] ip = InetAddress.getByName(address).getAddress();
-                socket.send(new DatagramPacket(query, query.length, InetAddress.getByAddress(ip), 53));
+                if (!protect(socket)) return p.servFailResponse();
+                InetAddress upstreamAddress = InetAddress.getByName(address);
+                socket.connect(upstreamAddress, 53);
+                // Connected socket: no destination needed on the packet.
+                socket.send(new DatagramPacket(query, query.length));
+                long deadlineNanos = System.nanoTime()
+                        + UPSTREAM_TIMEOUT_MS * 1_000_000L;
                 byte[] data = new byte[4096];
-                DatagramPacket answer = new DatagramPacket(data, data.length);
-                socket.receive(answer);
-                byte[] response = Arrays.copyOf(data, answer.getLength());
-                if (response.length >= 12
-                    && response[0] == query[0] && response[1] == query[1]
-                    && (response[2] & 0x80) != 0) return response;
-            } catch (SocketTimeoutException e) {
-                Log.w("AdsKill", "DNS upstream timeout: " + address);
+                while (true) {
+                    long remainingMs = (deadlineNanos - System.nanoTime()
+                            + 999_999L) / 1_000_000L;
+                    if (remainingMs <= 0) {
+                        Log.w("AdsKill", "DNS upstream timeout: " + address);
+                        break;
+                    }
+                    socket.setSoTimeout((int) remainingMs);
+                    DatagramPacket answer = new DatagramPacket(data, data.length);
+                    try {
+                        socket.receive(answer);
+                    } catch (SocketTimeoutException e) {
+                        Log.w("AdsKill", "DNS upstream timeout: " + address);
+                        break;
+                    }
+                    byte[] response = Arrays.copyOf(data, answer.getLength());
+                    if (DnsPackets.isResponseToQuery(query, response)) return response;
+                    // Spoofed or stale datagram: discard, keep waiting
+                    // for the genuine answer within the same deadline.
+                }
             } catch (Exception e) {
+                // Includes PortUnreachableException from the connected
+                // socket (ICMP refusal): fail over to the next upstream
+                // immediately instead of waiting out the deadline.
                 Log.w("AdsKill", "DNS upstream unavailable: " + address, e);
             }
         }
-        return null;
+        return p.servFailResponse();
     }
 
     private void createChannel() {
@@ -270,6 +341,7 @@ public final class AdsVpnService extends VpnService {
         ExecutorService oldWorkers = workers;
         workers = null;
         if (oldWorkers != null) oldWorkers.shutdownNow();
+        dnsCache.clear(); // invalidate session token; no cross-session cache
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putLong("allow_until", 0L).apply();
         if (sessionAudio != null) sessionAudio.restore();
