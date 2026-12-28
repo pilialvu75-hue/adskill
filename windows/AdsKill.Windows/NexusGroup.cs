@@ -106,6 +106,13 @@ internal sealed class NexusGroup
     // No new transport, persistence, repository-wide completeness or send.
     internal const int MaxFileBatchFiles = 6;
     internal const int MaxFileBatchPacketBytes = 32768;
+    // Six 400-character paths plus CRLF separators; reject overlong input
+    // rather than silently truncating it into a different selection.
+    internal const int MaxPlannedPathsChars = MaxFileBatchFiles * 402;
+    internal sealed record FileBatchPlanSelection(int Recipient,string Repository,string Commit,
+        string RawPaths,long Revision,object IntentEpoch);
+    internal sealed record PlannedFileBatchPreview(int Recipient,string Repository,string Commit,
+        int Selected,int Verified,string Manifest,string PendingPaths,object BatchIdentity);
     internal sealed record FileBatchPreview(int Recipient,string Repository,string Commit,int Files,
         int PacketBytes,string Packet,object BatchIdentity);
     private sealed class FileBatch(int recipient,string repository,string commit,object intentEpoch)
@@ -115,14 +122,93 @@ internal sealed class NexusGroup
         internal readonly object IntentEpoch=intentEpoch;
         internal readonly object Identity=new();
         internal readonly List<NexusGitHubFile.Evidence> Files=[];
+        internal IReadOnlyList<NexusGitHubFile.Request>? PlannedRequests;
     }
     private FileBatch? _fileBatch;
+    private FileBatchPlanSelection? _issuedPlanSelection;
     internal bool BeginFileBatch(int recipient,string repository,string? commit,bool ownerConfirmedPublic,
         IReadOnlyCollection<int> live) {
         if (!ownerConfirmedPublic || !RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
             !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null) return false;
         _fileBatch=new(recipient,repository,commit,_fileIntentEpoch);return true;
     }
+    // A user-entered selection, not repository discovery or file evidence.
+    // No browser, clipboard or transport is available at this boundary.
+    internal static IReadOnlyList<NexusGitHubFile.Request>? ParsePlannedFileRequests(
+        string repository,string? commit,string? rawPaths) {
+        if (!RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
+            rawPaths is null || rawPaths.Length is <1 or >MaxPlannedPathsChars) return null;
+        var normalized=rawPaths.Replace("\r\n","\n",StringComparison.Ordinal);
+        if (normalized.EndsWith('\n')) normalized=normalized[..^1];
+        var paths=normalized.Split('\n');
+        if (paths.Length is <1 or >MaxFileBatchFiles || paths.Distinct(StringComparer.Ordinal).Count()!=paths.Length) return null;
+        var requests=new List<NexusGitHubFile.Request>(paths.Length);
+        foreach (var path in paths) {
+            if (!NexusGitHubTreeIndex.EligiblePath(repository,commit,path) ||
+                NexusGitHubFile.ParseApi("https://api.github.com/repos/"+repository+"/contents/"+path+"?ref="+commit) is not { } request)
+                return null;
+            requests.Add(request);
+        }
+        return requests.AsReadOnly();
+    }
+
+    internal FileBatchPlanSelection? PrepareFileBatchPlanSelection(int recipient,string repository,string? commit,
+        string? rawPaths,IReadOnlyCollection<int> live) {
+        _issuedPlanSelection=null;
+        if (ParsePlannedFileRequests(repository,commit,rawPaths) is null ||
+            CurrentFileBatch(live) is not null || !HasIntent(recipient,repository,Scope.AuditRead,live)) return null;
+        return _issuedPlanSelection=new(recipient,repository,commit!,rawPaths!,_revision,_fileIntentEpoch);
+    }
+
+    internal bool BeginPlannedFileBatch(FileBatchPlanSelection? selection,
+        bool ownerConfirmedPublic,IReadOnlyCollection<int> live) {
+        if (!ownerConfirmedPublic || selection is null || !ReferenceEquals(selection,_issuedPlanSelection) ||
+            CurrentFileBatch(live) is not null || !HasIntent(selection.Recipient,selection.Repository,Scope.AuditRead,live) ||
+            selection.Revision!=_revision || !ReferenceEquals(selection.IntentEpoch,_fileIntentEpoch) ||
+            ParsePlannedFileRequests(selection.Repository,selection.Commit,selection.RawPaths) is not { } requests) return false;
+        _issuedPlanSelection=null;
+        _fileBatch=new(selection.Recipient,selection.Repository,selection.Commit,_fileIntentEpoch) { PlannedRequests=requests };
+        return true;
+    }
+
+    internal void CancelFileBatchPlanSelection(FileBatchPlanSelection selection) {
+        if (ReferenceEquals(selection,_issuedPlanSelection)) _issuedPlanSelection=null;
+    }
+
+    private static string PlanManifest(FileBatch batch,IReadOnlyList<NexusGitHubFile.Evidence> files) {
+        if (batch.PlannedRequests is not { } plan) return "";
+        var text=new StringBuilder("Piano scelto da te: ").Append(files.Count).Append('/').Append(plan.Count)
+            .Append(" file selezionati verificati; totale repository sconosciuto.\n");
+        foreach (var request in plan) {
+            text.Append(request.Path).Append(" · ").Append(files.Any(file=>file.Request==request)?
+                "verificato localmente":"non letto, non verificato").Append('\n');
+        }
+        text.Append("Il piano non è un inventario del repository. Non dedurre contenuti dei percorsi non letti.\n");
+        return text.ToString();
+    }
+
+    internal PlannedFileBatchPreview? PreparePlannedFileBatch(IReadOnlyCollection<int> live) {
+        if (CurrentFileBatch(live) is not { PlannedRequests: { } plan } batch) return null;
+        return new(batch.Recipient,batch.Repository,batch.Commit,plan.Count,batch.Files.Count,
+            PlanManifest(batch,batch.Files),string.Join("\n",plan.Where(request=>!batch.Files.Any(file=>file.Request==request))
+                .Select(request=>request.Path)),batch.Identity);
+    }
+
+    // The returned reference only prepares the existing blank isolated tab.
+    // It neither grants a file-audit ticket nor authorizes a navigation.
+    internal NexusGitHubFile.Request? PreparePlannedFile(PlannedFileBatchPreview? preview,string path,
+        bool ownerSelected,IReadOnlyCollection<int> live) {
+        if (!ownerSelected || preview is null || PreparePlannedFileBatch(live)!=preview ||
+            CurrentFileBatch(live) is not { PlannedRequests: { } plan } batch) return null;
+        return plan.SingleOrDefault(request=>request.Path==path && !batch.Files.Any(file=>file.Request==request));
+    }
+
+    // A normal single-file capture is unchanged. Only retention into an active
+    // planned batch is constrained by its explicit pending path selection.
+    internal bool PlannedRetentionAllowed(int recipient,NexusGitHubFile.Request request,IReadOnlyCollection<int> live) =>
+        CurrentFileBatch(live) is not { PlannedRequests: { } plan } batch ||
+        (batch.Recipient==recipient && plan.Contains(request) && !batch.Files.Any(file=>file.Request==request));
+
     private FileBatch? CurrentFileBatch(IReadOnlyCollection<int> live) {
         var batch=_fileBatch;
         if (batch is null) return null;
@@ -132,7 +218,7 @@ internal sealed class NexusGroup
         }
         return batch;
     }
-    internal void ClearFileBatch() => _fileBatch=null;
+    internal void ClearFileBatch() { _fileBatch=null;_issuedPlanSelection=null; }
     internal bool FileBatchMatches(int recipient,string repository,string commit,IReadOnlyCollection<int> live) =>
         CurrentFileBatch(live) is { } batch && batch.Recipient==recipient &&
         batch.Repository.Equals(repository,StringComparison.OrdinalIgnoreCase) && batch.Commit==commit;
@@ -161,6 +247,7 @@ internal sealed class NexusGroup
             ticket.Recipient!=batch.Recipient || !ticket.Request.Repository.Equals(batch.Repository,StringComparison.OrdinalIgnoreCase) ||
             ticket.Request.Commit!=batch.Commit || !FileAuditCurrent(ticket,live) ||
             batch.Files.Count>=MaxFileBatchFiles || batch.Files.Any(file=>file.Request.Path==ticket.Request.Path) ||
+            !PlannedRetentionAllowed(ticket.Recipient,ticket.Request,live) ||
             !VerifiedBatchEvidence(ticket.Request,evidence)) return false;
         var proposed=batch.Files.Append(evidence).ToArray();
         if (AuditUtf8.GetByteCount(FileBatchPacket(batch,proposed))>MaxFileBatchPacketBytes) return false;
@@ -174,7 +261,9 @@ internal sealed class NexusGroup
         var text=new StringBuilder("Audit file pubblici selezionati · copertura parziale, totale repository sconosciuto.\n");
         text.Append("Repository: ").Append(batch.Repository).Append("\nCommit richiesto: ").Append(batch.Commit)
             .Append("\nFile verificati localmente: ").Append(files.Count).Append("\nByte sorgente: ").Append(files.Sum(file=>file.Bytes))
-            .Append("\nManifest (righe, byte, Git blob SHA-1; non firma indipendente):\n");
+            .Append('\n');
+        if (batch.PlannedRequests is not null) text.Append(PlanManifest(batch,files));
+        text.Append("Manifest (righe, byte, Git blob SHA-1; non firma indipendente):\n");
         foreach(var file in files)
             text.Append(file.Request.Path).Append(" · righe 1-").Append(FileLines(file.Text).Length)
                 .Append(" · byte ").Append(file.Bytes).Append(" · ").Append(file.BlobSha).Append('\n');

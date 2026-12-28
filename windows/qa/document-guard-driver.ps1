@@ -1012,6 +1012,235 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Child($batch,'BUTTON','Verifica righe') -ne [IntPtr]::Zero -or
         [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $expectedBatch -or (File-ReceiptCount) -ne 4) {throw 'Revoked batch provided copy or changed evidence'}
     Mark 'NEXUS_BATCH_REVOKE_NO_NEW_COPY'
+    # Planned-batch qualification: retain every legacy gate and its exact
+    # four-request boundary above. All additional reads use the same closed,
+    # synthetic public-file fixture and the normal packaged app.
+    Invoke-Ui $batch 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'legacy revoked batch closed before planned fixture'
+    $expectedLegacyPacket=$expectedBatch
+    if ((File-ReceiptCount) -ne 4 -or [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $expectedLegacyPacket) {throw 'Legacy batch boundary changed'}
+    $sentinel='NEXUS-QA-PLANNED-CLIPBOARD-SENTINEL'
+    [Windows.Forms.Clipboard]::SetText($sentinel)
+    $planPathA='src/example.cs';$planPathB='src/helper.cs'
+    $planRaw=$planPathA+"`r`n"+$planPathB
+    $planTail="Il piano non è un inventario del repository. Non dedurre contenuti dei percorsi non letti.`n"
+    $planZero="Piano scelto da te: 0/2 file selezionati verificati; totale repository sconosciuto.`n$planPathA · non letto, non verificato`n$planPathB · non letto, non verificato`n"+$planTail
+    $planOne="Piano scelto da te: 1/2 file selezionati verificati; totale repository sconosciuto.`n$planPathA · verificato localmente`n$planPathB · non letto, non verificato`n"+$planTail
+    $planTwo="Piano scelto da te: 2/2 file selezionati verificati; totale repository sconosciuto.`n$planPathA · verificato localmente`n$planPathB · verificato localmente`n"+$planTail
+    $expectedPlanOne=$expectedOne.Replace("Byte sorgente: 20`n","Byte sorgente: 20`n"+$planOne)
+    $expectedPlanTwo=$expectedBatch.Replace("Byte sorgente: 68`n","Byte sorgente: 68`n"+$planTwo)
+    function Assert-PlanNoTransfer([int]$count,[string]$clipboard) {
+        if ((File-ReceiptCount) -ne $count -or [Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -cne $clipboard.Replace("`r`n","`n")) {
+            throw 'Planned fixture changed exact request count or clipboard'
+        }
+    }
+    function Grant-PlanRecipient([IntPtr]$nw) {
+        if ((First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned recipient'}
+        Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
+        Invoke-Ui $nw 'Leggi intenti locali'
+        Check-Nexus $nw 'Lettura / audit'
+        Invoke-Ui $nw 'Salva intenti in memoria'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Intenzioni salvate solo in memoria.') -ne [IntPtr]::Zero} 'planned recipient intent explicitly saved'
+    }
+    function Revoke-PlanRecipient([IntPtr]$nw) {
+        if ((First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned revocation recipient'}
+        Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
+        Invoke-Ui $nw 'Revoca tutto'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Intenzioni locali revocate.') -ne [IntPtr]::Zero} 'planned recipient intent revoked'
+    }
+    function Create-PlannedBatch([IntPtr]$nw,[int]$before,[bool]$cancelFirst) {
+        Invoke-Ui $nw 'Audit multifile · lotto'
+        $bw=Window 'Audit multifile · lotto verificato'
+        Invoke-Ui $bw 'Crea piano di file selezionati'
+        $setup=Window 'Piano file GitHub pubblici · scelta manuale'
+        if ((First-NexusChoice $setup 'Destinatario piano') -cne $batchRecipient) {throw 'Unexpected local planned recipient'}
+        Set-NexusFileInput $setup 'Repository esatto del piano' 'fixture/public-repo'
+        Set-NexusFileInput $setup 'Commit esatto del piano (40 caratteri)' $fileCommit
+        Set-NexusFileInput $setup 'Percorsi esatti del piano, uno per riga' $planRaw
+        $selectionText="Repository: fixture/public-repo`nCommit: $fileCommit`n$planPathA · non letto, non verificato`n$planPathB · non letto, non verificato"
+        Invoke-Ui $setup 'Prepara anteprima piano'
+        $pv=Window 'Anteprima piano · nessuna lettura'
+        Expect-ExactLabel $pv ("Destinatario locale non verificato: "+$batchRecipient) 'exact local plan recipient'
+        Expect-ExactLabel $pv $selectionText 'exact two selected unverified paths before confirmation'
+        Assert-PlanNoTransfer $before $sentinel
+        if ($cancelFirst) {
+            Invoke-Ui $pv 'Annulla'
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Anteprima piano · nessuna lettura') -eq [IntPtr]::Zero} 'planned selection canceled without read'
+            Assert-PlanNoTransfer $before $sentinel
+            Mark 'NEXUS_PLAN_SELECTION_CANCEL_NO_TRANSFER'
+            Invoke-Ui $setup 'Prepara anteprima piano'
+            $pv=Window 'Anteprima piano · nessuna lettura'
+            Expect-ExactLabel $pv $selectionText 'exact fresh selection after cancellation'
+        }
+        Invoke-Ui $pv 'Confermo piano pubblico'
+        # Old and refreshed batch dialogs share a title. Require the actual
+        # reopened plan controls before binding the returned window.
+        $bw=Wait-Until {
+            $snap=[SavedSitesSmoke]::WindowSnapshot($p.Id,'Audit multifile · lotto verificato')
+            if ($snap -and $snap.Title -ceq 'Audit multifile · lotto verificato' -and
+                [SavedSitesSmoke]::Child($snap.Handle,'BUTTON','Prepara file scelto') -ne [IntPtr]::Zero) {return $snap.Handle}
+            return $false
+        } 'confirmed plan shown in refreshed batch'
+        Expect-ExactLabel $bw $planZero 'confirmed selection remains zero verified'
+        if ([SavedSitesSmoke]::Child($bw,'BUTTON','Conferma copia lotto completo') -ne [IntPtr]::Zero) {throw 'Unread plan offered evidence copy'}
+        Assert-PlanNoTransfer $before $sentinel
+        return $bw
+    }
+    function Open-PlannedSource([IntPtr]$bw,[string]$path,[int]$pendingCount,[int]$before) {
+        $node=Focus-NexusControl $bw 'Percorso in attesa nel piano'
+        $handle=[IntPtr]$node.Current.NativeWindowHandle
+        if ($handle -eq [IntPtr]::Zero -or [SavedSitesSmoke]::ComboCount($handle) -ne $pendingCount) {throw 'Unexpected planned pending path count'}
+        [Windows.Forms.SendKeys]::SendWait('%{DOWN}{HOME}{ENTER}')
+        $null=Wait-Until {[SavedSitesSmoke]::Text($handle) -ceq $path} 'exact owner-selected pending path'
+        Assert-PlanNoTransfer $before $sentinel
+        Invoke-Ui $bw 'Prepara file scelto'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero -and
+            [SavedSitesSmoke]::TabCount($fileTabs) -eq 2} 'planned reference opened as isolated tab only'
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Child($browser,'STATIC','Scheda pubblica isolata pronta. Apri Nexus e conferma file e destinatario prima di navigare.') -ne [IntPtr]::Zero
+        } 'planned isolated source pending consent'
+        $edit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+        $expectedUrl='https://api.github.com/repos/fixture/public-repo/contents/'+$path+'?ref='+$fileCommit
+        if ($edit -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Text($edit) -cne $expectedUrl) {throw 'Planned blank source changed immutable reference'}
+        Assert-PlanNoTransfer $before $sentinel
+    }
+    function Open-PlannedSourceGroup {
+        Invoke-Ui $browser 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $null=Focus-NexusControl $nw 'Schede del gruppo'
+        [Windows.Forms.SendKeys]::SendWait('{END} ')
+        Invoke-Ui $nw 'Applica gruppo'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'planned source explicitly included in group'
+        $combo=Find-NexusControl $nw 'Scheda partecipante'
+        if (!$combo -or [SavedSitesSmoke]::ComboCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2 -or
+            (First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned source/recipient group'}
+        return $nw
+    }
+    function Assert-PlanCaptureDefaults([IntPtr]$a) {
+        if ((First-NexusChoice $a 'Destinatario audit') -cne $batchRecipient) {throw 'Planned recipient changed before capture'}
+        foreach ($label in @('Confermo: repository e file pubblici, nessuna credenziale o dato privato.','Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).')) {
+            $node=Find-NexusControl $a $label
+            if (!$node -or $node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+                throw 'Planned read/retention must both default off'
+            }
+        }
+    }
+    function Retain-PlannedSource([string]$path,[string]$expectedFilePacket,[int]$before,[bool]$testWithoutConsent) {
+        $nw=Open-PlannedSourceGroup
+        Invoke-Ui $nw 'Audit file GitHub pubblico'
+        $a=Window 'Audit file GitHub · un solo destinatario'
+        Assert-PlanCaptureDefaults $a
+        Check-Nexus $a 'Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).'
+        if ($testWithoutConsent) {
+            Invoke-Ui $a 'Leggi questo file (max 8 KiB)'
+            $null=Wait-Until {[SavedSitesSmoke]::Child($a,'STATIC','Conferma il file pubblico e seleziona un destinatario autorizzato; verifica la scheda.') -ne [IntPtr]::Zero} 'planned retention alone cannot authorize file read'
+            Assert-PlanNoTransfer $before $sentinel
+            Mark 'NEXUS_PLAN_NO_CONSENT_NO_READ'
+        }
+        Check-Nexus $a 'Confermo: repository e file pubblici, nessuna credenziale o dato privato.'
+        Assert-PlanNoTransfer $before $sentinel
+        Invoke-Ui $a 'Leggi questo file (max 8 KiB)'
+        $title='Anteprima file → '+$batchRecipient
+        $pv=Wait-Until {
+            $snap=[SavedSitesSmoke]::WindowSnapshot($p.Id,'Anteprima file')
+            if ($snap) {
+                if ($snap.Title -cne $title) {throw 'Unexpected planned file preview title'}
+                return $snap.Handle
+            }
+            return $false
+        } 'exact planned file capture preview'
+        Expect-Document ('https://api.github.com/repos/fixture/public-repo/contents/'+$path+'?ref='+$fileCommit) 'exact planned committed file'
+        Expect-ExactLabel $pv $expectedFilePacket 'exact planned file blob and source provenance'
+        Assert-PlanNoTransfer ($before+1) $sentinel
+        Invoke-Ui $pv 'Conferma aggiunta al lotto'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit file GitHub · un solo destinatario') -eq [IntPtr]::Zero} 'planned explicit retention closed file audit'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','File aggiunto al lotto in memoria. Apri Audit multifile per l''anteprima completa.') -ne [IntPtr]::Zero} 'planned explicit retention acknowledged'
+        Assert-PlanNoTransfer ($before+1) $sentinel
+        Invoke-Ui $nw 'Chiudi'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'planned parent closed'
+        Invoke-Ui $browser 'Chiudi scheda'
+        $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 1} 'planned isolated source closed'
+    }
+    function Assert-NoPlannedBatch([IntPtr]$nw,[int]$before,[string]$clipboard) {
+        Invoke-Ui $nw 'Audit multifile · lotto'
+        $bw=Window 'Audit multifile · lotto verificato'
+        Expect-ExactLabel $bw 'Nessun file verificato nel lotto. Apri Audit file GitHub pubblico, seleziona Prepara aggiunta al lotto prima della lettura e conferma l''aggiunta. Puoi poi ripetere sullo stesso repository, commit e destinatario.' 'revoked plan evidence cleared'
+        if ([SavedSitesSmoke]::Child($bw,'BUTTON','Prepara file scelto') -ne [IntPtr]::Zero -or
+            [SavedSitesSmoke]::Child($bw,'BUTTON','Conferma copia lotto completo') -ne [IntPtr]::Zero -or
+            [SavedSitesSmoke]::Child($bw,'BUTTON','Verifica righe') -ne [IntPtr]::Zero) {throw 'Revoked plan offered stale action'}
+        Assert-PlanNoTransfer $before $clipboard
+        Invoke-Ui $bw 'Chiudi'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'absent plan preview closed'
+    }
+    Grant-PlanRecipient $nexus
+    $batch=Create-PlannedBatch $nexus 4 $true
+    Mark 'NEXUS_PLAN_CONFIRMED_ZERO_VERIFIED_NO_TRANSFER'
+    Open-PlannedSource $batch $planPathA 2 4
+    Mark 'NEXUS_PLAN_FIRST_BLANK_NO_TRANSFER'
+    Retain-PlannedSource $planPathA $expectedPacket 4 $true
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch $planOne 'selected-unread path remains explicitly unverified after source closes'
+    Expect-ExactLabel $batch $expectedPlanOne 'exact partial planned packet contains only first verified source'
+    Assert-PlanNoTransfer 5 $sentinel
+    Mark 'NEXUS_PLAN_SOURCE_CLOSED_PARTIAL_MANIFEST'
+    Open-PlannedSource $batch $planPathB 1 5
+    Retain-PlannedSource $planPathB $expectedB 5 $false
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch $planTwo 'both selected paths verified but total repository unknown'
+    Expect-ExactLabel $batch $expectedPlanTwo 'exact full selected plan packet and provenance'
+    if ([SavedSitesSmoke]::Child($batch,'BUTTON','Prepara file scelto') -ne [IntPtr]::Zero) {throw 'Completed plan offered another file'}
+    $plannedBytes=[Text.Encoding]::UTF8.GetByteCount($expectedPlanTwo)
+    Expect-ExactLabel $batch ("Destinatario: "+$batchRecipient+". File selezionati: 2; byte pacchetto: "+$plannedBytes+". Copertura parziale, non audit dell'intero repository.") 'planned coverage bounded and exact recipient'
+    Assert-PlanNoTransfer 6 $sentinel
+    Mark 'NEXUS_PLAN_TWO_OF_TWO_STILL_PARTIAL_NO_COPY'
+    Invoke-Ui $batch 'Conferma copia lotto completo'
+    $null=Wait-Until {[Windows.Forms.Clipboard]::GetText().Replace("`r`n","`n") -ceq $expectedPlanTwo} 'exact planned packet copied only after explicit action'
+    Expect-ExactLabel $batch ("Lotto copiato. Incolla e invia tu nella scheda "+$batchRecipient+". Nessun invio verificato.") 'planned copy does not send'
+    Assert-PlanNoTransfer 6 $expectedPlanTwo
+    if ([SavedSitesSmoke]::TabCount($fileTabs) -ne 1) {throw 'Planned copy opened unexpected tab'}
+    Mark 'NEXUS_PLAN_EXACT_COPY_NO_SEND'
+    Invoke-Ui $batch 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'completed planned preview closed'
+
+    # Independent negative plan: explicit revoke then regrant before the
+    # second capture must not restore the old selected path or first evidence.
+    Revoke-PlanRecipient $nexus
+    Assert-NoPlannedBatch $nexus 6 $expectedPlanTwo
+    Grant-PlanRecipient $nexus
+    [Windows.Forms.Clipboard]::SetText($sentinel)
+    $batch=Create-PlannedBatch $nexus 6 $false
+    Open-PlannedSource $batch $planPathA 2 6
+    Retain-PlannedSource $planPathA $expectedPacket 6 $false
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Audit multifile · lotto'
+    $batch=Window 'Audit multifile · lotto verificato'
+    Expect-ExactLabel $batch $planOne 'negative plan has one verified path before revoke'
+    Expect-ExactLabel $batch $expectedPlanOne 'negative plan exact retained first evidence'
+    Assert-PlanNoTransfer 7 $sentinel
+    Open-PlannedSource $batch $planPathB 1 7
+    $nexus=Open-PlannedSourceGroup
+    Revoke-PlanRecipient $nexus
+    Assert-NoPlannedBatch $nexus 7 $sentinel
+    Mark 'NEXUS_PLAN_REVOKE_BEFORE_SECOND_CAPTURE'
+    Grant-PlanRecipient $nexus
+    Assert-NoPlannedBatch $nexus 7 $sentinel
+    # A fresh standalone audit can still be prepared under a new explicit
+    # grant. It starts with both controls off; cancel without making a GET.
+    Invoke-Ui $nexus 'Audit file GitHub pubblico'
+    $audit=Window 'Audit file GitHub · un solo destinatario'
+    Assert-PlanCaptureDefaults $audit
+    Assert-PlanNoTransfer 7 $sentinel
+    Invoke-Ui $audit 'Annulla'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit file GitHub · un solo destinatario') -eq [IntPtr]::Zero} 'fresh ordinary audit canceled before consent'
+    Assert-PlanNoTransfer 7 $sentinel
+    Mark 'NEXUS_PLAN_REGRANT_NO_STALE_PLAN_OR_CAPTURE'
     [Windows.Forms.Clipboard]::Clear()
 
 

@@ -227,7 +227,7 @@ internal sealed class NexusGitHubTreeIndex
         if (path.Any(c=>char.IsControl(c))) return false;
         return path.Split('/').All(p=>p.Length>0 && p is not "." and not "..");
     }
-    private static bool EligiblePath(string repo,string commit,string path)
+    internal static bool EligiblePath(string repo,string commit,string path)
     {
         if (path.Split('/').Any(p=>SensitiveName.IsMatch(p))) return false;
         return NexusGroup.PublicAuditFileTextSafe(path) &&
