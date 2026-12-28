@@ -74,6 +74,75 @@ internal static class NexusGitHubTreeIndexTests
         verify(good.Fixture.Urls.SequenceEqual(new[]{Root,Root+"/git/commits/"+Commit,
             Root+"/git/trees/"+Tree+"?recursive=1"}),"Nexus repository index: exactly three fixed official GETs");
 
+        // A genuine synthetic complete inventory is metadata only. Local
+        // group/recipient/scope and an explicit item selection are all required
+        // to prepare the existing file link, never a file read or a copy.
+        var group=new NexusGroup();
+        int[] live=[1,2,3];
+        verify(group.Select([1,2],live),"Nexus repository selection: existing group selected");
+        verify(group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live) is null,
+            "Nexus repository selection: no local read intent, no ticket");
+        verify(group.ReplaceIntents(2,Repo,[NexusGroup.Scope.AuditRead],live),
+            "Nexus repository selection: read intent established");
+        verify(group.PrepareRepositoryIndex(1,2,Repo,Commit,false,live) is null &&
+            group.PrepareRepositoryIndex(2,2,Repo,Commit,true,live) is null &&
+            group.PrepareRepositoryIndex(1,3,Repo,Commit,true,live) is null &&
+            group.PrepareRepositoryIndex(1,2,"Other/Repo",Commit,true,live) is null &&
+            group.PrepareRepositoryIndex(1,2,Repo,"main",true,live) is null,
+            "Nexus repository selection: exact source, recipient, repo, commit and consent required");
+        var ticket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        var item=inventory!.Candidates[0];
+        var request=group.PrepareIndexedPublicFile(ticket,good.Outcome,item,true,live);
+        verify(request is not null && request.Repository==Repo && request.Commit==Commit &&
+            request.Path==item.Path && request.ApiUrl==Root+"/contents/"+item.Path+"?ref="+Commit &&
+            group.PrepareIndexedPublicFile(ticket,good.Outcome,item,false,live) is null &&
+            good.Fixture.Urls.Count==3,
+            "Nexus repository selection: explicit item prepares exact existing isolated link, no GET");
+        var missing=new NexusGitHubTreeIndex.Entry("not-listed.cs",Blob,1);
+        verify(group.PrepareIndexedPublicFile(ticket,good.Outcome,missing,true,live) is null &&
+            group.PrepareIndexedPublicFile(ticket,new(NexusGitHubTreeIndex.Stage.Timeout),item,true,live) is null &&
+            group.PrepareIndexedPublicFile(ticket,good.Outcome with {Inventory=inventory with {Commit=Blob}},item,true,live) is null &&
+            group.PrepareIndexedPublicFile(ticket,good.Outcome with {Inventory=inventory with {Repository="Other/Repo"}},item,true,live) is null,
+            "Nexus repository selection: absent candidate, failure or wrong immutable inventory rejected");
+        group.RevokeIntents(2,Repo,live);
+        verify(!group.RepositoryIndexCurrent(ticket,live) &&
+            group.PrepareIndexedPublicFile(ticket,good.Outcome,item,true,live) is null,
+            "Nexus repository selection: revoked scope invalidates exact ticket");
+        group.ReplaceIntents(2,Repo,[NexusGroup.Scope.AuditRead],live);
+        verify(!group.RepositoryIndexCurrent(ticket,live),
+            "Nexus repository selection: restoring permission does not revive stale ticket");
+        var freshTicket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        group.Select([1,2,3],live);
+        verify(!group.RepositoryIndexCurrent(freshTicket,live) &&
+            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,live) is null,
+            "Nexus repository selection: changed group invalidates prepared selection");
+        verify(group.ReplaceIntents(2,"Other/Repo",[NexusGroup.Scope.AuditRead],live) &&
+            group.ReplaceIntents(3,Repo,[NexusGroup.Scope.AuditRead],live),
+            "Nexus repository selection: alternative scopes granted before exact issuance");
+        freshTicket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        foreach(var clone in new[]{freshTicket with {},freshTicket with {Commit=Blob},
+            freshTicket with {Repository="Other/Repo"},freshTicket with {Recipient=3},
+            freshTicket with {Source=3}}) {
+            verify(!group.RepositoryIndexCurrent(clone,live) &&
+                group.PrepareIndexedPublicFile(clone,good.Outcome,item,true,live) is null,
+                "Nexus repository selection: equal or changed record clones are not issued tickets");
+        }
+        verify(group.RepositoryIndexCurrent(freshTicket,live),
+            "Nexus repository selection: rejected clones do not invalidate issued ticket");
+        var replacement=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        verify(!group.RepositoryIndexCurrent(freshTicket,live) &&
+            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,live) is null &&
+            group.RepositoryIndexCurrent(replacement,live),
+            "Nexus repository selection: fresh issuance retires prior even identical scope");
+        verify(!group.RepositoryIndexCurrent(replacement,[2,3]) &&
+            !group.RepositoryIndexCurrent(replacement,live),
+            "Nexus repository selection: closed source invalidates ticket without revival");
+        group.Select([1,2,3],live);
+        freshTicket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        verify(!group.RepositoryIndexCurrent(freshTicket,[1,3]) &&
+            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,[1,3]) is null,
+            "Nexus repository selection: closed recipient invalidates prepared selection");
+
         foreach(var consent in new[] {
             new NexusGitHubTreeIndex.Consent(Repo,Commit,false,false,false,ApprovedRevocation.Token,()=>true),
             new NexusGitHubTreeIndex.Consent(Repo,Commit,true,true,false,ApprovedRevocation.Token,()=>true),

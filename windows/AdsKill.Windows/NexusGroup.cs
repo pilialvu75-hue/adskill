@@ -55,6 +55,52 @@ internal sealed class NexusGroup
         Participants(live).Contains(ticket.Source) && ticket.Source!=ticket.Recipient &&
         ticket.Revision==_revision && ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) &&
         HasIntent(ticket.Recipient,ticket.Request.Repository,Scope.AuditRead,live);
+    // Inventory selection foundation only: no route, network, file read,
+    // copy, send or audit completion is granted by this local ticket.
+    // A future verified transport must cancel its own scope token on revoke,
+    // and bind its genuine completed Outcome receipt to this exact issued ticket.
+    internal sealed record RepositoryIndexTicket(int Source,int Recipient,
+        string Repository,string Commit,long Revision,object IntentEpoch);
+    private RepositoryIndexTicket? _issuedRepositoryIndex;
+    internal RepositoryIndexTicket? PrepareRepositoryIndex(int source,int recipient,
+        string repository,string? commit,bool ownerConfirmedPublic,IReadOnlyCollection<int> live) {
+        if (!ownerConfirmedPublic || source==recipient || !Participants(live).Contains(source) ||
+            !RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
+            !HasIntent(recipient,repository,Scope.AuditRead,live)) return null;
+        return _issuedRepositoryIndex=new(source,recipient,repository,commit,_revision,_fileIntentEpoch);
+    }
+    internal bool RepositoryIndexCurrent(RepositoryIndexTicket ticket,IReadOnlyCollection<int> live) =>
+        ticket is not null && ReferenceEquals(ticket,_issuedRepositoryIndex) &&
+        Participants(live).Contains(ticket.Source) && ticket.Source!=ticket.Recipient &&
+        ticket.Revision==_revision && ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) &&
+        HasIntent(ticket.Recipient,ticket.Repository,Scope.AuditRead,live);
+
+    // Only a candidate from the exact complete inventory may prepare the
+    // existing isolated file-link workflow. Preparing is not navigation:
+    // the owner still opens a blank isolated tab, selects the recipient and
+    // explicitly confirms one existing verified file read there.
+    // This local model does not authenticate caller-supplied Outcomes; a
+    // future transport caller must supply its own ticket-bound verified receipt.
+    internal NexusGitHubFile.Request? PrepareIndexedPublicFile(RepositoryIndexTicket ticket,
+        NexusGitHubTreeIndex.Outcome outcome,NexusGitHubTreeIndex.Entry? selected,
+        bool ownerSelected,IReadOnlyCollection<int> live) {
+        if (!ownerSelected || selected is null || !RepositoryIndexCurrent(ticket,live) ||
+            outcome.Stage!=NexusGitHubTreeIndex.Stage.Complete || outcome.Inventory is not { } inventory ||
+            !RepositoryValid(inventory.Repository) ||
+            !string.Equals(inventory.Repository,ticket.Repository,StringComparison.OrdinalIgnoreCase) ||
+            inventory.Commit!=ticket.Commit || inventory.TreeSha is null || !Regex.IsMatch(inventory.TreeSha,@"\A[a-f0-9]{40}\z") ||
+            inventory.Rows<0 || inventory.Rows>NexusGitHubTreeIndex.MaxRows ||
+            inventory.Directories<0 || inventory.ExcludedType<0 || inventory.ExcludedPath<0 || inventory.ExcludedSize<0 ||
+            (long)inventory.Candidates.Count+inventory.Directories+inventory.ExcludedType+
+                inventory.ExcludedPath+inventory.ExcludedSize!=inventory.Rows ||
+            inventory.FilesRead!=0 || !inventory.Candidates.Contains(selected) ||
+            selected.Bytes is <1 or >NexusGitHubFile.MaxFileBytes ||
+            selected.BlobSha is null || !Regex.IsMatch(selected.BlobSha,@"\A[a-f0-9]{40}\z") ||
+            selected.Path is null || !PublicAuditFileTextSafe(selected.Path)) return null;
+        return NexusGitHubFile.ParseApi("https://api.github.com/repos/"+inventory.Repository+
+            "/contents/"+selected.Path+"?ref="+ticket.Commit);
+    }
+
     // Manual public-file batch only. The caller must pass the existing exact
     // isolated capture receipt while source.CompletedCurrent() is true.
     // No new transport, persistence, repository-wide completeness or send.

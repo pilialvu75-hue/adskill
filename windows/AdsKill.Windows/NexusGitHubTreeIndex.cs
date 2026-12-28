@@ -136,22 +136,15 @@ internal sealed class NexusGitHubTreeIndex
             };
             var prefix = "https://api.github.com/repos/";
             using var metadata = await GetJson(client,prefix+repository,MaxMetadataBytes,consent,repository,commit,cancel).ConfigureAwait(false);
-            var info=metadata.RootElement;
-            var canonical = String(info,"full_name");
-            Require(canonical is not null && NexusGroup.RepositoryValid(canonical) &&
-                canonical.Equals(repository,StringComparison.OrdinalIgnoreCase) &&
-                IsFalse(info,"private") && String(info,"visibility")=="public");
+            var canonical = ParsePublicMetadata(metadata.RootElement,repository);
             // Construct every URL from the validated requested identity, never
             // from response links, default branches or arbitrary URLs.
             var repo = canonical!;
             var root = prefix+repo;
             using var gitCommit = await GetJson(client,root+"/git/commits/"+commit,MaxMetadataBytes,consent,repo,commit,cancel).ConfigureAwait(false);
-            var git = gitCommit.RootElement;
-            var tree = Property(git,"tree");
-            var treeSha = String(tree,"sha");
-            Require(String(git,"sha")==commit && Sha(treeSha));
+            var treeSha = ParseExactCommit(gitCommit.RootElement,commit);
             using var gitTree = await GetJson(client,root+"/git/trees/"+treeSha+"?recursive=1",MaxTreeBytes,consent,repo,commit,cancel).ConfigureAwait(false);
-            var inventory = ParseTree(gitTree.RootElement,repo,commit,treeSha!,consent,cancel);
+            var inventory = ParseTree(gitTree.RootElement,repo,commit,treeSha,()=>Check(consent,repo,commit,cancel));
             Check(consent,repository,commit,cancel);
             return new(Stage.Complete,inventory);
         } catch (Rejected e) { return Failure(e.Reason); }
@@ -210,7 +203,7 @@ internal sealed class NexusGitHubTreeIndex
         } finally { Array.Clear(bytes); }
     }
 
-    private static void UniqueProperties(JsonElement element)
+    internal static void UniqueProperties(JsonElement element)
     {
         if (element.ValueKind==JsonValueKind.Object) {
             var names=new HashSet<string>(StringComparer.Ordinal);
@@ -241,8 +234,20 @@ internal sealed class NexusGitHubTreeIndex
             NexusGitHubFile.ParseApi("https://api.github.com/repos/"+repo+"/contents/"+path+"?ref="+commit) is not null;
     }
 
-    private static Index ParseTree(JsonElement root,string repo,string commit,string treeSha,
-        Consent consent,CancellationToken cancel)
+    internal static string ParsePublicMetadata(JsonElement root,string repository) {
+        var canonical=String(root,"full_name");
+        Require(canonical is not null && NexusGroup.RepositoryValid(canonical) &&
+            canonical.Equals(repository,StringComparison.OrdinalIgnoreCase) &&
+            IsFalse(root,"private") && String(root,"visibility")=="public");
+        return canonical!;
+    }
+    internal static string ParseExactCommit(JsonElement root,string commit) {
+        var treeSha=String(Property(root,"tree"),"sha");
+        Require(String(root,"sha")==commit && Sha(treeSha));
+        return treeSha!;
+    }
+    internal static Index ParseTree(JsonElement root,string repo,string commit,string treeSha,
+        Action check)
     {
         var rows=Property(root,"tree");
         Require(String(root,"sha")==treeSha && IsFalse(root,"truncated") &&
@@ -251,7 +256,7 @@ internal sealed class NexusGitHubTreeIndex
         var candidates=new List<Entry>();
         int dirs=0,excludedType=0,excludedPath=0,excludedSize=0;
         foreach (var row in rows.EnumerateArray()) {
-            Check(consent,repo,commit,cancel);
+            check();
             var path=String(row,"path"); var type=String(row,"type");
             var mode=String(row,"mode"); var sha=String(row,"sha");
             Require(StructuralPath(path) && Sha(sha));
@@ -277,7 +282,7 @@ internal sealed class NexusGitHubTreeIndex
         // Every recursive path must have declared tree parents, never a blob,
         // symlink or submodule masquerading as a traversable directory.
         foreach (var path in paths.Keys) {
-            Check(consent,repo,commit,cancel);
+            check();
             var end=path.LastIndexOf('/');
             if (end>=0) Require(paths.TryGetValue(path[..end],out var parent) && parent=="tree");
         }
