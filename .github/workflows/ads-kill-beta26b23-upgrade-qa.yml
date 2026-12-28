@@ -1,7 +1,7 @@
 name: ADS Kill .26 beta22 to beta23 exact upgrade and French browser QA
 on:
   pull_request:
-    paths: ['.github/workflows/ads-kill-beta26b23-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh']
+    paths: ['.github/workflows/ads-kill-beta26b23-upgrade-qa.yml', 'android/app/build.gradle', 'android/signing/check_single_feed_beta2.sh', '.github/workflows/ads-kill-beta26b23-generic-sign.yml']
 permissions:
   contents: read
 jobs:

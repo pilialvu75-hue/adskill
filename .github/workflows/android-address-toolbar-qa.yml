@@ -2,6 +2,7 @@ name: ADS Kill Android address toolbar at 360dp
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - android/app/build.gradle
       - labs/gecko-trusted-request/fixture/refresh_qa.sh
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserAddressToolbar.java

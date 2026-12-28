@@ -2,6 +2,7 @@ name: ADS Kill Android integrated gestures and tabs (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - labs/gecko-trusted-request/fixture/refresh_*
       - android/app/build.gradle
       - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/RecentlyClosedTab.java

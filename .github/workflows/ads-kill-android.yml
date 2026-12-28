@@ -11,6 +11,7 @@ on:
   pull_request:
     branches: [main, fix/android-bounded-dns, feature/android-protected-browser, feature/android-starter-pack, fix/reader-zoom-auto-overlays, feature/android-beta-ota]
     paths:
+      - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - 'android/**'
       - '.github/workflows/ads-kill-android.yml'
   workflow_dispatch:
