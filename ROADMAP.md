@@ -2,6 +2,15 @@
 
 Aggiornata il 28 dicembre 2026. Un solo prodotto per piattaforma, aggiornamenti nel canale esistente e priorità ai risultati verificati. Distinguere sempre codice integrato, test automatici, release pubblicata e collaudo sul dispositivo. Nessuna spesa, modifica delle protezioni o divulgazione di dati senza autorizzazione.
 
+## Visione e decisioni (28 dicembre 2026)
+
+- **Visione:** ADS Kill deve essere una versione migliorata di Brave per pubblicità e funzionalità, integrando il meglio di Tor (canale, rete, protezioni). Brave e Tor sono open source: riutilizzare il loro codice dove licenze e architettura lo consentono. In seguito, prendere anche il meglio da altre applicazioni per anonimato, pubblicità, protezioni e antitracciamento; prima finire come si deve l'integrazione di Brave e Tor, già iniziata ma ancora in alto mare.
+- **Motore:** su Android restare su Gecko (motore di Firefox, base di Tor Browser) prendendo da Brave liste, regole e pannello Scudi, senza mantenere un fork di Chromium. Multipiattaforma con nucleo condiviso (filtro, Tor, protocollo Nexus) e interfaccia nativa per piattaforma; iOS usa il motore imposto da Apple.
+- **Protezione ovunque, gradualmente:** le protezioni (Tor, blocco pubblicità, futuri miglioramenti) devono funzionare sia dentro il browser sia per tutto il telefono/PC come una VPN. Su Android esiste una sola VPN alla volta: blocco DNS e Tor devono vivere nello stesso tunnel. Se una parte è troppo difficile, resta in roadmap e ci si arriva gradualmente.
+- **Nexus:** gruppo come un gruppo WhatsApp dentro il browser proprietario: l'utente crea il gruppo, sceglie i partecipanti e può disattivarne uno in qualsiasi momento; messaggi, file e allegati arrivano a ogni partecipante. Il regista porta le risposte delle singole IA nella pagina gruppo e viceversa, presentandole alle IA come messaggi dell'utente, conservando però dentro Nexus la vera origine di ogni messaggio. Nexus si occupa dell'interazione tra IA e repository. La modifica di un repository si attiva solo su decisione dell'utente, scegliendo chi può farla, con conferma sul diff.
+- **Automazione regolabile:** il più automatico possibile, ma il livello lo sceglie l'utente (per esempio 99% automatico o solo 10%), gruppo per gruppo. Con IA web gratuite (ChatGPT, Gemini) niente rischi di ban account: Nexus prepara, copia e importa, l'invio lo preme l'utente. Automazione spinta solo con modelli locali o API dell'utente. Budget zero: nessuna API a pagamento.
+- **Idee approvate:** pannello Scudi per sito; liste di blocco serie e aggiornabili, riutilizzando gli aggiornamenti delle liste di Brave se licenze e formato lo consentono; contenitori separati per contesto (personale, lavoro, banca, anonimo); modelli di gruppo Nexus con salvataggio e riapertura del gruppo; registro del gruppo esportabile.
+
 ## Stato verificato
 
 - **Windows:** [0.2.3 beta16](https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta16), installer e ZIP con digest verificabili. Aggiornamento confermato dall'utente; il collaudo completo su dispositivo resta distinto. Build non Authenticode. Filtro HOSTS, WebView2, preferiti, ripresa e Nexus con invio manuale; batch esplicito, non audit automatico.
@@ -13,6 +22,8 @@ Aggiornata il 28 dicembre 2026. Un solo prodotto per piattaforma, aggiornamenti 
 1. Correggere il blocco del digest mantenendo confronto esatto SHA256 e identità del binario; completare collaudo isolato, regressioni file/batch e prova reale Windows.
 2. Primo obiettivo Gemini: selezione esplicita repository/commit, inventario completo, ricerca dei file pertinenti, consultazione controllata, evidenze riferite ai file esatti; evitare copia manuale di un file alla volta. Prima repository pubblici, poi accessi privati esplicitamente autorizzati. Niente trasferimento di login, cookie o token; non aggirare protezioni o restrizioni geografiche. API alternativa opzionale solo gratuita, nessun fallback a pagamento.
 3. Solo dopo l'audit Gemini verificato, aggiungere una seconda IA e dialogo tra IA: confronto delle analisi, evidenze, indicazione dei contenuti non verificati, controllo dell'utente su invio e modifiche. Audit in lettura separato da proposta/PR/merge; nessun permesso reale attribuito a un'etichetta locale.
+4. Regista Nexus: risposte delle singole IA nella pagina gruppo e messaggi del gruppo alle singole IA, presentati come messaggi dell'utente con vera origine conservata nel registro; partecipanti disattivabili in qualsiasi momento; allegati e informazioni di analisi recapitati a ogni partecipante autorizzato.
+5. Automazione regolabile dall'utente (10–99%) per gruppo, senza rischi di ban: con IA web gratuite l'invio resta manuale; modelli di gruppo (audit, studio, media) con salvataggio/riapertura del gruppo e registro esportabile. Blocchi noti da risolvere: limite messaggi 2.000 caratteri e filtro segreti che rifiuta l'intero testo invece di oscurare il valore.
 
 ## P1 — browser, sicurezza e pubblicità
 
@@ -20,6 +31,8 @@ Aggiornata il 28 dicembre 2026. Un solo prodotto per piattaforma, aggiornamenti 
 - Android: parità Gecko/Classic, ricerca, preferiti e ripresa, scorrimento/ritorno, menu, barra indirizzi, popup; collaudo su dispositivo con VPN, attivazione/disattivazione, eccezioni e firma OTA. Non eliminare fallback prima della parità reale.
 - Windows: installer/schema OTA esistenti, preservare schede e bozze, verifica upgrade beta16→prossima; test fisici HTTPS/navigazione/clipboard e revoche. Non dichiarare una build firmata se non lo è.
 - Privacy: Tor/VPN per app solo dove supportati e collaudati; screenshot opt-in ordinario con avviso, contesti protetti mai sbloccati automaticamente; nessun accesso ai dati privati per il filtro. Eseguire regressioni nelle due piattaforme.
+- Pannello Scudi per sito con protezioni attive di default; liste di blocco serie e aggiornabili (aggiornamenti delle liste Brave se licenze/formato lo consentono), filtro cosmetico per i riquadri pubblicitari fissi durante lo scorrimento; contenitori separati per contesto.
+- Protezione per tutto il dispositivo: tunnel unico Android con blocco DNS e Tor insieme (una sola VPN alla volta), poi equivalente Windows; dichiarare sempre cosa è protetto e cosa no.
 
 ## P2 — manutenzione e qualità
 
