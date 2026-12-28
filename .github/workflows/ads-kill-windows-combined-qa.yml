@@ -66,6 +66,8 @@ jobs:
           & "./windows/qa/test-nexus-inventory-native-digest.ps1"
           & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoLogo -NoProfile -NonInteractive -File windows/qa/test-nexus-inventory-native-digest.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoLogo -NoProfile -NonInteractive -File windows/qa/test-nexus-inventory-native-process.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet publish windows/qa/NexusInventoryNativeQa/NexusInventoryNativeQa.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false --output nexus-inventory-qa-dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = Join-Path (Resolve-Path nexus-inventory-qa-dist) 'NexusInventoryNativeQa.exe'

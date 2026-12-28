@@ -45,17 +45,17 @@ $env:ADS_NEXUS_INVENTORY_QA='closed-tls'
 Mark 'Digest'
 $exe=Join-Path $Root 'NexusInventoryNativeQa.exe'
 . (Join-Path $Root 'nexus-inventory-native-digest.ps1')
+. (Join-Path $Root 'nexus-inventory-native-process.ps1')
 $null=Assert-InventoryDigest $exe (Join-Path $Root 'SHA256SUMS.txt') {param($phase) Mark $phase}
 $p=$null
 $nativeSuccess=$false
 try {
     Mark 'ProcessStart'
     $p=Start-Process -FilePath $exe -WorkingDirectory $Root -RedirectStandardOutput (Join-Path $Root 'native.log') -RedirectStandardError (Join-Path $Root 'native.err') -PassThru
-    Mark 'WaitNative'
-    if (!$p.WaitForExit(120000)) { throw 'Native inventory QA exceeded bounded watchdog' }
-    if ($p.ExitCode -ne 0) {
-        switch ($p.ExitCode) { 1 { Mark 'NativeExit1' } 2 { Mark 'NativeExit2' } default { Mark 'NativeExitOther' } }
-        throw ('Native inventory QA failed exit ' + $p.ExitCode)
+    $exitCode=Wait-InventoryNativeExit $p {param($phase) Mark $phase}
+    if ($exitCode -ne 0) {
+        switch ($exitCode) { 1 { Mark 'NativeExit1' } 2 { Mark 'NativeExit2' } default { Mark 'NativeExitOther' } }
+        throw ('Native inventory QA failed exit ' + $exitCode)
     }
     $nativeSuccess=$true
 } finally {

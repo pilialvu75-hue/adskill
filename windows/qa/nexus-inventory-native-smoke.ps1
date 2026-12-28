@@ -58,7 +58,7 @@ try {
     . "$PSScriptRoot/nexus-inventory-native-digest.ps1"
     $dist=(Resolve-Path nexus-inventory-qa-dist).Path
     $sourceDigest=Assert-InventoryDigest (Join-Path $dist 'NexusInventoryNativeQa.exe') (Join-Path $dist 'SHA256SUMS.txt')
-    Copy-Item nexus-inventory-qa-dist/NexusInventoryNativeQa.exe,nexus-inventory-qa-dist/SHA256SUMS.txt,windows/qa/nexus-inventory-native-driver.ps1,windows/qa/nexus-inventory-native-digest.ps1 -Destination $root
+    Copy-Item nexus-inventory-qa-dist/NexusInventoryNativeQa.exe,nexus-inventory-qa-dist/SHA256SUMS.txt,windows/qa/nexus-inventory-native-driver.ps1,windows/qa/nexus-inventory-native-digest.ps1,windows/qa/nexus-inventory-native-process.ps1 -Destination $root
     $stagedDigest=Assert-InventoryDigest (Join-Path $root 'NexusInventoryNativeQa.exe') (Join-Path $root 'SHA256SUMS.txt')
     if ($stagedDigest -cne $sourceDigest) { throw 'Staged native QA executable differs from build receipt' }
     $stop=Join-Path $temp 'server.stop'
@@ -100,7 +100,7 @@ try {
         try {
             $diag=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose "$temp/fixture.log" "$root/native.log" "$root/driver.status" 2>$null)
             # Strict finite grammar before reporting failure-only context.
-            if ($LASTEXITCODE -eq 0 -and $diag.Count -eq 1 -and $diag[0] -cmatch '^NEXUS_INDEX_DIAG driver=(Missing|Invalid|Profile|InheritedTransport|Policy|TempPaths|RouteSetup|Digest|ReceiptOpen|ReceiptFormat|ExeOpen|Hash|Mismatch|ProcessStart|WaitNative|NativeExit1|NativeExit2|NativeExitOther|NativeReaped|Reap) native=(Missing|Invalid|Pass|EnvironmentGuard|IdentityGuard|EnvironmentCreate|NormalControl|Inventory|PrivateRefusal|Revocation) wire=(Missing|Invalid|Observed) prefix=[0-7] other=([0-9]|[12][0-9]|3[0-2]) unexpected=([0-9]|[12][0-9]|3[0-2]) stopped=[01] exact=[01]$') {
+            if ($LASTEXITCODE -eq 0 -and $diag.Count -eq 1 -and $diag[0] -cmatch '^NEXUS_INDEX_DIAG driver=(Missing|Invalid|Profile|InheritedTransport|Policy|TempPaths|RouteSetup|Digest|ReceiptOpen|ReceiptFormat|ExeOpen|Hash|Mismatch|ProcessStart|NativeHandle|WaitNative|NativeExitUnavailable|NativeExit1|NativeExit2|NativeExitOther|NativeReaped|Reap) native=(Missing|Invalid|Pass|EnvironmentGuard|IdentityGuard|EnvironmentCreate|NormalControl|Inventory|PrivateRefusal|Revocation) wire=(Missing|Invalid|Observed) prefix=[0-7] other=([0-9]|[12][0-9]|3[0-2]) unexpected=([0-9]|[12][0-9]|3[0-2]) stopped=[01] exact=[01]$') {
                 Write-Host $diag[0]
             } else { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
         } catch { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
