@@ -221,6 +221,7 @@ public sealed class MainForm : Form
                 _downloadUpdate.Enabled = _newRelease.Url is not null;
             }
         }
+        // _updateCancel fires only when the form closes: nothing to report.
         catch (OperationCanceledException) { }
         catch (Exception e) { _updateStatus.Text = "Controllo non riuscito: " + e.Message; }
         finally {
@@ -263,6 +264,7 @@ public sealed class MainForm : Form
                 _updateStatus.Text = "Prosegui nella finestra del Setup di Windows.";
             }
         }
+        // Form closing cancels the in-flight Setup work: nothing to report.
         catch (OperationCanceledException) { }
         catch (Exception e) {
             _downloadedSetup = null;
@@ -334,6 +336,7 @@ public sealed class MainForm : Form
                 UseShellExecute = true
             });
         }
+        // Form closing cancels the in-flight download: nothing to report.
         catch (OperationCanceledException) { }
         catch (Exception e) { _updateStatus.Text = "Download non completato: " + e.Message; }
         finally
@@ -363,7 +366,10 @@ public sealed class MainForm : Form
             };
         } catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) {
             if (!IsDisposed) _message.Text = "Autorizzazione annullata. Nessuna modifica applicata.";
-        } catch (Exception) {
+        } catch (Exception ex) {
+            // The UI message stays generic; keep the detail for diagnosis
+            // instead of swallowing why the elevated HOSTS launch failed.
+            System.Diagnostics.Debug.WriteLine("HOSTS launch failed: " + ex);
             if (!IsDisposed) _message.Text = "Impossibile avviare l'operazione HOSTS.";
         } finally {
             _hostsBusy = false;

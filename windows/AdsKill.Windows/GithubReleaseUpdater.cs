@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -58,7 +59,14 @@ public static class GithubReleaseUpdater
         return current.Value.beta != 0 && candidate.Value.beta > current.Value.beta;
     }
 
-    private static HttpClient NewClient()
+    // One shared client for every operation (check, ZIP and Setup download all
+    // used identical timeout/headers): creating and disposing an HttpClient per
+    // operation can exhaust sockets under repeated use. HttpClient is
+    // thread-safe for sends; headers are set once here and never mutated.
+    // Never dispose this instance.
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
         client.DefaultRequestHeaders.UserAgent.Add(
@@ -69,8 +77,7 @@ public static class GithubReleaseUpdater
 
     public static async Task<ReleaseInfo?> CheckAsync(CancellationToken cancellationToken)
     {
-        using var client = NewClient();
-        using var response = await client.GetAsync(
+        using var response = await Client.GetAsync(
             "https://api.github.com/repos/pilialvu75-hue/adskill/releases?per_page=30",
             cancellationToken);
         response.EnsureSuccessStatusCode();
@@ -140,8 +147,7 @@ public static class GithubReleaseUpdater
         var tempPath = finalPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var client = NewClient();
-            using var response = await client.GetAsync(url,
+            using var response = await Client.GetAsync(url,
                 HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             response.EnsureSuccessStatusCode();
             await using (var input =
@@ -161,8 +167,10 @@ public static class GithubReleaseUpdater
         }
         finally
         {
+            // Best-effort temp cleanup: must not mask the download result or
+            // its exception; a leftover .tmp in the updates folder is harmless.
             try { if (File.Exists(tempPath)) File.Delete(tempPath); }
-            catch (IOException) { }
+            catch (IOException ex) { Debug.WriteLine("Update temp cleanup: " + ex.Message); }
         }
     }
 
@@ -205,8 +213,7 @@ public static class GithubReleaseUpdater
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var client = NewClient();
-            using var response = await client.GetAsync(setup.Url, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await Client.GetAsync(setup.Url, HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken);
             response.EnsureSuccessStatusCode();
             var origin = response.RequestMessage?.RequestUri;
@@ -240,8 +247,10 @@ public static class GithubReleaseUpdater
         }
         finally
         {
+            // Best-effort temp cleanup, as in DownloadAsync: never mask the
+            // Setup download result or its exception.
             try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (IOException) { }
+            catch (IOException ex) { Debug.WriteLine("Setup temp cleanup: " + ex.Message); }
         }
     }
 
