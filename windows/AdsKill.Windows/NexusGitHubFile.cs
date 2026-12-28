@@ -25,9 +25,18 @@ internal static class NexusGitHubFile
         None, Closed, WrongThread, AccessDenied, NoData, ComFail, ComOther, Io, Disposed,
         InvalidComObject, InvalidOperation, Unsupported, NotImplemented, InvalidArgument, InvalidCast,
         Unauthorized, Cancelled, External, NullReference, DecoderFallback,
-        InvalidDeclaredLength, InvalidReadCount, ShortBody, ExcessBody, Other
+        InvalidDeclaredLength, InvalidReadCount, ShortBody, ExcessBody, Other,
+        SourceAuthority, PendingAuthority, HiddenOrDisposed, AuthenticationBlocked,
+        ResponseIdentity, ResponseMethod, ResponseStatus, ResponseEvent,
+        NavigationRejected, RequestRejected, CompletionIdentity, NavigationNotSent,
+        CaptureCancelled, ReadAuthority, EventAuthority, PublishIdentity
     }
     internal sealed record ReadOutcome(ReadStage Stage, string? Json = null, ReadFailureKind Failure = ReadFailureKind.None);
+    // Stale stays a rejection; only a finite origin label is retained.
+    internal static ReadOutcome Stale(ReadFailureKind origin) => new(ReadStage.Stale,null,origin);
+    internal static ReadOutcome StaleAtDelivery(ReadOutcome outcome,ReadFailureKind origin) =>
+        outcome.Stage==ReadStage.Stale && outcome.Failure!=ReadFailureKind.None
+            ? outcome with {Json=null} : Stale(origin);
     internal sealed record Source(int Tab, Request Request, Func<bool> Current, Func<bool> CompletedCurrent,
         Func<bool> CanCapture, Func<Func<bool>,CancellationToken,Task<ReadOutcome>> Capture);
 
@@ -74,7 +83,7 @@ internal static class NexusGitHubFile
         ReadOutcome outcome;
         try {
             if (cancel.IsCancellationRequested) outcome=new(ReadStage.Timeout);
-            else if (!current()) outcome=new(ReadStage.Stale);
+            else if (!current()) outcome=Stale(ReadFailureKind.ReadAuthority);
             else {
                 try {outcome=await Task.Run(()=>ReadBoundedResponse(stream,length,cancel));}
                 catch(Exception ex) {outcome=ReadFailure(ReadStage.ResponseReadWorkerError,ex);}
@@ -90,10 +99,11 @@ internal static class NexusGitHubFile
     // an already classified failure: internal abort may also cancel that token.
     internal static ReadOutcome ValidateCaptureDelivery(ReadOutcome outcome,bool current,
         bool completedExactDocument,bool linkedCancelled,bool ownerCancelled) {
-        if (ownerCancelled || !current) return new(ReadStage.Stale);
+        if (ownerCancelled || !current) return StaleAtDelivery(outcome,
+            ownerCancelled?ReadFailureKind.CaptureCancelled:ReadFailureKind.SourceAuthority);
         if (outcome.Stage!=ReadStage.Content) return outcome with {Json=null};
         if (linkedCancelled) return new(ReadStage.Timeout);
-        return completedExactDocument?outcome:new(ReadStage.Stale);
+        return completedExactDocument?outcome:Stale(ReadFailureKind.CompletionIdentity);
     }
 
     // One owner-authorized capture. Neither response nor navigation completion
@@ -117,12 +127,12 @@ internal static class NexusGitHubFile
         internal bool BeginResponse(Request request,int length,Func<Task<Stream>> open,
             Func<bool> responseCurrent,ReadFlight<bool> lease) {
             if (_responseStarted || request!=pinned || !CanContinue()) {
-                Reject(new(ReadStage.Stale));return false;
+                Reject(Stale(ReadFailureKind.EventAuthority));return false;
             }
             if (length is <1 or >MaxJsonChars) {Reject(new(ReadStage.ResponseMetadata));return false;}
             bool Current()=>CanContinue() && responseCurrent();
             try {
-                if (!Current()) {Reject(new(ReadStage.Stale));return false;}
+                if (!Current()) {Reject(Stale(ReadFailureKind.EventAuthority));return false;}
                 _responseStarted=true;_responseCurrent=responseCurrent;
                 // The async delegate enters open() immediately on the event's
                 // UI thread. Only the bounded response stream read is off UI.
@@ -133,7 +143,7 @@ internal static class NexusGitHubFile
                     catch(Exception ex) {outcome=ReadFailure(ReadStage.ReadError,ex);}
                     bool stillCurrent;
                     try {stillCurrent=Current();} catch {stillCurrent=false;}
-                    if (!stillCurrent) Reject(new(cancel.IsCancellationRequested?ReadStage.Timeout:ReadStage.Stale));
+                    if (!stillCurrent) Reject(cancel.IsCancellationRequested?new(ReadStage.Timeout):Stale(ReadFailureKind.ReadAuthority));
                     else if (outcome.Stage!=ReadStage.Content) Reject(outcome);
                     else {_body=outcome;Publish();}
                     return true;
@@ -144,16 +154,16 @@ internal static class NexusGitHubFile
         }
         internal bool NavigationCompleted(Request request,bool exact) {
             if (_navigationCompleted || request!=pinned || !exact || !CanContinue()) {
-                Reject(new(ReadStage.Stale));return false;
+                Reject(Stale(ReadFailureKind.CompletionIdentity));return false;
             }
             _navigationCompleted=true;Publish();return !_failed;
         }
         private void Publish() {
-            if (!CanContinue()) {Reject(new(cancel.IsCancellationRequested?ReadStage.Timeout:ReadStage.Stale));return;}
+            if (!CanContinue()) {Reject(cancel.IsCancellationRequested?new(ReadStage.Timeout):Stale(ReadFailureKind.EventAuthority));return;}
             if (!_navigationCompleted || _body is not { } body) return;
             bool exactResponse;
             try {exactResponse=_responseCurrent?.Invoke()==true;} catch {exactResponse=false;}
-            if (!exactResponse) {Reject(new(ReadStage.Stale));return;}
+            if (!exactResponse) {Reject(Stale(ReadFailureKind.PublishIdentity));return;}
             _body=null;_responseCurrent=null;_completion.TrySetResult(body);
         }
     }

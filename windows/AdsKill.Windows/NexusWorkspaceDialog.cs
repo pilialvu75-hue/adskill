@@ -55,6 +55,9 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Row(ActionButton("Salva intenti in memoria", SaveIntents),ActionButton("Revoca tutto", RevokeIntents)));
         panel.Controls.Add(Row(ActionButton("Audit a due (manuale)", OpenAudit)));
         if (_fileSource is not null) panel.Controls.Add(Row(ActionButton("Audit file GitHub pubblico", OpenPublicFileAudit)));
+        // The metadata index is not connected to a qualified browser route.
+        // Never start a direct request from a normal or proxy/Tor session.
+        panel.Controls.Add(Line("Elenco repository non ancora disponibile: trasporto isolato dei metadati da verificare. Nessuna connessione diretta che possa aggirare proxy o Tor. L'audit per singolo file resta disponibile."));
         panel.Controls.Add(Row(ActionButton("Audit multifile · lotto", OpenFileBatch)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
