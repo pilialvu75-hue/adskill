@@ -1101,6 +1101,106 @@ foreach (var blockedVideo in new[] {
     Verify(group.SetLabel(42,NexusGroup.Alias.Gemini,live) && !group.FileAuditCurrent(fresh,live),"Nexus file recipient relabel invalidates preview");
     fresh=group.PrepareFileAudit(41,42,request,live)!;
     Verify(!group.FileAuditCurrent(fresh,[42,43]),"Nexus file source close invalidates preview");
+
+    // Batch fixture models explicit retention of existing isolated capture
+    // results across source tab closure, without new network or clipboard.
+    NexusGitHubFile.Request BatchRequest(string path,string? refCommit=null) =>
+        NexusGitHubFile.ParseApi("https://api.github.com/repos/"+request.Repository+"/contents/"+path+"?ref="+(refCommit??commit))!;
+    string BatchJson(NexusGitHubFile.Request item,string content) {
+        var data=Encoding.UTF8.GetBytes(content);
+        var prefix=Encoding.ASCII.GetBytes($"blob {data.Length}\0");
+        var hash=Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(prefix.Concat(data).ToArray())).ToLowerInvariant();
+        return System.Text.Json.JsonSerializer.Serialize(new{type="file",path=item.Path,name=item.Path.Split('/').Last(),
+            encoding="base64",size=data.Length,sha=hash,content=Convert.ToBase64String(data),url=item.ApiUrl,
+            html_url="https://github.com/"+item.Repository+"/blob/"+item.Commit+"/"+item.Path});
+    }
+    const int batchRecipient=62;
+    var fileBatch=new NexusGroup();int[] batchLive=[61,batchRecipient,63];
+    var batchFirst=BatchRequest("src/a.cs");var batchSecond=BatchRequest("src/b.cs");
+    Verify(fileBatch.Select(batchLive,batchLive) &&
+        !fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,true,batchLive) &&
+        fileBatch.ReplaceIntents(batchRecipient,request.Repository,[NexusGroup.Scope.AuditRead],batchLive) &&
+        fileBatch.ReplaceIntents(63,request.Repository,[NexusGroup.Scope.AuditRead],batchLive) &&
+        !fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,false,batchLive) &&
+        fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,true,batchLive),
+        "Nexus batch requires explicit public confirmation and exact recipient intent");
+    var oldBatchTicket=fileBatch.PrepareFileAudit(61,batchRecipient,batchFirst,batchLive)!;
+    fileBatch.ClearFileBatch();
+    Verify(fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,true,batchLive) &&
+        !fileBatch.AppendFileBatch(oldBatchTicket,BatchJson(batchFirst,"a\nb\n"),true,batchLive) &&
+        fileBatch.PrepareFileBatchPreview(batchLive)==null &&
+        fileBatch.ConfirmFileBatchCopy(null,true,batchLive)==null &&
+        fileBatch.FileBatchCitation(null,"src/a.cs",1,1,batchLive)==null,
+        "Nexus batch A-clear-B ignores stale consent and null preview");
+    var batchTicket=fileBatch.PrepareFileAudit(61,batchRecipient,batchFirst,batchLive)!;
+    var verifiedEvidence=NexusGitHubFile.ParseEvidence(batchFirst,BatchJson(batchFirst,"a\nb\n"))!;
+    Verify(!fileBatch.AppendVerifiedFileBatch(batchTicket,verifiedEvidence with { Text="modified" },true,batchLive) &&
+        !fileBatch.AppendVerifiedFileBatch(batchTicket,verifiedEvidence with { BlobSha=new string('a',40) },true,batchLive) &&
+        !fileBatch.AppendVerifiedFileBatch(batchTicket,verifiedEvidence,false,batchLive) &&
+        fileBatch.PrepareFileBatchPreview(batchLive)==null,
+        "Nexus batch rejects altered parsed evidence and absent retention consent");
+    var wrongRecipientTicket=fileBatch.PrepareFileAudit(61,63,batchFirst,batchLive)!;
+    var wrongCommitTicket=fileBatch.PrepareFileAudit(61,batchRecipient,BatchRequest(batchFirst.Path,new string('b',40)),batchLive)!;
+    Verify(!fileBatch.AppendFileBatch(batchTicket,BatchJson(batchFirst,"a\nb\n"),false,batchLive) &&
+        !fileBatch.AppendFileBatch(wrongRecipientTicket,BatchJson(batchFirst,"a\nb\n"),true,batchLive) &&
+        !fileBatch.AppendFileBatch(wrongCommitTicket,BatchJson(wrongCommitTicket.Request,"a\nb\n"),true,batchLive) &&
+        !fileBatch.AppendFileBatch(batchTicket,BatchJson(batchFirst,"token = dummy-secret-value"),true,batchLive) &&
+        fileBatch.PrepareFileBatchPreview(batchLive)==null,
+        "Nexus batch rejects missing retention consent, wrong recipient/commit and secret content");
+    Verify(fileBatch.AppendFileBatch(batchTicket,BatchJson(batchFirst,"a\nb\n"),true,batchLive) &&
+        !fileBatch.AppendFileBatch(batchTicket,BatchJson(batchFirst,"a\nb\n"),true,batchLive),
+        "Nexus batch retains one exact unique verified file");
+    var beforeAppend=fileBatch.PrepareFileBatchPreview(batchLive)!;
+    var staleSourceTicket=fileBatch.PrepareFileAudit(61,batchRecipient,batchSecond,batchLive)!;
+    fileBatch.Forget(61);batchLive=[batchRecipient,63,64];
+    Verify(!fileBatch.AppendFileBatch(staleSourceTicket,BatchJson(batchSecond,"c\r\nd"),true,batchLive) &&
+        fileBatch.Select([batchRecipient,63,64],batchLive),"Nexus batch old source ticket cannot append after closure");
+    var secondTicket=fileBatch.PrepareFileAudit(64,batchRecipient,batchSecond,batchLive)!;
+    Verify(fileBatch.AppendFileBatch(secondTicket,BatchJson(batchSecond,"c\r\nd"),true,batchLive),
+        "Nexus batch retains verified same-commit evidence across new isolated source");
+    var batchPreview=fileBatch.PrepareFileBatchPreview(batchLive)!;
+    Verify(batchPreview is { Files:2, Recipient:batchRecipient } && batchPreview.PacketBytes==Encoding.UTF8.GetByteCount(batchPreview.Packet) &&
+        batchPreview.Packet.Contains("copertura parziale, totale repository sconosciuto") &&
+        batchPreview.Packet.Contains("src/a.cs · righe 1-2") && batchPreview.Packet.Contains("src/b.cs · righe 1-2") &&
+        batchPreview.Packet.Contains("L1: a\nL2: b\n") && batchPreview.Packet.Contains("L1: c\nL2: d\n") &&
+        fileBatch.ConfirmFileBatchCopy(beforeAppend,true,batchLive)==null &&
+        fileBatch.ConfirmFileBatchCopy(batchPreview,false,batchLive)==null &&
+        fileBatch.ConfirmFileBatchCopy(batchPreview with { Packet="modified" },true,batchLive)==null &&
+        fileBatch.ConfirmFileBatchCopy(batchPreview,true,batchLive)==batchPreview.Packet,
+        "Nexus batch manifest, line coverage and immutable exact owner-confirmed preview");
+    Verify(fileBatch.FileBatchCitation(batchPreview,"src/a.cs",1,2,batchLive)=="a\nb" &&
+        fileBatch.FileBatchCitation(batchPreview,"src/b.cs",2,2,batchLive)=="d" &&
+        fileBatch.FileBatchCitation(batchPreview,"src/A.cs",1,1,batchLive)==null &&
+        fileBatch.FileBatchCitation(batchPreview,"src/a.cs",0,1,batchLive)==null &&
+        fileBatch.FileBatchCitation(batchPreview,"src/a.cs",2,1,batchLive)==null &&
+        fileBatch.FileBatchCitation(batchPreview,"src/a.cs",1,3,batchLive)==null &&
+        fileBatch.FileBatchCitation(beforeAppend,"src/a.cs",1,1,batchLive)==null,
+        "Nexus batch citations resolve only exact current path and valid original line range");
+    fileBatch.RevokeIntents(batchRecipient,request.Repository,batchLive);
+    fileBatch.ReplaceIntents(batchRecipient,request.Repository,[NexusGroup.Scope.AuditRead],batchLive);
+    Verify(fileBatch.PrepareFileBatchPreview(batchLive)==null && fileBatch.ConfirmFileBatchCopy(batchPreview,true,batchLive)==null,
+        "Nexus batch local intent revoke/regrant invalidates stored batch");
+    Verify(fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,true,batchLive),"Nexus batch fresh explicit collection");
+    for(int i=0;i<NexusGroup.MaxFileBatchFiles+1;i++) {
+        var item=BatchRequest($"src/small{i}.cs");
+        var permit=fileBatch.PrepareFileAudit(64,batchRecipient,item,batchLive)!;
+        Verify(fileBatch.AppendFileBatch(permit,BatchJson(item,"small"),true,batchLive)==(i<NexusGroup.MaxFileBatchFiles),
+            "Nexus batch file-count limit without silent eviction");
+    }
+    var sixFiles=fileBatch.PrepareFileBatchPreview(batchLive)!;
+    Verify(sixFiles.Files==NexusGroup.MaxFileBatchFiles && fileBatch.SetLabel(batchRecipient,NexusGroup.Alias.Gemini,batchLive) &&
+        fileBatch.ConfirmFileBatchCopy(sixFiles,true,batchLive)==null,"Nexus batch recipient relabel clears retained evidence");
+    Verify(fileBatch.BeginFileBatch(batchRecipient,request.Repository,commit,true,batchLive),"Nexus batch byte-limit fixture begins");
+    for(int i=0;i<4;i++) {
+        var item=BatchRequest($"src/large{i}.cs");
+        var permit=fileBatch.PrepareFileAudit(64,batchRecipient,item,batchLive)!;
+        Verify(fileBatch.AppendFileBatch(permit,BatchJson(item,new string('x',NexusGitHubFile.MaxFileBytes)),true,batchLive)==(i<3),
+            "Nexus complete packet byte limit refuses overflow");
+    }
+    var cappedBatch=fileBatch.PrepareFileBatchPreview(batchLive)!;
+    Verify(cappedBatch.Files==3 && cappedBatch.PacketBytes<=NexusGroup.MaxFileBatchPacketBytes &&
+        fileBatch.ConfirmFileBatchCopy(cappedBatch,true,[63,64])==null,"Nexus batch recipient closure invalidates capped packet");
+
 }
 
 sealed class NexusFixtureFaultStream(byte[] bytes,bool readFault,bool disposeFault) : MemoryStream(bytes) {

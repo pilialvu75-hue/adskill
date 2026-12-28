@@ -55,6 +55,7 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Row(ActionButton("Salva intenti in memoria", SaveIntents),ActionButton("Revoca tutto", RevokeIntents)));
         panel.Controls.Add(Row(ActionButton("Audit a due (manuale)", OpenAudit)));
         if (_fileSource is not null) panel.Controls.Add(Row(ActionButton("Audit file GitHub pubblico", OpenPublicFileAudit)));
+        panel.Controls.Add(Row(ActionButton("Audit multifile · lotto", OpenFileBatch)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
         _role.SelectedIndex = 0;
@@ -264,6 +265,8 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(recipient);
         var consent=new CheckBox{Text="Confermo: repository e file pubblici, nessuna credenziale o dato privato.",AutoSize=true};
         panel.Controls.Add(consent);
+        var retain=new CheckBox{Text="Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).",AutoSize=true};
+        panel.Controls.Add(retain);
         var status=AuditLine("Solo dopo il consenso apriremo una volta il riferimento esatto e leggeremo la relativa risposta JSON. Lunghezza piccola verificabile, nessuna compressione, nessuna richiesta aggiuntiva.");
         status.AccessibleName="Esito lettura file pubblico";panel.Controls.Add(status);
         var capture=new Button{Text="Leggi questo file (max 8 KiB)",AutoSize=true};
@@ -276,7 +279,19 @@ internal sealed class NexusWorkspaceDialog : Form
                 _group.PrepareFileAudit(source.Tab,target,source.Request,_live()) is not { } ticket) {
                 status.Text="Conferma il file pubblico e seleziona un destinatario autorizzato; verifica la scheda.";return;
             }
-            reading=true;capture.Enabled=false;recipient.Enabled=false;consent.Enabled=false;
+            var batchMode=retain.Checked;
+            if (batchMode) {
+                if (!_group.FileBatchMatches(target,source.Request.Repository,source.Request.Commit,_live()) &&
+                    !_group.BeginFileBatch(target,source.Request.Repository,source.Request.Commit,true,_live())) {
+                    status.Text="Un altro lotto è attivo. Apri Audit multifile per copiarlo o chiuderlo.";return;
+                }
+                // Obtain a fresh ticket bound to this exact batch before capture.
+                if (_group.PrepareFileAudit(source.Tab,target,source.Request,_live()) is not { } batchTicket) {
+                    status.Text="Impossibile preparare il lotto per questo file.";return;
+                }
+                ticket=batchTicket;
+            }
+            reading=true;capture.Enabled=false;recipient.Enabled=false;consent.Enabled=false;retain.Enabled=false;
             status.Text="Caricamento autorizzato del file pubblico…";
             bool Current()=>!IsDisposed && !dialog.IsDisposed && !dialog.Disposing && dialog.Visible && source.Current() && _group.FileAuditCurrent(ticket,_live());
             NexusGitHubFile.ReadOutcome outcome=new(NexusGitHubFile.ReadStage.ReadError);
@@ -296,16 +311,67 @@ internal sealed class NexusWorkspaceDialog : Form
             body.Controls.Add(AuditLine("Controlla tutto il testo prima di copiarlo. Identità del blob verificata contro la risposta, non firma indipendente. Nessun invio automatico."));
             var packet=NexusGitHubFile.Packet(evidence);body.Controls.Add(AuditDisplay(packet,410));
             var copy=ActionButton("Conferma copia per "+NameFor(target),()=>preview.DialogResult=DialogResult.OK);
+            if (batchMode) body.Controls.Add(AuditLine("Il lotto resta in memoria dopo la chiusura della fonte. Conferma esplicitamente l'aggiunta; nessuna copia o invio."));
+            if (batchMode) body.Controls.Add(Row(ActionButton("Conferma aggiunta al lotto",()=>preview.DialogResult=DialogResult.Yes)));
             body.Controls.Add(Row(copy,ActionButton("Annulla",preview.Close)));
             bool PreviewCurrent()=>Current() && source.CompletedCurrent();
             preview.Activated+=(_,_)=>{if(!PreviewCurrent()){ClearAuditText(body);preview.Close();}};
             var confirmed=preview.ShowDialog(dialog);ClearAuditText(body);
+            if (confirmed==DialogResult.Yes && batchMode) {
+                if (!PreviewCurrent() || !_group.AppendVerifiedFileBatch(ticket,evidence,true,_live())) {
+                    status.Text="Lotto scaduto, pieno o file già presente. Nessuna copia.";return;
+                }
+                Notice("File aggiunto al lotto in memoria. Apri Audit multifile per l'anteprima completa.");
+                dialog.DialogResult=DialogResult.OK;return;
+            }
             if(confirmed!=DialogResult.OK || !PreviewCurrent()) {status.Text="Nessuna copia.";return;}
             try {Clipboard.SetText(packet);} catch {status.Text="Appunti non disponibili; nessuna copia.";return;}
             Notice("File copiato per "+NameFor(target)+". Incolla e invia tu nella scheda o nel browser di sistema già autenticato. Nessun invio effettivo verificato.");
             dialog.DialogResult=DialogResult.OK;
         };
         dialog.ShowDialog(this);
+    }
+
+    private void OpenFileBatch()
+    {
+        using var dialog=AuditWindow("Audit multifile · lotto verificato",740);
+        var body=AuditPanel(dialog);
+        var preview=_group.PrepareFileBatchPreview(_live());
+        if (preview is null) {
+            body.Controls.Add(AuditLine("Nessun file verificato nel lotto. Apri Audit file GitHub pubblico, seleziona Prepara aggiunta al lotto prima della lettura e conferma l'aggiunta. Puoi poi ripetere sullo stesso repository, commit e destinatario."));
+        } else {
+            body.Controls.Add(AuditLine(Warning));
+            body.Controls.Add(AuditLine("Destinatario: "+NameFor(preview.Recipient)+". File selezionati: "+preview.Files+"; byte pacchetto: "+preview.PacketBytes+". Copertura parziale, non audit dell'intero repository."));
+            body.Controls.Add(AuditDisplay(preview.Packet,390));
+            var status=AuditLine("Nessun invio eseguito.");body.Controls.Add(status);
+            bool Current()=>!IsDisposed && !dialog.IsDisposed && !dialog.Disposing && dialog.Visible &&
+                _group.PrepareFileBatchPreview(_live())==preview;
+            var path=AuditInput("Percorso esatto della citazione",400);
+            var first=AuditInput("Prima riga L",8);var last=AuditInput("Ultima riga L",8);
+            var citation=AuditLine("");body.Controls.Add(path);body.Controls.Add(Row(first,last));
+            body.Controls.Add(Row(ActionButton("Verifica righe",()=>{
+                if (!Current()) {ClearAuditText(body);dialog.Close();return;}
+                var text=int.TryParse(first.Text,out var start)&&int.TryParse(last.Text,out var end)?
+                    _group.FileBatchCitation(preview,path.Text,start,end,_live()):null;
+                citation.Text=text is null?"Citazione non presente nel lotto.":"Estratto verificato; la conclusione IA resta da valutare:\n"+text;
+            })));
+            body.Controls.Add(citation);
+            body.Controls.Add(Row(ActionButton("Conferma copia lotto completo",()=>{
+                if (!Current() || _group.ConfirmFileBatchCopy(preview,true,_live()) is not { } packet) {
+                    ClearAuditText(body);dialog.Close();return;
+                }
+                try {Clipboard.SetText(packet);} catch {status.Text="Appunti non disponibili.";return;}
+                status.Text="Lotto copiato. Incolla e invia tu nella scheda "+NameFor(preview.Recipient)+". Nessun invio verificato.";
+            })));
+            dialog.Activated+=(_,_)=>{if(!Current()){ClearAuditText(body);dialog.Close();}};
+        }
+        if (_group.HasFileBatch(_live())) body.Controls.Add(Row(ActionButton("Svuota lotto",()=>{
+            if(MessageBox.Show(dialog,"Svuotare il lotto temporaneo?","AIVEXUS Nexus",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            _group.ClearFileBatch();ClearAuditText(body);dialog.Close();
+        })));
+        body.Controls.Add(Row(ActionButton("Chiudi",dialog.Close)));
+        dialog.ShowDialog(this);ClearAuditText(body);
     }
 
     private void OpenAudit()

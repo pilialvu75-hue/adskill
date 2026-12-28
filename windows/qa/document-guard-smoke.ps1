@@ -74,7 +74,16 @@ try {
         $lines -cnotcontains 'NEXUS_NORMAL_PROFILE_CAPTURE_DENIED' -or
         $lines -cnotcontains 'NEXUS_FILE_EXACT_PREVIEW_NO_PREMATURE_COPY' -or
         $lines -cnotcontains 'NEXUS_FILE_EXPLICIT_COPY_EXACT_PACKET' -or
-        $lines -cnotcontains 'NEXUS_FILE_REVOKED_RECIPIENT_BLOCKS_COPY') { throw 'Missing document guard gates' }
+        $lines -cnotcontains 'NEXUS_FILE_REVOKED_RECIPIENT_BLOCKS_COPY' -or
+        $lines -cnotcontains 'NEXUS_BATCH_FRESH_FIXTURE' -or
+        $lines -cnotcontains 'NEXUS_BATCH_FIRST_RETAIN_NO_COPY' -or
+        $lines -cnotcontains 'NEXUS_BATCH_SOURCE_CLOSED_RETAINED' -or
+        $lines -cnotcontains 'NEXUS_BATCH_SECOND_RETAIN_NO_COPY' -or
+        $lines -cnotcontains 'NEXUS_BATCH_EXACT_PACKET_PARTIAL_COVERAGE' -or
+        $lines -cnotcontains 'NEXUS_BATCH_CITATION_VALID_INVALID_NO_COPY' -or
+        $lines -cnotcontains 'NEXUS_BATCH_CANCEL_NO_COPY' -or
+        $lines -cnotcontains 'NEXUS_BATCH_EXPLICIT_COPY_EXACT' -or
+        $lines -cnotcontains 'NEXUS_BATCH_REVOKE_NO_NEW_COPY') { throw 'Missing document guard gates' }
     if ($hits -cnotcontains 'SEARCH /?q=fixture%20navigation' -or $hits -cnotcontains 'RESULT /local-result' -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /address-entry' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'OUTWARD /confirmed-entry' }).Count -ne 1 -or
@@ -95,10 +104,12 @@ try {
         @($hits | Where-Object { $_ -clike 'SPA_UNEXPECTED_DOCUMENT *' }).Count -ne 0 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_SENTINEL_SEEDED' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_PRESENT' }).Count -ne 1 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_ABSENT' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_SENTINEL_ABSENT' }).Count -ne 3 -or
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=1 authorization=0' }).Count -ne 1 -or
-        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=0 authorization=0' }).Count -ne 1 -or
-        @($hits | Where-Object { $_ -clike 'NEXUS_FILE_HEADERS *' }).Count -ne 2 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_HEADERS cookie=0 authorization=0' }).Count -ne 3 -or
+        @($hits | Where-Object { $_ -clike 'NEXUS_FILE_HEADERS *' }).Count -ne 4 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_A' }).Count -ne 3 -or
+        @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_B' }).Count -ne 1 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }
