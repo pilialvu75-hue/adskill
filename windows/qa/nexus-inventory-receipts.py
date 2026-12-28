@@ -10,7 +10,7 @@ EXPECTED=[
 ]
 def verify(server,native):
     return server.splitlines()==["NEXUS_INDEX_FIXTURE_READY",*EXPECTED,"NEXUS_INDEX_FIXTURE_STOPPED"] and native.splitlines()==["NEXUS_INDEX_NATIVE_PASS"]
-DRIVER_STAGES=("Profile","InheritedTransport","Policy","TempPaths","RouteSetup","Digest",
+DRIVER_STAGES=("Profile","InheritedTransport","Policy","TempPaths","RouteSetup","Digest","ReceiptOpen","ReceiptFormat","ExeOpen","Hash","Mismatch",
     "ProcessStart","WaitNative","NativeExit1","NativeExit2","NativeExitOther","NativeReaped","Reap")
 NATIVE_PHASES=("EnvironmentGuard","IdentityGuard","EnvironmentCreate","NormalControl",
     "Inventory","PrivateRefusal","Revocation")

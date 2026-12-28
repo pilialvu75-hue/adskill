@@ -44,8 +44,8 @@ $env:RUNNER_ENVIRONMENT='github-hosted'
 $env:ADS_NEXUS_INVENTORY_QA='closed-tls'
 Mark 'Digest'
 $exe=Join-Path $Root 'NexusInventoryNativeQa.exe'
-$digest=(Get-Content -LiteralPath (Join-Path $Root 'SHA256SUMS.txt') -Raw).Trim()
-if ($digest -cnotmatch '^[A-F0-9]{64}$' -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $digest) { throw 'Incorrect native QA executable digest' }
+. (Join-Path $Root 'nexus-inventory-native-digest.ps1')
+$null=Assert-InventoryDigest $exe (Join-Path $Root 'SHA256SUMS.txt') {param($phase) Mark $phase}
 $p=$null
 $nativeSuccess=$false
 try {
