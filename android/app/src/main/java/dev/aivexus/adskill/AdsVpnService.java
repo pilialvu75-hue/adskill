@@ -136,11 +136,14 @@ public final class AdsVpnService extends VpnService {
             builder.setBlocking(true);
             tun = builder.establish();
             if (tun == null) throw new IOException("VPN authorization not granted");
-            out = new FileOutputStream(tun.getFileDescriptor());
+            FileOutputStream sessionOut = new FileOutputStream(tun.getFileDescriptor());
+            out = sessionOut;
+            DnsSessionOutput sessionOutput = new DnsSessionOutput(sessionOut);
             ParcelFileDescriptor sessionTun = tun;
             ExecutorService sessionWorkers = DnsWorkQueue.create(DNS_WORKERS, DNS_PENDING_LIMIT);
             workers = sessionWorkers;
-            new Thread(() -> serve(sessionTun, sessionWorkers, sessionCacheGeneration),
+            new Thread(() -> serve(sessionTun, sessionWorkers, sessionCacheGeneration,
+                    sessionOutput),
                     "ads-kill-dns").start();
             notifyStatus();
         } catch (Exception e) {
@@ -154,7 +157,7 @@ public final class AdsVpnService extends VpnService {
     }
 
     private void serve(ParcelFileDescriptor sessionTun, ExecutorService sessionWorkers,
-                       long sessionCacheGeneration) {
+                       long sessionCacheGeneration, DnsSessionOutput sessionOutput) {
         try {
             FileInputStream in = new FileInputStream(sessionTun.getFileDescriptor());
             byte[] buf = new byte[8192];
@@ -165,7 +168,7 @@ public final class AdsVpnService extends VpnService {
                 if (request == null) continue;
                 // Drop under saturation; do not block Android's TUN reader.
                 sessionWorkers.execute(() -> respond(request, sessionWorkers,
-                        sessionCacheGeneration));
+                        sessionCacheGeneration, sessionOutput));
             }
         } catch (Exception e) {
             if (running.get() && workers == sessionWorkers)
@@ -176,7 +179,7 @@ public final class AdsVpnService extends VpnService {
     }
 
     private void respond(DnsPackets p, ExecutorService sessionWorkers,
-                         long sessionCacheGeneration) {
+                         long sessionCacheGeneration, DnsSessionOutput sessionOutput) {
         if (!running.get() || workers != sessionWorkers) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean adDomain = BlockRules.shouldBlock(p.domain);
@@ -218,10 +221,8 @@ public final class AdsVpnService extends VpnService {
             byte[] reply = p.packetForResponse(response);
             if (reply != null) {
                 try {
-                    synchronized (this) {
-                        if (running.get() && workers == sessionWorkers && out != null)
-                            out.write(reply);
-                    }
+                    sessionOutput.writeIfCurrent(this,
+                            () -> running.get() && workers == sessionWorkers, reply);
                 } catch (IOException e) {
                     Log.w("AdsKill", "VPN response write failed", e);
                 }
