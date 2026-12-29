@@ -166,7 +166,11 @@ class Proxy(socketserver.StreamRequestHandler):
                 whole = '/manga/whole-reading-fixture/chapter-'
                 anchored = '/manga/anchored-reading-fixture/chapter-'
                 split_anchor = '/manga/split-anchor-fixture/chapter-'
+                split_pair = '/manga/synthetic-split-pair/chapter-'
                 pages = {
+                    split_pair + '542-1/': ('BOOK_PAIR_FIRST', 'Initial split part', 'Read next split part', split_pair + '542-6/'),
+                    split_pair + '542-6/': ('BOOK_PAIR_SECOND', 'Second split part', 'Read next split chapter', split_pair + '543-1/'),
+                    split_pair + '543-1/': ('BOOK_PAIR_NEXT', 'Next split chapter', '', ''),
                     '/': ('BOOK_ORIGIN_ROOT', 'Origin without anchor', 'Open anchored chapter 540', anchored + '540/'),
                     anchored + '540/': ('BOOK_ANCHOR_FIRST', 'Anchor chapter 540', 'Next anchored chapter', anchored + '542/'),
                     anchored + '542/': ('BOOK_ANCHOR_SECOND', 'Anchor chapter 542', '', ''),

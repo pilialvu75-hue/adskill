@@ -15,6 +15,8 @@ URLS = {
     "Next split whole chapter": BASE+"/manga/split-anchor-fixture/chapter-540.6/",
     "Read split chapter part": BASE+"/manga/split-anchor-fixture/chapter-541/",
     "Finish split chapter": BASE+"/manga/split-anchor-fixture/chapter-541.6/",
+    "Read next split part": BASE+"/manga/synthetic-split-pair/chapter-542-1/",
+    "Read next split chapter": BASE+"/manga/synthetic-split-pair/chapter-542-6/",
     "Next anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-540/",
     "Query anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",
     "Redirect anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",
