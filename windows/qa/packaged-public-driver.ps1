@@ -476,15 +476,27 @@ Add-Type -TypeDefinition $native
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,($receiptPrefix+$_))
     })
     $receiptSelector=[Windows.Automation.OrCondition]::new([Windows.Automation.Condition[]]$receiptConditions)
+    $receiptObservation=@{Transient=$false}
     function Get-InventoryReceipt {
-        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($inventory)
-        $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$receiptSelector)
-        if ($node) {
-            $name=$node.Current.Name
-            if ($name.StartsWith($receiptPrefix,[StringComparison]::Ordinal)) {
-                $code=$name.Substring($receiptPrefix.Length)
-                if ($receiptCodes -ccontains $code) {return $code}
+        try {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($inventory)
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$receiptSelector)
+            if ($node) {
+                $name=$node.Current.Name
+                if ($name.StartsWith($receiptPrefix,[StringComparison]::Ordinal)) {
+                    $code=$name.Substring($receiptPrefix.Length)
+                    if ($receiptCodes -ccontains $code) {return $code}
+                }
             }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # Dynamic WinForms accessible name changes can invalidate a sampled
+            # UIA element between FindFirst and Current. Retry observation only,
+            # never another command or GET, within the original bounded wait.
+            if (!$receiptObservation.Transient) {
+                $receiptObservation.Transient=$true
+                Mark 'LIVE_INVENTORY_UIA_TRANSIENT_RETRIED'
+            }
+            return 'Unavailable'
         }
         return 'Unavailable'
     }
@@ -512,9 +524,15 @@ Add-Type -TypeDefinition $native
             return $false
         } 'three authorized native metadata reads completed'
     } catch {
-        if ($_.Exception.Message.StartsWith('LIVE_INVENTORY_',[StringComparison]::Ordinal)) {throw}
-        # Only previously allowlisted enum; no arbitrary UI captions or errors.
-        throw ('LIVE_INVENTORY_NO_RECEIPT_'+$observed.Last)
+        $fixedTerminal=@('LIVE_INVENTORY_SourceRevoked','LIVE_INVENTORY_Stale')+
+            @($receiptCodes | Where-Object {$_.StartsWith('Failed_')} | ForEach-Object {'LIVE_INVENTORY_'+$_})
+        if ($fixedTerminal -ccontains $_.Exception.Message) {throw}
+        # Distinguish the actual bounded wait from an unrelated observation
+        # exception; report only an allowlisted previous receipt, not raw error.
+        if ($_.Exception.Message -ceq 'Fixture did not reach: three authorized native metadata reads completed') {
+            throw ('LIVE_INVENTORY_TIMEOUT_'+$observed.Last)
+        }
+        throw ('LIVE_INVENTORY_OBSERVATION_FAILED_'+$observed.Last)
     }
     if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Inventory modified clipboard'}
     Mark 'LIVE_INVENTORY_EXPLICIT_DUAL_CONSENT_EXACT_METADATA_NO_COPY'
