@@ -57,8 +57,37 @@ internal static class NexusGitHubTreeBrowserPlanTests
             Hint(page,redirected:true)==null&&Hint(page,navigation:18)!=Hint(page),
             "Nexus inventory hint: stale/native identity, reload, private or redirected context not accepted");
     }
+    private static void VerifyObservation(Action<bool,string> verify) {
+        var observation=new NexusInventoryObservation();
+        const Plan.Phase phase=Plan.Phase.Metadata;
+        string? Observe(NexusInventoryObservation.Stage stage,long now)=>observation.Observe(new(phase,stage),now);
+        verify(Observe(NexusInventoryObservation.Stage.RequestAdmitted,100)==null&&
+            observation.PendingReceipt(20000)==null,"Nexus observation: no invented plan or deadline");
+        verify(Observe(NexusInventoryObservation.Stage.PlanStarted,1000)=="Progress_Metadata_PlanStarted"&&
+            Observe(NexusInventoryObservation.Stage.PlanStarted,5000)==null&&
+            Observe(NexusInventoryObservation.Stage.RequestAdmitted,5000)=="Progress_Metadata_RequestAdmitted",
+            "Nexus observation: one budget starts and is never reset");
+        var due=1000+(long)NexusGitHubTreeIndex.Deadline.TotalMilliseconds;
+        verify(observation.PendingReceipt(due-1)==null&&
+            observation.PendingReceipt(due)=="Pending_Progress_Metadata_RequestAdmitted",
+            "Nexus observation: owner pending only at existing budget");
+        verify(Observe(NexusInventoryObservation.Stage.CloseStartedInCallback,due+1)=="Pending_Progress_Metadata_CloseStartedInCallback"&&
+            Observe(NexusInventoryObservation.Stage.CloseReturned,due+2)=="Pending_Progress_Metadata_CloseReturned",
+            "Nexus observation: distinguish pending native close from returned close");
+        observation.Finish();
+        verify(observation.PendingReceipt(due+3)==null&&
+            Observe(NexusInventoryObservation.Stage.DeadlineObserved,due+3)==null,
+            "Nexus observation: completed owner cannot receive late progress");
+        var deadlineObservation=new NexusInventoryObservation();
+        deadlineObservation.Observe(new(phase,NexusInventoryObservation.Stage.PlanStarted),1000);
+        verify(deadlineObservation.Observe(new(phase,NexusInventoryObservation.Stage.CancellationObserved),1100)=="Progress_Metadata_CancellationObserved"&&
+            deadlineObservation.PendingReceipt(1100)==null&&
+            deadlineObservation.Observe(new(phase,NexusInventoryObservation.Stage.DeadlineObserved),due-1)=="Pending_Progress_Metadata_DeadlineObserved",
+            "Nexus observation: cancellation alone is not deadline; native elapsed observation is distinct");
+    }
     internal static void Run(Action<bool,string> verify) {
         VerifyVisibleHint(verify);
+        VerifyObservation(verify);
         using var owner=new CancellationTokenSource();
         foreach(var denied in new[]{Scope(owner.Token,false),Scope(owner.Token,tor:true),
             Scope(owner.Token,privateContext:true),Scope(CancellationToken.None),

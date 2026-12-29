@@ -150,7 +150,7 @@ internal sealed class BrowserForm : Form
                     (hint is null||browser.CurrentInventoryHint()==hint);
             } catch {return false;}
         }
-        return new(id,IsCurrent,async (ticket,ownerConfirmedSystemNetwork,ownerCancel,observer)=>{
+        return new(id,IsCurrent,async (ticket,ownerConfirmedSystemNetwork,ownerCancel,observer,progress)=>{
             if(!ownerConfirmedSystemNetwork)return null;
             using var revoked=CancellationTokenSource.CreateLinkedTokenSource(ownerCancel);
             bool Current()=>NexusInventorySession.Current(_nexusGroup,ticket,id,LiveNexusTabs,IsCurrent,revoked.Token);
@@ -165,7 +165,7 @@ internal sealed class BrowserForm : Form
             try {
                 watcher.Start();
                 var result=await NexusInventorySession.Read(context.Environment,context.Parent,_nexusGroup,ticket,id,
-                    ownerConfirmedSystemNetwork,LiveNexusTabs,IsCurrent,revoked.Token,observer:observer);
+                    ownerConfirmedSystemNetwork,LiveNexusTabs,IsCurrent,revoked.Token,observer:observer,progress:progress);
                 // Stop checking the pending ticket before its intentional
                 // consumption; tab/source/form events still revoke promptly.
                 watcher.Stop();

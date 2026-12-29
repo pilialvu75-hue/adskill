@@ -468,8 +468,10 @@ Add-Type -TypeDefinition $native
     # through the ordinary native accessibility boundary. No raw captions logged.
     $receiptCodes=@('Idle','Click','Precondition','Started','SourceRevoked','Failed_NoNativeNotice','Complete','Stale')
     $nativeStages=@('Preparing','RequestAdmitted','ResponseAdmitted','Retired','NativeUnavailable','NavigationRefused','RequestRefused','ResponseRefused','EncodedResponseRefused','FramingRefused','BodyRefused','PayloadRefused','DeadlineOrRevoked','SettlementRefused')
+    $progressStages=@('PlanStarted','RequestAdmitted','ResponseObserved','NavigationCompletedObserved','ContentOpenStarted','ContentOpenReturned','BodyReadStarted','BodyReadReturned','StreamDisposeStarted','StreamDisposeReturned','WaitCancelledObserved','CancellationObserved','DeadlineObserved','PhysicalReadPending','CloseStarted','CloseStartedInCallback','CloseReturned')
     foreach($phase in @('Metadata','Commit','Tree')) {
         foreach($stage in $nativeStages) { $receiptCodes+=@("${phase}_$stage","Failed_${phase}_$stage") }
+        foreach($stage in $progressStages) { $receiptCodes+=@("Progress_${phase}_$stage","Pending_Progress_${phase}_$stage") }
     }
     $receiptPrefix='Ricevuta inventario locale · NEXUS_INDEX_'
     $receiptConditions=@($receiptCodes | ForEach-Object {
@@ -505,14 +507,18 @@ Add-Type -TypeDefinition $native
     $command=Focus-NexusControl $inventory 'Conferma ricerca metadati pubblici'
     $invoke=$command.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $invoke.Invoke()
-    $observed=@{Last='Unavailable';Started=$false}
+    $observed=@{Last='Unavailable';Started=$false;Pending=$false}
     try {
         $null=Wait-Until {
             $code=Get-InventoryReceipt
             if ($code -ne 'Unavailable') { $observed.Last=$code }
-            if (!$observed.Started -and ($code -ceq 'Started' -or $code -match '^(Metadata|Commit|Tree|Failed_)' -or $code -ceq 'Complete')) {
+            if (!$observed.Started -and ($code -ceq 'Started' -or $code -match '^(Metadata|Commit|Tree|Failed_|Progress_|Pending_Progress_)' -or $code -ceq 'Complete')) {
                 $observed.Started=$true
                 Mark 'LIVE_INVENTORY_EXPLICIT_OWNER_COMMAND_OBSERVED'
+            }
+            if (!$observed.Pending -and $code.StartsWith('Pending_Progress_',[StringComparison]::Ordinal)) {
+                $observed.Pending=$true
+                Mark 'LIVE_INVENTORY_OWNER_DEADLINE_PENDING_SETTLEMENT'
             }
             if ($code -ceq 'SourceRevoked' -or $code -ceq 'Stale' -or $code.StartsWith('Failed_')) {
                 throw ('LIVE_INVENTORY_'+$code)

@@ -280,6 +280,7 @@ internal sealed class NexusWorkspaceDialog : Form
         var receiptLabel=AuditLine("Verifica: in attesa.");panel.Controls.Add(receiptLabel);
         const string statusPrefix="Ricevuta inventario locale · NEXUS_INDEX_";
         void Receipt(string stage) {
+            if(receiptLabel.AccessibleName==statusPrefix+stage)return;
             receiptLabel.AccessibleName=statusPrefix+stage;
             receiptLabel.Text=stage switch {
                 "Idle"=>"Verifica: in attesa.",
@@ -288,9 +289,10 @@ internal sealed class NexusWorkspaceDialog : Form
                 "Complete"=>"Verifica: tre documenti conclusi.",
                 "Stale" or "SourceRevoked"=>"Verifica: autorizzazione non più valida.",
                 _ when stage.StartsWith("Failed_",StringComparison.Ordinal)=>"Verifica: interrotta.",
-                _ when stage.StartsWith("Metadata_",StringComparison.Ordinal)=>"Verifica 1/3: repository.",
-                _ when stage.StartsWith("Commit_",StringComparison.Ordinal)=>"Verifica 2/3: commit.",
-                _ when stage.StartsWith("Tree_",StringComparison.Ordinal)=>"Verifica 3/3: albero.",
+                _ when stage.StartsWith("Pending_",StringComparison.Ordinal)=>"Tempo limite raggiunto; verifica non ancora conclusa. Nessun dato consegnato.",
+                _ when stage.StartsWith("Metadata_",StringComparison.Ordinal)||stage.StartsWith("Progress_Metadata_",StringComparison.Ordinal)=>"Verifica 1/3: repository.",
+                _ when stage.StartsWith("Commit_",StringComparison.Ordinal)||stage.StartsWith("Progress_Commit_",StringComparison.Ordinal)=>"Verifica 2/3: commit.",
+                _ when stage.StartsWith("Tree_",StringComparison.Ordinal)||stage.StartsWith("Progress_Tree_",StringComparison.Ordinal)=>"Verifica 3/3: albero.",
                 _=>"Verifica: in corso."
             };
         }
@@ -315,10 +317,30 @@ internal sealed class NexusWorkspaceDialog : Form
             status.Text="Lettura autorizzata dei soli metadati…";Receipt("Started");
             NexusGroup.RepositoryIndexSummary? summary=null;
             NexusGitHubTreeNativeRunner.Notice? lastNotice=null;
+            var observation=new NexusInventoryObservation();
+            bool ownerFinished=false;
+            using var observationTimer=new System.Windows.Forms.Timer {Interval=250};
+            // Presentation only; the native plan owns its existing deadline and
+            // lease. Never attach/return/cancel/release from this timer.
+            // Reaching the display budget does not identify the cause of an
+            // earlier revocation, nor imply that a controller has not closed.
+            observationTimer.Tick+=(_,_)=>{
+                if(ownerFinished||!VisibleCurrent()){observationTimer.Stop();return;}
+                if(observation.PendingReceipt(Environment.TickCount64) is { } pending)Receipt(pending);
+            };
             try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token,notice=>{
+                if(ownerFinished)return;
                 lastNotice=notice;
-                if(VisibleCurrent())Receipt(notice.Phase+"_"+notice.Stage);
-            });} catch {}
+                if(VisibleCurrent())Receipt(observation.PendingReceipt(Environment.TickCount64)??notice.Phase+"_"+notice.Stage);
+            },progress=>{
+                if(ownerFinished||!VisibleCurrent())return;
+                var code=observation.Observe(progress,Environment.TickCount64);
+                if(code is null)return;
+                Receipt(code);
+                if(progress.Stage==NexusInventoryObservation.Stage.PlanStarted)observationTimer.Start();
+            });} catch {} finally {
+                ownerFinished=true;observation.Finish();observationTimer.Stop();
+            }
             if(!VisibleCurrent()||ownerCancel.IsCancellationRequested||!source.Current()) {
                 if(summary is not null)_group.RollbackRepositoryIndex(ticket);
                 _group.CancelRepositoryIndex(ticket);

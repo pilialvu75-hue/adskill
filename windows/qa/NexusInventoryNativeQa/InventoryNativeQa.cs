@@ -13,7 +13,7 @@ internal static class InventoryNativeQa
     private const string ClosedArgs="--host-resolver-rules=\"MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
     private enum QaPhase { EnvironmentGuard, IdentityGuard, EnvironmentCreate, NormalControl, Inventory, PrivateRefusal, Revocation,
         PrivateReceiptNoResult, PrivateReceiptUnsettled, PrivateReceiptRetired, PrivateReceiptPayload, PrivateReceiptExact, PrivateReceiptPhase,
-        PrivateNoticeCount0, PrivateNoticeCount1, PrivateNoticeCount2, PrivateNoticeCount3, PrivateNoticeCountExtra, PrivateNoticePrefix, PrivateNoticePhase,
+        PrivateNoticeCount0, PrivateNoticeCount1, PrivateNoticeCount2, PrivateNoticeCount3, PrivateNoticeCountExtra, PrivateNoticePrefix, PrivateNoticePhase, PrivateProgress,
         PrivateNoticeFinalPreparing, PrivateNoticeFinalRequestAdmitted, PrivateNoticeFinalResponseAdmitted, PrivateNoticeFinalRetired, PrivateNoticeFinalNativeUnavailable, PrivateNoticeFinalNavigationRefused, PrivateNoticeFinalRequestRefused, PrivateNoticeFinalResponseRefused, PrivateNoticeFinalEncodedResponseRefused, PrivateNoticeFinalFramingRefused, PrivateNoticeFinalBodyRefused, PrivateNoticeFinalPayloadRefused, PrivateNoticeFinalDeadlineOrRevoked, PrivateNoticeFinalSettlementRefused }
     private static QaPhase _privateFailure=QaPhase.PrivateRefusal;
     private static void NoteFailure(QaPhase phase)=>Console.WriteLine("NEXUS_INDEX_NATIVE_FAILURE_"+phase);
@@ -216,14 +216,24 @@ internal static class InventoryNativeQa
         var binding=group.PrepareRepositoryIndex(1,2,repository,Commit,true,live);
         if(binding is null)return false;
         var notices=new List<NexusGitHubTreeNativeRunner.Notice>();
-        var noConsent=await NexusInventorySession.Read(env,parent,group,binding,1,false,()=>live,()=>true,revoke.Token,observer:notices.Add);
-        var denied=await NexusInventorySession.Read(env,parent,group,binding,3,true,()=>live,()=>true,revoke.Token,observer:notices.Add);
-        if(noConsent is not null||denied is not null||notices.Count!=0)return false;
+        var progress=new List<NexusInventoryObservation.Progress>();
+        var settlementOrder=new List<(NexusGitHubTreeBrowserPlan.Phase Phase,bool Retired)>();
+        void Notice(NexusGitHubTreeNativeRunner.Notice notice) {
+            notices.Add(notice);
+            if(notice.Stage==NexusGitHubTreeNativeRunner.Stage.Retired)settlementOrder.Add((notice.Phase,true));
+        }
+        void Progress(NexusInventoryObservation.Progress item) {
+            progress.Add(item);
+            if(item.Stage==NexusInventoryObservation.Stage.CloseReturned)settlementOrder.Add((item.Phase,false));
+        }
+        var noConsent=await NexusInventorySession.Read(env,parent,group,binding,1,false,()=>live,()=>true,revoke.Token,observer:Notice,progress:Progress);
+        var denied=await NexusInventorySession.Read(env,parent,group,binding,3,true,()=>live,()=>true,revoke.Token,observer:Notice,progress:Progress);
+        if(noConsent is not null||denied is not null||notices.Count!=0||progress.Count!=0||settlementOrder.Count!=0)return false;
         var result=await NexusInventorySession.Read(env,parent,group,binding,1,true,()=>live,()=>true,revoke.Token,
             count=>{
                 if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
                 if(revokeAfterMetadata&&count==1){group.RevokeIntents(2,repository,live);revoke.Cancel();}
-            },notices.Add);
+            },Notice,Progress);
         if(result is null||!result.Settled) {
             if(!expected)_privateFailure=result is null?QaPhase.PrivateReceiptNoResult:QaPhase.PrivateReceiptUnsettled;
             return false;
@@ -232,7 +242,8 @@ internal static class InventoryNativeQa
             NexusGitHubTreeNativeRunner.Stage.ResponseAdmitted,NexusGitHubTreeNativeRunner.Stage.Retired};
         var metadata=NexusGitHubTreeBrowserPlan.Phase.Metadata;
         if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null&&
-            notices.SequenceEqual(stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)));
+            notices.SequenceEqual(stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)))&&
+            VerifyProgress(progress,[metadata],allowCancellation:true)&&settlementOrder.SequenceEqual(new[]{(metadata,false),(metadata,true)});
         if(!expected) {
             // Keep every original strict private-refusal predicate independent
             // of the additional typed-notice assertion. Failure output is one
@@ -254,14 +265,53 @@ internal static class InventoryNativeQa
                 _privateFailure=Enum.TryParse<QaPhase>("PrivateNoticeFinal"+notices[^1].Stage,out var typed)?typed:QaPhase.PrivateRefusal;
                 return false;
             }
+            if(!VerifyProgress(progress,[metadata],allowCancellation:true)||!settlementOrder.SequenceEqual(new[]{(metadata,false)})){
+                _privateFailure=QaPhase.PrivateProgress;return false;
+            }
             return true;
         }
-        if(!notices.SequenceEqual(new[]{metadata,NexusGitHubTreeBrowserPlan.Phase.Commit,NexusGitHubTreeBrowserPlan.Phase.Tree}
-            .SelectMany(phase=>stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(phase,stage)))))return false;
+        var phases=new[]{metadata,NexusGitHubTreeBrowserPlan.Phase.Commit,NexusGitHubTreeBrowserPlan.Phase.Tree};
+        if(!notices.SequenceEqual(phases.SelectMany(phase=>stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(phase,stage))))||
+            !VerifyProgress(progress,phases,allowCancellation:false)||
+            !settlementOrder.SequenceEqual(phases.SelectMany(phase=>new[]{(phase,false),(phase,true)})))return false;
         if(result.RetiredDocuments!=3||result.Inventory is not {Rows:3,FilesRead:0,Directories:1} inventory||
             inventory.Candidates.Count!=2||result.Receipt is null)return false;
         return VerifyLocalIndexedBatch(group,binding,result,inventory,live,revoke.Token);
     }
+    // Additional observation checks only: keep the original exact wire,
+    // refusal, settlement and receipt predicates (above) independent.
+    // Response and NavigationCompleted may arrive in either native order.
+    private static bool VerifyProgress(IReadOnlyList<NexusInventoryObservation.Progress> progress,
+        IReadOnlyList<NexusGitHubTreeBrowserPlan.Phase> phases,bool allowCancellation) {
+        if(progress.Count==0||progress[0]!=new NexusInventoryObservation.Progress(phases[0],NexusInventoryObservation.Stage.PlanStarted)||
+            progress.Count(p=>p.Stage==NexusInventoryObservation.Stage.PlanStarted)!=1||
+            progress.Any(p=>!phases.Contains(p.Phase)||!allowCancellation&&
+                (p.Stage is NexusInventoryObservation.Stage.WaitCancelledObserved or NexusInventoryObservation.Stage.CancellationObserved or NexusInventoryObservation.Stage.DeadlineObserved)))
+            return false;
+        int previousClose=-1;
+        foreach(var phase in phases) {
+            var indices=progress.Select((p,i)=>(p,i)).Where(x=>x.p.Phase==phase).ToArray();
+            int Single(NexusInventoryObservation.Stage stage) {
+                var found=indices.Where(x=>x.p.Stage==stage).Select(x=>x.i).ToArray();
+                return found.Length==1?found[0]:-1;
+            }
+            var ordered=new[]{NexusInventoryObservation.Stage.RequestAdmitted,NexusInventoryObservation.Stage.ResponseObserved,
+                NexusInventoryObservation.Stage.ContentOpenStarted,NexusInventoryObservation.Stage.ContentOpenReturned,
+                NexusInventoryObservation.Stage.BodyReadStarted,NexusInventoryObservation.Stage.BodyReadReturned,
+                NexusInventoryObservation.Stage.StreamDisposeStarted,NexusInventoryObservation.Stage.StreamDisposeReturned}
+                .Select(Single).ToArray();
+            var navigation=Single(NexusInventoryObservation.Stage.NavigationCompletedObserved);
+            var closes=indices.Where(x=>x.p.Stage is NexusInventoryObservation.Stage.CloseStarted or NexusInventoryObservation.Stage.CloseStartedInCallback)
+                .Select(x=>x.i).ToArray();
+            var closeReturned=Single(NexusInventoryObservation.Stage.CloseReturned);
+            if(ordered.Any(i=>i<0)||ordered.Zip(ordered.Skip(1),(a,b)=>a<b).Any(ok=>!ok)||
+                ordered[0]<=previousClose||navigation<=ordered[0]||closes.Length!=1||
+                closes[0]<=ordered[^1]||closes[0]<=navigation||closeReturned<=closes[0])return false;
+            previousClose=closeReturned;
+        }
+        return true;
+    }
+
     // Actual closed native metadata receipt; synthetic local file evidence
     // exercises the pure group guards only. No fourth native request or copy.
     private static bool VerifyLocalIndexedBatch(NexusGroup group,NexusGroup.RepositoryIndexTicket binding,

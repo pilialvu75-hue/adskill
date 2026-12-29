@@ -30,6 +30,37 @@ internal sealed record NexusInventoryHint(string Repository,string Commit,string
     }
 }
 
+// UI-only finite observation. This object cannot authorize, cancel, release,
+// open or attach a native document. It stores one enum receipt and monotonic
+// start for display; no URL, header values, body or exception text.
+internal sealed class NexusInventoryObservation {
+    internal enum Stage { PlanStarted, RequestAdmitted, ResponseObserved, NavigationCompletedObserved,
+        ContentOpenStarted, ContentOpenReturned, BodyReadStarted, BodyReadReturned,
+        StreamDisposeStarted, StreamDisposeReturned, WaitCancelledObserved, CancellationObserved,
+        DeadlineObserved, PhysicalReadPending, CloseStarted, CloseStartedInCallback, CloseReturned }
+    internal sealed record Progress(NexusGitHubTreeBrowserPlan.Phase Phase,Stage Stage);
+    private long? _startedAt;
+    private Progress? _last;
+    private bool _finished,_deadlineObserved;
+    internal string? Observe(Progress progress,long now) {
+        if(_finished)return null;
+        if(progress.Stage==Stage.PlanStarted) {
+            if(_startedAt is not null)return null; // never restart the observation budget
+            _startedAt=now;
+        }
+        if(_startedAt is null)return null;
+        _last=progress;
+        if(progress.Stage==Stage.DeadlineObserved)_deadlineObserved=true;
+        return Code(now);
+    }
+    private bool Pending(long now)=>_deadlineObserved||
+        (_startedAt is long started&&now>=started&&now-started>=NexusGitHubTreeIndex.Deadline.TotalMilliseconds);
+    private string? Code(long now)=>_finished||_last is not { } last?null:
+        (Pending(now)?"Pending_":"")+"Progress_"+last.Phase+"_"+last.Stage;
+    internal string? PendingReceipt(long now)=>Pending(now)?Code(now):null;
+    internal void Finish(){_finished=true;}
+}
+
 internal sealed class NexusGitHubTreeBrowserPlan : IDisposable
 {
     internal enum Phase { Metadata, Commit, Tree }
