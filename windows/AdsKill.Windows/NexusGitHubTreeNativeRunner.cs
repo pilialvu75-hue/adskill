@@ -22,12 +22,12 @@ internal static class NexusPublicAuditLease
 // No environment creation, proxy overrides, fixture host mapping, UI, file
 // content or outbound AI send. The future caller must provide the established
 // OS-routed environment and its own proven, live owner authority.
-internal static class NexusGitHubTreeNativeRunner
+internal static partial class NexusGitHubTreeNativeRunner
 {
     internal sealed record Outcome(NexusGitHubTreeIndex.Index? Inventory,int RetiredDocuments,
-        NexusGitHubTreeBrowserPlan.Phase? RefusedPhase,bool ExactReceiptsNoAdvance,bool Settled);
+        NexusGitHubTreeBrowserPlan.Phase? RefusedPhase,bool ExactReceiptsNoAdvance,bool Settled,InventoryReceipt? Receipt=null);
     internal static async Task<Outcome> Run(CoreWebView2Environment env,IntPtr parent,
-        NexusGitHubTreeBrowserPlan.Scope scope,Action<int>? afterRetired=null)
+        NexusGitHubTreeBrowserPlan.Scope scope,Action<int>? afterRetired=null,NexusGroup.RepositoryIndexTicket? binding=null)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA||
            SynchronizationContext.Current is not System.Windows.Forms.WindowsFormsSynchronizationContext)
@@ -38,6 +38,8 @@ internal static class NexusGitHubTreeNativeRunner
         if(ticket is null){plan.Dispose();return new(null,0,null,false,true);}
         var settled=true;
         var count=0;
+        NexusGitHubTreeIndex.Index? inventory=null;
+        bool current=false;
         try {
             // A prior file tab may have closed while its native read is still
             // pending. No new controller before that actual operation settles.
@@ -54,12 +56,24 @@ internal static class NexusGitHubTreeNativeRunner
                 // revoke the scope before the next typed document is prepared.
                 afterRetired?.Invoke(count);
             }
-            return new(plan.TakeInventory(),count,null,false,settled);
+            inventory=plan.TakeInventory();
+            current=ScopeStillCurrent(scope,plan.Cancellation);
         } finally {
             // If owner-thread disposal throws, do not release an uncertain lease.
             plan.Dispose();
             NexusPublicAuditLease.ReleaseInventoryProfileIfSettled(ticket,settled);
         }
+        // Mint only after actual document retirement and plan disposal. Its
+        // token is canceled by Dispose, so recheck the external scope only.
+        // This does not attest shared process/network drain or activate a route.
+        if(inventory is null || count!=3 || !settled || !current ||
+            !ScopeStillCurrent(scope,CancellationToken.None))return new(null,count,null,false,settled);
+        var receipt=binding is not null &&
+            string.Equals(binding.Repository,inventory.Repository,StringComparison.OrdinalIgnoreCase) &&
+            binding.Commit==inventory.Commit ? IssueInventoryReceipt(binding,inventory,scope.Revoked) : null;
+        if((binding is not null && receipt is null) || !ScopeStillCurrent(scope,CancellationToken.None))
+            return new(null,count,null,false,settled);
+        return new(inventory,count,null,false,settled,receipt);
     }
 
     private sealed record DocumentResult(bool Accepted,bool Settled,bool ExactReceiptsNoAdvance);
