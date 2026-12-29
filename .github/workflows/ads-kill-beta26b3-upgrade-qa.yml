@@ -283,6 +283,8 @@ jobs:
           cat >"$ime/QaIme.java" <<'IME_JAVA'
           package dev.aivexus.adsqaime;
           import android.graphics.Rect;
+          import android.util.DisplayMetrics;
+          import android.view.WindowInsets;
           import android.inputmethodservice.InputMethodService;
           import android.view.MotionEvent;
           import android.view.View;
