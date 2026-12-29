@@ -585,7 +585,9 @@ internal sealed class NexusWorkspaceDialog : Form
                 // after the native Clipboard.SetText call actually returned.
                 if(!Current()||(delivery is not null&&!_group.RecordIndexedBatchClipboardSuccess(preview,_live()))) {
                     ClearAuditText(body);dialog.Close();return;}
-                status.Text="Lotto copiato per l'etichetta locale "+NameFor(preview.Recipient)+
+                status.Text=delivery is null ?
+                    "Lotto copiato. Incolla e invia tu nella scheda "+NameFor(preview.Recipient)+". Nessun invio verificato." :
+                    "Lotto copiato per l'etichetta locale "+NameFor(preview.Recipient)+
                     ". Incolla e invia tu; il browser di sistema resta separato. Nessun invio verificato.";
             })));
             if(_group.GetIndexedBatchDeliveryState(preview,_live()) is not null) {
