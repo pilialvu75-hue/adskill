@@ -325,7 +325,7 @@ jobs:
                   boolean allowed = eligible();
                   button.setEnabled(allowed);
                   button.setText(allowed ? "QA IME Go" : "QA IME action unavailable");
-                  button.post(() -> {
+                  button.postDelayed(() -> {
                       if (generation != renderGeneration || button != go) return;
                       String reason = rejection(button);
                       if (reason != null) {
@@ -334,12 +334,28 @@ jobs:
                       }
                       int[] origin = new int[2];
                       button.getLocationOnScreen(origin);
-                      log("GO_BUTTON " + (origin[0] + button.getWidth()/2)
-                              + " " + (origin[1] + button.getHeight()/2));
-                  });
+                      final int x = origin[0] + button.getWidth()/2;
+                      final int y = origin[1] + button.getHeight()/2;
+                      DisplayMetrics display = new DisplayMetrics();
+                      button.getDisplay().getRealMetrics(display);
+                      WindowInsets insets = button.getRootWindowInsets();
+                      int bottom = insets == null ? 0 :
+                              insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+                      int margin = Math.round(16 * button.getResources().getDisplayMetrics().density);
+                      log("GO_GEOMETRY " + x + " " + y + " " + button.getWidth() + " "
+                              + button.getHeight() + " " + display.heightPixels + " " + bottom);
+                      if (x < margin || x >= display.widthPixels - margin ||
+                              y < margin || y >= display.heightPixels - bottom - margin) {
+                          log("GO_UNAVAILABLE unsafe_tap_zone");
+                          return;
+                      }
+                      log("GO_BUTTON " + x + " " + y);
+                  }, 500);
               }
               @Override public View onCreateInputView() {
                   final Button button = new Button(this);
+                  // Avoid placing the fixture's tap target against the emulator navigation bar.
+                  button.setMinimumHeight(Math.round(112 * getResources().getDisplayMetrics().density));
                   go = button;
                   button.addOnLayoutChangeListener((v, l, t, r, b, pl, pt, pr, pb) -> {
                       if (button == go) render();
@@ -413,28 +429,39 @@ jobs:
           adb -s emulator-5554 shell input text 'https://example.org/ime-go'
           for attempt in {1..15}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
-            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+)$/\1/p; s/.*GO_UNAVAILABLE (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)$/unavailable/p' "$d/ime-log" | tail -n 1)"
+            point="$(sed -nE 's/.*GO_BUTTON ([0-9]+ [0-9]+)$/\1/p; s/.*GO_UNAVAILABLE (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|unsafe_tap_zone|finished)$/unavailable/p' "$d/ime-log" | tail -n 1)"
             if [[ "$point" == unavailable ]]; then point=""; fi
             if [[ -n "$point" ]]; then break; fi
             sleep 1
           done
           if [[ -z "$point" ]]; then
             echo "QA IME Go: no visible fixture button coordinates observed" >&2
-            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)' "$d/ime-log" | tail -n 12 || true
+            grep -E 'GO_GEOMETRY [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+|GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|unsafe_tap_zone|finished)' "$d/ime-log" | tail -n 12 || true
             exit 1
           fi
           read -r x y <<<"$point"
           adb -s emulator-5554 shell input tap "$x" "$y"
           for attempt in {1..10}; do
             adb -s emulator-5554 logcat -d -s AdsQaIme:I > "$d/ime-log"
-            if grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
+            if grep -Fq 'GO_TOUCH down' "$d/ime-log" && grep -Fq 'GO_TOUCH up' "$d/ime-log" && grep -Fq 'GO_CLICK accepted=true' "$d/ime-log"; then break; fi
             sleep 1
           done
-          if ! grep -F 'GO_CLICK accepted=true' "$d/ime-log"; then
-            echo "QA IME Go: fixture tap sent at ($x,$y), but InputConnection acceptance was not observed" >&2
-            grep -E 'GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|finished)' "$d/ime-log" | tail -n 12 || true
+          if ! grep -F 'GO_TOUCH down' "$d/ime-log" || ! grep -F 'GO_TOUCH up' "$d/ime-log" || ! grep -F 'GO_CLICK accepted=true' "$d/ime-log"; then
+            echo "QA IME Go: fixture tap sent at ($x,$y), but physical touch and InputConnection acceptance were not observed" >&2
+            if adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null && adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-failure.xml"; then
+              python3 - "$d/ime-failure.xml" <<'PYIMEFAIL'
+          import sys, re, xml.etree.ElementTree as ET
+          nodes=list(ET.parse(sys.argv[1]).iter("node"))
+          for item,n in ([( "ime_go", n) for n in nodes if n.get("text")=="QA IME Go"] + [( "address", n) for n in nodes if n.get("content-desc")=="Rechercher ou saisir une adresse"]):
+              bounds=n.get("bounds","")
+              if re.fullmatch(r"\[\d+,\d+\]\[\d+,\d+\]",bounds):
+                  print("QA_IME_AX",item,"bounds="+bounds,"focused="+str(n.get("focused")=="true"),"enabled="+str(n.get("enabled")=="true"))
+          PYIMEFAIL
+            fi
+            grep -E 'GO_GEOMETRY [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+|GO_BUTTON [0-9]+ [0-9]+|GO_CLICK accepted=(true|false)|GO_TOUCH (down|up|cancel)|GO_(UNAVAILABLE|REJECT) (pending|stale_button|inactive_input_view|editor_ineligible|no_connection|disabled|not_visible|center_clipped|unsafe_tap_zone|finished)' "$d/ime-log" | tail -n 12 || true
             exit 1
           fi
+          grep -E 'GO_GEOMETRY [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+|GO_TOUCH (down|up)|GO_CLICK accepted=true' "$d/ime-log" | tail -n 8
           for attempt in {1..5}; do
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/ime-submitted.xml"
