@@ -100,10 +100,11 @@ internal static partial class NexusGitHubTreeNativeRunner
         var identity=new object();
         ulong? navigation=null;
         bool requestSeen=false,reading=false,bodyAccepted=false,navigationAccepted=false,failed=false,closed=false,exactBody=false,exactNavigation=false,exactReceiptsNoAdvance=false,disposalUncertain=false;
+        Stage firstFailure=Stage.NativeUnavailable;
+        Stage? observedFramingRefusal=null;
         void Fail(Stage failure=Stage.NativeUnavailable) {
             if(failed)return;
-            failed=true;
-            Report(observer,new(document.Phase,failure));
+            failed=true;firstFailure=failure;
             try {plan.Abort();}catch {}
             done.TrySetResult(false);
         }
@@ -192,14 +193,22 @@ internal static partial class NexusGitHubTreeNativeRunner
                         if(!Single(headers,"Content-Type",out var type)||!Single(headers,"Content-Length",out var length)||
                             !Single(headers,"Content-Encoding",out var encoding)) {Fail(Stage.FramingRefused);return;}
                         var transferEncoded=headers.Contains("Transfer-Encoding");
+                        // The unchanged plan necessarily refuses these observations. Record
+                        // only their enum before AdmitResponse cancels the plan; its
+                        // cancellation continuation may otherwise win the diagnostic race.
+                        observedFramingRefusal=null;
+                        if(e.Request.Method=="GET"&&e.Response.StatusCode==200) {
+                            if(encoding is not null&&!string.Equals(encoding,"identity",StringComparison.OrdinalIgnoreCase))
+                                observedFramingRefusal=Stage.EncodedResponseRefused;
+                            else if(transferEncoded||length is null)observedFramingRefusal=Stage.FramingRefused;
+                        }
                         var receipt=plan.AdmitResponse(document,identity,nav,e.Request.Uri,e.Request.Method,e.Response.StatusCode,
                             true,type,length,encoding,transferEncoded);
                         if(receipt is null) {
-                            // Classify only observed unsafe framing, never disclose header values.
-                            Fail(encoding is not null&&!string.Equals(encoding,"identity",StringComparison.OrdinalIgnoreCase)
-                                ?Stage.EncodedResponseRefused:transferEncoded||length is null?Stage.FramingRefused:Stage.ResponseRefused);
+                            Fail(observedFramingRefusal??Stage.ResponseRefused);
                             return;
                         }
+                        observedFramingRefusal=null;
                         reading=true;Report(observer,new(document.Phase,Stage.ResponseAdmitted));
                         physicalRead=Read(e.Response,receipt,nav);
                     }catch{Fail(Stage.ResponseRefused);}
@@ -217,7 +226,18 @@ internal static partial class NexusGitHubTreeNativeRunner
         }
         // Close is not attestation of shared browser-process/network drain.
         // On unknown state fail closed; this receipt cannot activate production.
-        return new(accepted&&!failed&&Live()&&closed,closed&&!disposalUncertain&&(physicalRead is null||physicalRead.IsCompletedSuccessfully),exactReceiptsNoAdvance);
+        var acceptedDocument=accepted&&!failed&&Live()&&closed;
+        var settled=closed&&!disposalUncertain&&(physicalRead is null||physicalRead.IsCompletedSuccessfully);
+        // Report exactly one terminal refusal only after the actual operation has
+        // settled (or settlement is known unavailable). The plan can cancel
+        // synchronously before its caller records the exact body/navigation
+        // result; use that already-proven refusal over the cancellation race.
+        if(!acceptedDocument||!settled) {
+            var terminal=!settled?(controller is null?Stage.NativeUnavailable:Stage.SettlementRefused):
+                exactReceiptsNoAdvance?Stage.PayloadRefused:observedFramingRefusal??firstFailure;
+            Report(observer,new(document.Phase,terminal));
+        }
+        return new(acceptedDocument,settled,exactReceiptsNoAdvance);
     }
     private static bool HasCredentials(CoreWebView2HttpRequestHeaders headers)=>
         headers.Contains("Cookie")||headers.Contains("Authorization")||headers.Contains("Proxy-Authorization");
