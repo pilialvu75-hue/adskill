@@ -384,7 +384,134 @@ internal sealed class NexusWorkspaceDialog : Form
         return result==DialogResult.OK;
     }
 
+    private sealed record InventoryFolderChoice(string? Key,string Caption) {
+        public override string ToString()=>Caption;
+    }
+    private sealed record InventoryFileChoice(NexusGitHubTreeIndex.Entry Entry) {
+        public override string ToString()=>Entry.Path+" · "+Entry.Bytes+" byte · solo metadati";
+    }
+    // Local picker is reachable only after an authorized native receipt is
+    // attached. It cannot initiate a metadata/file request or open Edge.
+    private bool PrepareIndexedFileBatchPlan(Form owner,NexusGroup.IndexedBrowsePage initial)
+    {
+        using var picker=AuditWindow("Scegli file dall'inventario verificato",740);
+        var panel=AuditPanel(picker);
+        var chosen=new SortedSet<string>(StringComparer.Ordinal);
+        int groupOffset=0,fileOffset=0;string? folder=null;bool refreshing=false;
+        var page=initial;bool alive=true;
+        var summary=AuditLine("");panel.Controls.Add(summary);
+        var folders=Choice("Gruppi lessicali di percorsi eleggibili");folders.Width=620;panel.Controls.Add(folders);
+        var groupStatus=AuditLine("");panel.Controls.Add(groupStatus);
+        var files=new ListBox {Width=620,Height=130,HorizontalScrollbar=true,IntegralHeight=false,
+            SelectionMode=SelectionMode.MultiExtended,AccessibleName="Percorsi eleggibili in attesa"};
+        var fileStatus=AuditLine("");
+        var selected=new ListBox {Width=620,Height=95,HorizontalScrollbar=true,IntegralHeight=false,
+            SelectionMode=SelectionMode.MultiExtended,AccessibleName="Percorsi scelti da te"};
+        var pickedStatus=AuditLine("");
+        bool Current()=>!IsDisposed&&!picker.IsDisposed&&!picker.Disposing&&picker.Visible&&
+            _group.PrepareIndexedBrowsePage(groupOffset,folder,fileOffset,_live()) is { } current &&
+            ReferenceEquals(current.Ticket,initial.Ticket);
+        void SelectedRefresh() {
+            selected.Items.Clear();selected.Items.AddRange(chosen.Cast<object>().ToArray());
+            pickedStatus.Text="File scelti da te: "+chosen.Count+"/"+NexusGroup.MaxFileBatchFiles;
+        }
+        void ClearPicker() {
+            refreshing=true;chosen.Clear();
+            if(picker.IsDisposed)return;
+            files.Items.Clear();selected.Items.Clear();folders.Items.Clear();ClearAuditText(panel);
+        }
+        void Refresh() {
+            if (_group.PrepareIndexedBrowsePage(groupOffset,folder,fileOffset,_live()) is not { } current ||
+                !ReferenceEquals(current.Ticket,initial.Ticket)) {alive=false;ClearPicker();picker.Close();return;}
+            page=current;refreshing=true;
+            var m=page.Summary;
+            summary.Text=m.Repository+" · commit "+m.Commit+"\nTree "+m.TreeSha+
+                "\n"+m.Eligible+" candidati eleggibili, "+m.Directories+" cartelle; esclusi (solo conteggi) "+
+                m.ExcludedType+"/"+m.ExcludedPath+"/"+m.ExcludedSize+
+                ". Contenuti verificati localmente nei lotti conclusi: "+m.LocallyVerified+
+                "; lotti copiati localmente: "+m.ClipboardCompletedBatches+
+                "; invii dichiarati da te: "+m.OwnerDeclaredCompletedBatches+
+                ". Nessuna analisi esterna dimostrata.";
+            folders.Items.Clear();folders.Items.Add(new InventoryFolderChoice(null,"Tutti i candidati"));
+            foreach(var group in page.Groups) folders.Items.Add(new InventoryFolderChoice(group.TopLevel,
+                (group.TopLevel==""?"(radice)":group.TopLevel+"/")+" · "+group.Pending+"/"+group.Eligible+" in attesa"));
+            var index=folders.Items.Cast<InventoryFolderChoice>().ToList().FindIndex(item=>item.Key==folder);
+            folders.SelectedIndex=Math.Max(0,index);
+            groupStatus.Text="Gruppi di nomi di percorsi (non funzioni lette): "+(page.GroupCount==0?0:page.GroupOffset+1)+
+                "-"+(page.GroupOffset+page.Groups.Count)+" / "+page.GroupCount;
+            files.Items.Clear();files.Items.AddRange(page.Files.Select(entry=>(object)new InventoryFileChoice(entry)).ToArray());
+            fileStatus.Text="File in attesa: "+(page.FileCount==0?0:page.FileOffset+1)+
+                "-"+(page.FileOffset+page.Files.Count)+" / "+page.FileCount;
+            refreshing=false;SelectedRefresh();
+        }
+        folders.SelectedIndexChanged+=(_,_)=>{
+            if(refreshing||folders.SelectedItem is not InventoryFolderChoice choice)return;
+            folder=choice.Key;fileOffset=0;Refresh();
+        };
+        panel.Controls.Add(Row(ActionButton("Gruppi precedenti",()=>{if(groupOffset>0){
+            groupOffset-=NexusGroup.IndexedBrowsePageSize;folder=null;fileOffset=0;Refresh();}}),
+            ActionButton("Gruppi successivi",()=>{if(groupOffset+NexusGroup.IndexedBrowsePageSize<page.GroupCount){
+                groupOffset+=NexusGroup.IndexedBrowsePageSize;folder=null;fileOffset=0;Refresh();}})));
+        panel.Controls.Add(files);panel.Controls.Add(fileStatus);
+        panel.Controls.Add(Row(ActionButton("File precedenti",()=>{if(fileOffset>0){
+            fileOffset-=NexusGroup.IndexedBrowsePageSize;Refresh();}}),
+            ActionButton("File successivi",()=>{if(fileOffset+NexusGroup.IndexedBrowsePageSize<page.FileCount){
+                fileOffset+=NexusGroup.IndexedBrowsePageSize;Refresh();}}),
+            ActionButton("Aggiungi i file scelti",()=>{
+                if(!Current()){ClearPicker();picker.Close();return;}
+                var addition=files.SelectedItems.Cast<InventoryFileChoice>().Select(item=>item.Entry.Path).ToArray();
+                if(chosen.Union(addition).Count()>NexusGroup.MaxFileBatchFiles) {Info("Massimo 6 file per lotto.");return;}
+                chosen.UnionWith(addition);SelectedRefresh();
+            })));
+        panel.Controls.Add(pickedStatus);panel.Controls.Add(selected);
+        panel.Controls.Add(Row(ActionButton("Rimuovi selezionati",()=>{
+            if(!Current()){ClearPicker();picker.Close();return;}
+            foreach(var path in selected.SelectedItems.Cast<string>().ToArray())chosen.Remove(path);
+            SelectedRefresh();
+        })));
+        bool started=false;
+        panel.Controls.Add(Row(ActionButton("Anteprima contesto e piano",()=>{
+            if(!Current()){ClearPicker();picker.Close();return;}
+            var selection=_group.PrepareIndexedFileBatchPlanSelection(initial.Ticket,string.Join("\n",chosen),_live());
+            if(selection is null){Info("Scegli da 1 a 6 percorsi ancora in attesa.");return;}
+            try {
+                var metadata=_group.PrepareIndexedMetadataPreview(selection,groupOffset,_live());
+                if(metadata is null){Info("Anteprima non disponibile o limite pacchetto superato.");return;}
+                using var preview=AuditWindow("Contesto pubblico · solo metadati",620);
+                var body=AuditPanel(preview);
+                body.Controls.Add(AuditLine(Warning));
+                body.Controls.Add(AuditLine("Byte pacchetto: "+metadata.PacketBytes+"; SHA-256: "+metadata.PacketSha256));
+                body.Controls.Add(AuditDisplay(metadata.Packet,390));
+                var status=AuditLine("Nessuna copia o invio.");body.Controls.Add(status);
+                body.Controls.Add(Row(ActionButton("Conferma copia contesto solo metadati",()=>{
+                    if(!Current()||_group.ConfirmIndexedMetadataCopy(metadata,true,_live()) is not { } packet){
+                        ClearAuditText(body);preview.Close();return;}
+                    try {Clipboard.SetText(packet);}catch {status.Text="Appunti non disponibili.";return;}
+                    if(!Current()||_group.ConfirmIndexedMetadataCopy(metadata,true,_live())!=packet) {
+                        ClearAuditText(body);preview.Close();ClearPicker();picker.Close();return;}
+                    status.Text="Metadati copiati localmente. Incolla e invia tu, se vuoi. Nessun contenuto di file letto o invio verificato.";
+                })));
+                body.Controls.Add(Row(ActionButton("Conferma piano file",()=>preview.DialogResult=DialogResult.OK),
+                    ActionButton("Annulla",preview.Close)));
+                preview.Activated+=(_,_)=>{if(!Current()||_group.PrepareIndexedMetadataPreview(selection,groupOffset,_live())!=metadata){
+                    ClearAuditText(body);preview.Close();}};
+                var result=preview.ShowDialog(picker);ClearAuditText(body);
+                if(result!=DialogResult.OK||!Current()||
+                    !_group.BeginPlannedFileBatch(selection,true,_live()))return;
+                started=true;picker.DialogResult=DialogResult.OK;
+            } finally {if(!started)_group.CancelFileBatchPlanSelection(selection);}
+        }),ActionButton("Chiudi",picker.Close)));
+        picker.Activated+=(_,_)=>{if(!Current()){ClearPicker();picker.Close();}};
+        Refresh();if(!alive)return false;
+        picker.ShowDialog(owner);ClearPicker();
+        return started;
+    }
+
     private void OpenFileBatch()
+    {
+        while(!IsDisposed&&!Disposing&&OpenFileBatchOnce()) {}
+    }
+    private bool OpenFileBatchOnce()
     {
         using var dialog=AuditWindow("Audit multifile · lotto verificato",740);
         var body=AuditPanel(dialog);
@@ -410,7 +537,18 @@ internal sealed class NexusWorkspaceDialog : Form
                 })));
             }
         } else if (!_group.HasFileBatch(_live())) {
-            body.Controls.Add(Row(ActionButton("Crea piano di file selezionati",()=>{
+            if (_group.PrepareIndexedBrowsePage(0,null,0,_live()) is { } inventory) {
+                body.Controls.Add(Row(ActionButton("Scegli file dall'inventario verificato",()=>{
+                    if (PrepareIndexedFileBatchPlan(dialog,inventory)) {refresh=true;dialog.Close();}
+                }),ActionButton("Svuota inventario locale",()=>{
+                    if(_group.PrepareIndexedBrowsePage(0,null,0,_live()) is not { } current||
+                        !ReferenceEquals(current.Ticket,inventory.Ticket)) {ClearAuditText(body);dialog.Close();return;}
+                    if(MessageBox.Show(dialog,"Svuotare l'inventario e i contatori locali?","AIVEXUS Nexus",
+                        MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                    _group.ClearIndexedInventory(inventory.Ticket,true,_live());
+                    ClearAuditText(body);dialog.Close();
+                })));
+            } else body.Controls.Add(Row(ActionButton("Crea piano di file selezionati",()=>{
                 if (PrepareNewFileBatchPlan(dialog)) {refresh=true;dialog.Close();}
             })));
         }
@@ -421,7 +559,11 @@ internal sealed class NexusWorkspaceDialog : Form
             body.Controls.Add(AuditLine(Warning));
             body.Controls.Add(AuditLine("Destinatario: "+NameFor(preview.Recipient)+". File selezionati: "+preview.Files+"; byte pacchetto: "+preview.PacketBytes+". Copertura parziale, non audit dell'intero repository."));
             body.Controls.Add(AuditDisplay(preview.Packet,390));
-            var status=AuditLine("Nessun invio eseguito.");body.Controls.Add(status);
+            var delivery=_group.GetIndexedBatchDeliveryState(preview,_live());
+            var status=AuditLine(delivery is {OwnerDeclaredSubmitted:true}?
+                "Invio dichiarato da te, non verificato. Nessuna analisi esterna dimostrata.":
+                delivery is {ClipboardWritten:true}?"Pacchetto copiato localmente. Nessun invio verificato.":"Nessun invio eseguito.");
+            body.Controls.Add(status);
             bool Current()=>!IsDisposed && !dialog.IsDisposed && !dialog.Disposing && dialog.Visible &&
                 _group.PrepareFileBatchPreview(_live())==preview;
             var path=AuditInput("Percorso esatto della citazione",400);
@@ -439,19 +581,45 @@ internal sealed class NexusWorkspaceDialog : Form
                     ClearAuditText(body);dialog.Close();return;
                 }
                 try {Clipboard.SetText(packet);} catch {status.Text="Appunti non disponibili.";return;}
-                status.Text="Lotto copiato. Incolla e invia tu nella scheda "+NameFor(preview.Recipient)+". Nessun invio verificato.";
+                // The exact packet may only acquire a local clipboard observation
+                // after the native Clipboard.SetText call actually returned.
+                if(!Current()||(delivery is not null&&!_group.RecordIndexedBatchClipboardSuccess(preview,_live()))) {
+                    ClearAuditText(body);dialog.Close();return;}
+                status.Text="Lotto copiato per l'etichetta locale "+NameFor(preview.Recipient)+
+                    ". Incolla e invia tu; il browser di sistema resta separato. Nessun invio verificato.";
             })));
+            if(_group.GetIndexedBatchDeliveryState(preview,_live()) is not null) {
+                body.Controls.Add(Row(ActionButton("Dichiara invio (non verificato)",()=>{
+                    if(!Current()||MessageBox.Show(dialog,"Dichiari di avere incollato e inviato questo pacchetto esatto? Nessuna verifica esterna.",
+                        "AIVEXUS Nexus",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                    if(!Current()){ClearAuditText(body);dialog.Close();return;}
+                    if(_group.RecordIndexedBatchOwnerDeclaration(preview,true,_live()))
+                        status.Text="Invio dichiarato da te, non verificato. Nessuna analisi esterna dimostrata.";
+                    else status.Text="Serve prima una copia locale di questo pacchetto esatto.";
+                }),ActionButton("Concludi lotto locale e scegli il prossimo",()=>{
+                    if(!Current()||MessageBox.Show(dialog,"Concludere il solo lotto locale? Il testo viene eliminato; resta la copertura locale, non una prova di invio.",
+                        "AIVEXUS Nexus",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                    if(!Current()){ClearAuditText(body);dialog.Close();return;}
+                    if(_group.FinishIndexedFileBatchLocally(preview,true,_live())){refresh=true;ClearAuditText(body);dialog.Close();}
+                })));
+            }
             dialog.Activated+=(_,_)=>{if(!Current()){ClearAuditText(body);dialog.Close();}};
         }
-        if (_group.HasFileBatch(_live())) body.Controls.Add(Row(ActionButton("Svuota lotto",()=>{
+        if (_group.IsIndexedFileBatch(plan,_live())) body.Controls.Add(Row(ActionButton("Annulla lotto locale (mantieni inventario)",()=>{
+            if(!_group.IsIndexedFileBatch(plan,_live())) {ClearAuditText(body);dialog.Close();return;}
+            if(MessageBox.Show(dialog,"Eliminare solo questo lotto e il suo testo? L'inventario e i lotti conclusi restano.","AIVEXUS Nexus",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            refresh=_group.CancelIndexedFileBatch(plan,true,_live());ClearAuditText(body);dialog.Close();
+        })));
+        else if (_group.HasFileBatch(_live())) body.Controls.Add(Row(ActionButton("Svuota lotto",()=>{
             if(MessageBox.Show(dialog,"Svuotare il lotto temporaneo?","AIVEXUS Nexus",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             _group.ClearFileBatch();ClearAuditText(body);dialog.Close();
         })));
         body.Controls.Add(Row(ActionButton("Chiudi",dialog.Close)));
         var result=dialog.ShowDialog(this);ClearAuditText(body);
-        if (result==DialogResult.Yes && RequestedPublicFileLink is not null) {DialogResult=DialogResult.OK;return;}
-        if (refresh) OpenFileBatch();
+        if (result==DialogResult.Yes && RequestedPublicFileLink is not null) {DialogResult=DialogResult.OK;return false;}
+        return refresh;
     }
 
     private void OpenAudit()
