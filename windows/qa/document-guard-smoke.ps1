@@ -140,6 +140,23 @@ try {
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
     }
+    $expectedIndexUiMarkers=@(
+        'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET',
+        'NEXUS_UI_INDEX_FALSE_CONSENT_NO_GET',
+        'NEXUS_UI_INDEX_CANCEL_NO_GET',
+        'NEXUS_UI_INDEX_THREE_EXACT_GETS_NO_COPY',
+        'NEXUS_UI_INDEX_LOCAL_PICKER_ZERO_READ',
+        'NEXUS_UI_INDEX_NO_REPLACEMENT'
+    )
+    $actualIndexUiMarkers=@($lines|Where-Object {$_ -clike 'NEXUS_UI_INDEX_*'})
+    if ([string]::Join("`n",$actualIndexUiMarkers) -cne [string]::Join("`n",$expectedIndexUiMarkers)) {throw 'Missing exact product inventory UI receipts'}
+    $expectedIndexUiWire=@(
+        'NEXUS_UI_INDEX_WIRE metadata cookie=0 authorization=0 proxy_authorization=0',
+        'NEXUS_UI_INDEX_WIRE commit cookie=0 authorization=0 proxy_authorization=0',
+        'NEXUS_UI_INDEX_WIRE tree cookie=0 authorization=0 proxy_authorization=0'
+    )
+    $actualIndexUiWire=@($hits|Where-Object {$_ -clike 'NEXUS_UI_INDEX_WIRE *'})
+    if ([string]::Join("`n",$actualIndexUiWire) -cne [string]::Join("`n",$expectedIndexUiWire)) {throw 'Unexpected product inventory metadata wire receipts'}
     Write-Host 'PASS: approved same-site HTTPS documents rendered; zero HTTP requests for the unapproved destination document.'
 } finally {
     if ($child -and !$child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction Continue }

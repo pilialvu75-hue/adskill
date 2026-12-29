@@ -1273,6 +1273,122 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit file GitHub · un solo destinatario') -eq [IntPtr]::Zero} 'fresh ordinary audit canceled before consent'
     Assert-PlanNoTransfer 7 $sentinel
     Mark 'NEXUS_PLAN_REGRANT_NO_STALE_PLAN_OR_CAPTURE'
+    # Actual product modal / BrowserTab environment, not the standalone QA EXE.
+    # An existing isolated file source cannot also initiate repository inventory.
+    function Index-Receipts {
+        return @((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -clike 'NEXUS_UI_INDEX_WIRE *'})
+    }
+    function Assert-IndexBoundary([int]$count) {
+        Assert-PlanNoTransfer 7 $sentinel
+        if (@(Index-Receipts).Count -ne $count) {throw 'Unexpected inventory metadata request count'}
+    }
+    function Dismiss-IndexInfo([IntPtr]$parent,[string]$message) {
+        $info=Wait-Until {
+            $w=[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus')
+            if ($w -ne $parent -and [SavedSitesSmoke]::Child($w,'STATIC',$message) -ne [IntPtr]::Zero) {return $w}
+            return $false
+        } 'exact inventory refusal dialog'
+        Invoke-Ui $info 'OK'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq $parent} 'returned to Nexus'
+    }
+    Assert-IndexBoundary 0
+    Invoke-Ui $nexus 'Inventario GitHub pubblico'
+    Dismiss-IndexInfo $nexus 'Apri una scheda normale inizializzata del browser. Non usare una scheda audit o privata.'
+    Assert-IndexBoundary 0
+    Mark 'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET'
+    Invoke-Ui $nexus 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'Nexus close before replacing test tab'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 1} 'isolated source closed before inventory'
+    Invoke-Ui $browser 'Nuova scheda'
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 2 -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero} 'new normal source initialized'
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    $null=Focus-NexusControl $nexus 'Schede del gruppo'
+    [Windows.Forms.SendKeys]::SendWait('{END} ')
+    Invoke-Ui $nexus 'Applica gruppo'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'normal source explicitly included'
+    $memberCombo=Find-NexusControl $nexus 'Scheda partecipante'
+    if (!$memberCombo -or [SavedSitesSmoke]::ListCount([IntPtr]$memberCombo.Current.NativeWindowHandle) -ne 2) {throw 'Expected two normal inventory group tabs'}
+    $indexRecipient=First-NexusListChoice $nexus 'Scheda partecipante'
+    if ($indexRecipient -cne $batchRecipient) {throw 'Inventory recipient changed'}
+    Set-NexusFileInput $nexus 'Repository esatto' 'fixture/inventory'
+    Invoke-Ui $nexus 'Leggi intenti locali'
+    Check-Nexus $nexus 'Lettura / audit'
+    Invoke-Ui $nexus 'Salva intenti in memoria'
+    Expect-ExactLabel $nexus 'Intenzioni salvate solo in memoria.' 'inventory recipient exact grant'
+    $publicLabel='Confermo repository pubblico e commit esatto; nessun dato privato.'
+    $networkLabel='Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.'
+    function Open-InventoryModal {
+        Invoke-Ui $nexus 'Inventario GitHub pubblico'
+        $iw=Window 'Inventario GitHub pubblico · solo metadati'
+        $list=Find-NexusControl $iw 'Destinatario inventario locale'
+        if (!$list -or [SavedSitesSmoke]::ListCount([IntPtr]$list.Current.NativeWindowHandle) -ne 1 -or
+            [SavedSitesSmoke]::ListIndex([IntPtr]$list.Current.NativeWindowHandle) -ne -1) {throw 'Inventory recipient not distinct/default unselected'}
+        foreach($label in @($publicLabel,$networkLabel)) {
+            $node=Find-NexusControl $iw $label
+            if (!$node -or $node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+                throw 'Inventory consent not off by default'
+            }
+        }
+        Set-NexusFileInput $iw 'owner/repository pubblico' 'fixture/inventory'
+        Set-NexusFileInput $iw 'Commit esatto (40 caratteri esadecimali)' $fileCommit
+        if ((First-NexusListChoice $iw 'Destinatario inventario locale') -cne $indexRecipient) {throw 'Wrong inventory recipient'}
+        return $iw
+    }
+    function Expect-InventoryStatus([IntPtr]$iw,[string]$text,[string]$stage) {
+        $null=Wait-Until {
+            $node=Find-NexusControl $iw 'Esito inventario pubblico'
+            if (!$node -or !$node.Current.NativeWindowHandle) {return $false}
+            return [SavedSitesSmoke]::Text([IntPtr]$node.Current.NativeWindowHandle).Replace("`r`n","`n") -ceq $text
+        } $stage
+    }
+    $iw=Open-InventoryModal
+    Check-Nexus $iw $publicLabel
+    Invoke-Ui $iw 'Conferma ricerca metadati pubblici'
+    Expect-InventoryStatus $iw 'Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.' 'network consent explicitly required'
+    Assert-IndexBoundary 0
+    Mark 'NEXUS_UI_INDEX_FALSE_CONSENT_NO_GET'
+    Invoke-Ui $iw 'Annulla / chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Inventario GitHub pubblico · solo metadati') -eq [IntPtr]::Zero} 'owner cancelled inventory modal'
+    Assert-IndexBoundary 0
+    Mark 'NEXUS_UI_INDEX_CANCEL_NO_GET'
+    $iw=Open-InventoryModal
+    Check-Nexus $iw $publicLabel
+    Check-Nexus $iw $networkLabel
+    Assert-IndexBoundary 0
+    Invoke-Ui $iw 'Conferma ricerca metadati pubblici'
+    $tree='0123456789abcdef0123456789abcdef01234568'
+    $head="fixture/inventory · commit $fileCommit`nTree $tree"
+    Expect-InventoryStatus $iw ($head+"`n2 candidati eleggibili; 1 cartelle; esclusi (solo conteggi) 0/0/0. Zero contenuti letti. Nessun invio o analisi esterna dimostrata.") 'exact attached product metadata receipt'
+    Assert-IndexBoundary 3
+    $expectedIndex=@(
+        'NEXUS_UI_INDEX_WIRE metadata cookie=0 authorization=0 proxy_authorization=0',
+        'NEXUS_UI_INDEX_WIRE commit cookie=0 authorization=0 proxy_authorization=0',
+        'NEXUS_UI_INDEX_WIRE tree cookie=0 authorization=0 proxy_authorization=0')
+    if ([string]::Join("`n",@(Index-Receipts)) -cne [string]::Join("`n",$expectedIndex)) {throw 'Unexpected exact product inventory wire receipts'}
+    Mark 'NEXUS_UI_INDEX_THREE_EXACT_GETS_NO_COPY'
+    Invoke-Ui $iw 'Apri inventario locale'
+    $bw=Window 'Audit multifile · lotto verificato'
+    Invoke-Ui $bw 'Scegli file dall''inventario verificato'
+    $picker=Window 'Scegli file dall''inventario verificato'
+    Expect-ExactLabel $picker ($head+"`n2 candidati eleggibili, 1 cartelle; esclusi (solo conteggi) 0/0/0. Contenuti verificati localmente nei lotti conclusi: 0; lotti copiati localmente: 0; invii dichiarati da te: 0. Nessuna analisi esterna dimostrata.") 'local picker starts zero verified/copied/declared'
+    $choices=Find-NexusControl $picker 'Percorsi eleggibili in attesa'
+    $handle=[IntPtr]$choices.Current.NativeWindowHandle
+    if ($handle -eq [IntPtr]::Zero -or [SavedSitesSmoke]::ListCount($handle) -ne 2 -or
+        [SavedSitesSmoke]::ListText($handle,0) -cne 'example.cs · 20 byte · solo metadati' -or
+        [SavedSitesSmoke]::ListText($handle,1) -cne 'src/guide.md · 15 byte · solo metadati') {throw 'Unexpected local picker candidates'}
+    Assert-IndexBoundary 3
+    Mark 'NEXUS_UI_INDEX_LOCAL_PICKER_ZERO_READ'
+    Invoke-Ui $picker 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Scegli file dall''inventario verificato') -eq [IntPtr]::Zero} 'picker closed without plan'
+    Invoke-Ui $bw 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'local batch closed without action'
+    Invoke-Ui $nexus 'Inventario GitHub pubblico'
+    Dismiss-IndexInfo $nexus 'Apri Audit multifile per continuare il lotto o svuotare esplicitamente l''inventario già presente.'
+    Assert-IndexBoundary 3
+    Mark 'NEXUS_UI_INDEX_NO_REPLACEMENT'
     [Windows.Forms.Clipboard]::Clear()
 
 

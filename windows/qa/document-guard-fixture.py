@@ -54,6 +54,34 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        # Product inventory UI qualification: exactly three metadata documents.
+        # The existing normal profile sentinel is already proven by the driver.
+        # No blob/content route is added and the fixed profile must not send cookies.
+        inventory = "/repos/fixture/inventory"
+        tree = "0123456789abcdef0123456789abcdef01234568"
+        inventory_docs = {
+            inventory: ("metadata", {"full_name":"fixture/inventory","private":False,"visibility":"public"}),
+            inventory+"/git/commits/"+commit: ("commit", {"sha":commit,"tree":{"sha":tree}}),
+            inventory+"/git/trees/"+tree+"?recursive=1": ("tree", {"sha":tree,"truncated":False,"tree":[
+                {"path":"example.cs","mode":"100644","type":"blob","sha":"a108ee64200057fe5727ff71c2f665e4375a293a","size":20},
+                {"path":"src","mode":"040000","type":"tree","sha":"0123456789abcdef0123456789abcdef01234570"},
+                {"path":"src/guide.md","mode":"100644","type":"blob","sha":"f999c2dfb8221c367baf6d4db0fcd03735696b30","size":15}]}),
+        }
+        if host == "api.github.com" and self.path in inventory_docs:
+            phase, value = inventory_docs[self.path]
+            print("NEXUS_UI_INDEX_WIRE "+phase+" cookie="+str(int("Cookie" in self.headers))+
+                  " authorization="+str(int("Authorization" in self.headers))+
+                  " proxy_authorization="+str(int("Proxy-Authorization" in self.headers)), flush=True)
+            body = json.dumps(value, separators=(",",":")).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            if phase == "metadata":
+                self.send_header("Set-Cookie","nexus_ui_index_fixture=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if host == "duckduckgo.com" and self.path == "/?q=fixture%20navigation":
             print("SEARCH " + self.path, flush=True)
             html = """<!doctype html><title>Synthetic search results</title>
