@@ -209,9 +209,9 @@ class Proxy(socketserver.StreamRequestHandler):
                         'POST route not saved', '', ''),
                     '/catalogo/unchecked-start/': ('BOOK_GENERIC_UNCHECKED_FIRST', 'Unchecked readable page', 'Read unchecked generic next', '/catalogo/unchecked-next/'),
                     '/catalogo/unchecked-next/': ('BOOK_GENERIC_UNCHECKED_NEXT', 'Unchecked next readable page', '', ''),
-                    '/catalogo/legacy-start/': ('BOOK_GENERIC_LEGACY_START', 'Previous favorite initial page', '', ''),
-                    '/catalogo/legacy-point/': ('BOOK_GENERIC_LEGACY_POINT', 'Previous saved point', 'Read legacy next', '/catalogo/legacy-next/'),
-                    '/catalogo/legacy-next/': ('BOOK_GENERIC_LEGACY_NEXT', 'Previous favorite next point', '', ''),
+                    '/read/legacy-start/': ('BOOK_GENERIC_LEGACY_START', 'Previous favorite initial page', '', ''),
+                    '/read/legacy-point/': ('BOOK_GENERIC_LEGACY_POINT', 'Previous saved point', 'Read legacy next', '/read/legacy-next/'),
+                    '/read/legacy-next/': ('BOOK_GENERIC_LEGACY_NEXT', 'Previous favorite next point', '', ''),
                     unchecked + '1/': ('BOOK_UNCHECKED_FIRST', 'Initial unchecked chapter', 'Unchecked next chapter', unchecked + '2/'),
                     unchecked + '2/': ('BOOK_UNCHECKED_SECOND', 'Next unchecked chapter', '', ''),
                 }

@@ -2,6 +2,7 @@ name: ADS Kill Android favorite resume (closed TLS)
 on:
   pull_request:
     paths:
+      - '.github/workflows/ads-kill-beta26b25-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b24-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b22-generic-sign.yml'
@@ -79,6 +80,7 @@ jobs:
           node "$GITHUB_WORKSPACE/android/qa/tests/release-proof-rearm.test.cjs"
           node "$GITHUB_WORKSPACE/android/qa/tests/site-ready-background.test.cjs"
           node "$GITHUB_WORKSPACE/android/qa/tests/site-ready-content.test.cjs"
+          python3 -B refresh_favorite_scroll_test.py
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail

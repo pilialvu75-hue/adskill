@@ -22,7 +22,7 @@ URLS = {
     "Read generic redirect": BASE+"/news/public-story/",
     "Submit generic form": BASE+"/news/public-story/",
     "Read unchecked generic next": BASE+"/catalogo/unchecked-start/",
-    "Read legacy next": BASE+"/catalogo/legacy-point/",
+    "Read legacy next": BASE+"/read/legacy-point/",
     "Next anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-540/",
     "Query anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",
     "Redirect anchored chapter": BASE+"/manga/anchored-reading-fixture/chapter-542/",

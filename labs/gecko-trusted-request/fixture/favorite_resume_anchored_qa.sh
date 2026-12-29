@@ -142,6 +142,9 @@ test "$(count BOOK_PAIR_SECOND)" = 2
 echo 'PASS: explicit publisher split pair 542.1 -> 542.6 -> 543.1 resumes through normal favorite and cold restart.' | tee -a "$GITHUB_STEP_SUMMARY"
 
 # Generic sites: ordinary descriptive links across path prefixes, with local address only.
+favorite_scope_count() {
+  adb -s "$serial" logcat -d -s FavoriteMethod:D | awk -v marker="$1" 'index($0,marker){n++} END{print n+0}'
+}
 open_anchored_favorite 'Generic fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_GENERIC_FIRST 1
@@ -169,14 +172,22 @@ test "$(count BOOK_GENERIC_POST_WRONG_METHOD)" = 0
 open_anchored_favorite 'Generic fixture' 'Open in protected browser'
 wait_count BOOK_GENERIC_NEXT 5
 test "$(count BOOK_GENERIC_FIRST)" = 1
-# A different same-origin favorite was never opted in. It cannot inherit the prior grant.
+# A different same-origin favorite in a new native tab was never opted in.
+# It cannot inherit the original tab's grant or overwrite its progress.
+sleep 3
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then unchecked_arms="$(favorite_scope_count EXACT_SCOPE_ARMED)"; fi
+tap 'New tab'
 open_anchored_favorite 'Generic unchecked fixture' 'Open in protected browser'
 wait_count BOOK_GENERIC_UNCHECKED_FIRST 1
-sleep 2
+sleep 4
 tap 'Read unchecked generic next'
 wait_count BOOK_GENERIC_UNCHECKED_NEXT 1
 open_anchored_favorite 'Generic unchecked fixture' 'Open in protected browser'
 wait_count BOOK_GENERIC_UNCHECKED_FIRST 2
+sleep 3
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then test "$(favorite_scope_count EXACT_SCOPE_ARMED)" = "$unchecked_arms"; fi
+open_anchored_favorite 'Generic fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_NEXT 6
 # Revoke the original favorite's permission/point via its own existing checkbox.
 open_anchored_favorite 'Generic fixture' 'Ripresa attiva per questo preferito'
 tap 'Open in protected browser'
@@ -184,6 +195,10 @@ wait_count BOOK_GENERIC_FIRST 2
 echo 'PASS: consented readable page across prefixes resumes; query/redirect/POST, unchecked same-site favorite and disabled toggle preserve original or last eligible point.' | tee -a "$GITHUB_STEP_SUMMARY"
 
 # Existing opt-in must not acquire optional permission silently; cancel preserves old point.
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then
+  sleep 3
+  refused_arms="$(favorite_scope_count EXACT_SCOPE_ARMED)"
+fi
 open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
 tap 'Annulla'
 tap 'Open in protected browser'
@@ -193,7 +208,8 @@ tap 'Read legacy next'
 wait_count BOOK_GENERIC_LEGACY_NEXT 1
 open_anchored_favorite 'Generic legacy fixture' 'Open in protected browser'
 wait_count BOOK_GENERIC_LEGACY_POINT 2
-sleep 2
+sleep 4
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then test "$(favorite_scope_count EXACT_SCOPE_ARMED)" = "$refused_arms"; fi
 open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
 tap 'Autorizza nuova ripresa'
 tap 'Open in protected browser'
@@ -204,8 +220,9 @@ wait_count BOOK_GENERIC_LEGACY_NEXT 2
 sleep 3
 open_anchored_favorite 'Generic legacy fixture' 'Open in protected browser'
 wait_count BOOK_GENERIC_LEGACY_NEXT 3
+sleep 3
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then
-  adb -s "$serial" logcat -d -s FavoriteMethod:D | grep 'EXACT_SCOPE_ARMED' >/dev/null
-  adb -s "$serial" logcat -d -s FavoriteMethod:D | grep 'OPTIONAL_SCOPE_CLEARED' >/dev/null
+  test "$(favorite_scope_count EXACT_SCOPE_ARMED)" -gt "$refused_arms"
+  test "$(favorite_scope_count OPTIONAL_SCOPE_CLEARED)" -gt 0
 fi
 echo 'PASS: existing favorite retains its old point when consent is declined, explicit upgrade retains it and enables verified next point.' | tee -a "$GITHUB_STEP_SUMMARY"

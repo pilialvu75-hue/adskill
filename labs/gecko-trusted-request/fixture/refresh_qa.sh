@@ -297,7 +297,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/manga/synthetic-split-pair/chapter-542-1/', 'Split pair fixture', 'split pair fixture'),
         ('https://manhuaplus.com/catalogo/collezione-estate/', 'Generic fixture', 'generic fixture'),
         ('https://manhuaplus.com/catalogo/unchecked-start/', 'Generic unchecked fixture', 'generic unchecked fixture'),
-        ('https://manhuaplus.com/catalogo/legacy-start/', 'Generic legacy fixture', 'generic legacy fixture');
+        ('https://manhuaplus.com/read/legacy-start/', 'Generic legacy fixture', 'generic legacy fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
@@ -306,7 +306,7 @@ PYDB
   adb -s "$serial" shell restorecon -R "$dir/databases"
   cat > "$d/selected_favorite_resume_v1.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
-<map><boolean name="opt_11" value="true" /><string name="resume_11">https://manhuaplus.com/catalogo/legacy-point/</string></map>
+<map><boolean name="opt_11" value="true" /><string name="resume_11">https://manhuaplus.com/read/legacy-point/</string></map>
 XML
   adb -s "$serial" push "$d/selected_favorite_resume_v1.xml" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
   adb -s "$serial" shell chown "$app_uid:$app_uid" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
@@ -327,7 +327,7 @@ if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then
   focus_ready "${QA_FAVORITE_ENGINE:-gecko}" before-scenario
 fi
 tap() {
-  local coords
+  local coords swipe x1 y1 x2 y2
   if [[ "${QA_CLASSIC_RESOURCE_DIAG:-0}" == 1 && "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic && "${favorite_resource_tap_captured:-0}" == 0 ]]; then
     favorite_resource_tap_captured=1
     timeout --kill-after=1s 2s python3 -B favorite_resource_diag.py before-first-tap || true
@@ -352,6 +352,14 @@ tap() {
     fi
     if coords="$(python3 "$d/tab_coords.py" "$d/ui.xml" "$1" 2>/dev/null)"; then
       read -r x y <<<"$coords"; adb -s "$serial" shell input tap "$x" "$y"; return
+    fi
+    # Extra closed fixtures can put a known row below the visible list. Swipe only the
+    # exact app-owned Favorites ListView; retain the ordinary exact AX tap after it appears.
+    if [[ "${QA_FAVORITE_RESUME:-0}" == 1 ]] &&
+       swipe="$(python3 -B refresh_favorite_scroll.py "$d/ui.xml" "$1" 2>/dev/null)"; then
+      read -r x1 y1 x2 y2 <<<"$swipe"
+      echo "QA_FAVORITE_FIXTURE_SCROLL target=$1"
+      adb -s "$serial" shell input swipe "$x1" "$y1" "$x2" "$y2" 350
     fi
     sleep 1
   done
