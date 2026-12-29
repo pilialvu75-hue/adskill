@@ -24,6 +24,30 @@ public final class StarterDiagnosticsTest {
             "history persists in bounded serialization");
         verify(StarterDiagnostics.read("9223372036854775807:APP_STARTED").isEmpty(),
             "cannot overflow when displaying a stored minute");
+        String session = "12345678-1234-4abc-8def-123456789abc";
+        String exported = StarterDiagnostics.exportReport(
+            "1234567:APP_STARTED\n1234568:UPDATE_CHECK\n1234569:https://private.example\n",
+            "0.1.26-beta23", session);
+        verify(exported.equals("{\"schema\":\"aivexus.adskill.diagnostics.report.v1\",\"producer\":\"adskill\","
+            + "\"platform\":\"android\",\"version\":\"0.1.26-beta23\",\"session\":\"" + session + "\","
+            + "\"events\":[{\"sequence\":1,\"event\":\"APP_STARTED\"},{\"sequence\":2,\"event\":\"UPDATE_CHECK\"}]}\n"),
+            "deterministic report omits absolute times and private event");
+        for (String invalid : new String[] {"https://private.example", "0.1.26-beta23+private", "0.1.26-beta23\n"}) {
+            try {
+                StarterDiagnostics.exportReport("1:APP_STARTED\n", invalid, session);
+                throw new AssertionError("invalid version exported");
+            } catch (IllegalArgumentException expected) { }
+        }
+        try {
+            StarterDiagnostics.exportReport("1:APP_STARTED\n", "0.1.26-beta23", "device-id");
+            throw new AssertionError("invalid session exported");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            StarterDiagnostics.exportReport("1:private-chat\n", "0.1.26-beta23", session);
+            throw new AssertionError("empty filtered report exported");
+        } catch (IllegalArgumentException expected) { }
+        verify(StarterDiagnostics.exportReport(history, "0.1.26-beta23", session)
+            .contains("{\"sequence\":48,\"event\":\"APP_STARTED\"}"), "export retains 48 events");
         System.out.println("PASS: hidden entry, typed history, minute precision and retention");
     }
 }

@@ -11,6 +11,7 @@ public sealed class MainForm : Form
     private readonly Button _enable;
     private readonly Button _disable;
     private readonly Button _reward;
+    private static readonly AdsDiagnosticReport DiagnosticHistory = new();
     private readonly Label _filterDiagnostic;
     private readonly Button _checkFiltering;
     private readonly Label _updateStatus;
@@ -109,6 +110,9 @@ public sealed class MainForm : Form
             "Non conferma il blocco di tutte le pubblicita, soprattutto dentro emulatori Android.",
             10, false, 128);
         _checkFiltering.Click += async (_, _) => await CheckFilterAsync();
+        var exportDiagnostics = new Button { Text = "Diagnostica ADS Kill", Width = 282, Height = 42 };
+        exportDiagnostics.Click += (_, _) => ExportDiagnostics();
+        outer.Controls.Add(exportDiagnostics);
         AddLabel("WeWard in WEmulDroid/emulatore Android: il sistema Android puo ignorare " +
             "il file HOSTS del PC. Questa beta Windows NON filtra il traffico dentro " +
             "l'emulatore. Per testare WeWard li serve un blocco configurato nel sistema Android.",
@@ -192,14 +196,68 @@ public sealed class MainForm : Form
     private async Task CheckFilterAsync()
     {
         _checkFiltering.Enabled = false;
+        DiagnosticHistory.Add(new(AdsDiagnosticEventKind.HOSTS_CHECK_STARTED));
         _filterDiagnostic.Text = "Verifica in corso: risoluzione DNS Windows su 4 domini campione...";
         try
         {
-            _filterDiagnostic.Text = await HostsDiagnostics.RunAsync(_updateCancel.Token);
+            var result = await HostsDiagnostics.RunTypedAsync(_updateCancel.Token);
+            DiagnosticHistory.Add(result.Event);
+            _filterDiagnostic.Text = result.Display;
         }
-        catch (OperationCanceledException) { _filterDiagnostic.Text = "Verifica annullata."; }
-        catch (Exception ex) { _filterDiagnostic.Text = "Verifica non riuscita: " + ex.Message; }
+        catch (OperationCanceledException) {
+            DiagnosticHistory.Add(new(AdsDiagnosticEventKind.HOSTS_CANCELLED));
+            _filterDiagnostic.Text = "Verifica annullata.";
+        }
+        catch (Exception ex) {
+            DiagnosticHistory.Add(new(AdsDiagnosticEventKind.HOSTS_CHECK_FAILED));
+            _filterDiagnostic.Text = "Verifica non riuscita: " + ex.Message;
+        }
         finally { if (!IsDisposed && !Disposing) _checkFiltering.Enabled = true; }
+    }
+
+    private void ExportDiagnostics()
+    {
+        try
+        {
+            string report = DiagnosticHistory.Export(Application.ProductVersion, Guid.NewGuid());
+            using var preview = new Form
+            {
+                Text = "Diagnostica ADS Kill", Width = 600, Height = 470,
+                StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false
+            };
+            var notice = new Label
+            {
+                Text = "Anteprima del report. ADS Kill non lo invia: scegli tu dove salvarlo. Nessun URL, cronologia o ID dispositivo.",
+                Dock = DockStyle.Top, Height = 65
+            };
+            var content = new TextBox
+            {
+                Text = report, Multiline = true, ReadOnly = true, WordWrap = true,
+                ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill
+            };
+            var save = new Button { Text = "Salva report", DialogResult = DialogResult.OK, Width = 139 };
+            var cancel = new Button { Text = "Annulla", DialogResult = DialogResult.Cancel, Width = 110 };
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 45 };
+            actions.Controls.Add(save);
+            actions.Controls.Add(cancel);
+            preview.Controls.Add(content);
+            preview.Controls.Add(notice);
+            preview.Controls.Add(actions);
+            preview.CancelButton = cancel;
+            if (preview.ShowDialog(this) != DialogResult.OK) return;
+            using var destination = new SaveFileDialog
+            {
+                FileName = "adskill-diagnostics.json", Filter = "JSON (*.json)|*.json",
+                AddExtension = true, DefaultExt = "json", OverwritePrompt = true
+            };
+            if (destination.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllText(destination.FileName, report, new System.Text.UTF8Encoding(false));
+            MessageBox.Show(this, "Report salvato nella destinazione scelta.", "Diagnostica ADS Kill");
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "Report non salvato. Esegui una verifica del filtro e riprova.", "Diagnostica ADS Kill");
+        }
     }
 
     private async Task CheckUpdatesAsync()
