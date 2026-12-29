@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private Button otherSection;
     private boolean receiverActive = false;
     private int vpnCommandEpoch = 0;
+    private String pendingDiagnosticReport;
     private final StarterDiagnostics.HiddenEntry diagnosticsEntry = new StarterDiagnostics.HiddenEntry();
 
     private final Runnable refreshTask = new Runnable() {
@@ -331,6 +332,16 @@ public final class MainActivity extends Activity {
     private void buildSettings() {
         screenshotProtectionButton = ScreenshotProtection.button(this, () -> false);
         settingsPage.addView(screenshotProtectionButton);
+        Button diagnostics = actionButton(t("diag_export_title"), false);
+        diagnostics.setOnClickListener(v -> {
+            if (pendingDiagnosticReport != null) return;
+            NativeStarterPack.previewExport(this, report -> {
+                if (pendingDiagnosticReport != null || isFinishing() || isDestroyed()) return;
+                pendingDiagnosticReport = report;
+                if (!NativeStarterPack.chooseExport(this)) pendingDiagnosticReport = null;
+            });
+        });
+        settingsPage.addView(diagnostics);
         LinearLayout browser = card();
         heading(browser, t("settings_browser"));
         Button defaultApp = actionButton(t("settings_default_browser"), false);
@@ -606,6 +617,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == NativeStarterPack.EXPORT_REQUEST) {
+            String report = pendingDiagnosticReport;
+            pendingDiagnosticReport = null;
+            NativeStarterPack.saveExport(this, result, data, report);
+            return;
+        }
         if (code == 121 && result == RESULT_OK) startVpn();
     }
 

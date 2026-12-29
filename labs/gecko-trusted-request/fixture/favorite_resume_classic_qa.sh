@@ -59,6 +59,36 @@ PY_READY
   done
   echo "Missing fully settled exact chapter star: $chapter"; return 1
 }
+# The rooted, isolated test guest was seeded with this exact synthetic row.
+# Check only its enabled flag and local resume value at each fully committed
+# chapter. No real user database, page text or unrelated preferences are read.
+wait_classic_dotted_saved() {
+  local chapter="$1" id
+  id="$(python3 - "$d/saved_links.db" <<'PY_ID'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    rows=db.execute("SELECT id FROM bookmarks WHERE url=?",('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/',)).fetchall()
+assert len(rows)==1 and rows[0][0]>0
+print(rows[0][0])
+PY_ID
+)"
+  for i in {1..15}; do
+    if adb -s "$serial" exec-out cat "$dir/shared_prefs/selected_favorite_resume_v1.xml" 2>/dev/null |
+       python3 -c 'import sys,xml.etree.ElementTree as ET
+id,chapter=sys.argv[1:]
+try: root=ET.parse(sys.stdin).getroot()
+except ET.ParseError: sys.exit(1)
+opt=root.find("boolean[@name=\"opt_"+id+"\"]")
+saved=root.find("string[@name=\"resume_"+id+"\"]")
+expected="https://manhuaplus.com/manga/dotted-reading-fixture/chapter-"+chapter+"/"
+assert opt is not None and opt.get("value")=="true"
+assert (saved is None if chapter=="540.6" else saved is not None and saved.text==expected)' "$id" "$chapter" 2>/dev/null; then
+      echo "QA_CLASSIC_DOTTED_SAVED chapter=$chapter"; return 0
+    fi
+    sleep .5
+  done
+  echo "Missing persisted synthetic reading point at fully settled chapter=$chapter"; return 1
+}
 source ./favorite_menu_fallback_qa.sh
 no_bar_star
 open_classic_favorite 'Dotted fixture' 'Attiva ripresa per questo preferito'
@@ -66,6 +96,7 @@ tap 'Open in protected browser'
 wait_count BOOK_DOTTED_FIRST 1
 sleep 2
 check_star
+wait_classic_dotted_saved 540.6
 tap 'Search or enter an address'
 classic_xml
 grep -Fq 'content-desc="Clear address"' "$d/classic-favorite.xml"
@@ -75,14 +106,17 @@ check_star
 tap 'Read chapter 541'
 wait_count BOOK_DOTTED_WHOLE 1
 wait_classic_dotted_ready 541
+wait_classic_dotted_saved 541
 tap 'Read chapter 541.6'
 wait_count BOOK_DOTTED_PART 1
 wait_classic_dotted_ready 541.6
+wait_classic_dotted_saved 541.6
 check_star
 tap 'Continue to chapter 542'
 wait_count BOOK_DOTTED_JUMP 1
 wait_count BOOK_DOTTED_CONTROLS_READY 1
 wait_classic_dotted_ready 542
+wait_classic_dotted_saved 542
 open_classic_favorite 'Dotted fixture' 'Open in protected browser'
 wait_count BOOK_DOTTED_JUMP 2
 wait_count BOOK_DOTTED_CONTROLS_READY 2

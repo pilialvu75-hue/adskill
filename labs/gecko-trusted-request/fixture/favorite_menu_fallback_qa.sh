@@ -232,6 +232,20 @@ tap 'Aggiungi una scheda'
 wait_spinner no
 echo 'QA_FAVORITE_STAGE main-headers-held reselect'
 favorite_tabs 2
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then
+  fallback_xml
+  held_new_tab="$(python3 - "$d/favorite-menu.xml" <<'PY_TAB'
+import re,sys,xml.etree.ElementTree as ET
+cards=[re.fullmatch(r'Apri scheda (\d+): (.*)', n.get('content-desc',''))
+       for n in ET.parse(sys.argv[1]).iter('node')]
+cards=[m for m in cards if m]
+assert len(cards)==2 and len({m[1] for m in cards})==2
+active=[m for m in cards if m[2].endswith(', scheda attiva')]
+assert len(active)==1 and active[0][1]!='1' and any(m[1]=='1' for m in cards)
+print(active[0][1])
+PY_TAB
+)"
+fi
 favorite_card 1
 test "$(count FAVORITE_MAIN_RESPONSE_READY)" = 0
 test "$(count FAVORITE_MAIN_EXPIRED)" = 0
@@ -245,8 +259,27 @@ test "$(count FAVORITE_MAIN_EXPIRED)" = 0
 touch "$d/favorite-main-release"
 no_bar_star
 favorite_tabs 2
-tap 'Chiudi scheda 2'
-if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then tap 'Torna al browser'; fi
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  tap 'Chiudi scheda 2'
+else
+  fallback_xml
+  # Gecko IDs are stable, not renumbered after closing the earlier second tab.
+  close_label="$(python3 - "$d/favorite-menu.xml" "$held_new_tab" <<'PY_CLOSE'
+import re,sys,xml.etree.ElementTree as ET
+nodes=list(ET.parse(sys.argv[1]).iter('node'))
+cards=[re.fullmatch(r'Apri scheda (\d+): (.*)',n.get('content-desc','')) for n in nodes]
+cards=[m for m in cards if m]
+assert len(cards)==2 and {m[1] for m in cards}=={'1',sys.argv[2]}
+active=[m for m in cards if m[2].endswith(', scheda attiva')]
+assert len(active)==1 and active[0][1]=='1'
+label='Chiudi scheda '+sys.argv[2]
+assert sum(n.get('content-desc')==label for n in nodes)==1
+print(label)
+PY_CLOSE
+)"
+  tap "$close_label"
+  tap 'Torna al browser'
+fi
 # Controlled main-frame HTTP error also terminates the native indicator.
 go favorite-error www.iana.org
 wait_marker FAVORITE_ERROR
