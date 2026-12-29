@@ -411,6 +411,7 @@ public final class ProtectedBrowserActivity extends Activity {
                             }
                         }
                     }
+                    renderProgress(tab);
                     commitReading(tab, view, url);
                     applyReader(tab, view, url);
                     renderNavigation(tab);
@@ -490,7 +491,12 @@ public final class ProtectedBrowserActivity extends Activity {
         loading.setProgress(tab.progress);
         loading.setVisibility(tab.progress < 100
             ? android.view.View.VISIBLE : android.view.View.GONE);
-        if (loadingSpinner != null) loadingSpinner.show(resumed && !isHome(tab) && tab.nativeLoadingUrl != null);
+        if (loadingSpinner != null) loadingSpinner.show(resumed && !isHome(tab)
+                && tab.nativeLoadingUrl != null && !visibleCommit(tab));
+    }
+
+    private boolean visibleCommit(Tab tab) {
+        return !tab.mainFrameFailed && tab.visiblePage != null && tab.visiblePage.equals(tab.web.getUrl());
     }
 
     private void finishLoading(Tab tab, String url) {
@@ -1207,7 +1213,9 @@ public final class ProtectedBrowserActivity extends Activity {
 
     private String settledFavoriteSite(Tab tab) {
         String origin = manualFavoriteSite(tab);
-        if (origin == null || tab == null || tab.progress < 100 || tab.nativeLoadingUrl != null) return null;
+        if (origin == null || tab == null) return null;
+        if (visibleCommit(tab)) return origin; // Site-only, never exact page/reading proof.
+        if (tab.progress < 100 || tab.nativeLoadingUrl != null) return null;
         return SavedHomeShortcut.settledSite(origin, tab.favoriteFinishedPage, tab.visiblePage);
     }
 

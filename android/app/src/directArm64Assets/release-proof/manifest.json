@@ -28,6 +28,15 @@
         "prove.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "siteproof.js"
+      ],
+      "run_at": "document_end"
     }
   ]
 }

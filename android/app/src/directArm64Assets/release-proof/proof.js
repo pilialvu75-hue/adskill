@@ -22,6 +22,46 @@ browser.runtime.onMessage.addListener((type, sender) => {
             ? {tab,id:commit.id,url:commit.url,ordinary:true} : null;
     })();
 });
+// Site-only readiness: same committed top-level document, possibly a history URL.
+// Never mutate commits or answer the full-document proof channel with this result.
+function sameSite(a,b) {
+    try { return new URL(a).protocol === "https:" && new URL(a).origin === new URL(b).origin; }
+    catch (_) { return false; }
+}
+browser.runtime.onMessage.addListener((type,sender) => {
+    if (type !== "current-site-document") return undefined;
+    return (async () => {
+        const tab=sender.tab?.id, commit=commits.get(tab);
+        if (!commit || sender.frameId!==0 || sender.tab.incognito!==false
+                || sender.documentId!==commit.id || !sameSite(commit.url,sender.url)) return null;
+        try {
+            const f=await browser.webNavigation.getFrame({tabId:tab,frameId:0,documentId:commit.id});
+            return f && f.documentId===commit.id && f.url===sender.url && commits.get(tab)===commit
+                ? {tab,id:commit.id,url:f.url,ordinary:true} : null;
+        } catch (_) { return null; }
+    })();
+});
+const siteRoutePending = new Map();
+function notifySiteRoute(e) {
+    const commit=commits.get(e.tabId);
+    if (!commit || e.frameId!==0 || e.documentId!==commit.id || !sameSite(commit.url,e.url)) return;
+    const previous=siteRoutePending.get(e.tabId);
+    if (previous?.commit===commit) return;
+    if (previous) clearTimeout(previous.timer);
+    const item={commit,timer:null};
+    siteRoutePending.set(e.tabId,item);
+    item.timer=setTimeout(()=>{
+        if (siteRoutePending.get(e.tabId)!==item) return;
+        siteRoutePending.delete(e.tabId);
+        if (commits.get(e.tabId)!==commit) return;
+        try {
+            browser.tabs.sendMessage(e.tabId,{kind:"site-favorite-location-changed"},{documentId:commit.id}).catch(()=>{});
+        } catch (_) {}
+    },180);
+}
+browser.webNavigation.onHistoryStateUpdated?.addListener(notifySiteRoute);
+browser.webNavigation.onReferenceFragmentUpdated?.addListener(notifySiteRoute);
+
 // Background-only channel for one-shot Java leases; page scripts cannot drive the chooser.
 let attachmentAttempts = 0;
 function connectAttachment() {

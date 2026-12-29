@@ -106,6 +106,9 @@ class Proxy(socketserver.StreamRequestHandler):
                         print('FAVORITE_LEASE_EXPIRED', flush=True)
                         return
                     body = b'lease changed'
+                elif path == '/favorite-network-error':
+                    print('FAVORITE_NETWORK_ERROR', flush=True)
+                    return
                 elif path == '/favorite-error':
                     print('FAVORITE_ERROR', flush=True)
                     body = b'<title>Unavailable</title><h1>Closed synthetic error</h1>'
@@ -113,6 +116,43 @@ class Proxy(socketserver.StreamRequestHandler):
                                  b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
                                  + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
                     return
+                elif path == '/favorite-ready-wait':
+                    body = b"""<!doctype html><meta name="viewport" content="width=device-width">
+                    <title>Interactive site</title><h1>Interactive site</h1>
+                    <button onclick="history.pushState({},'', '/favorite-ready-spa?qa=synthetic');fetch('/favorite-ready-spa-marker')">Change site route</button>
+                    <img alt="Held image" src="/favorite-ready-image">
+                    <script>document.addEventListener('DOMContentLoaded',()=>fetch('/favorite-ready-dom'));addEventListener('load',()=>fetch('/favorite-ready-load'));</script>"""
+                elif path == '/favorite-ready-image':
+                    print('FAVORITE_READY_IMAGE_HELD', flush=True)
+                    release = os.path.join(os.path.dirname(sys.argv[1]), 'favorite-ready-release')
+                    deadline = time.monotonic() + 120
+                    while not os.path.exists(release) and time.monotonic() < deadline:
+                        time.sleep(.2)
+                    if not os.path.exists(release):
+                        print('FAVORITE_READY_IMAGE_EXPIRED', flush=True)
+                        return
+                    print('FAVORITE_READY_IMAGE_RELEASED', flush=True)
+                    body = b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+                    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\n'
+                                 b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
+                                 + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
+                    return
+                elif path == '/favorite-ready-dom':
+                    print('FAVORITE_READY_DOM', flush=True)
+                elif path == '/favorite-ready-load':
+                    print('FAVORITE_READY_LOAD', flush=True)
+                elif path == '/favorite-ready-spa-marker':
+                    print('FAVORITE_READY_SPA', flush=True)
+                elif path == '/favorite-main-held':
+                    print('FAVORITE_MAIN_HELD', flush=True)
+                    release = os.path.join(os.path.dirname(sys.argv[1]), 'favorite-main-release')
+                    deadline = time.monotonic() + 120
+                    while not os.path.exists(release) and time.monotonic() < deadline:
+                        time.sleep(.2)
+                    if not os.path.exists(release):
+                        print('FAVORITE_MAIN_EXPIRED', flush=True)
+                        return
+                    body = b'<title>Released main frame</title><h1>Released main frame</h1>'
                 elif path == '/favorite-query':
                     print('FAVORITE_QUERY_PAGE', flush=True)
                     body = b'<title>Query page</title><h1>Synthetic query route</h1>'

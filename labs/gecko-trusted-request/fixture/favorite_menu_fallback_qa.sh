@@ -72,8 +72,15 @@ go favorite-wait www.iana.org
 wait_marker FAVORITE_HELD
 test "$(count FAVORITE_LOAD_READY)" = 0
 test "$(count FAVORITE_RELEASED)" = 0
-wait_spinner yes
-no_bar_star
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then
+  wait_spinner yes
+  no_bar_star
+else
+  # The WebView may already have a visible top-level commit while its script
+  # resource is held. Only the exact page star is forbidden until full proof.
+  fallback_xml
+  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-menu.xml"
+fi
 tap 'Browser menu'
 tap 'Add to favorites'
 fallback_message
@@ -87,7 +94,6 @@ if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   # Classic pause may defer content execution. Re-select while still held.
   favorite_tabs 2
   favorite_card 1
-  wait_spinner yes
   touch "$d/favorite-release"
   wait_marker FAVORITE_LOAD_READY
 else
@@ -109,8 +115,33 @@ else
   favorite_card 1
   tap 'Edit favorite'
   tap 'Cancel'
+  # The dialog returns before Android necessarily restores the browser window.
+  # Observe the actual native foreground window, page marker, exact page star,
+  # and absent loading indicator before delivering a single deliberate gesture.
+  # A failure to return to this state remains a failure; no retry of the swipe.
+  focus_ready=0
+  for i in {1..15}; do
+    fallback_xml
+    focused_window="$(adb -s "$serial" shell dumpsys window windows | grep -m1 'mCurrentFocus=' || true)"
+    if [[ "$focused_window" == *dev.aivexus.geckoprobe.EverydayBrowser* ]] &&
+       grep -Fq 'content-desc="Edit favorite"' "$d/favorite-menu.xml" &&
+       ! grep -Fq 'content-desc="Page loading"' "$d/favorite-menu.xml" &&
+       ! grep -Fq 'resource-id="android:id/message"' "$d/favorite-menu.xml" &&
+       [[ "$(count FAVORITE_LOAD_READY)" == 1 ]]; then
+      focus_ready=1
+      break
+    fi
+    sleep .5
+  done
+  if [[ "$focus_ready" != 1 ]]; then
+    echo 'Browser did not regain a settled native foreground after favorite dialog'
+    printf '%s\n' "$focused_window"
+    return 1
+  fi
+  # Same stabilization as the independent integrated-gestures 90dp fixture.
+  sleep 2
   test "$(count FAVORITE_LOADING_PAGE)" = 1
-  swipe 270 375 270 510
+  swipe 355 375 355 510
   wait_count FAVORITE_LOAD_READY 2
   test "$(count FAVORITE_LOADING_PAGE)" = 2
 fi
@@ -130,6 +161,33 @@ fi
 tap 'https://www.iana.org/'
 tap 'Open in protected browser'
 wait_marker FAVORITE_ROOT
+# A real top-level document becomes interactive while its image resource stays
+# outstanding. Site-only star must be available without page/grant readiness.
+go 'favorite-ready-wait?qa=synthetic' www.iana.org
+wait_marker FAVORITE_READY_IMAGE_HELD
+wait_marker FAVORITE_READY_DOM
+test "$(count FAVORITE_READY_IMAGE_RELEASED)" = 0
+test "$(count FAVORITE_READY_LOAD)" = 0
+tap 'Edit site favorite'
+tap 'Cancel'
+wait_spinner no
+fallback_xml
+! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-menu.xml"
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then
+  # History update must remain the same browser-owned top-level document;
+  # old full-page proof is not promoted, clean site-only reproof is sufficient.
+  tap 'Change site route'
+  wait_marker FAVORITE_READY_SPA
+  tap 'Edit site favorite'
+  tap 'Cancel'
+  fallback_xml
+  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-menu.xml"
+fi
+test "$(count FAVORITE_READY_LOAD)" = 0
+touch "$d/favorite-ready-release"
+wait_marker FAVORITE_READY_IMAGE_RELEASED
+wait_marker FAVORITE_READY_LOAD
+wait_spinner no
 # A query-bearing page remains ineligible for the exact page star/reading save.
 # The site-only star edits the existing canonical origin, not the current query.
 go 'favorite-query?qa=synthetic' www.iana.org
@@ -157,20 +215,46 @@ tap 'Browser menu'
 fallback_xml
 ! grep -Fq 'text="Add to favorites"' "$d/favorite-menu.xml"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
-# Real cancellation while new page is held; Home must immediately hide the indicator.
-held_before="$(count FAVORITE_HELD)"
-rm -f "$d/favorite-release"
-go favorite-wait www.iana.org
-wait_count FAVORITE_HELD "$((held_before+1))"
+# Main-frame response itself has not committed; unlike the interactive image
+# fixture, neither star nor ready state may appear. Switch back while pending.
+go favorite-main-held www.iana.org
+wait_marker FAVORITE_MAIN_HELD
 wait_spinner yes
+no_bar_star
+favorite_tabs 1
+tap 'Aggiungi una scheda'
+wait_spinner no
+favorite_tabs 2
+favorite_card 1
+wait_spinner yes
+no_bar_star
 tap 'Home'
 wait_spinner no
-touch "$d/favorite-release"
+touch "$d/favorite-main-release"
 no_bar_star
+favorite_tabs 2
+tap 'Chiudi scheda 2'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then tap 'Torna al browser'; fi
 # Controlled main-frame HTTP error also terminates the native indicator.
 go favorite-error www.iana.org
 wait_marker FAVORITE_ERROR
 wait_spinner no
+# A native main-frame network failure may show an error document, but it
+# must not reacquire site-only readiness.
+go favorite-network-error www.iana.org
+wait_marker FAVORITE_NETWORK_ERROR
+# Require observable terminal error content, not merely an absent spinner.
+error_visible=0
+for i in {1..15}; do
+  fallback_xml
+  if grep -Eqi 'Connessione al sito non riuscita|The connection was reset|Web page not available|net::ERR_EMPTY_RESPONSE|net::ERR_CONNECTION_RESET|Unable to connect|Problem loading' "$d/favorite-menu.xml"; then
+    error_visible=1; break
+  fi
+  sleep .5
+done
+test "$error_visible" = 1
+wait_spinner no
+no_bar_star
 tap 'Home'
 no_bar_star
 echo 'PASS: explicit site-only favorites, held loading and cancellation, tab isolation, Gecko background proof recovery/revisit/pull and error guards.' | tee -a "$GITHUB_STEP_SUMMARY"
