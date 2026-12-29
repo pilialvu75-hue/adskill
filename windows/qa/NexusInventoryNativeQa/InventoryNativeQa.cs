@@ -11,7 +11,11 @@ internal static class InventoryNativeQa
 {
     private const string Commit="0123456789abcdef0123456789abcdef01234567";
     private const string ClosedArgs="--host-resolver-rules=\"MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
-    private enum QaPhase { EnvironmentGuard, IdentityGuard, EnvironmentCreate, NormalControl, Inventory, PrivateRefusal, Revocation }
+    private enum QaPhase { EnvironmentGuard, IdentityGuard, EnvironmentCreate, NormalControl, Inventory, PrivateRefusal, Revocation,
+        PrivateReceiptNoResult, PrivateReceiptUnsettled, PrivateReceiptRetired, PrivateReceiptPayload, PrivateReceiptExact, PrivateReceiptPhase,
+        PrivateNoticeCount0, PrivateNoticeCount1, PrivateNoticeCount2, PrivateNoticeCount3, PrivateNoticeCountExtra, PrivateNoticePrefix, PrivateNoticePhase,
+        PrivateNoticeFinalPreparing, PrivateNoticeFinalRequestAdmitted, PrivateNoticeFinalResponseAdmitted, PrivateNoticeFinalRetired, PrivateNoticeFinalNativeUnavailable, PrivateNoticeFinalNavigationRefused, PrivateNoticeFinalRequestRefused, PrivateNoticeFinalResponseRefused, PrivateNoticeFinalEncodedResponseRefused, PrivateNoticeFinalFramingRefused, PrivateNoticeFinalBodyRefused, PrivateNoticeFinalPayloadRefused, PrivateNoticeFinalDeadlineOrRevoked, PrivateNoticeFinalSettlementRefused }
+    private static QaPhase _privateFailure=QaPhase.PrivateRefusal;
     private static void NoteFailure(QaPhase phase)=>Console.WriteLine("NEXUS_INDEX_NATIVE_FAILURE_"+phase);
     [STAThread]
     private static int Main()
@@ -39,7 +43,7 @@ internal static class InventoryNativeQa
                 phase=QaPhase.Inventory;
                 if(!VerifyReadExact()||!await VerifyBusyFileLease(env,form.Handle)||!await Run(env,form.Handle,"fixture/inventory",true)){NoteFailure(phase);return;}
                 phase=QaPhase.PrivateRefusal;
-                if(!await Run(env,form.Handle,"fixture/inventory-fail",false)){NoteFailure(phase);return;}
+                if(!await Run(env,form.Handle,"fixture/inventory-fail",false)){NoteFailure(_privateFailure);return;}
                 phase=QaPhase.Revocation;
                 if(!await Run(env,form.Handle,"fixture/inventory-revoke",true,revokeAfterMetadata:true)){NoteFailure(phase);return;}
                 // Last check leaves the lease intentionally poisoned for this process.
@@ -220,15 +224,38 @@ internal static class InventoryNativeQa
                 if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
                 if(revokeAfterMetadata&&count==1){group.RevokeIntents(2,repository,live);revoke.Cancel();}
             },notices.Add);
-        if(result is null||!result.Settled)return false;
+        if(result is null||!result.Settled) {
+            if(!expected)_privateFailure=result is null?QaPhase.PrivateReceiptNoResult:QaPhase.PrivateReceiptUnsettled;
+            return false;
+        }
         var stages=new[]{NexusGitHubTreeNativeRunner.Stage.Preparing,NexusGitHubTreeNativeRunner.Stage.RequestAdmitted,
             NexusGitHubTreeNativeRunner.Stage.ResponseAdmitted,NexusGitHubTreeNativeRunner.Stage.Retired};
         var metadata=NexusGitHubTreeBrowserPlan.Phase.Metadata;
         if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null&&
             notices.SequenceEqual(stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)));
-        if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.Receipt is null&&result.ExactReceiptsNoAdvance&&
-            result.RefusedPhase==metadata&&notices.SequenceEqual(stages.Take(3).Append(NexusGitHubTreeNativeRunner.Stage.PayloadRefused)
-                .Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)));
+        if(!expected) {
+            // Keep every original strict private-refusal predicate independent
+            // of the additional typed-notice assertion. Failure output is one
+            // finite enum only; never raw body, headers, URL or native errors.
+            if(result.RetiredDocuments!=0){_privateFailure=QaPhase.PrivateReceiptRetired;return false;}
+            if(result.Inventory is not null||result.Receipt is not null){_privateFailure=QaPhase.PrivateReceiptPayload;return false;}
+            if(!result.ExactReceiptsNoAdvance){_privateFailure=QaPhase.PrivateReceiptExact;return false;}
+            if(result.RefusedPhase!=metadata){_privateFailure=QaPhase.PrivateReceiptPhase;return false;}
+            if(notices.Count!=4) {
+                _privateFailure=notices.Count switch {0=>QaPhase.PrivateNoticeCount0,1=>QaPhase.PrivateNoticeCount1,
+                    2=>QaPhase.PrivateNoticeCount2,3=>QaPhase.PrivateNoticeCount3,_=>QaPhase.PrivateNoticeCountExtra};
+                return false;
+            }
+            if(!notices.Take(3).SequenceEqual(stages.Take(3).Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)))) {
+                _privateFailure=QaPhase.PrivateNoticePrefix;return false;
+            }
+            if(notices[^1].Phase!=metadata){_privateFailure=QaPhase.PrivateNoticePhase;return false;}
+            if(notices[^1].Stage!=NexusGitHubTreeNativeRunner.Stage.PayloadRefused) {
+                _privateFailure=Enum.TryParse<QaPhase>("PrivateNoticeFinal"+notices[^1].Stage,out var typed)?typed:QaPhase.PrivateRefusal;
+                return false;
+            }
+            return true;
+        }
         if(!notices.SequenceEqual(new[]{metadata,NexusGitHubTreeBrowserPlan.Phase.Commit,NexusGitHubTreeBrowserPlan.Phase.Tree}
             .SelectMany(phase=>stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(phase,stage)))))return false;
         if(result.RetiredDocuments!=3||result.Inventory is not {Rows:3,FilesRead:0,Directories:1} inventory||
