@@ -38,6 +38,27 @@ PY_UI
   grep -Fq 'Dotted fixture' "$d/classic-favorite.xml"
   tap 'Cancel'
 }
+# Exact page star requires the ordinary WebView visible and finished callbacks
+# to agree with the current address and native progress. A site-only star is
+# not enough to leave the page in this resume qualification.
+wait_classic_dotted_ready() {
+  local chapter="$1"
+  for i in {1..15}; do
+    classic_xml
+    if python3 - "$d/classic-favorite.xml" "$chapter" <<'PY_READY'
+import sys, xml.etree.ElementTree as ET
+expected='https://manhuaplus.com/manga/dotted-reading-fixture/chapter-'+sys.argv[2]+'/'
+nodes=list(ET.parse(sys.argv[1]).iter('node'))
+assert any(n.get('content-desc')=='Search or enter an address' and n.get('text')==expected
+           and n.get('focused')!='true' for n in nodes)
+assert sum(n.get('content-desc')=='Edit favorite' for n in nodes)==1
+assert not any(n.get('content-desc')=='Page loading' or n.get('resource-id')=='android:id/message' for n in nodes)
+PY_READY
+    then echo "QA_CLASSIC_DOTTED_READY chapter=$chapter"; return 0; fi
+    sleep .5
+  done
+  echo "Missing fully settled exact chapter star: $chapter"; return 1
+}
 source ./favorite_menu_fallback_qa.sh
 no_bar_star
 open_classic_favorite 'Dotted fixture' 'Attiva ripresa per questo preferito'
@@ -53,14 +74,15 @@ adb -s "$serial" shell input keyevent KEYCODE_BACK
 check_star
 tap 'Read chapter 541'
 wait_count BOOK_DOTTED_WHOLE 1
-sleep 2
+wait_classic_dotted_ready 541
 tap 'Read chapter 541.6'
 wait_count BOOK_DOTTED_PART 1
-sleep 2
+wait_classic_dotted_ready 541.6
 check_star
 tap 'Continue to chapter 542'
 wait_count BOOK_DOTTED_JUMP 1
-sleep 2
+wait_count BOOK_DOTTED_CONTROLS_READY 1
+wait_classic_dotted_ready 542
 open_classic_favorite 'Dotted fixture' 'Open in protected browser'
 wait_count BOOK_DOTTED_JUMP 2
 wait_count BOOK_DOTTED_CONTROLS_READY 2

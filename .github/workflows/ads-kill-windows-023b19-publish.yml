@@ -1,0 +1,278 @@
+name: ADS Kill Windows 0.2.3 beta 19 promotion
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: adskill-windows-023b19-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'pilialvu75-hue/adskill' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED: ${{ inputs.expected_main_sha }}
+      TESTED: ab8fa0c2fd0650920e2a2cd79a0ec0156324b2f5
+      TESTED_TREE: 15f1176769e2e45febd69cff8792b6cb1fc352e1
+      QUALIFIED_MAIN: 6c06c6af0ec4cba31110dfb1ab2a8a036bd9faac
+      QUALIFIED_BASE: a4ab96303a86d0a5d4eda5ec9585a4b0f4374165
+      SOURCE_RUN: '52512130625'
+      UI_RUN: '52512130652'
+      TAG: adskill-windows-v0.2.3-beta19
+      ZIP: AdsKill-Windows-v0.2.3-beta19-win-x64.zip
+      SETUP: AdsKill-Windows-v0.2.3-beta19-win-x64-Setup.exe
+    steps:
+      - name: Require exact reviewed source and successful Windows tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$EXPECTED" ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          # The verified merge of #299 must still be the sole parent baseline of
+          # this promotion change; the promotion itself may add only this file.
+          test "$EXPECTED" != "$QUALIFIED_MAIN"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$QUALIFIED_MAIN" |
+            jq -e --arg tree "$TESTED_TREE" --arg base "$QUALIFIED_BASE" --arg head "$TESTED" '
+              .tree.sha == $tree and ([.parents[].sha] == [$base,$head])' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$EXPECTED" |
+            jq -e --arg base "$QUALIFIED_MAIN" '([.parents[].sha] == [$base])' >/dev/null
+          for sha in "$TESTED" "$QUALIFIED_MAIN" "$EXPECTED"; do
+            tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
+            if [[ "$sha" != "$EXPECTED" ]]; then test "$tree" = "$TESTED_TREE"; fi
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$tree?recursive=1" |
+              jq -er --arg sha "$sha" --arg expected "$EXPECTED" --arg path ".github/workflows/ads-kill-windows-023b19-publish.yml" '
+                if .truncated then error("truncated source tree")
+                else [.tree[] | select(.type != "tree") | {path,sha,mode,type}] as $leaves |
+                  if $sha == $expected then
+                    if ($leaves | length) != 396 or
+                      ([$leaves[] | select(.path == $path and .mode == "100644" and .type == "blob")] | length) != 1
+                    then error("unexpected promotion tree")
+                    else [$leaves[] | select(.path != $path)] | sort_by(.path) end
+                  else
+                    if ($leaves | length) != 395 or any($leaves[]; .path == $path)
+                    then error("unexpected qualified tree")
+                    else $leaves | sort_by(.path) end
+                  end
+                end' > "$RUNNER_TEMP/tree-$sha.json"
+          done
+          cmp "$RUNNER_TEMP/tree-$TESTED.json" "$RUNNER_TEMP/tree-$QUALIFIED_MAIN.json"
+          cmp "$RUNNER_TEMP/tree-$QUALIFIED_MAIN.json" "$RUNNER_TEMP/tree-$EXPECTED.json"
+          for pair in "$SOURCE_RUN:ads-kill-windows-autoupdate.yml" "$UI_RUN:ads-kill-windows-combined-qa.yml"; do
+            run="${pair%%:*}"; workflow="${pair#*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg sha "$TESTED" --arg path ".github/workflows/$workflow" --arg repo "$GITHUB_REPOSITORY" '
+                .status == "completed" and .conclusion == "success" and .head_sha == $sha and .path == $path
+                and .head_repository.full_name == $repo and .event == "pull_request"' >/dev/null
+          done
+          for pair in "18140443738:47804832:ADS-Kill-Windows-0.2.3-beta19:sha256:8c770fc4a15286649a9b35bbc8efe18d2ceef973474c29731b5a8e48cb4ab81d" "18140938027:35290719:ADS-Kill-Windows-Setup-0.2.3-beta19:sha256:9d322eef007a81c29ff4432d1f8aec630e28f087d502f856d5771165f7050529"; do
+            id="${pair%%:*}"; rest="${pair#*:}"; size="${rest%%:*}"; rest="${rest#*:}"; name="${rest%%:*}"; digest="${rest#*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
+              jq -e --argjson id "$id" --argjson size "$size" --arg name "$name" --arg digest "$digest" --arg sha "$TESTED" --argjson run "$SOURCE_RUN" '
+                .id == $id and .name == $name and .digest == $digest and .size_in_bytes == $size and .expired == false
+                and .workflow_run.id == $run and .workflow_run.head_sha == $sha' >/dev/null
+          done
+      - name: Download exact artifact IDs and validate raw archive bytes before extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$ZIP" "$SETUP" <<'PY'
+          import hashlib, os, pathlib, re, stat, sys, urllib.error, urllib.parse, urllib.request, zipfile
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          
+          def require(condition):
+              if not condition:
+                  raise ValueError("Artifact evidence or archive layout mismatch")
+          
+          def validated_location(location):
+              require(isinstance(location, str) and location == location.strip())
+              parsed = urllib.parse.urlsplit(location)
+              require(parsed.scheme == "https" and parsed.port in (None, 443) and
+                      not parsed.username and not parsed.password and not parsed.fragment and
+                      bool(re.fullmatch(r"[a-z0-9]+\.blob\.core\.windows\.net", parsed.hostname or "")) and
+                      bool(parsed.path and parsed.query))
+              return location
+          
+          def extract_verified(raw, expected_size, expected_digest, output, allowed):
+              require(raw.stat().st_size == expected_size)
+              with raw.open("rb") as stream:
+                  require(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest)
+              with zipfile.ZipFile(raw) as z:
+                  entries = z.infolist()
+                  require(sorted(x.filename for x in entries) == sorted(allowed))
+                  for entry in entries:
+                      kind = stat.S_IFMT(entry.external_attr >> 16)
+                      require(not entry.is_dir() and kind in (0, stat.S_IFREG) and
+                              0 < entry.file_size <= allowed[entry.filename] and
+                              not (entry.flag_bits & 1))
+                  output.mkdir(exist_ok=False)
+                  for entry in entries:
+                      with z.open(entry) as src, (output / entry.filename).open("xb") as dst:
+                          remaining = entry.file_size
+                          while remaining:
+                              data = src.read(min(remaining, 1024 * 1024))
+                              require(bool(data))
+                              dst.write(data)
+                              remaining -= len(data)
+                          require(not src.read(1))
+          
+          def download(id, expected_size, expected_digest, destination, allowed):
+              require(os.environ["GITHUB_REPOSITORY"] == "pilialvu75-hue/adskill")
+              opener = urllib.request.build_opener(NoRedirect())
+              endpoint = f"https://api.github.com/repos/pilialvu75-hue/adskill/actions/artifacts/{id}/zip"
+              request = urllib.request.Request(endpoint, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Cache-Control": "no-cache",
+                  "User-Agent": "ADS-Kill-reviewed-publisher"})
+              try:
+                  # The authenticated API must return the documented single 302.
+                  with opener.open(request, timeout=30):
+                      raise ValueError("Expected artifact redirect")
+              except urllib.error.HTTPError as response:
+                  with response:
+                      require(response.code == 302)
+                      locations = response.headers.get_all("Location") or []
+                      require(len(locations) == 1)
+                      location = validated_location(locations[0])
+              raw = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"adskill-artifact-{id}.zip"
+              # Separate request, no Authorization, no cookies, no further redirects.
+              signed_request = urllib.request.Request(location, headers={"User-Agent": "ADS-Kill-reviewed-publisher"})
+              with opener.open(signed_request, timeout=60) as response, raw.open("xb") as out:
+                  require(response.status == 200)
+                  remaining = expected_size
+                  while remaining:
+                      chunk = response.read(min(remaining, 1024 * 1024))
+                      require(bool(chunk))
+                      out.write(chunk)
+                      remaining -= len(chunk)
+                  require(not response.read(1))
+              extract_verified(raw, expected_size, expected_digest, destination, allowed)
+              print(f"Verified pinned raw artifact {id}, {expected_size} bytes and SHA-256; expected files only")
+          
+          def main():
+              zip_name, setup_name = sys.argv[1:]
+              download(18140443738, 47804832, "8c770fc4a15286649a9b35bbc8efe18d2ceef973474c29731b5a8e48cb4ab81d",
+                       pathlib.Path("candidate-portable"), {zip_name: 64 * 1024 * 1024})
+              download(18140938027, 35290719, "9d322eef007a81c29ff4432d1f8aec630e28f087d502f856d5771165f7050529",
+                       pathlib.Path("candidate-setup"), {setup_name: 64 * 1024 * 1024, "SHA256SUMS.txt": 4096})
+          
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception:
+                  # Never print a signed redirect URL, headers or authentication.
+                  sys.exit("Pinned artifact download or validation failed; refusing promotion.")
+          PY
+      - name: Validate artifacts and publish without overwriting a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          python3 - "candidate-portable/$ZIP" "candidate-setup/$SETUP" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          path, setup = map(pathlib.Path, sys.argv[1:])
+          def verify(receipt, filename, data):
+              digest = hashlib.file_digest(data, 'sha256').hexdigest()
+              assert receipt.strip().lower() == f'{digest}  {filename}'.lower()
+          with zipfile.ZipFile(path) as z:
+              assert sorted(z.namelist()) == ['AdsKill.Windows.exe', 'README.md', 'SHA256SUMS.txt']
+              with z.open('AdsKill.Windows.exe') as exe:
+                  verify(z.read('SHA256SUMS.txt').decode('utf-8-sig'), 'AdsKill.Windows.exe', exe)
+          with setup.open('rb') as exe:
+              assert exe.read(2) == b'MZ'
+              exe.seek(0)
+              verify(setup.with_name('SHA256SUMS.txt').read_text('utf-8-sig'), setup.name, exe)
+          PY
+          # An authenticated HTTP 404 is the only acceptable proof that a
+          # release/ref is absent. Do not misread rate limits, permission or
+          # network errors as permission to publish.
+          require_absent() {
+            local endpoint="$1" response status
+            if response="$(gh api --include -H 'Cache-Control: no-cache' "$endpoint" 2>&1)"; then
+              echo 'Refusing to overwrite an existing release or tag.' >&2
+              exit 1
+            fi
+            status="$(printf '%s\n' "$response" |
+              awk '$1 ~ /^HTTP\/[0-9.]+$/ && $2 ~ /^[0-9][0-9][0-9]$/ { code=$2 } END { print code }')"
+            if [[ "$status" != '404' ]]; then
+              echo "Cannot establish release/tag absence (HTTP ${status:-unknown}); refusing publication." >&2
+              exit 1
+            fi
+          }
+          require_absent "repos/$GITHUB_REPOSITORY/releases/tags/$TAG"
+          require_absent "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+          # Authenticated full listing additionally covers drafts that may not
+          # be addressable by the published release-by-tag endpoint.
+          gh api --paginate --slurp -H "Cache-Control: no-cache" \
+            "repos/$GITHUB_REPOSITORY/releases?per_page=100" | \
+            jq -e --arg tag "$TAG" \
+              'type == "array" and length > 0 and all(.[]; type == "array") and all(.[][]; type == "object" and (.tag_name | type == "string") and .tag_name != $tag)' >/dev/null
+          sha256sum "candidate-portable/$ZIP" "candidate-setup/$SETUP" | sed -E 's#  candidate-[^/]+/#  #' > SHA256SUMS.txt
+          gh release create "$TAG" "candidate-portable/$ZIP" "candidate-setup/$SETUP" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$EXPECTED" \
+            --draft --prerelease --title 'ADS Kill Windows 0.2.3 beta 19' \
+            --notes 'Windows x64, beta TEST 19: Nexus aggiunge l’inventario GitHub pubblico a commit immutabile, con destinatario distinto e conferma esplicita della rete normale. I test Windows hanno esercitato il vero EXE in fixture HTTPS chiusa: tre sole richieste di metadati repository/commit/albero, nessun cookie o header di autenticazione, nessun file letto o copiato automaticamente. Selezione locale dei lotti con contatori distinti per lettura verificata, copia locale e invio dichiarato dall’utente; nessuna analisi esterna dimostrata. Verificato aggiornamento dalla beta 18 pubblica, stessa app e preferiti conservati, chiusura e riapertura guidate dal Setup. ZIP e Setup verificati. EXE e Setup TEST non firmati Authenticode (NotSigned): mantieni attive le protezioni di Windows. Test fisico ASUS, metadati GitHub pubblici reali, accesso Gemini e audit automatico dell’intero repository non ancora qualificati. Nessuna nuova integrazione Brave.'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/windows-draft"
+          (cd "$RUNNER_TEMP/windows-draft" && sha256sum --strict -c SHA256SUMS.txt)
+          cmp SHA256SUMS.txt "$RUNNER_TEMP/windows-draft/SHA256SUMS.txt"
+          # Since draft verification may take time, fail closed before exposure.
+          test "$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          require_absent "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          # Verify the now-published tag resolves to the exact reviewed source.
+          # Retry readback only if propagation is delayed; never publish twice.
+          tag_seen=false
+          for attempt in 1 2 3; do
+            if resolved="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha 2>/dev/null)"; then
+              [[ "$resolved" == "$EXPECTED" ]] || { echo 'Published tag source mismatch; stop.' >&2; exit 1; }
+              tag_seen=true
+              break
+            fi
+            if [[ "$attempt" -lt 3 ]]; then sleep 2; fi
+          done
+          [[ "$tag_seen" == true ]] || { echo 'Release may be published; tag readback failed. Do not republish.' >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/windows-public"
+          for file in "$ZIP" "$SETUP" SHA256SUMS.txt; do
+            curl --fail --location --silent --show-error --retry 4 --retry-all-errors --max-time 120 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$file" -o "$RUNNER_TEMP/windows-public/$file"
+          done
+          cmp SHA256SUMS.txt "$RUNNER_TEMP/windows-public/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP/windows-public" && sha256sum --strict -c SHA256SUMS.txt)
+          zip_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$ZIP" | cut -d ' ' -f1)"
+          setup_digest="sha256:$(sha256sum "$RUNNER_TEMP/windows-public/$SETUP" | cut -d ' ' -f1)"
+          release_base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # The exact reader request can return 200 from a stale cache.
+          # Poll the predicate, not just HTTP status, and never write again here.
+          seen=false
+          for attempt in {1..8}; do
+            if curl --fail --silent --show-error --max-time 12 \
+              -A 'AdsKillWindows/0.2' -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30" | \
+              jq -e --arg tag "$TAG" --arg zip "$ZIP" --arg setup "$SETUP" \
+                --arg zip_digest "$zip_digest" --arg setup_digest "$setup_digest" \
+                --arg base "$release_base" '
+                  any(.[]; .tag_name == $tag and (.draft == false) and (.prerelease == true) and
+                    any(.assets[]; .name == $zip and .size > 0 and .digest == $zip_digest and .browser_download_url == ($base + "/" + $zip)) and
+                    any(.assets[]; .name == $setup and .size > 0 and .digest == $setup_digest and .browser_download_url == ($base + "/" + $setup)))' >/dev/null; then
+              seen=true
+              break
+            fi
+            if [[ "$attempt" -lt 8 ]]; then sleep 12; fi
+          done
+          if [[ "$seen" != true ]]; then
+            echo 'Release was published, but the monitored feed did not confirm both verified assets. Inspect manually; no rollback attempted.' >&2
+            exit 1
+          fi
+          printf 'Verified public Windows Setup and Aggiorna ZIP: %s (%s), %s (%s)\n' "$SETUP" "$setup_digest" "$ZIP" "$zip_digest"

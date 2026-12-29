@@ -31,9 +31,10 @@
         ++attempt;
         let accepted = false;
         try {
-            const proof = await browser.runtime.sendMessage("current-site-document");
+            const proof = await browser.runtime.sendMessage({kind:"current-site-document",url:location.href});
             if (request !== epoch) return;
-            if (proof) accepted = await browser.runtime.sendNativeMessage("sitefavoriteproof", proof);
+            if (proof && proof.url === location.href)
+                accepted = await browser.runtime.sendNativeMessage("sitefavoriteproof", proof);
         } catch (_) {} finally {
             inFlight = false;
             if (queued !== null) {

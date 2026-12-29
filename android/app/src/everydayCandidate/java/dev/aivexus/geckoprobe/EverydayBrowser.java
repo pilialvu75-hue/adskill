@@ -1222,10 +1222,18 @@ public final class EverydayBrowser extends Activity {
                         || candidate != session || !sender.isTopLevel()
                         || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
                         || !(message instanceof org.json.JSONObject obj)
-                        || !current.equals(sender.url) || !current.equals(obj.optString("url"))
+                        || sender.url == null || !sender.url.equals(obj.optString("sourceUrl"))
+                        || !current.equals(obj.optString("url"))
                         || !obj.optString("id").matches("[0-9a-fA-F-]{36}")
-                        || obj.optInt("tab", -1) < 0 || !obj.optBoolean("ordinary")
-                        || manualFavoriteSite() == null) return GeckoResult.fromValue(false);
+                        || obj.optInt("tab", -1) < 0 || !obj.optBoolean("ordinary"))
+                    return GeckoResult.fromValue(false);
+                // The same browser-owned document can retain its original conduit
+                // URL after pushState. Only the exact current URI from the verified
+                // site-only frame receipt is accepted; both URLs must be safe and
+                // share the canonical origin. This never updates browserCommit.
+                String origin = manualFavoriteSite();
+                if (origin == null || !origin.equals(dev.aivexus.adskill.SavedHomeShortcut.siteForExplicitSave(sender.url)))
+                    return GeckoResult.fromValue(false);
                 tab.siteReadyUrl = current;
                 renderLoading();
                 refreshFavoriteToolbar();

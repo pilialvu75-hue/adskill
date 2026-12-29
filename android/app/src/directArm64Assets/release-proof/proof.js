@@ -29,15 +29,20 @@ function sameSite(a,b) {
     catch (_) { return false; }
 }
 browser.runtime.onMessage.addListener((type,sender) => {
-    if (type !== "current-site-document") return undefined;
+    if (type?.kind !== "current-site-document") return undefined;
     return (async () => {
-        const tab=sender.tab?.id, commit=commits.get(tab);
+        const tab=sender.tab?.id, commit=commits.get(tab), target=type.url;
+        // Gecko's content-script conduit can retain its original sender URL
+        // through a same-document history change. The isolated request's current
+        // URI is only accepted after browser-owned exact frame/document checks.
         if (!commit || sender.frameId!==0 || sender.tab.incognito!==false
-                || sender.documentId!==commit.id || !sameSite(commit.url,sender.url)) return null;
+                || sender.documentId!==commit.id || typeof target!=="string"
+                || !sameSite(commit.url,target)
+                || (sender.url!==commit.url && sender.url!==target)) return null;
         try {
             const f=await browser.webNavigation.getFrame({tabId:tab,frameId:0,documentId:commit.id});
-            return f && f.documentId===commit.id && f.url===sender.url && commits.get(tab)===commit
-                ? {tab,id:commit.id,url:f.url,ordinary:true} : null;
+            return f && f.documentId===commit.id && f.url===target && commits.get(tab)===commit
+                ? {tab,id:commit.id,url:f.url,sourceUrl:sender.url,ordinary:true} : null;
         } catch (_) { return null; }
     })();
 });
