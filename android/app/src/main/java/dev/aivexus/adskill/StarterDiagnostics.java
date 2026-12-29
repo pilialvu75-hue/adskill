@@ -39,6 +39,25 @@ final class StarterDiagnostics {
         return next.toString();
     }
 
+    // Dedicated local export. Never serialize the visible diagnostics snapshot,
+    // absolute event timestamps, application identifiers, or arbitrary strings.
+    static String exportReport(String serialized, String version, String session) {
+        if (version == null || !version.matches("[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}(?:-beta[0-9]{1,4})?")
+            || session == null || !session.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))
+            throw new IllegalArgumentException("Invalid report identity");
+        List<Entry> events = read(serialized);
+        if (events.isEmpty()) throw new IllegalArgumentException("No diagnostic events");
+        StringBuilder json = new StringBuilder("{\"schema\":\"aivexus.adskill.diagnostics.report.v1\",")
+            .append("\"producer\":\"adskill\",\"platform\":\"android\",\"version\":\"")
+            .append(version).append("\",\"session\":\"").append(session).append("\",\"events\":[");
+        for (int i = 0; i < events.size(); i++) {
+            if (i > 0) json.append(',');
+            json.append("{\"sequence\":").append(i + 1).append(",\"event\":\"")
+                .append(events.get(i).event().name()).append("\"}");
+        }
+        return json.append("]}\n").toString();
+    }
+
     static final class HiddenEntry {
         private int taps;
         private long started;

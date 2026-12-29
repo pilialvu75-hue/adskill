@@ -26,6 +26,46 @@ Verify(!HostsDiagnostics.HasBlockRows(protectedHosts, "www.wewardapp.com"),
     "diagnostic does not invent a WeWard-specific blocking rule");
 
 
+var reportSession = Guid.Parse("12345678-1234-4abc-8def-123456789abc");
+var diagnostics = new AdsDiagnosticReport();
+diagnostics.Add(new(AdsDiagnosticEventKind.HOSTS_CHECK_STARTED));
+diagnostics.Add(new(AdsDiagnosticEventKind.HOSTS_DNS_COMPLETED, 4, 2, 1, 1));
+var exportedReport = diagnostics.Export("0.2.3-beta17+0123456789abcdef", reportSession);
+Verify(exportedReport == "{\"schema\":\"aivexus.adskill.diagnostics.report.v1\",\"producer\":\"adskill\","
+    + "\"platform\":\"windows\",\"version\":\"0.2.3-beta17\",\"session\":\"" + reportSession.ToString("D") + "\","
+    + "\"events\":[{\"sequence\":1,\"event\":\"HOSTS_CHECK_STARTED\"},"
+    + "{\"sequence\":2,\"event\":\"HOSTS_DNS_COMPLETED\",\"configured\":4,\"blocked\":2,\"bypassed\":1,\"unavailable\":1}]}\n",
+    "deterministic diagnostic report strips source suffix and includes only aggregate counts");
+foreach (var bad in new[]
+{
+    new AdsDiagnosticEvent((AdsDiagnosticEventKind)999),
+    new AdsDiagnosticEvent(AdsDiagnosticEventKind.HOSTS_INCOMPLETE, 4),
+    new AdsDiagnosticEvent(AdsDiagnosticEventKind.HOSTS_DNS_COMPLETED, 4, 4, 1, 0),
+    new AdsDiagnosticEvent(AdsDiagnosticEventKind.HOSTS_DISABLED, 1)
+})
+{
+    try { diagnostics.Add(bad); throw new InvalidOperationException("Invalid event accepted"); }
+    catch (ArgumentException) { }
+}
+foreach (var invalidVersion in new[] { "https://private.example", "0.2.3-beta17+private", "0.2.3-beta17\n" })
+{
+    try { diagnostics.Export(invalidVersion, reportSession); throw new InvalidOperationException("Invalid version accepted"); }
+    catch (ArgumentException) { }
+}
+try { diagnostics.Export("0.2.3-beta17", Guid.Empty); throw new InvalidOperationException("Invalid session accepted"); }
+catch (ArgumentException) { }
+try { new AdsDiagnosticReport().Export("0.2.3-beta17", reportSession); throw new Exception("Empty report accepted"); }
+catch (InvalidOperationException) { }
+for (int i = 0; i < 60; i++) diagnostics.Add(new(AdsDiagnosticEventKind.HOSTS_CANCELLED));
+var bounded = diagnostics.Export("0.2.3-beta17", reportSession);
+using (var document = System.Text.Json.JsonDocument.Parse(bounded))
+{
+    var events = document.RootElement.GetProperty("events");
+    Verify(events.GetArrayLength() == AdsDiagnosticReport.Capacity &&
+        events[0].GetProperty("event").GetString() == "HOSTS_CANCELLED" &&
+        events[47].GetProperty("sequence").GetInt32() == 48, "bounded diagnostic export");
+}
+
 string userChange = protectedHosts.Replace(
     "# original entry", "# modified by another app");
 Verify(HostsSections.Disable(userChange).StartsWith("# modified by another app"),

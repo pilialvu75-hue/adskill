@@ -8,6 +8,8 @@ namespace AdsKill.Windows;
 /// Windows OS DNS resolution with 0.0.0.0/::, but never promises that browsers,
 /// emulators or rewarded-ad SDKs use that resolver.
 /// </summary>
+public sealed record HostsDiagnosticResult(string Display, AdsDiagnosticEvent Event);
+
 public static class HostsDiagnostics
 {
     public static readonly string[] SampleDomains =
@@ -45,19 +47,24 @@ public static class HostsDiagnostics
         return v4 && v6;
     }
 
-    public static async Task<string> RunAsync(CancellationToken cancel = default)
+    public static async Task<string> RunAsync(CancellationToken cancel = default) =>
+        (await RunTypedAsync(cancel)).Display;
+
+    public static async Task<HostsDiagnosticResult> RunTypedAsync(CancellationToken cancel = default)
     {
         // Only explicit user action calls this; no telemetry or background scanning.
         string hosts;
         try { hosts = HostsSections.Decode(File.ReadAllBytes(HostsStore.HostsPath)); }
-        catch (Exception ex) { return "HOSTS non leggibile: " + ex.Message; }
+        catch (Exception ex) { return new("HOSTS non leggibile: " + ex.Message, new(AdsDiagnosticEventKind.HOSTS_READ_FAILED)); }
         if (!HostsSections.IsEnabled(hosts))
-            return "Regole ADS Kill non attive nel file HOSTS. Il filtro Windows e disattivato.";
+            return new("Regole ADS Kill non attive nel file HOSTS. Il filtro Windows e disattivato.",
+                new(AdsDiagnosticEventKind.HOSTS_DISABLED));
 
         var configured = SampleDomains.Count(d => HasBlockRows(hosts, d));
         if (configured != SampleDomains.Length)
-            return $"Regole HOSTS incomplete: {configured}/{SampleDomains.Length} domini campione. " +
-                "Disattiva e riattiva il filtro, senza modificare manualmente altre righe.";
+            return new($"Regole HOSTS incomplete: {configured}/{SampleDomains.Length} domini campione. " +
+                "Disattiva e riattiva il filtro, senza modificare manualmente altre righe.",
+                new(AdsDiagnosticEventKind.HOSTS_INCOMPLETE, Configured: configured));
 
         var blocked = 0;
         var bypassed = 0;
@@ -85,9 +92,10 @@ public static class HostsDiagnostics
             report += "Alcune risoluzioni Windows ignorano queste regole: controlla cache, DNS, VPN o proxy. ";
         if (unavailable > 0)
             report += "Una risoluzione senza indirizzo non prova che la pubblicita sia bloccata. ";
-        return report +
+        return new(report +
             "TEST LIMITATO AL PC: non dimostra che WeWard, browser o emulatori Android " +
             "(es. WEmulDroid) usino il DNS di Windows. Un video premio puo restare visibile " +
-            "anche se tutti i domini campione risultano bloccati.";
+            "anche se tutti i domini campione risultano bloccati.",
+            new(AdsDiagnosticEventKind.HOSTS_DNS_COMPLETED, configured, blocked, bypassed, unavailable));
     }
 }

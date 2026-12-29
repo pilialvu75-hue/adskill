@@ -77,6 +77,59 @@ final class NativeStarterPack {
             .setPositiveButton(android.R.string.ok, null).show();
     }
 
+    static final int EXPORT_REQUEST = 174;
+
+    static void previewExport(Activity activity, java.util.function.Consumer<String> save) {
+        try {
+            var info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            String report = StarterDiagnostics.exportReport(prefs(activity).getString(HISTORY, ""),
+                info.versionName, java.util.UUID.randomUUID().toString());
+            new CaptureDialogBuilder(activity)
+                .setTitle(UiPrefs.text(activity, "diag_export_title"))
+                .setMessage(UiPrefs.text(activity, "diag_export_notice") + "\n\n" + report)
+                .setPositiveButton(UiPrefs.text(activity, "diag_export_save"), (dialog, which) -> save.accept(report))
+                .setNegativeButton(android.R.string.cancel, null).show();
+        } catch (Exception ignored) {
+            android.widget.Toast.makeText(activity, UiPrefs.text(activity, "diag_export_failed"), 
+                android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    static boolean chooseExport(Activity activity) {
+        try {
+            var intent = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                .setType("application/json")
+                .putExtra(android.content.Intent.EXTRA_TITLE, "adskill-diagnostics.json");
+            activity.startActivityForResult(intent, EXPORT_REQUEST);
+            return true;
+        } catch (RuntimeException ignored) {
+            android.widget.Toast.makeText(activity, UiPrefs.text(activity, "diag_export_failed"), 
+                android.widget.Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    static void saveExport(Activity activity, int result, android.content.Intent data, String report) {
+        if (result != Activity.RESULT_OK) return;
+        if (data == null || data.getData() == null || report == null) {
+            android.widget.Toast.makeText(activity, UiPrefs.text(activity, "diag_export_failed"),
+                android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        try (var output = activity.getContentResolver().openOutputStream(data.getData(), "wt")) {
+            if (output == null) throw new java.io.IOException("No export stream");
+            output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+        } catch (Exception ignored) {
+            android.widget.Toast.makeText(activity, UiPrefs.text(activity, "diag_export_failed"), 
+                android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.widget.Toast.makeText(activity, UiPrefs.text(activity, "diag_export_saved"), 
+            android.widget.Toast.LENGTH_LONG).show();
+    }
+
     private static String safeReason(int reason) {
         return switch (reason) {
             case ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH";

@@ -19,6 +19,11 @@ final class UiPrefs {
     static {
         // Each entry: IT, FR, EN, ES
         put("app", "Ads Kill", "Ads Kill", "Ads Kill", "Ads Kill");
+        put("diag_export_title", "Diagnostica ADS Kill", "Diagnostic ADS Kill", "ADS Kill diagnostics", "Diagnóstico ADS Kill");
+        put("diag_export_notice", "Anteprima del report. ADS Kill non lo invia: scegli tu dove salvarlo. Nessun URL, cronologia o ID dispositivo.", "Aperçu du rapport. ADS Kill ne l'envoie pas : choisissez où l'enregistrer. Aucun URL, historique ou identifiant d'appareil.", "Report preview. ADS Kill does not send it: you choose where to save it. No URL, browsing history or device ID.", "Vista previa del informe. ADS Kill no lo envía: elige dónde guardarlo. Sin URL, historial ni ID de dispositivo.");
+        put("diag_export_save", "Salva report", "Enregistrer le rapport", "Save report", "Guardar informe");
+        put("diag_export_saved", "Report salvato nella destinazione scelta.", "Rapport enregistré à l'emplacement choisi.", "Report saved to the selected location.", "Informe guardado en el destino elegido.");
+        put("diag_export_failed", "Report non salvato. Riprova dalla diagnostica.", "Rapport non enregistré. Réessayez depuis le diagnostic.", "Report not saved. Try again from diagnostics.", "Informe no guardado. Inténtalo de nuevo desde el diagnóstico.");
         put("diag_title", "Diagnostica locale", "Diagnostic local", "Local diagnostics", "Diagnóstico local");
         put("diag_storage", "Spazio libero", "Espace libre", "Free storage", "Espacio libre");
         put("diag_events", "Eventi registrati sul dispositivo", "Événements enregistrés sur l’appareil", "Events recorded on this device", "Eventos registrados en el dispositivo");
