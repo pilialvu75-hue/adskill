@@ -24,6 +24,43 @@ public class FavoriteResumeTest {
         assertTrue(FavoriteResume.hasExactCommitReceipt(SECOND, SECOND, SECOND));
     }
 
+    @Test public void publisherAdjacentSplitPartsAdvanceOnlyWithVerifiedDeliberateSameTitle() {
+        String first = "https://manhuaplus.com/manga/synthetic-reading-series/chapter-542-1/";
+        String second = first.replace("-1/", "-6/");
+        String next = first.replace("542-1", "543-1");
+        assertTrue(FavoriteResume.supported(first));
+        assertTrue(FavoriteResume.supported(second));
+        assertTrue(FavoriteResume.autoAdvance(first, second));
+        assertTrue(FavoriteResume.autoAdvance(second, next));
+        assertTrue(FavoriteResume.autoAdvance(first.replace("manhuaplus.com", "manhuaplus.top").replace("-1/", ".1"),
+                second.replace("manhuaplus.com", "manhuaplus.top").replace("-6/", ".6")));
+        assertFalse(FavoriteResume.autoAdvance(first, second.replace("manhuaplus.com", "manhuaplus.top")));
+        assertFalse(FavoriteResume.autoAdvance(first, second.replace("manhuaplus.com", "www.manhuaplus.com")));
+        assertFalse(FavoriteResume.autoAdvance(first, second.replace("synthetic-reading-series", "other-reading-series")));
+        assertFalse(FavoriteResume.autoAdvance(first, second + "?style=list"));
+        assertFalse(FavoriteResume.autoAdvance(first, second + "#part"));
+        assertFalse(FavoriteResume.autoAdvance(first, second.replace("-6/", "-7/")));
+        assertFalse(FavoriteResume.autoAdvance(first.replace("manhuaplus.com", "reader.example.org"),
+                second.replace("manhuaplus.com", "reader.example.org")));
+        var store = new FavoriteResume(RuntimeEnvironment.getApplication());
+        store.advance(129, first, first, second);
+        assertEquals(first, store.destination(129, first));
+        store.enableOrReset(129, first);
+        var flow = new FavoriteResume.ReadingSession(129, first, first);
+        assertTrue(flow.initialRequest(first, true));
+        assertTrue(flow.commit(store, first));
+        assertFalse(flow.nextRequest(first, second, false));
+        assertEquals(first, store.destination(129, first));
+        assertTrue(flow.nextRequest(first, second, true));
+        assertFalse(flow.commit(store, next));
+        assertEquals(first, store.destination(129, first));
+        assertTrue(flow.commit(store, second));
+        assertEquals(second, store.destination(129, first));
+        assertTrue(flow.nextRequest(second, next, true));
+        assertTrue(flow.commit(store, next));
+        assertEquals(next, new FavoriteResume(RuntimeEnvironment.getApplication()).destination(129, first));
+    }
+
     @Test public void resumeIsExplicitIndependentAndResetDoesNotChangeOriginal() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);

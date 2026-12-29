@@ -107,3 +107,31 @@ test "$(count BOOK_SPLIT_ANCHOR_FIRST)" = 2
 test "$(count BOOK_SPLIT_ANCHOR_WHOLE)" = 1
 test "$(count BOOK_SPLIT_ANCHOR_PART)" = 1
 echo 'PASS: exact root favorite split anchor via deliberate save, 540.6 -> 541 -> 541.6 -> 542, persisted after cold process restart.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Publisher adjacent split numbering is 542.1 then 542.6, not consecutive part integers.
+open_anchored_favorite 'Split pair fixture' 'Attiva ripresa per questo preferito'
+tap 'Open in protected browser'
+wait_count BOOK_PAIR_FIRST 1
+sleep 2
+tap 'Read next split part'
+wait_count BOOK_PAIR_SECOND 1
+sleep 2
+open_anchored_favorite 'Split pair fixture' 'Open in protected browser'
+wait_count BOOK_PAIR_SECOND 2
+test "$(count BOOK_PAIR_FIRST)" = 1
+sleep 2
+tap 'Read next split chapter'
+wait_count BOOK_PAIR_NEXT 1
+sleep 2
+adb -s "$serial" shell am force-stop "$app"
+adb -s "$serial" shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app/dev.aivexus.adskill.MainActivity"
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
+  wait_activity ProtectedBrowserActivity
+else
+  wait_activity EverydayBrowser
+fi
+open_anchored_favorite 'Split pair fixture' 'Open in protected browser'
+wait_count BOOK_PAIR_NEXT 2
+test "$(count BOOK_PAIR_FIRST)" = 1
+test "$(count BOOK_PAIR_SECOND)" = 2
+echo 'PASS: explicit publisher split pair 542.1 -> 542.6 -> 543.1 resumes through normal favorite and cold restart.' | tee -a "$GITHUB_STEP_SUMMARY"

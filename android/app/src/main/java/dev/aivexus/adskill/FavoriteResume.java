@@ -47,13 +47,18 @@ public final class FavoriteResume {
                 && ((b.chapter == a.chapter && b.part == a.part + 1)
                     || (b.chapter == a.chapter + 1 && b.part <= 1));
     }
-    /** Bounded progress on deliberate same-series links, including entry into a split chapter. */
+    /** Bounded progress on deliberate same-series links, including entry into a split chapter.
+     * ManhuaPlus publishes adjacent numbered halves .1 and .6; recognize only this fixed pair
+     * on its exact public host, never arbitrary part jumps or a mirror change. */
     public static boolean autoAdvance(String from, String to) {
         if (next(from, to)) return true;
         var a = parse(from); var b = parse(to);
         return same(a, b)
                 && ((a.part == 0 && b.part > 0 && b.chapter == a.chapter)
-                    || (b.part == 0 && b.chapter == a.chapter + 2));
+                    || (b.part == 0 && b.chapter == a.chapter + 2)
+                    || (a.chapter == b.chapter && a.part == 1 && b.part == 6
+                        && (a.host.equals("manhuaplus.com") || a.host.equals("manhuaplus.top")
+                            || a.host.equals("www.manhuaplus.com") || a.host.equals("www.manhuaplus.top"))));
     }
     public static boolean sameSeries(String a, String b) {
         var x = parse(a); var y = parse(b);

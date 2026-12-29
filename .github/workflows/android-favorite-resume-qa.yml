@@ -124,6 +124,7 @@ jobs:
                   "Other anchored title":1, "Next other anchored chapter":1,
                   "Open split anchor chapter":1, "Next split whole chapter":1,
                   "Read split chapter part":1, "Finish split chapter":1,
+                  "Read next split part":1, "Read next split chapter":1,
               },
           }
           for filename, labels in files.items():
