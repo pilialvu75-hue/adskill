@@ -58,6 +58,44 @@ public class FavoriteResumeTest {
         assertFalse(store.automaticEnabled(id,original));
     }
 
+    @Test public void missingOptionalMethodRetainsOnlyNarrowManualSaveWithoutAutomaticWrite() {
+        var store=new FavoriteResume(RuntimeEnvironment.getApplication());
+        String original="https://reader.example.org/read/public-guide/",
+                page="https://reader.example.org/read/second-page/",
+                third="https://reader.example.org/read/third-page/",
+                arbitrary="https://reader.example.org/catalogo/collezione-estate/";
+        long id=276;
+        store.enableAutomatic(id,original);
+        var flow=new FavoriteResume.ReadingSession(id,original,original,true,store.revision(id));
+        assertTrue(flow.initialRequest(original,true));
+        assertTrue(flow.commit(store,original));
+        assertTrue(flow.nextRequest(original,page,true));
+        assertFalse(flow.preserveLegacyManualPending(store,third));
+        assertTrue(flow.preserveLegacyManualPending(store,page));
+        assertFalse(flow.methodScope());
+        assertFalse(flow.pendingMethodRequired());
+        assertEquals(original,store.destination(id,original));
+        assertFalse(flow.save(store,page)); // no native commit yet
+        assertTrue(flow.commit(store,page));
+        assertEquals(original,store.destination(id,original)); // no automatic progress
+        assertTrue(flow.save(store,page)); // previous explicit manual path only
+        assertEquals(page,store.destination(id,original));
+        assertFalse(flow.nextRequest(page,arbitrary,true));
+        assertTrue(flow.nextRequest(page,third,true));
+        assertTrue(flow.commit(store,third));
+        assertEquals(page,store.destination(id,original));
+        store.enableAutomatic(id,original);
+        flow=new FavoriteResume.ReadingSession(id,original,original,true,store.revision(id));
+        assertTrue(flow.initialRequest(original,true));
+        assertTrue(flow.commit(store,original));
+        assertTrue(flow.nextRequest(original,arbitrary,true));
+        assertFalse(flow.preserveLegacyManualPending(store,arbitrary));
+        assertFalse(flow.commit(store,arbitrary));
+        assertEquals(original,store.destination(id,original));
+        store.disable(id);
+        assertFalse(flow.preserveLegacyManualPending(store,arbitrary));
+    }
+
     @Test public void wideOptInRequiresVerifiedMethodAndPreservesLegacyBoundaries() {
         var ctx=RuntimeEnvironment.getApplication();
         var store=new FavoriteResume(ctx);

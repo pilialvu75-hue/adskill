@@ -1,9 +1,25 @@
+favorite_scope_count() {
+  adb -s "$serial" logcat -d -s FavoriteMethod:D | awk -v marker="$1" 'index($0,marker){n++} END{print n+0}'
+}
+# Wait only for real Gecko's new active-scope receipt, never assume timing or grant.
+wait_new_favorite_scope() {
+  [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]] || return 0
+  local before="$1"
+  for i in {1..15}; do
+    if [[ "$(favorite_scope_count EXACT_SCOPE_ARMED)" -gt "$before" ]]; then return 0; fi
+    sleep 1
+  done
+  echo 'Missing new exact favorite method scope (Gecko)' >&2
+  return 1
+}
 # A newly consented root favorite may seed a recognized title only from a deliberate
 # verified chapter navigation, then it remains bounded to that exact title.
+root_arms="$(favorite_scope_count EXACT_SCOPE_ARMED)"
 open_anchored_favorite 'Origin fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_ORIGIN_ROOT 1
-sleep 4
+wait_new_favorite_scope "$root_arms"
+sleep 2
 tap 'Open anchored chapter 540'
 wait_count BOOK_ANCHOR_FIRST 1
 sleep 2
@@ -142,13 +158,12 @@ test "$(count BOOK_PAIR_SECOND)" = 2
 echo 'PASS: explicit publisher split pair 542.1 -> 542.6 -> 543.1 resumes through normal favorite and cold restart.' | tee -a "$GITHUB_STEP_SUMMARY"
 
 # Generic sites: ordinary descriptive links across path prefixes, with local address only.
-favorite_scope_count() {
-  adb -s "$serial" logcat -d -s FavoriteMethod:D | awk -v marker="$1" 'index($0,marker){n++} END{print n+0}'
-}
+generic_arms="$(favorite_scope_count EXACT_SCOPE_ARMED)"
 open_anchored_favorite 'Generic fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_GENERIC_FIRST 1
-sleep 4
+wait_new_favorite_scope "$generic_arms"
+sleep 2
 tap 'Read generic next'
 wait_count BOOK_GENERIC_NEXT 1
 sleep 3
@@ -200,7 +215,7 @@ if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then
   refused_arms="$(favorite_scope_count EXACT_SCOPE_ARMED)"
 fi
 open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
-tap 'Annulla'
+tap 'CANCEL'
 tap 'Open in protected browser'
 wait_count BOOK_GENERIC_LEGACY_POINT 1
 sleep 4
@@ -211,10 +226,11 @@ wait_count BOOK_GENERIC_LEGACY_POINT 2
 sleep 4
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then test "$(favorite_scope_count EXACT_SCOPE_ARMED)" = "$refused_arms"; fi
 open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
-tap 'Autorizza nuova ripresa'
+tap 'AUTHORIZE NEW RESUME'
 tap 'Open in protected browser'
 wait_count BOOK_GENERIC_LEGACY_POINT 3
-sleep 4
+wait_new_favorite_scope "${refused_arms:-0}"
+sleep 2
 tap 'Read legacy next'
 wait_count BOOK_GENERIC_LEGACY_NEXT 2
 sleep 3

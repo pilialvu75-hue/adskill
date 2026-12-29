@@ -14,7 +14,7 @@ public final class FavoriteMethodLease {
     private final String origin, source, sourceDoc, nonce;
     private boolean armed, invalid;
     private String pending, digest, commitDoc;
-    private long deadline;
+    private long deadline, commitGeneration=-1;
 
     public FavoriteMethodLease(long favorite,long selection,long sourceGeneration,int tab,
             String original,String source,String sourceDoc,String nonce) {
@@ -28,6 +28,7 @@ public final class FavoriteMethodLease {
         if(invalid||armed||!this.nonce.equals(nonce)||this.tab!=tab){invalidate();return false;}
         armed=true;return true;
     }
+    public boolean readyForNativeBegin(){return armed&&!invalid&&pending==null;}
     public boolean begin(long favorite,long selection,long generation,int tab,String document,
             String from,String to,boolean deliberate,long now) {
         if(invalid||!armed||pending!=null||!deliberate||now<0||now>Long.MAX_VALUE-REQUEST_TIMEOUT_MS
@@ -55,11 +56,17 @@ public final class FavoriteMethodLease {
     }
     /** Called only after exact foreground native new-document proof; not a history callback. */
     public boolean commit(long favorite,long selection,long generation,int tab,String actual,String document,long now) {
-        if(!alive(favorite,selection,tab,now)||generation<=sourceGeneration||commitDoc!=null
+        if(!alive(favorite,selection,tab,now)||generation<=sourceGeneration
                 ||!pending.equals(actual)||document==null||!document.matches(DOCUMENT)||sourceDoc.equals(document)) {
             invalidate();return false;
         }
-        commitDoc=document;return true;
+        // Activity resume can deliver the already verified exact same native document again.
+        // Accept only byte-identical identity/generation; another commit invalidates the lease.
+        if(commitDoc!=null) {
+            if(commitGeneration==generation&&commitDoc.equals(document))return true;
+            invalidate();return false;
+        }
+        commitDoc=document;commitGeneration=generation;return true;
     }
     /** Caller rechecks currently visible session, exact committed document and opt-in revision. */
     public String take(long favorite,long selection,int tab,String actual,String document,long now) {
@@ -68,7 +75,7 @@ public final class FavoriteMethodLease {
         if(!pending.equals(actual)||!commitDoc.equals(document)){invalidate();return null;}
         String result=pending;invalidate();return result;
     }
-    public void invalidate(){invalid=true;armed=false;pending=null;digest=null;commitDoc=null;verified=false;deadline=0;}
+    public void invalidate(){invalid=true;armed=false;pending=null;digest=null;commitDoc=null;commitGeneration=-1;verified=false;deadline=0;}
     private static String sha(String nonce,String value) {
         try {
             byte[] bytes=MessageDigest.getInstance("SHA-256").digest((nonce+"\0"+value).getBytes(StandardCharsets.UTF_8));

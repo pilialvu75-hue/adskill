@@ -20,33 +20,41 @@ final class FavoriteMethodAccess {
     interface Listener {
         void armed(String nonce,int tab);
         void verified(String nonce,int tab,String digest);
+        void unavailable();
         void rejected();
     }
 
+    private static void stage(String value){android.util.Log.d("FavoriteMethod",value);}
+
     void connect(GeckoRuntime owner,Runnable available,Listener listener) {
         runtime=owner;this.available=available;this.listener=listener;
+        stage("EXTENSION_INSTALL_REQUESTED");
         owner.getWebExtensionController().ensureBuiltIn("resource://android/assets/favorite-method/",ID)
                 .accept(installed->{
                     if(disposed||runtime!=owner||installed==null)return;
-                    extension=installed;
+                    extension=installed;stage("EXTENSION_INSTALLED");
                     installed.setMessageDelegate(new WebExtension.MessageDelegate() {
                         @Override public void onConnect(WebExtension.Port connected){
                             if(disposed||runtime!=owner)return;
                             portal(connected);
                         }
                     },"favorite-method-proof");
-                },error->{});
+                },error->stage("EXTENSION_INSTALL_FAILED"));
     }
 
     private void portal(WebExtension.Port next) {
-        port=next;ready=false;
+        port=next;ready=false;stage("NATIVE_PORT_CONNECTED");
         next.setDelegate(new WebExtension.PortDelegate() {
             @Override public void onPortMessage(Object msg,WebExtension.Port sender) {
                 if(disposed||sender!=port||!(msg instanceof JSONObject row))return;
                 switch(row.optString("kind")){
                     case "ready" -> {
                         if(scope!=null||granting||clearing){clear();return;}
-                        ready=true;available.run();
+                        ready=true;stage("EXTENSION_READY");available.run();
+                    }
+                    case "unavailable" -> {
+                        ready=false;stage("EXTENSION_STARTUP_CLEANUP_FAILED");
+                        if(scope!=null)clear();
                     }
                     case "cleared" -> {
                         if(!clearing)return;
@@ -54,7 +62,7 @@ final class FavoriteMethodAccess {
                             scope=null;clearing=false;ready=true;
                             android.util.Log.d("FavoriteMethod", "OPTIONAL_SCOPE_CLEARED");
                             available.run();
-                        } else {removeKnownScope();}
+                        } else {stage("OPTIONAL_CLEAR_FAILED");removeKnownScope();}
                     }
                     case "armed" -> {
                         if(nonce!=null&&nonce.equals(row.optString("nonce"))&&tab==row.optInt("tab",-1)) {
@@ -64,21 +72,24 @@ final class FavoriteMethodAccess {
                     }
                     case "verified-get" -> {
                         if(nonce!=null&&nonce.equals(row.optString("nonce"))&&tab==row.optInt("tab",-1)) {
-                            String proof=nonce;nonce=null;
+                            String proof=nonce;nonce=null;stage("EXTENSION_GET_RECEIPT");
                             listener.verified(proof,tab,row.optString("digest"));
                         }
                     }
+                    case "arm-unavailable" -> {
+                        if(nonce!=null&&nonce.equals(row.optString("nonce"))){nonce=null;stage("EXTENSION_ARM_UNAVAILABLE");listener.unavailable();clear();}
+                    }
                     case "rejected" -> {
-                        if(nonce!=null&&nonce.equals(row.optString("nonce"))){nonce=null;listener.rejected();clear();}
+                        if(nonce!=null&&nonce.equals(row.optString("nonce"))){nonce=null;stage("EXTENSION_REQUEST_REJECTED");listener.rejected();clear();}
                     }
                     default -> {}
                 }
             }
             @Override public void onDisconnect(WebExtension.Port sender) {
                 if(sender!=port)return;
-                port=null;ready=false;nonce=null;
+                port=null;ready=false;nonce=null;stage("NATIVE_PORT_DISCONNECTED");
                 if(granting)clearAfterGrant=true;
-                listener.rejected();
+                listener.unavailable();
                 if(!granting)removeKnownScope();
                 // New port's startup cleanup is independently required before ready.
             }
@@ -93,26 +104,26 @@ final class FavoriteMethodAccess {
         if(scope!=null&&!scope.equals(origin)){clear();return false;}
         nonce=token;tab=browserTab;
         if(scope!=null){sendArm();return true;}
-        scope=origin;granting=true;ready=false;
+        scope=origin;granting=true;ready=false;stage("OPTIONAL_GRANT_REQUESTED");
         final GeckoRuntime owner=runtime;final String grant=scope;
         // The pinned GeckoView contract permits any Handler thread. This is the native UI handler.
         owner.getWebExtensionController().addOptionalPermissions(ID,new String[]{"webRequest"},
                 new String[]{grant+"*"},new String[0]).accept(updated->{
-                    granting=false;
+                    granting=false;stage("OPTIONAL_GRANT_ACCEPTED");
                     if(disposed||runtime!=owner){
                         revokeExact(owner,grant);return;
                     }
                     if(clearAfterGrant||!grant.equals(scope)||nonce==null||port==null||clearing){
                         clearAfterGrant=false;
-                        if(port!=null){clearing=true;sendClear();}
+                        if(port!=null){clearing=true;stage("OPTIONAL_CLEAR_REQUESTED");sendClear();}
                         else removeKnownScope();
                         return;
                     }
                     ready=true;sendArm();
                 },error->{
-                    granting=false;ready=false;nonce=null;clearAfterGrant=false;
+                    granting=false;ready=false;nonce=null;clearAfterGrant=false;stage("OPTIONAL_GRANT_FAILED");
                     if(disposed||runtime!=owner){revokeExact(owner,grant);return;}
-                    listener.rejected();removeKnownScope();
+                    listener.unavailable();removeKnownScope();
                 });
         return true;
     }
@@ -122,8 +133,8 @@ final class FavoriteMethodAccess {
         try{
             JSONObject row=new JSONObject();
             row.put("kind","arm");row.put("origin",scope);row.put("tab",tab);row.put("nonce",nonce);
-            port.postMessage(row);
-        }catch(org.json.JSONException|RuntimeException error){listener.rejected();clear();}
+            port.postMessage(row);stage("NATIVE_ARM_SENT");
+        }catch(org.json.JSONException|RuntimeException error){listener.unavailable();clear();}
     }
 
     /** Disarm immediately; the extension removes its optional permissions and confirms. */
@@ -142,7 +153,7 @@ final class FavoriteMethodAccess {
         try{JSONObject row=new JSONObject();row.put("kind","clear");port.postMessage(row);
             // Do not leave an optional host permission active if the extension stops acknowledging.
             revokeWatchdog.postDelayed(()->{
-                if(clearing&&epoch==revokeEpoch&&expected!=null&&expected.equals(scope)&&port==expectedPort)removeKnownScope();
+                if(clearing&&epoch==revokeEpoch&&expected!=null&&expected.equals(scope)&&port==expectedPort){stage("OPTIONAL_CLEAR_TIMEOUT");removeKnownScope();}
             },2000);
         }catch(org.json.JSONException|RuntimeException unavailable){removeKnownScope();}
     }

@@ -113,7 +113,7 @@ python3 refresh_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
 ep=$!
-trap 'kill "$pp" "$ep" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
+trap 'if [[ "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == gecko ]]; then adb -s "${serial:-emulator-5554}" logcat -d -s FavoriteMethod:D 2>/dev/null | grep -E "FavoriteMethod: [A-Z_]+$" || true; fi; kill "$pp" "$ep" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
 test -n "$ep"
 serial=emulator-5554
 for i in {1..90}; do

@@ -199,13 +199,15 @@ public final class EverydayBrowser extends Activity {
         connectFilter(runtime);
         if(!experimentalFilterBuild())favoriteMethod.connect(runtime,this::armFavoriteMethod,new FavoriteMethodAccess.Listener(){
             @Override public void armed(String nonce,int tab) {
-                if(!methodCurrent()||!methodLease.arm(nonce,tab))rejectFavoriteMethod(false);
+                if(!methodCurrent()||!methodLease.arm(nonce,tab))methodUnavailable();
             }
             @Override public void verified(String nonce,int tab,String digest) {
                 if(!methodCurrent()||!methodLease.receipt(methodFlow.id,selectionEpoch,tab,nonce,digest,
                         android.os.SystemClock.elapsedRealtime())){rejectFavoriteMethod(false);return;}
+                android.util.Log.d("FavoriteMethod","NATIVE_GET_RECEIPT");
                 finishFavoriteMethod();
             }
+            @Override public void unavailable(){methodUnavailable();}
             @Override public void rejected(){rejectFavoriteMethod(false);}
         });
         if (state == null) acceptInbound(getIntent(), false);
@@ -765,8 +767,9 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void showPageTools() {
-        if(methodFlow!=null&&methodFlow.pendingMethodRequired())rejectFavoriteMethod(false);
-        else clearFavoriteMethod();
+        if(methodFlow!=null&&methodFlow.pendingMethodRequired()){
+            if(!preserveCommittedLegacyManual())rejectFavoriteMethod(false);
+        }else clearFavoriteMethod();
         long request = ++favoriteMenuEpoch;
         String target = currentFavoriteTarget();
         if (target == null) { renderPageTools(null, null); return; }
@@ -1422,14 +1425,31 @@ public final class EverydayBrowser extends Activity {
                 &&flow.current(browserCommit.document())
                 &&flow.nextRequest(req.triggerUri,req.uri,req.hasUserGesture&&!req.isRedirect&&!req.isDirectNavigation)){
             if(flow.pendingMethodRequired()){
-                if(!methodCurrent()||methodFlow!=flow
-                        ||!methodLease.begin(flow.id,selectionEpoch,generation,browserCommit.tab(),
-                            browserCommit.documentId(),req.triggerUri,req.uri,true,android.os.SystemClock.elapsedRealtime())){
+                boolean ready=methodCurrent()&&methodFlow==flow&&methodLease.readyForNativeBegin();
+                if(!ready){
+                    android.util.Log.d("FavoriteMethod","NATIVE_BEGIN_UNAVAILABLE");
+                    // The prior manual-only contract is independent of the optional method grant.
+                    // Keep only an old eligible deliberate navigation in memory, awaiting its exact
+                    // native document commit; unrelated generic paths still fail closed.
+                    if(hasWindowFocus()&&source==session&&engine.getSession()==source
+                            &&!tab.localStart&&!tab.access.active()&&!source.getSettings().getUsePrivateMode()
+                            &&flow.preserveLegacyManualPending(new dev.aivexus.adskill.FavoriteResume(this),req.uri)){
+                        clearFavoriteMethod();
+                        android.util.Log.d("FavoriteMethod","LEGACY_MANUAL_PENDING_ONLY");return;
+                    }
                     rejectFavoriteMethod(true);tab.reading=null;return;
                 }
+                if(!methodLease.begin(flow.id,selectionEpoch,generation,browserCommit.tab(),
+                        browserCommit.documentId(),req.triggerUri,req.uri,true,android.os.SystemClock.elapsedRealtime())){
+                    android.util.Log.d("FavoriteMethod","NATIVE_BEGIN_MISMATCH");
+                    rejectFavoriteMethod(false);tab.reading=null;return;
+                }
+                android.util.Log.d("FavoriteMethod","NATIVE_BEGIN_OK");
                 var started=methodLease;
-                downloadUi.postDelayed(()->{if(methodLease==started&&methodFlow==flow&&flow.pendingMethodRequired())
-                    rejectFavoriteMethod(true);},20_100);
+                downloadUi.postDelayed(()->{if(methodLease==started&&methodFlow==flow&&flow.pendingMethodRequired()){
+                    android.util.Log.d("FavoriteMethod","NATIVE_METHOD_TIMEOUT");
+                    if(!preserveCommittedLegacyManual())rejectFavoriteMethod(true);
+                }},20_100);
             }else if(source==session&&methodLease!=null)clearFavoriteMethod();
             return;
         }
@@ -1449,6 +1469,7 @@ public final class EverydayBrowser extends Activity {
                     browserCommit.tab(),actual,browserCommit.documentId(),android.os.SystemClock.elapsedRealtime())){
                 rejectFavoriteMethod(false);tab.reading=null;return;
             }
+            android.util.Log.d("FavoriteMethod","NATIVE_COMMIT_OK");
             finishFavoriteMethod();return;
         }
         if(!flow.commit(new dev.aivexus.adskill.FavoriteResume(this),actual)){
@@ -1469,6 +1490,28 @@ public final class EverydayBrowser extends Activity {
         if(methodLease!=null)methodLease.invalidate();
         methodLease=null;methodFlow=null;methodSession=null;
         favoriteMethod.clear();
+    }
+
+    // A grant/arm failure before any pending navigation must not destroy the currently
+    // verified old manual-reading lease. Explicit network rejection after begin does.
+    private void methodUnavailable() {
+        if(methodFlow!=null&&methodFlow.pendingMethodRequired())rejectFavoriteMethod(false);
+        else clearFavoriteMethod();
+    }
+
+    /** Preserve old explicit Save only once its exact foreground document is already committed.
+     * Invoked for missing proof/timeout or an explicit page-menu interaction, never on a
+     * rejected network method/redirect/mismatch. Does not write progress. */
+    private boolean preserveCommittedLegacyManual() {
+        if(!methodCurrent())return false;
+        var proof=browserCommit;
+        var flow=methodFlow;
+        if(proof==null||!proof.ordinary()||proof.session()!=session||!proof.document().equals(current))return false;
+        var store=new dev.aivexus.adskill.FavoriteResume(this);
+        if(!flow.preserveLegacyManualPending(store,current)||!flow.commit(store,current))return false;
+        clearFavoriteMethod();
+        android.util.Log.d("FavoriteMethod","LEGACY_MANUAL_COMMIT_ONLY");
+        return true;
     }
 
     private void rejectFavoriteMethod(boolean inform) {
@@ -1496,6 +1539,7 @@ public final class EverydayBrowser extends Activity {
                 proof.tab(),tab.reading.original,current,proof.documentId(),nonce);
         methodLease=lease;methodFlow=tab.reading;methodSession=session;
         if(!favoriteMethod.arm(scope,proof.tab(),nonce)){
+            android.util.Log.d("FavoriteMethod","NATIVE_ARM_UNAVAILABLE");
             lease.invalidate();methodLease=null;methodFlow=null;methodSession=null;
         }
     }

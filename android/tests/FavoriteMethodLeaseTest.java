@@ -26,6 +26,7 @@ public class FavoriteMethodLeaseTest {
                 check(x.commit(1,2,4,4,TARGET,NEXT,102),"exact new doc");
             }else{
                 check(x.commit(1,2,4,4,TARGET,NEXT,101),"exact new doc");
+                check(x.commit(1,2,4,4,TARGET,NEXT,101),"identical native resume callback idempotent");
                 check(x.take(1,2,4,TARGET,NEXT,101)==null,"no method yet");
                 check(x.receipt(1,2,4,NONCE,hash(TARGET),102),"method proof");
             }
@@ -43,6 +44,10 @@ public class FavoriteMethodLeaseTest {
         x=pending();check(!x.receipt(1,2,4,NONCE,hash(SOURCE),101),"mismatch hash");
         x=pending();check(!x.commit(1,2,4,4,TARGET,DOC,101),"same document denied");
         x=pending();check(!x.commit(1,2,3,4,TARGET,NEXT,101),"stale generation denied");
+        x=pending();check(x.commit(1,2,4,4,TARGET,NEXT,101),"first doc");
+        check(!x.commit(1,2,5,4,TARGET,NEXT,102),"changed generation cannot reuse native doc");
+        x=pending();check(x.commit(1,2,4,4,TARGET,NEXT,101),"first doc");
+        check(!x.commit(1,2,4,4,TARGET,"33333333-3333-3333-3333-333333333333",102),"changed doc invalidates");
         x=pending();check(!x.receipt(1,2,4,NONCE,hash(TARGET),20101),"deadline");
         x=pending();check(x.receipt(1,2,4,NONCE,hash(TARGET),101),"first receipt");
         check(!x.receipt(1,2,4,NONCE,hash(TARGET),102),"ambiguous duplicate");

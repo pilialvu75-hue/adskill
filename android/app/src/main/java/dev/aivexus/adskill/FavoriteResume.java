@@ -113,7 +113,7 @@ public final class FavoriteResume {
         private final boolean broad;
         private final long revision;
         private String committed, pending;
-        private boolean pendingAuto, pendingGeneric;
+        private boolean pendingAuto, pendingGeneric, manualOnly;
         public ReadingSession(long id, String original, String first) {
             this(id,original,first,false,-1);
         }
@@ -127,7 +127,7 @@ public final class FavoriteResume {
         }
         /** Need the optional network method proof only for newly enabled generic behavior. */
         public boolean methodScope() {
-            return broad&&(automaticAnchor==null||committed==null||sameSeries(automaticAnchor,committed));
+            return broad&&!manualOnly&&(automaticAnchor==null||committed==null||sameSeries(automaticAnchor,committed));
         }
         public boolean pendingMethodRequired() {return pendingGeneric||broad&&pendingAuto;}
         public boolean authorized(FavoriteResume store) {return enabled(store);}
@@ -142,13 +142,26 @@ public final class FavoriteResume {
         }
         public boolean nextRequest(String from, String to, boolean deliberate) {
             if(!deliberate||pending!=null||committed==null||!committed.equals(from))return false;
-            boolean generic=broad&&automaticAnchor==null&&FavoriteAutomaticPoint.sameOrigin(original,from)
+            boolean generic=broad&&!manualOnly&&automaticAnchor==null&&FavoriteAutomaticPoint.sameOrigin(original,from)
                     &&automaticPoint(original,to)&&!from.equals(to);
             if(!(automatic?sameSeries(original,to):manualPoint(original,to)||generic
-                    ||(broad&&automaticAnchor!=null&&sameSeries(automaticAnchor,to))))return false;
-            pendingAuto=automaticAnchor!=null&&sameSeries(automaticAnchor,to)&&autoAdvance(committed,to);
+                    ||(broad&&!manualOnly&&automaticAnchor!=null&&sameSeries(automaticAnchor,to))))return false;
+            pendingAuto=!manualOnly&&automaticAnchor!=null&&sameSeries(automaticAnchor,to)&&autoAdvance(committed,to);
             pendingGeneric=generic;
             pending=to;
+            return true;
+        }
+        /** Gecko may be unable to arm its optional method proof. Preserve only the old
+         * exact manual-reading route, never a generic page or an automatic advance.
+         * Caller must still require original native deliberate/ordinary commit proof.
+         * A positive rejection (POST, redirect, mismatch) must NOT call this fallback. */
+        public boolean preserveLegacyManualPending(FavoriteResume store,String actual) {
+            if(!broad||!enabled(store)||!pendingMethodRequired()||pending==null||committed==null
+                    ||!pending.equals(actual)||!manualPoint(original,committed)||!manualPoint(original,pending))
+                return false;
+            manualOnly=true;
+            pendingAuto=false;
+            pendingGeneric=false;
             return true;
         }
         /** WebView sometimes omits the initial shouldOverride callback for loadUrl. */

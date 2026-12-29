@@ -10,7 +10,7 @@ assert.ok(!manifest.content_scripts&&!manifest.host_permissions);
 const nonce='a'.repeat(32), origin='https://reader.example.org/', url=origin+'catalogo/collezione-estate';
 const delay=()=>new Promise(resolve=>setImmediate(resolve));
 async function settle(){for(let i=0;i<12;i++)await delay();}
-function fixture(){
+function fixture(failCleanup=false){
     const posts=[],removals=[],timers=new Map();
     let permissions=['nativeMessaging','geckoViewAddons','webRequest'],origins=['https://old.example.org/*'],counter=0;
     let message,disconnect;
@@ -23,7 +23,7 @@ function fixture(){
     });
     const webRequest={onBeforeRequest:event(),onCompleted:event(),onBeforeRedirect:event(),onErrorOccurred:event()};
     const browser={webRequest,permissions:{
-        getAll:async()=>({permissions:[...permissions],origins:[...origins]}),
+        getAll:async()=>{if(failCleanup)throw Error('synthetic denial');return {permissions:[...permissions],origins:[...origins]};},
         remove:async detail=>{removals.push(JSON.parse(JSON.stringify(detail)));
             permissions=permissions.filter(p=>!detail.permissions.includes(p));
             origins=origins.filter(o=>!detail.origins.includes(o));return true;}
@@ -39,10 +39,14 @@ function fixture(){
         timeout:async()=>{for(const fn of [...timers.values()])fn();await settle();}};
 }
 (async()=>{
+  let unavailable=fixture(true);await settle();
+  assert.deepEqual(unavailable.posts,[{kind:'unavailable'}]);
+  assert.equal(unavailable.active().length,0);
+  await unavailable.arm();assert.equal(unavailable.active().length,0);
   let t=fixture();await settle();
   assert.deepEqual(t.posts,[{kind:'ready'}]);assert.equal(t.active().length,0);
   assert.deepEqual(t.removals,[{permissions:['webRequest'],origins:['https://old.example.org/*']}]);
-  await t.arm();assert.deepEqual(t.posts.at(-1),{kind:'rejected',nonce});assert.equal(t.active().length,0);
+  await t.arm();assert.deepEqual(t.posts.at(-1),{kind:'arm-unavailable',nonce});assert.equal(t.active().length,0);
   t.grant(origin+'*');await t.arm();assert.deepEqual(t.posts.at(-1),{kind:'armed',nonce,tab:9});
   assert.equal(t.active().length,4);for(let e of t.active())assert.deepEqual(e.filter,{urls:[origin+'*'],types:['main_frame'],tabId:9});
   await t.fire('onBeforeRequest',{tabId:10});await t.fire('onBeforeRequest',{type:'sub_frame'});await t.fire('onBeforeRequest',{url:'https://other.example.org/page'});

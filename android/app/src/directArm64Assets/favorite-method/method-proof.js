@@ -92,14 +92,14 @@ async function arm(message,p) {
     if(clearing||id!==epoch||p!==port)return;
     // The extension has no mandatory host permissions. Never arm if another site is granted.
     if(!permissions.permissions.includes("webRequest")||permissions.origins.length!==1||
-       permissions.origins[0]!==origin+"/*") {p.postMessage({kind:"rejected",nonce});return;}
+       permissions.origins[0]!==origin+"/*") {p.postMessage({kind:"arm-unavailable",nonce});return;}
     const state={origin,tab,nonce,request:null,timer:null,completed:false,port:p};
     armed=state;
     try {
         const filter={urls:[origin+"/*"],types:["main_frame"],tabId:tab};
         for(const [event,callback] of events())event.addListener(callback,filter);
         p.postMessage({kind:"armed",nonce,tab});
-    }catch(_){reject(state);}
+    }catch(_){disarm();p.postMessage({kind:"arm-unavailable",nonce});}
 }
 async function clearPermissions() {
     disarm();
@@ -118,13 +118,14 @@ async function clearPermissions() {
 async function connect() {
     // Removed on startup/disconnect as well as native explicit deactivation.
     // No listener is registered unless the old optional grants are truly gone.
-    if(++attempts>8||!await clearPermissions())return;
+    if(++attempts>8)return;
+    const clean=await clearPermissions();
     let p;
     try{p=browser.runtime.connectNative(channel);}catch(_){setTimeout(connect,500);return;}
     port=p;
     p.onMessage.addListener(m=>{
         if(port!==p||!m)return;
-        if(m.kind==="arm")arm(m,p);
+        if(m.kind==="arm"&&clean)arm(m,p);
         else if(m.kind==="clear")clearPermissions().then(ok=>{
             if(port===p)p.postMessage({kind:"cleared",ok});
         });
@@ -136,6 +137,6 @@ async function connect() {
         disarm();
         setTimeout(connect,500);
     });
-    p.postMessage({kind:"ready"});
+    p.postMessage({kind:clean?"ready":"unavailable"});
 }
 connect();
