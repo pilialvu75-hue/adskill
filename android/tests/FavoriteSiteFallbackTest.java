@@ -30,6 +30,18 @@ public final class FavoriteSiteFallbackTest {
                 gemini + "app#access_token=synthetic", gemini + "app#login",
                 "https://gemini.google.com./app", gemini + "app?qa=1&&hl=it"
         }) denied(input);
+        String other = "https://www.iana.org/";
+        if (!gemini.equals(SavedHomeShortcut.settledSite(gemini, gemini + "app",
+                gemini + "app/synthetic-conversation?hl=it")))
+            throw new AssertionError("Settled query/SPA route must offer only the site origin");
+        for (String[] row : new String[][] {
+                {null, gemini, gemini}, {gemini, null, gemini}, {gemini, gemini, null},
+                {gemini, other, gemini}, {gemini, gemini, other},
+                {gemini, gemini + "auth/callback", gemini},
+                {gemini, gemini, gemini + "app?token=synthetic"},
+                {gemini + "app", gemini, gemini}
+        }) if (SavedHomeShortcut.settledSite(row[0], row[1], row[2]) != null)
+            throw new AssertionError("Unsettled/unsafe site shortcut qualified");
         System.out.println("PASS: explicit clean site origin and ordinary page-query policy; unsafe inputs refused.");
     }
 }

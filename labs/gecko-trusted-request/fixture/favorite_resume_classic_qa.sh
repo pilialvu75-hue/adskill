@@ -11,7 +11,7 @@ classic_xml() {
 }
 no_bar_star() {
   classic_xml
-  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/classic-favorite.xml"
+  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite|Add site to favorites|Edit site favorite)"' "$d/classic-favorite.xml"
 }
 check_star() {
   for i in {1..15}; do
@@ -48,7 +48,7 @@ check_star
 tap 'Search or enter an address'
 classic_xml
 grep -Fq 'content-desc="Clear address"' "$d/classic-favorite.xml"
-! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/classic-favorite.xml"
+! grep -Eq 'content-desc="(Add to favorites|Edit favorite|Add site to favorites|Edit site favorite)"' "$d/classic-favorite.xml"
 adb -s "$serial" shell input keyevent KEYCODE_BACK
 check_star
 tap 'Read chapter 541'

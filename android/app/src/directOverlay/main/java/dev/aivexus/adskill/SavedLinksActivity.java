@@ -492,7 +492,7 @@ public final class SavedLinksActivity extends Activity {
     }
 
     /**
-     * Only the explicit overflow action opens this confirmation. The caller owns
+     * Only an explicit site-only favorite action opens this confirmation. The caller owns
      * the live browser-tab/navigation lease. A site shortcut is not page proof.
      */
     public static void confirmPublicOriginFavorite(Activity activity, String origin,

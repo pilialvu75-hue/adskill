@@ -28,6 +28,9 @@ on:
       - labs/gecko-trusted-request/fixture/favorite_ax_ocr.py
       - labs/gecko-trusted-request/fixture/favorite_ax_selftest.sh
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/FavoriteToolbarControl.java
+      - android/app/src/directOverlay/main/java/dev/aivexus/adskill/BrowserLoadingSpinner.java
+      - android/app/src/directArm64Assets/release-proof/prove.js
+      - android/qa/tests/release-proof-rearm.test.cjs
       - labs/gecko-trusted-request/fixture/refresh_*
       - .github/workflows/android-favorite-resume-qa.yml
 permissions:
@@ -62,6 +65,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/favorite-policy"
           javac -d "$RUNNER_TEMP/favorite-policy" "$src/BrowserGuard.java" "$src/BlockRules.java" "$src/SavedHomeShortcut.java" "$GITHUB_WORKSPACE/android/tests/FavoriteSiteFallbackTest.java"
           java -cp "$RUNNER_TEMP/favorite-policy" dev.aivexus.adskill.FavoriteSiteFallbackTest
+          node "$GITHUB_WORKSPACE/android/qa/tests/release-proof-rearm.test.cjs"
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail

@@ -14,6 +14,7 @@ public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
     private Button back, forward, reload, newTabButton, tabsButton;
+    private dev.aivexus.adskill.BrowserLoadingSpinner loadingSpinner;
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
@@ -29,6 +30,7 @@ public final class EverydayBrowser extends Activity {
         String addressError;
         boolean back, forward;
         boolean localStart = true;
+        String nativeLoadingUrl;
         boolean mozillaTracking;
         int zoomLevel = 100;
         String verifiedForCopy, favoriteLoading, favoriteLoaded;
@@ -147,7 +149,8 @@ public final class EverydayBrowser extends Activity {
             return tab != null && !tab.access.active() && (favoriteTool == null || !favoriteTool.visible());
         });
         favoriteTool = new dev.aivexus.adskill.FavoriteToolbarControl(this, field, address,
-                this::currentFavoriteTarget, this::currentSavableOrigin, this::refreshAddressClear);
+                this::currentFavoriteTarget, this::currentSavableOrigin, this::settledFavoriteSite,
+                () -> selectionEpoch + ":" + generation, this::refreshAddressClear);
         pageTools = dev.aivexus.adskill.BrowserAddressToolbar.menu(this, toolbar,
                 menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
                 this::showPageTools);
@@ -169,6 +172,8 @@ public final class EverydayBrowser extends Activity {
         reload = chromeButton(navigation, "↻", menuText("Ricarica", "Actualiser", "Reload", "Recargar"), () -> {
             reloadSelectedPage();
         });
+        loadingSpinner = new dev.aivexus.adskill.BrowserLoadingSpinner(this, navigation, reload,
+                menuText("Caricamento pagina", "Chargement de la page", "Page loading", "Cargando página"));
         newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
                 () -> { if (tabs.size() < MAX_TABS) openTab(); });
         tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
@@ -309,7 +314,14 @@ public final class EverydayBrowser extends Activity {
     private void refreshFavoriteToolbar() { if (favoriteTool != null) favoriteTool.refresh(); }
     private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
 
+    private void renderLoading() {
+        var tab = tabs.get(session);
+        if (loadingSpinner != null) loadingSpinner.show(visible && tab != null
+                && !tab.localStart && tab.nativeLoadingUrl != null);
+    }
+
     private void renderPosition() {
+        renderLoading();
         ScreenshotProtection.apply(getWindow(), screenshotMandatory());
         if (nexusInterface != null) nexusInterface.protectIfContextChanged();
         refreshFavoriteToolbar();
@@ -381,13 +393,15 @@ public final class EverydayBrowser extends Activity {
                 if (source != candidate) return;
                 tab.favoriteLoaded = null;
                 tab.favoriteLoading = url;
-                if (source == session) refreshFavoriteToolbar();
+                tab.nativeLoadingUrl = url;
+                if (source == session) { renderLoading(); refreshFavoriteToolbar(); }
             }
             @Override public void onPageStop(GeckoSession source, boolean success) {
                 if (source != candidate) return;
                 tab.favoriteLoaded = success ? tab.favoriteLoading : null;
                 tab.favoriteLoading = null;
-                if (source == session) refreshFavoriteToolbar();
+                tab.nativeLoadingUrl = null;
+                if (source == session) { renderLoading(); refreshFavoriteToolbar(); }
             }
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
@@ -416,7 +430,12 @@ public final class EverydayBrowser extends Activity {
                 return GeckoResult.allow();
             }
             @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
-                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                if (source != candidate) return null;
+                if (url.equals(tab.nativeLoadingUrl)) {
+                    tab.nativeLoadingUrl = null;
+                    if (source == session) renderLoading();
+                }
+                if (tab.access.active() || !EverydayAddress.allowed(url)) return null;
                 tab.reading = null;
                 tab.favoriteLoading = tab.favoriteLoaded = null;
                 var explanation = EverydayLoadError.explain(error);
@@ -611,6 +630,7 @@ public final class EverydayBrowser extends Activity {
         // The native home replaces the visible page but keeps this tab/session identity.
         // Revoke document-scoped grants and never navigate Gecko to an unapproved local URI.
         tab.localStart = true;
+        tab.nativeLoadingUrl = null;
         tab.reading = null;
         tab.address = "";
         tab.title = "";
@@ -675,6 +695,13 @@ public final class EverydayBrowser extends Activity {
                 || ScreenshotProtection.sensitiveAddress(current)
                 || (tab.favoriteLoading == null && tab.favoriteLoaded == null)) return null;
         return dev.aivexus.adskill.SavedHomeShortcut.siteForExplicitSave(current);
+    }
+
+    private String settledFavoriteSite() {
+        var tab = tabs.get(session);
+        String origin = manualFavoriteSite();
+        if (origin == null || tab == null || tab.favoriteLoading != null || tab.nativeLoadingUrl != null) return null;
+        return dev.aivexus.adskill.SavedHomeShortcut.settledSite(origin, tab.favoriteLoaded, current);
     }
 
     private void showPageTools() {
@@ -1241,6 +1268,7 @@ public final class EverydayBrowser extends Activity {
         recentlyClosed.clear();
         for (Tab tab : tabs.values()) tab.reading = null;
         visible = false;
+        renderLoading();
         syncSystemBack();
         if (engine != null) engine.cancelRefreshGesture();
         invalidateDownloads(true);

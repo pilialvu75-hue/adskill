@@ -92,6 +92,27 @@ class Proxy(socketserver.StreamRequestHandler):
                 elif path == '/':
                     print('FAVORITE_ROOT', flush=True)
                     body = b'<title>Saved site root</title><h1>Saved site root</h1>'
+                elif path == '/favorite-lease':
+                    body = b"""<!doctype html><meta name="viewport" content="width=device-width">
+                    <title>Lease fixture</title><h1>Lease fixture</h1>
+                    <script>addEventListener('load', () => fetch('/favorite-lease-gate').then(() => location.href='/favorite-query?qa=synthetic'));</script>"""
+                elif path == '/favorite-lease-gate':
+                    print('FAVORITE_LEASE_GATE', flush=True)
+                    release = os.path.join(os.path.dirname(sys.argv[1]), 'favorite-lease-release')
+                    deadline = time.monotonic() + 120
+                    while not os.path.exists(release) and time.monotonic() < deadline:
+                        time.sleep(.2)
+                    if not os.path.exists(release):
+                        print('FAVORITE_LEASE_EXPIRED', flush=True)
+                        return
+                    body = b'lease changed'
+                elif path == '/favorite-error':
+                    print('FAVORITE_ERROR', flush=True)
+                    body = b'<title>Unavailable</title><h1>Closed synthetic error</h1>'
+                    conn.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html\r\n'
+                                 b'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: '
+                                 + str(len(body)).encode('ascii') + b'\r\n\r\n' + body)
+                    return
                 elif path == '/favorite-query':
                     print('FAVORITE_QUERY_PAGE', flush=True)
                     body = b'<title>Query page</title><h1>Synthetic query route</h1>'

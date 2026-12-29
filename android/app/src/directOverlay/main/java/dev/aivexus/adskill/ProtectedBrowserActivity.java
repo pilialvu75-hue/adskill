@@ -59,6 +59,7 @@ public final class ProtectedBrowserActivity extends Activity {
         boolean returningFromRedirect;
         String status = DEFAULT_STATUS;
         int progress = 100;
+        String nativeLoadingUrl;
         boolean mainFrameFailed;
         boolean picking;
         ClassicPullRefresh pullRefresh;
@@ -94,6 +95,7 @@ public final class ProtectedBrowserActivity extends Activity {
     private TextView status;
     private Button approve;
     private android.widget.ProgressBar loading;
+    private BrowserLoadingSpinner loadingSpinner;
     private android.content.SharedPreferences visits;
     private android.content.SharedPreferences tabRestore;
     private static final String RESTORE_ENABLED = "enabled";
@@ -147,7 +149,11 @@ public final class ProtectedBrowserActivity extends Activity {
                     && (favoriteTool == null || !favoriteTool.visible());
         });
         favoriteTool = new FavoriteToolbarControl(this, field, address,
-                () -> currentFavoriteTarget(tabs.active()), () -> null, this::refreshAddressClear);
+                () -> currentFavoriteTarget(tabs.active()), () -> null,
+                () -> settledFavoriteSite(tabs.active()), () -> {
+                    Tab selected = tabs.active();
+                    return selectionEpoch + ":" + (selected == null ? -1 : selected.readerNavigation);
+                }, this::refreshAddressClear);
         var menu = BrowserAddressToolbar.menu(this, tools, UiPrefs.text(this, "browser_menu"), () -> {});
         menu.setOnClickListener(this::showBrowserMenu);
         shell.addView(tools);
@@ -182,6 +188,8 @@ public final class ProtectedBrowserActivity extends Activity {
             ignored -> visitHistory(1));
         reloadControl = navigationButton(navigation, R.drawable.browser_reload, UiPrefs.text(this, "browser_reload"),
             ignored -> reloadActivePage());
+        loadingSpinner = new BrowserLoadingSpinner(this, navigation, reloadControl,
+                chromeText("Caricamento pagina", "Chargement de la page", "Page loading", "Cargando página"));
         newTabControl = navigationButton(navigation, R.drawable.browser_add, UiPrefs.text(this, "browser_new_tab"), ignored -> addTab());
         listTabs = toolbarButton(navigation, "1", "Schede", this::showTabPicker);
         positionAddressBar(visits.getBoolean(ADDRESS_BAR_AT_BOTTOM, false));
@@ -353,6 +361,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     android.webkit.WebResourceError error) {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
+                    finishLoading(tab, request.getUrl().toString());
                     tab.reading = null;
                     if (isActive(tab)) refreshFavoriteToolbar();
                     tab.web.updateAutofillImportance();
@@ -364,6 +373,7 @@ public final class ProtectedBrowserActivity extends Activity {
                     WebResourceResponse error) {
                 if (!tab.guard.closed() && request.isForMainFrame()) {
                     tab.mainFrameFailed = true;
+                    finishLoading(tab, request.getUrl().toString());
                     tab.reading = null;
                     if (isActive(tab)) refreshFavoriteToolbar();
                     tab.web.updateAutofillImportance();
@@ -373,6 +383,7 @@ public final class ProtectedBrowserActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (tab.guard.closed() || tab.forcedHome) return;
+                if (url.equals(view.getUrl())) finishLoading(tab, url);
                 if (!tab.mainFrameFailed && url.equals(view.getUrl()) && !tab.privateEntry) {
                     tab.favoriteFinishedPage = url;
                     commitReading(tab, view, url);
@@ -430,7 +441,7 @@ public final class ProtectedBrowserActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 if (isActive(tab) && ScreenshotProtection.sensitiveAddress(url)) ScreenshotProtection.apply(getWindow(), true);
                 if (findTab == tab) closeFindBar();
-                if (tab.forcedHome) { view.stopLoading(); return; }
+                if (tab.forcedHome) { stopLoading(tab); return; }
                 if (tab.guard.closed()) return;
                 tab.readerNavigation++;
                 tab.pullRefresh.documentChanged();
@@ -442,13 +453,15 @@ public final class ProtectedBrowserActivity extends Activity {
                 URI target = BrowserGuard.https(url);
                 if (!tab.guard.allows(target)) {
                     tab.reading = null;
-                    view.stopLoading();
+                    stopLoading(tab);
                     blockedNavigation(tab, target, false);
                     return;
                 }
                 rememberAccessSource(tab, target);
                 renderApproval(tab);
                 tab.mainFrameFailed = false;
+                tab.nativeLoadingUrl = url;
+                renderProgress(tab);
                 setStatus(tab, DEFAULT_STATUS);
                 tab.address = tab.privateEntry ? "https://" + BrowserGuard.origin(target) : url;
                 if (isActive(tab) && (tab.privateEntry || !address.hasFocus())) address.setText(tab.address);
@@ -477,6 +490,20 @@ public final class ProtectedBrowserActivity extends Activity {
         loading.setProgress(tab.progress);
         loading.setVisibility(tab.progress < 100
             ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (loadingSpinner != null) loadingSpinner.show(resumed && !isHome(tab) && tab.nativeLoadingUrl != null);
+    }
+
+    private void finishLoading(Tab tab, String url) {
+        if (tab.nativeLoadingUrl == null || url == null
+                || !(url.equals(tab.nativeLoadingUrl) || url.equals(tab.visiblePage))) return;
+        tab.nativeLoadingUrl = null;
+        renderProgress(tab);
+    }
+
+    private void stopLoading(Tab tab) {
+        tab.nativeLoadingUrl = null;
+        tab.web.stopLoading();
+        renderProgress(tab);
     }
 
     private void renderApproval(Tab tab) {
@@ -556,7 +583,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.readerNavigation++;
         tab.picking = false;
         tab.progress = 100;
-        tab.web.stopLoading();
+        stopLoading(tab);
         tab.web.onPause();
         address.clearFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -742,7 +769,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.redirectFlow = null;
         tab.visiblePage = null;
         tab.picking = false;
-        tab.web.stopLoading();
+        stopLoading(tab);
         tab.web.onPause();
         pages.removeView(tab.web);
         tab.web.destroy();
@@ -777,6 +804,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = tabs.active();
         if (tab != null) {
             if (!tab.forcedHome) tab.web.onResume();
+            renderProgress(tab);
             tab.web.updateAutofillImportance();
             if (tab.web.getUrl() != null) commitReading(tab, tab.web, tab.web.getUrl());
             renderNavigation(tab);
@@ -794,6 +822,7 @@ public final class ProtectedBrowserActivity extends Activity {
     @Override protected void onPause() {
         closeFindBar();
         resumed = false;
+        if (loadingSpinner != null) loadingSpinner.show(false);
         refreshFavoriteToolbar();
         Tab tab = tabs.active();
         if (tab != null) {
@@ -1176,6 +1205,12 @@ public final class ProtectedBrowserActivity extends Activity {
         return SavedHomeShortcut.siteForExplicitSave(url);
     }
 
+    private String settledFavoriteSite(Tab tab) {
+        String origin = manualFavoriteSite(tab);
+        if (origin == null || tab == null || tab.progress < 100 || tab.nativeLoadingUrl != null) return null;
+        return SavedHomeShortcut.settledSite(origin, tab.favoriteFinishedPage, tab.visiblePage);
+    }
+
     private boolean screenshotMandatory() {
         Tab tab = tabs.active();
         return tab != null && (authSuspendsReader(tab) || tab.clearOnPublicCommit
@@ -1555,7 +1590,7 @@ public final class ProtectedBrowserActivity extends Activity {
         Tab tab = tabs.active();
         URI target = historyTarget(tab, offset);
         if (target == null) return;
-        tab.web.stopLoading();
+        stopLoading(tab);
         tab.reading = null;
         tab.visiblePage = null;
         tab.readerNavigation++;
@@ -1780,7 +1815,7 @@ public final class ProtectedBrowserActivity extends Activity {
                 tab.visiblePage = null;
                 tab.readerNavigation++;
                 tab.picking = false;
-                tab.web.stopLoading();
+                stopLoading(tab);
                 if (!authorizeTab(tab, offer.target)) return;
                 rememberAccessSource(tab, offer.target);
                 tab.address = "https://" + BrowserGuard.origin(offer.target);
@@ -1867,7 +1902,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.visiblePage = null;
         tab.readerNavigation++;
         tab.picking = false;
-        tab.web.stopLoading();
+        stopLoading(tab);
         if (!authorizeTab(tab, target)) return;
         tab.reading = reading;
         tab.forcedHome = false;
