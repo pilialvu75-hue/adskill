@@ -2,7 +2,7 @@
 // Isolated extension: no content scripts, no headers/bodies, no remote messages, no persistent data.
 // The embedder supplies a single visible ordinary-tab scope after explicit favorite consent.
 let port=null, armed=null, epoch=0, attempts=0, clearing=false;
-const channel="favorite-method-proof";
+const channel="favorite_method_proof";
 const nonceOk=s=>typeof s==="string"&&/^[a-f0-9]{32}$/.test(s);
 const ownOrigin=s=>{
     try {

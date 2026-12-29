@@ -5,9 +5,9 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.aivexus.adskill.beta"
 # Database inserted once, in this ascending ID order. Picker orders newest first.
-ROWS = ("Selected fixture", "Unchecked fixture", "Manual fixture", "Ineligible fixture",
-        "Dotted fixture", "Whole fixture", "Origin fixture", "Split pair fixture",
-        "Generic fixture", "Generic unchecked fixture", "Generic legacy fixture")
+ROWS = ("Generic fixture", "Generic unchecked fixture", "Generic legacy fixture",
+        "Selected fixture", "Unchecked fixture", "Manual fixture", "Ineligible fixture",
+        "Dotted fixture", "Whole fixture", "Origin fixture", "Split pair fixture")
 
 def coords(xml, title):
     if title not in ROWS:

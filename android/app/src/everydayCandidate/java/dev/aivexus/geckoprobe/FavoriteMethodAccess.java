@@ -38,7 +38,7 @@ final class FavoriteMethodAccess {
                             if(disposed||runtime!=owner)return;
                             portal(connected);
                         }
-                    },"favorite-method-proof");
+                    },"favorite_method_proof");
                 },error->stage("EXTENSION_INSTALL_FAILED"));
     }
 
@@ -171,7 +171,7 @@ final class FavoriteMethodAccess {
         clear();
         if(!granting)removeKnownScope();
         revokeWatchdog.removeCallbacksAndMessages(null);
-        if(extension!=null)extension.setMessageDelegate(null,"favorite-method-proof");
+        if(extension!=null)extension.setMessageDelegate(null,"favorite_method_proof");
         extension=null;port=null;runtime=null;listener=null;available=null;
     }
 }

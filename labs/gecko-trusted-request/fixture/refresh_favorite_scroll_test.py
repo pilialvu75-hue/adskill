@@ -1,6 +1,6 @@
 """Closed synthetic picker XML only; does not interact with apps or real content."""
 import unittest
-from refresh_favorite_scroll import PACKAGE, coords
+from refresh_favorite_scroll import PACKAGE, ROWS, coords
 
 def fixture(names, package=PACKAGE, title="Bookmarks", extra=""):
     rows="".join(f'<node package="{package}" text="{name}"/>' for name in names)
@@ -11,11 +11,13 @@ def fixture(names, package=PACKAGE, title="Bookmarks", extra=""):
 
 class ScrollProof(unittest.TestCase):
     def test_down_to_offscreen_older_row(self):
-        xml=fixture(["Generic legacy fixture","Dotted fixture","Manual fixture"])
+        xml=fixture(["Split pair fixture","Dotted fixture","Manual fixture"])
         self.assertEqual(coords(xml,"Selected fixture"),(360,1017,360,390))
     def test_up_to_offscreen_newer_row(self):
         xml=fixture(["Manual fixture","Unchecked fixture","Selected fixture"])
-        self.assertEqual(coords(xml,"Generic fixture"),(360,390,360,1017))
+        self.assertEqual(coords(xml,"Origin fixture"),(360,390,360,1017))
+    def test_keep_actual_legacy_home_tile_with_two_new_site_bookmarks(self):
+        self.assertIn("Dotted fixture",ROWS[-6:])
     def test_refuse_arbitrary_rows_foreign_pickers_or_ambiguity(self):
         names=["Manual fixture","Unchecked fixture","Selected fixture"]
         xml=fixture(names)
@@ -25,7 +27,7 @@ class ScrollProof(unittest.TestCase):
         self.assertIsNone(coords(fixture(names,title="Other window"),"Generic fixture"))
         self.assertIsNone(coords(fixture(["Selected fixture","Manual fixture"]),"Generic fixture"))
         self.assertIsNone(coords(fixture(names,extra=f'<node package="{PACKAGE}" class="android.widget.ListView" scrollable="true"/>'),"Generic fixture"))
-        self.assertIsNone(coords(fixture(["Generic legacy fixture","Dotted fixture","Manual fixture"]),"Generic fixture"))
+        self.assertIsNone(coords(fixture(["Split pair fixture","Dotted fixture","Manual fixture"]),"Whole fixture"))
 
 if __name__=="__main__":
     unittest.main()

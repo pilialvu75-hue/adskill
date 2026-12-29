@@ -27,7 +27,7 @@ function fixture(failCleanup=false){
         remove:async detail=>{removals.push(JSON.parse(JSON.stringify(detail)));
             permissions=permissions.filter(p=>!detail.permissions.includes(p));
             origins=origins.filter(o=>!detail.origins.includes(o));return true;}
-    },runtime:{connectNative:name=>{assert.equal(name,'favorite-method-proof');return port;}}};
+    },runtime:{connectNative:name=>{assert.equal(name,'favorite_method_proof');assert.match(name,/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/);return port;}}};
     vm.runInNewContext(source,{browser,URL,TextEncoder,Uint8Array,crypto:crypto.webcrypto,
         setTimeout:(fn,ms)=>{timers.set(++counter,fn);return counter;},clearTimeout:id=>timers.delete(id)});
     const grant=(...hosts)=>{permissions.push('webRequest');origins=hosts;};

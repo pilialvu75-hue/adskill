@@ -287,6 +287,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       CREATE TABLE migrations(name TEXT PRIMARY KEY NOT NULL);
       INSERT INTO migrations VALUES('legacy_preferences');
       INSERT INTO bookmarks(url, title, title_search) VALUES
+        ('https://manhuaplus.com/catalogo/collezione-estate/', 'Generic fixture', 'generic fixture'),
+        ('https://manhuaplus.com/catalogo/unchecked-start/', 'Generic unchecked fixture', 'generic unchecked fixture'),
+        ('https://manhuaplus.com/read/legacy-start/', 'Generic legacy fixture', 'generic legacy fixture'),
         ('https://manhuaplus.com/manga/synthetic-reading-series/chapter-1/', 'Selected fixture', 'selected fixture'),
         ('https://manhuaplus.com/manga/unchecked-reading-series/chapter-1/', 'Unchecked fixture', 'unchecked fixture'),
         ('https://manhuaplus.com/read/synthetic-public-guide/', 'Manual fixture', 'manual fixture'),
@@ -294,20 +297,30 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture'),
         ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture'),
         ('https://manhuaplus.com/', 'Origin fixture', 'origin fixture'),
-        ('https://manhuaplus.com/manga/synthetic-split-pair/chapter-542-1/', 'Split pair fixture', 'split pair fixture'),
-        ('https://manhuaplus.com/catalogo/collezione-estate/', 'Generic fixture', 'generic fixture'),
-        ('https://manhuaplus.com/catalogo/unchecked-start/', 'Generic unchecked fixture', 'generic unchecked fixture'),
-        ('https://manhuaplus.com/read/legacy-start/', 'Generic legacy fixture', 'generic legacy fixture');
+        ('https://manhuaplus.com/manga/synthetic-split-pair/chapter-542-1/', 'Split pair fixture', 'split pair fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
   adb -s "$serial" push "$d/saved_links.db" "$dir/databases/saved_links.db"
   adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
   adb -s "$serial" shell restorecon -R "$dir/databases"
-  cat > "$d/selected_favorite_resume_v1.xml" <<'XML'
-<?xml version="1.0" encoding="utf-8" standalone="yes"?>
-<map><boolean name="opt_11" value="true" /><string name="resume_11">https://manhuaplus.com/read/legacy-point/</string></map>
-XML
+  # Resolve the synthetic legacy identity instead of hardcoding its insertion ID.
+  python3 - "$d/saved_links.db" "$d/selected_favorite_resume_v1.xml" <<'PY_LEGACY'
+import sqlite3,sys,xml.etree.ElementTree as ET
+with sqlite3.connect(sys.argv[1]) as db:
+    rows=db.execute("SELECT id FROM bookmarks WHERE url=? AND title=?",
+        ("https://manhuaplus.com/read/legacy-start/","Generic legacy fixture")).fetchall()
+    # The compact native Home shows eight newest bookmarks, including two new site
+    # bookmarks in the prior test. Preserve the genuine Dotted Home shortcut check.
+    newest=db.execute("SELECT title FROM bookmarks ORDER BY id DESC LIMIT 6").fetchall()
+assert len(rows)==1 and rows[0][0]>0
+assert ("Dotted fixture",) in newest
+identity=str(rows[0][0])
+root=ET.Element("map")
+ET.SubElement(root,"boolean",name="opt_"+identity,value="true")
+ET.SubElement(root,"string",name="resume_"+identity).text="https://manhuaplus.com/read/legacy-point/"
+ET.ElementTree(root).write(sys.argv[2],encoding="utf-8",xml_declaration=True)
+PY_LEGACY
   adb -s "$serial" push "$d/selected_favorite_resume_v1.xml" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
   adb -s "$serial" shell chown "$app_uid:$app_uid" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
   adb -s "$serial" shell chmod 600 "$dir/shared_prefs/selected_favorite_resume_v1.xml"
