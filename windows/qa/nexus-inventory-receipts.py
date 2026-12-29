@@ -13,7 +13,8 @@ def verify(server,native):
 DRIVER_STAGES=("Profile","InheritedTransport","Policy","TempPaths","RouteSetup","Digest","ReceiptOpen","ReceiptFormat","ExeOpen","Hash","Mismatch",
     "ProcessStart","NativeHandle","WaitNative","NativeExitUnavailable","NativeExit1","NativeExit2","NativeExitOther","NativeReaped","Reap")
 NATIVE_PHASES=("EnvironmentGuard","IdentityGuard","EnvironmentCreate","NormalControl",
-    "Inventory","PrivateRefusal","Revocation")
+    "Inventory","PrivateRefusal","Revocation",
+    "PrivateReceiptNoResult","PrivateReceiptUnsettled","PrivateReceiptRetired","PrivateReceiptPayload","PrivateReceiptExact","PrivateReceiptPhase","PrivateNoticeCount0","PrivateNoticeCount1","PrivateNoticeCount2","PrivateNoticeCount3","PrivateNoticeCountExtra","PrivateNoticePrefix","PrivateNoticePhase","PrivateProgress","PrivateNoticeFinalPreparing","PrivateNoticeFinalRequestAdmitted","PrivateNoticeFinalResponseAdmitted","PrivateNoticeFinalRetired","PrivateNoticeFinalNativeUnavailable","PrivateNoticeFinalNavigationRefused","PrivateNoticeFinalRequestRefused","PrivateNoticeFinalResponseRefused","PrivateNoticeFinalEncodedResponseRefused","PrivateNoticeFinalFramingRefused","PrivateNoticeFinalBodyRefused","PrivateNoticeFinalPayloadRefused","PrivateNoticeFinalDeadlineOrRevoked","PrivateNoticeFinalSettlementRefused")
 def bounded(path):
     with Path(path).open("rb") as f: data=f.read(4097)
     if len(data)>4096:raise ValueError("fixture receipt too large")

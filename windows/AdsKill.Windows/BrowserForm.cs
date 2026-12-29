@@ -137,6 +137,7 @@ internal sealed class BrowserForm : Form
         if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
             !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
             browser.CurrentInventoryContext() is not { } context) return null;
+        var hint=browser.CurrentInventoryHint();
         var epoch=_nexusTabEpoch;
         bool IsCurrent() {
             try {
@@ -145,10 +146,11 @@ internal sealed class BrowserForm : Form
                     !ReferenceEquals(page.Controls[0],browser)||!_nexusIds.TryGetValue(page,out var liveId)||liveId!=id||
                     browser.CurrentInventoryContext() is not { } current)return false;
                 return ReferenceEquals(current.Environment,context.Environment)&&ReferenceEquals(current.Core,context.Core)&&
-                    current.Parent==context.Parent;
+                    current.Parent==context.Parent &&
+                    (hint is null||browser.CurrentInventoryHint()==hint);
             } catch {return false;}
         }
-        return new(id,IsCurrent,async (ticket,ownerConfirmedSystemNetwork,ownerCancel)=>{
+        return new(id,IsCurrent,async (ticket,ownerConfirmedSystemNetwork,ownerCancel,observer,progress)=>{
             if(!ownerConfirmedSystemNetwork)return null;
             using var revoked=CancellationTokenSource.CreateLinkedTokenSource(ownerCancel);
             bool Current()=>NexusInventorySession.Current(_nexusGroup,ticket,id,LiveNexusTabs,IsCurrent,revoked.Token);
@@ -163,7 +165,7 @@ internal sealed class BrowserForm : Form
             try {
                 watcher.Start();
                 var result=await NexusInventorySession.Read(context.Environment,context.Parent,_nexusGroup,ticket,id,
-                    ownerConfirmedSystemNetwork,LiveNexusTabs,IsCurrent,revoked.Token);
+                    ownerConfirmedSystemNetwork,LiveNexusTabs,IsCurrent,revoked.Token,observer:observer,progress:progress);
                 // Stop checking the pending ticket before its intentional
                 // consumption; tab/source/form events still revoke promptly.
                 watcher.Stop();
@@ -173,7 +175,7 @@ internal sealed class BrowserForm : Form
                 watcher.Stop();_tabs.SelectedIndexChanged-=invalidated;
                 page.Disposed-=invalidated;browser.Disposed-=invalidated;FormClosing-=closing;
             }
-        });
+        },hint);
     }
 
     private void OpenNexus()
@@ -290,6 +292,7 @@ internal sealed class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
+    private bool _inventoryNavigationRedirected;
     private readonly BrowserNavigationStatus _navigationStatus = new();
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
@@ -325,6 +328,14 @@ internal sealed class BrowserTab : UserControl
             !ReferenceEquals(_view.CoreWebView2,core))return null;
         try {
             return !core.Profile.IsInPrivateModeEnabled?new(env,core,Handle):null;
+        } catch {return null;}
+    }
+    internal NexusInventoryHint? CurrentInventoryHint() {
+        if(CurrentInventoryContext() is not { } context)return null;
+        try {
+            return NexusInventoryHint.FromVisible(context.Core.Source,_completedDocument,_address.Text,
+                _lastTopLevelNavigation,!_isBlank&&!_confirmingExternal&&!_confirmingRedirect&&
+                    _externalOffer is null&&HasApprovedDocument(context.Core),_inventoryNavigationRedirected);
         } catch {return null;}
     }
     internal event Action<string>? TitleChanged;
@@ -533,6 +544,8 @@ internal sealed class BrowserTab : UserControl
                 _reopenCandidate = null;
                 _favoriteDocument = null;
                 RefreshFavorite();
+                _inventoryNavigationRedirected=e.IsRedirected||
+                    (_lastTopLevelNavigation==e.NavigationId&&_inventoryNavigationRedirected);
                 _lastTopLevelNavigation = e.NavigationId;
                 if (IsPublicAuditTab && NexusGitHubFile.StartDocument(e.Uri,e.IsRedirected,
                     e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.Cancel) is { } fileRequest)

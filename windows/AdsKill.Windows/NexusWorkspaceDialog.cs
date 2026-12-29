@@ -81,6 +81,10 @@ internal sealed class NexusWorkspaceDialog : Form
         _repo.TextChanged += (_,_) => ResetScopes();
         _role.SelectedIndexChanged += (_,_) => _source.Enabled = _role.SelectedIndex != 0;
         _source.Enabled = false;
+        // Suggest the exact repository for local intent, never grant it.
+        if(_repo.TextLength==0&&_inventorySource?.Invoke() is { } initial&&
+            initial.Hint is { } hint&&initial.Current())
+            _repo.Text=hint.Repository;
         RefreshGroup();
     }
 
@@ -252,8 +256,14 @@ internal sealed class NexusWorkspaceDialog : Form
         var panel=AuditPanel(dialog);
         panel.Controls.Add(AuditLine("Fonte locale: "+NameFor(source.Tab)+". Tre documenti API esatti: repository pubblico, commit immutabile, albero. Nessun contenuto di file letto; repository privati e risposte non verificabili vengono rifiutati."));
         var repo=AuditInput("owner/repository pubblico",140);
-        if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
         var commit=AuditInput("Commit esatto (40 caratteri esadecimali)",40);
+        if(source.Hint is { } hint) {
+            repo.Text=hint.Repository;commit.Text=hint.Commit;
+            panel.Controls.Add(AuditLine("Repository e commit suggeriti dall'indirizzo della scheda visibile. Visibilità pubblica non ancora verificata: controlla i campi e conferma esplicitamente."));
+        } else {
+            if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
+            panel.Controls.Add(AuditLine("Nessun indirizzo immutabile verificabile nella scheda visibile: inserisci repository e commit manualmente."));
+        }
         var recipient=VisibleMemberChoice("Destinatario inventario locale");
         foreach(var id in participants.Where(id=>id!=source.Tab))recipient.Items.Add(new Member(id,NameFor(id)));
         recipient.SelectedIndex=-1;
@@ -265,6 +275,28 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(consent);panel.Controls.Add(network);
         panel.Controls.Add(AuditLine("La lettura usa l'ambiente WebView2 esistente con eventuale proxy di sistema, profilo InPrivate isolato. Non verifica anonimato o Tor: se richiedi Tor o un contesto privato, annulla. Nessun login, copia o invio."));
         var status=AuditLine("Nessuna lettura effettuata.");status.AccessibleName="Esito inventario pubblico";panel.Controls.Add(status);
+        // Keep the existing status identity and exact text. A separate compact
+        // human-readable progress label exposes only a fixed local receipt.
+        var receiptLabel=AuditLine("Verifica: in attesa.");panel.Controls.Add(receiptLabel);
+        const string statusPrefix="Ricevuta inventario locale · NEXUS_INDEX_";
+        void Receipt(string stage) {
+            if(receiptLabel.AccessibleName==statusPrefix+stage)return;
+            receiptLabel.AccessibleName=statusPrefix+stage;
+            receiptLabel.Text=stage switch {
+                "Idle"=>"Verifica: in attesa.",
+                "Click" or "Started"=>"Verifica: controllo autorizzazioni.",
+                "Precondition"=>"Verifica: conferme necessarie.",
+                "Complete"=>"Verifica: tre documenti conclusi.",
+                "Stale" or "SourceRevoked"=>"Verifica: autorizzazione non più valida.",
+                _ when stage.StartsWith("Failed_",StringComparison.Ordinal)=>"Verifica: interrotta.",
+                _ when stage.StartsWith("Pending_",StringComparison.Ordinal)=>"Tempo limite raggiunto; verifica non ancora conclusa. Nessun dato consegnato.",
+                _ when stage.StartsWith("Metadata_",StringComparison.Ordinal)||stage.StartsWith("Progress_Metadata_",StringComparison.Ordinal)=>"Verifica 1/3: repository.",
+                _ when stage.StartsWith("Commit_",StringComparison.Ordinal)||stage.StartsWith("Progress_Commit_",StringComparison.Ordinal)=>"Verifica 2/3: commit.",
+                _ when stage.StartsWith("Tree_",StringComparison.Ordinal)||stage.StartsWith("Progress_Tree_",StringComparison.Ordinal)=>"Verifica 3/3: albero.",
+                _=>"Verifica: in corso."
+            };
+        }
+        Receipt("Idle");
         var start=new Button{Text="Conferma ricerca metadati pubblici",AutoSize=true};
         var open=new Button{Text="Apri inventario locale",AutoSize=true,Enabled=false};
         panel.Controls.Add(Row(start,open,ActionButton("Annulla / chiudi",dialog.Close)));
@@ -274,34 +306,63 @@ internal sealed class NexusWorkspaceDialog : Form
         bool started=false,openPicker=false;
         bool VisibleCurrent()=>!IsDisposed&&!Disposing&&!dialog.IsDisposed&&!dialog.Disposing&&dialog.Visible;
         start.Click+=async (_,_)=>{
+            Receipt("Click");
             if(started||!consent.Checked||!network.Checked||Selected(recipient) is not int target||
                 !source.Current()||!VisibleCurrent()||
                 _group.PrepareRepositoryIndex(source.Tab,target,repo.Text,commit.Text.ToLowerInvariant(),true,_live()) is not { } ticket) {
-                status.Text="Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.";return;
+                status.Text="Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.";
+                Receipt("Precondition");return;
             }
             started=true;start.Enabled=false;repo.Enabled=false;commit.Enabled=false;recipient.Enabled=false;consent.Enabled=false;network.Enabled=false;
-            status.Text="Lettura autorizzata dei soli metadati…";
+            status.Text="Lettura autorizzata dei soli metadati…";Receipt("Started");
             NexusGroup.RepositoryIndexSummary? summary=null;
-            try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token);} catch {}
+            NexusGitHubTreeNativeRunner.Notice? lastNotice=null;
+            var observation=new NexusInventoryObservation();
+            bool ownerFinished=false;
+            using var observationTimer=new System.Windows.Forms.Timer {Interval=250};
+            // Presentation only; the native plan owns its existing deadline and
+            // lease. Never attach/return/cancel/release from this timer.
+            // Reaching the display budget does not identify the cause of an
+            // earlier revocation, nor imply that a controller has not closed.
+            observationTimer.Tick+=(_,_)=>{
+                if(ownerFinished||!VisibleCurrent()){observationTimer.Stop();return;}
+                if(observation.PendingReceipt(Environment.TickCount64) is { } pending)Receipt(pending);
+            };
+            try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token,notice=>{
+                if(ownerFinished)return;
+                lastNotice=notice;
+                if(VisibleCurrent())Receipt(observation.PendingReceipt(Environment.TickCount64)??notice.Phase+"_"+notice.Stage);
+            },progress=>{
+                if(ownerFinished||!VisibleCurrent())return;
+                var code=observation.Observe(progress,Environment.TickCount64);
+                if(code is null)return;
+                Receipt(code);
+                if(progress.Stage==NexusInventoryObservation.Stage.PlanStarted)observationTimer.Start();
+            });} catch {} finally {
+                ownerFinished=true;observation.Finish();observationTimer.Stop();
+            }
             if(!VisibleCurrent()||ownerCancel.IsCancellationRequested||!source.Current()) {
                 if(summary is not null)_group.RollbackRepositoryIndex(ticket);
-                _group.CancelRepositoryIndex(ticket);return;
+                _group.CancelRepositoryIndex(ticket);
+                if(VisibleCurrent())Receipt("SourceRevoked");
+                return;
             }
             if(summary is null||_group.PrepareIndexedInventorySummary(ticket,_live())!=summary) {
                 if(summary is not null)_group.RollbackRepositoryIndex(ticket);
                 _group.CancelRepositoryIndex(ticket);
-                status.Text="Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.";return;
+                status.Text="Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.";
+                Receipt(lastNotice is { } notice?"Failed_"+notice.Phase+"_"+notice.Stage:"Failed_NoNativeNotice");return;
             }
             attached=ticket;
             status.Text=summary.Repository+" · commit "+summary.Commit+"\nTree "+summary.TreeSha+
                 "\n"+summary.Eligible+" candidati eleggibili; "+summary.Directories+" cartelle; esclusi (solo conteggi) "+
                 summary.ExcludedType+"/"+summary.ExcludedPath+"/"+summary.ExcludedSize+
                 ". Zero contenuti letti. Nessun invio o analisi esterna dimostrata.";
-            open.Enabled=true;
+            open.Enabled=true;Receipt("Complete");
         };
         open.Click+=(_,_)=>{
             if(attached is null||_group.PrepareIndexedInventorySummary(attached,_live()) is null) {
-                status.Text="Inventario scaduto.";return;
+                status.Text="Inventario scaduto.";Receipt("Stale");return;
             }
             openPicker=true;dialog.DialogResult=DialogResult.OK;
         };
