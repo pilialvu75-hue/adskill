@@ -765,6 +765,62 @@ foreach (var blockedVideo in new[] {
     unfinished.SetResult("settled");
     Verify(lease.TryBegin(()=>{starts++;return Task.FromResult("next");}) is {IsCompletedSuccessfully:true} && starts==2,
         "Nexus file releases read lease only after true settle");
+    var reentrant=new NexusGitHubFile.ReadFlight<string>();
+    int nestedStarts=0;
+    var originalTask=Task.FromResult("settled");
+    Verify(ReferenceEquals(reentrant.TryBegin(()=>{
+        Verify(reentrant.IsBusy&&reentrant.TryBegin(()=>{nestedStarts++;return originalTask;}) is null,
+            "Nexus flight reserved before reentrant native callback");
+        return originalTask;
+    }),originalTask)&&nestedStarts==0&&!reentrant.IsBusy,
+        "Nexus preserves exact task identity and releases successful synchronous start");
+
+    var concurrent=new NexusGitHubFile.ReadFlight<string>();
+    using(var entered=new ManualResetEventSlim())
+    using(var proceed=new ManualResetEventSlim()) {
+        var native=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starter=Task.Factory.StartNew(()=>concurrent.TryBegin(()=>{
+            entered.Set();
+            if(!proceed.Wait(TimeSpan.FromSeconds(5)))throw new TimeoutException();
+            return native.Task;
+        }));
+        try {
+            Verify(entered.Wait(TimeSpan.FromSeconds(5))&&concurrent.IsBusy&&
+                concurrent.TryBegin(()=>{nestedStarts++;return originalTask;}) is null,
+                "Nexus concurrent reservation cannot overwrite native task before assignment");
+        } finally {proceed.Set();}
+        Verify(ReferenceEquals(starter.GetAwaiter().GetResult(),native.Task)&&concurrent.IsBusy&&nestedStarts==0,
+            "Nexus concurrent winner owns actual task after assignment");
+        native.SetResult("settled");
+        Verify(!concurrent.IsBusy&&!concurrent.IsUncertain,"Nexus successful native task settles concurrency lease");
+    }
+    var thrown=new NexusGitHubFile.ReadFlight<string>();
+    var startFailure=new InvalidOperationException("synthetic start failure");
+    bool sameException=false;
+    try {thrown.TryBegin(()=>throw startFailure);}
+    catch(InvalidOperationException ex) {sameException=ReferenceEquals(ex,startFailure);}
+    Verify(sameException&&thrown.IsUncertain&&thrown.IsBusy&&thrown.TryBegin(()=>originalTask) is null,
+        "Nexus unknown synchronous native start propagates exception and blocks future reads");
+    var faulted=new NexusGitHubFile.ReadFlight<string>();
+    var pendingFault=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var rawFault=faulted.TryBegin(()=>pendingFault.Task);
+    Verify(ReferenceEquals(rawFault,pendingFault.Task)&&faulted.IsBusy&&!faulted.IsUncertain,
+        "Nexus pending asynchronous native task is owned before a fault");
+    var asynchronousFailure=new IOException("synthetic failure");
+    pendingFault.SetException(asynchronousFailure);
+    bool sameFault=false;
+    try {rawFault!.GetAwaiter().GetResult();}
+    catch(IOException ex) {sameFault=ReferenceEquals(ex,asynchronousFailure);}
+    Verify(sameFault&&faulted.IsBusy&&faulted.IsUncertain&&faulted.TryBegin(()=>originalTask) is null,
+        "Nexus faulted native task never exposes availability or loses original exception");
+    var canceledFlight=new NexusGitHubFile.ReadFlight<string>();
+    var pendingCancel=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var rawCancel=canceledFlight.TryBegin(()=>pendingCancel.Task);
+    Verify(ReferenceEquals(rawCancel,pendingCancel.Task)&&canceledFlight.IsBusy&&!canceledFlight.IsUncertain,
+        "Nexus pending asynchronous native task is owned before cancellation");
+    pendingCancel.SetCanceled();
+    Verify(rawCancel!.IsCanceled&&canceledFlight.IsBusy&&canceledFlight.IsUncertain&&canceledFlight.TryBegin(()=>originalTask) is null,
+        "Nexus canceled native task is not proof of settlement");
     const string commit="0123456789abcdef0123456789abcdef01234567";
     var url="https://api.github.com/repos/owner/repo/contents/src/example.cs?ref="+commit;
     var request=NexusGitHubFile.ParseApi(url)!;
@@ -1066,6 +1122,39 @@ foreach (var blockedVideo in new[] {
     Verify(canceledEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.Timeout &&
         SpinWait.SpinUntil(()=>!eventLease.IsBusy,2000) && canceledEventStream.Disposed && canceledEventStream.Reads==0 && eventOpens==5,
         "Nexus canceled response cannot read or publish and actual lease settles");
+
+    var uncertainLease=new NexusGitHubFile.ReadFlight<bool>();
+    var uncertainStream=new NexusFixtureFaultStream(fixtureBytes,false,true);
+    var uncertainEvent=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    uncertainEvent.NavigationCompleted(request,true);
+    Verify(uncertainEvent.BeginResponse(request,fixtureBytes.Length,()=>Task.FromResult<Stream>(uncertainStream),
+        ()=>true,uncertainLease)&&uncertainEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult().Stage==
+        NexusGitHubFile.ReadStage.ResponseDisposeError&&uncertainStream.Disposed&&uncertainLease.IsUncertain&&uncertainLease.IsBusy,
+        "Nexus failed native disposal rejects body and poisons shared lease");
+    int deniedAfterDispose=0;
+    var deniedAfterFault=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+    Verify(!deniedAfterFault.BeginResponse(request,fixtureBytes.Length,()=>{
+        deniedAfterDispose++;return Task.FromResult<Stream>(new MemoryStream(fixtureBytes));
+    },()=>true,uncertainLease)&&deniedAfterFault.Completion.GetAwaiter().GetResult().Stage==NexusGitHubFile.ReadStage.LeaseBusy&&
+        deniedAfterDispose==0,"Nexus no new native event after uncertain disposal");
+
+    var revokedFailureLease=new NexusGitHubFile.ReadFlight<bool>();
+    var revokedFailureOpen=new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var revokedFailureStream=new NexusFixtureFaultStream(fixtureBytes,false,true);
+    var revokedFailureAuthority=true;
+    using var revokedFailureCancel=new CancellationTokenSource();
+    var revokedFailureEvent=new NexusGitHubFile.EventCapture(request,()=>revokedFailureAuthority,revokedFailureCancel.Token);
+    Verify(revokedFailureEvent.BeginResponse(request,fixtureBytes.Length,()=>revokedFailureOpen.Task,()=>true,revokedFailureLease),
+        "Nexus starts authorized open before revocation fixture");
+    revokedFailureAuthority=false;revokedFailureCancel.Cancel();
+    Verify(revokedFailureLease.IsBusy&&!revokedFailureLease.IsUncertain,
+        "Nexus revoked unfinished open is still owned");
+    revokedFailureOpen.SetResult(revokedFailureStream);
+    var revokedFailure=revokedFailureEvent.Completion.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+    Verify(revokedFailure.Stage==NexusGitHubFile.ReadStage.Timeout&&revokedFailure.Json is null&&
+        revokedFailureStream.Disposed&&revokedFailureStream.Reads==0&&revokedFailureLease.IsUncertain&&
+        revokedFailureLease.IsBusy&&revokedFailureLease.TryBegin(()=>Task.FromResult(true)) is null,
+        "Nexus cancellation/revocation cannot mask uncertainty of later failed disposal");
 
     var readyBody=new NexusGitHubFile.ReadOutcome(NexusGitHubFile.ReadStage.Content,fixtureJson);
     using var deliveryDeadline=new CancellationTokenSource();

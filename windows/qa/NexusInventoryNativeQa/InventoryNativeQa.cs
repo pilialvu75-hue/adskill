@@ -37,11 +37,13 @@ internal static class InventoryNativeQa
                 phase=QaPhase.NormalControl;
                 if(!await RunNormalPositiveControl(env,form.Handle)){NoteFailure(phase);return;}
                 phase=QaPhase.Inventory;
-                if(!await Run(env,form.Handle,"fixture/inventory",true)){NoteFailure(phase);return;}
+                if(!VerifyReadExact()||!await VerifyBusyFileLease(env,form.Handle)||!await Run(env,form.Handle,"fixture/inventory",true)){NoteFailure(phase);return;}
                 phase=QaPhase.PrivateRefusal;
                 if(!await Run(env,form.Handle,"fixture/inventory-fail",false)){NoteFailure(phase);return;}
                 phase=QaPhase.Revocation;
                 if(!await Run(env,form.Handle,"fixture/inventory-revoke",true,revokeAfterMetadata:true)){NoteFailure(phase);return;}
+                // Last check leaves the lease intentionally poisoned for this process.
+                if(!await VerifyUncertainFileBlocksInventory(env,form.Handle)||!VerifyUnsettledRetention()){NoteFailure(phase);return;}
                 Console.WriteLine("NEXUS_INDEX_NATIVE_PASS");result=0;
             } catch {NoteFailure(phase);}
             finally {form.Close();}
@@ -123,177 +125,97 @@ internal static class InventoryNativeQa
         } finally {controller.Close();}
     }
 
-    private static bool _operationInUse;
-    private static async Task<bool> Run(CoreWebView2Environment env,IntPtr parent,string repository,bool expected,bool revokeAfterMetadata=false)
-    {
-        if(_operationInUse)return false;
-        _operationInUse=true;
-        using var revoke=new CancellationTokenSource();
-        using var plan=NexusGitHubTreeBrowserPlan.Start(new(repository,Commit,true,false,false,revoke.Token,()=>true));
-        if(plan is null)return false;
-        // Hold one operation across all controllers, including every native
-        // open/read/disposal. If settlement is uncertain, do not release.
-        var settled=true;
-        var count=0;
-        try {
-            while(plan.PrepareDocument() is { } document) {
-                settled=false;
-                var outcome=await ReadDocument(env,parent,plan,document);
-                settled=outcome.Settled;
-                if(!settled)return false;
-                if(!outcome.Accepted)return !expected&&count==0&&outcome.ExactReceiptsNoAdvance&&document.Phase==NexusGitHubTreeBrowserPlan.Phase.Metadata;
-                if(!plan.RetireDocument(document,true,true))return false;
-                count++;
-                if(revokeAfterMetadata&&count==1) {
-                    revoke.Cancel();
-                    return plan.PrepareDocument() is null&&plan.TakeInventory() is null;
-                }
-            }
-            var inventory=plan.TakeInventory();
-            return expected&&count==3&&inventory is {Rows:1,FilesRead:0}&&inventory.Candidates.Count==1;
-        } finally {if(settled)_operationInUse=false;}
+    private sealed class OffsetZeroStream(byte[] bytes) : MemoryStream(bytes) {
+        public override int Read(byte[] buffer,int offset,int count) {
+            if(offset!=0)throw new NotSupportedException("Synthetic offset-zero stream.");
+            return base.Read(buffer,0,Math.Min(count,17));
+        }
     }
 
-    private sealed record DocumentResult(bool Accepted,bool Settled,bool ExactReceiptsNoAdvance);
-    private static async Task<DocumentResult> ReadDocument(CoreWebView2Environment env,IntPtr parent,
-        NexusGitHubTreeBrowserPlan plan,NexusGitHubTreeBrowserPlan.Document document)
+    private static bool VerifyReadExact() {
+        var bytes=Enumerable.Range(0,65541).Select(i=>(byte)(i%251)).ToArray();
+        using var exact=new OffsetZeroStream(bytes);
+        using var shortBody=new OffsetZeroStream(bytes[..^1]);
+        using var extraBody=new OffsetZeroStream(bytes);
+        return NexusGitHubTreeNativeRunner.ReadExact(exact,bytes.Length,CancellationToken.None)?.SequenceEqual(bytes)==true&&
+            NexusGitHubTreeNativeRunner.ReadExact(shortBody,bytes.Length,CancellationToken.None) is null&&
+            NexusGitHubTreeNativeRunner.ReadExact(extraBody,bytes.Length-1,CancellationToken.None) is null;
+    }
+
+    private static async Task<bool> VerifyBusyFileLease(CoreWebView2Environment env,IntPtr parent)
     {
-        CoreWebView2Controller? controller=null;
-        Task? physicalRead=null;
-        var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var identity=new object();
-        ulong? navigation=null;
-        bool requestSeen=false,reading=false,bodyAccepted=false,navigationAccepted=false,failed=false,closed=false,exactBody=false,exactNavigation=false,exactReceiptsNoAdvance=false;
-        void Fail() {
-            if(failed)return;
-            failed=true;
-            try {plan.Abort();}catch {}
-            done.TrySetResult(false);
-        }
-        void Ready(){if(!failed&&bodyAccepted&&navigationAccepted)done.TrySetResult(true);}
-        bool Live()=>!failed&&!plan.Cancellation.IsCancellationRequested;
-        async Task Read(CoreWebView2WebResourceResponseView response,NexusGitHubTreeBrowserPlan.Response receipt,ulong nav) {
-            Stream? stream=null;
-            byte[]? body=null;
-            bool disposalOk=false;
-            try {
-                stream=await response.GetContentAsync();
-                if(stream is null)return;
-                body=await Task.Run(()=>ReadExact(stream,receipt.DeclaredBytes,plan.Cancellation));
-            } catch {} finally {
-                if(stream is not null)try{stream.Dispose();disposalOk=true;}catch{}
-                if(!disposalOk||body is null||!Live())Fail();
-                else try {
-                    exactBody=true;
-                    bodyAccepted=plan.AcceptBody(receipt,identity,nav,document.ApiUrl,body,true);
-                    // The plan failed to advance despite both exact observations.
-                    // A concurrent deadline can also cause refusal; do not infer why.
-                    if(!bodyAccepted){exactReceiptsNoAdvance=exactNavigation;Fail();}else Ready();
-                } catch {Fail();}
-            }
-        }
-        bool accepted=false;
+        using var revoke=new CancellationTokenSource();
+        var scope=new NexusGitHubTreeBrowserPlan.Scope("fixture/inventory",Commit,true,false,false,revoke.Token,()=>true);
+        var ticket=NexusPublicAuditLease.TryAcquireProfile();
+        if(ticket is null)return false;
         try {
-            var options=env.CreateCoreWebView2ControllerOptions();
-            // A unique disposable InPrivate profile per document, not a
-            // possibly reused normal or earlier audit profile.
-            options.ProfileName="AdsKillNexusQa-"+Guid.NewGuid().ToString("N");
-            options.IsInPrivateModeEnabled=true;
-            controller=await env.CreateCoreWebView2ControllerAsync(parent,options);
-            controller.IsVisible=false;
-            var core=controller.CoreWebView2;
-            if(!Live()||!core.Profile.IsInPrivateModeEnabled||core.Profile.ProfileName!=options.ProfileName)Fail();
-            else {
-                core.Settings.IsScriptEnabled=false;
-                core.Settings.AreHostObjectsAllowed=false;
-                core.Settings.IsWebMessageEnabled=false;
-                core.Settings.AreDevToolsEnabled=false;
-                core.Settings.IsPasswordAutosaveEnabled=false;
-                core.Settings.IsGeneralAutofillEnabled=false;
-                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;Fail();};
-                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;Fail();};
-                core.NewWindowRequested+=(_,e)=>{e.Handled=true;Fail();};
-                core.FrameNavigationStarting+=(_,e)=>{e.Cancel=true;Fail();};
-                core.DownloadStarting+=(_,e)=>{e.Cancel=true;Fail();};
-                core.PermissionRequested+=(_,e)=>{e.State=CoreWebView2PermissionState.Deny;Fail();};
-                core.NavigationStarting+=(_,e)=>{
-                    try {
-                        if(!Live()||navigation is not null||!plan.BindNavigation(document,identity,e.NavigationId,e.Uri,true,e.IsRedirected)) {
-                            e.Cancel=true;Fail();return;
-                        }
-                        navigation=e.NavigationId;
-                    } catch {e.Cancel=true;Fail();}
-                };
-                core.NavigationCompleted+=(_,e)=>{
-                    try {
-                        exactNavigation=Live()&&navigation==e.NavigationId&&core.Source==document.ApiUrl&&e.IsSuccess&&e.HttpStatusCode==200;
-                        navigationAccepted=exactNavigation&&plan.NavigationCompleted(document,identity,e.NavigationId,core.Source,true);
-                        if(!navigationAccepted){exactReceiptsNoAdvance=exactNavigation&&exactBody;Fail();}else Ready();
-                    }catch{Fail();}
-                };
-                core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
-                core.WebResourceRequested+=(_,e)=>{
-                    try {
-                        if(e.Request.Uri==document.ApiUrl&&Live()&&navigation is ulong nav&&!requestSeen&&
-                            !HasCredentials(e.Request.Headers)&&
-                            plan.AllowDocumentRequest(document,identity,nav,e.Request.Uri,e.Request.Method,
-                                e.ResourceContext==CoreWebView2WebResourceContext.Document)) {requestSeen=true;return;}
-                        if(e.Request.Uri==document.ApiUrl)Fail();
-                    }catch{Fail();}
-                    e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
-                };
-                core.WebResourceResponseReceived+=(_,e)=>{
-                    try {
-                        if(e.Request.Uri!=document.ApiUrl)return; // denied subresources never admitted
-                        // This post-response presence check observes committed
-                        // headers, not pre-wire anonymity. Server-side fixed
-                        // boolean receipts are required in the closed fixture.
-                        if(!Live()||!requestSeen||reading||navigation is not ulong nav||HasCredentials(e.Request.Headers)) {Fail();return;}
-                        var headers=e.Response.Headers;
-                        if(!Single(headers,"Content-Type",out var type)||!Single(headers,"Content-Length",out var length)||
-                            !Single(headers,"Content-Encoding",out var encoding)) {Fail();return;}
-                        var receipt=plan.AdmitResponse(document,identity,nav,e.Request.Uri,e.Request.Method,e.Response.StatusCode,
-                            true,type,length,encoding,headers.Contains("Transfer-Encoding"));
-                        if(receipt is null){Fail();return;}
-                        reading=true;
-                        physicalRead=Read(e.Response,receipt,nav);
-                    }catch{Fail();}
-                };
-                if(Live())core.Navigate(document.ApiUrl);
-                try {accepted=await done.Task.WaitAsync(plan.Cancellation);}catch(OperationCanceledException){Fail();}
-            }
-        } catch {Fail();}
-        finally {
-            // Actual pending native open/read remains owned even after deadline.
-            // No second controller until stream disposal and Close returned.
-            // A hung native operation belongs to the disposable runner watchdog.
-            if(physicalRead is not null)try{await physicalRead;}catch{Fail();}
-            if(controller is not null)try{controller.Close();closed=true;}catch{Fail();}
-        }
-        // Close is not attestation of shared browser-process/network drain.
-        // On unknown state fail closed; this QA result cannot activate production.
-        return new(accepted&&!failed&&Live()&&closed,closed&&(physicalRead is null||physicalRead.IsCompletedSuccessfully),exactReceiptsNoAdvance);
+            var blocked=await NexusGitHubTreeNativeRunner.Run(env,parent,scope);
+            if(blocked.Inventory is not null||blocked.RetiredDocuments!=0||NexusPublicAuditLease.TryAcquireProfile() is not null)return false;
+        } finally {NexusPublicAuditLease.ReleaseProfile(ticket);}
+        var next=NexusPublicAuditLease.TryAcquireProfile();
+        if(next is null)return false;
+        try {
+            // The former owner's stale ticket cannot unlock the new owner.
+            if(NexusPublicAuditLease.ReleaseProfile(ticket)||NexusPublicAuditLease.ReleaseProfile(new NexusPublicAuditLease.ProfileTicket())||
+                NexusPublicAuditLease.TryAcquireProfile() is not null)return false;
+        } finally {NexusPublicAuditLease.ReleaseProfile(next);}
+        var pending=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var actual=NexusPublicAuditLease.FileRead.TryBegin(()=>pending.Task);
+        if(!ReferenceEquals(actual,pending.Task))return false;
+        try {
+            var blocked=await NexusGitHubTreeNativeRunner.Run(env,parent,scope);
+            if(blocked.Inventory is not null||blocked.RetiredDocuments!=0||!NexusPublicAuditLease.FileRead.IsBusy)return false;
+            var free=NexusPublicAuditLease.TryAcquireProfile();
+            if(free is null||!NexusPublicAuditLease.ReleaseProfile(free))return false;
+        } finally {pending.TrySetResult(true);}
+        return !NexusPublicAuditLease.FileRead.IsBusy;
     }
-    private static bool HasCredentials(CoreWebView2HttpRequestHeaders headers)=>
-        headers.Contains("Cookie")||headers.Contains("Authorization")||headers.Contains("Proxy-Authorization");
-    private static bool Single(CoreWebView2HttpResponseHeaders headers,string name,out string? value) {
-        value=null;
-        if(!headers.Contains(name))return true;
-        using var iter=headers.GetHeaders(name);
-        if(!iter.MoveNext())return false;
-        var item=iter.Current;
-        if(!string.Equals(item.Key,name,StringComparison.OrdinalIgnoreCase)||iter.MoveNext())return false;
-        value=item.Value;return true;
-    }
-    private static byte[]? ReadExact(Stream stream,int declared,CancellationToken cancel) {
-        var bytes=new byte[declared];int count=0;
-        while(count<bytes.Length) {
-            cancel.ThrowIfCancellationRequested();
-            var n=stream.Read(bytes,count,bytes.Length-count);
-            if(n<=0||n>bytes.Length-count)return null;
-            count+=n;
+
+    private sealed class DisposeFaultStream(byte[] bytes) : MemoryStream(bytes) {
+        protected override void Dispose(bool disposing) {
+            base.Dispose(disposing);
+            if(disposing)throw new IOException("Synthetic disposal failure.");
         }
-        cancel.ThrowIfCancellationRequested();
-        return stream.ReadByte()==-1?bytes:null;
+    }
+
+    private static async Task<bool> VerifyUncertainFileBlocksInventory(CoreWebView2Environment env,IntPtr parent) {
+        // No network: invoke the same file EventCapture/ReadFlight with a
+        // synthetic native stream whose disposal outcome is uncertain.
+        var request=NexusGitHubFile.ParseApi("https://api.github.com/repos/fixture/inventory/contents/fixture.txt?ref="+Commit);
+        if(request is null)return false;
+        var stream=new DisposeFaultStream([1,2,3]);
+        var file=new NexusGitHubFile.EventCapture(request,()=>true,CancellationToken.None);
+        file.NavigationCompleted(request,true);
+        if(!file.BeginResponse(request,3,()=>Task.FromResult<Stream>(stream),()=>true,NexusPublicAuditLease.FileRead))return false;
+        var failed=await file.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        if(failed.Stage!=NexusGitHubFile.ReadStage.ResponseDisposeError||failed.Json is not null||
+            !NexusPublicAuditLease.FileRead.IsUncertain||!NexusPublicAuditLease.FileRead.IsBusy)return false;
+        using var revoke=new CancellationTokenSource();
+        var blocked=await NexusGitHubTreeNativeRunner.Run(env,parent,new("fixture/inventory",Commit,true,false,false,revoke.Token,()=>true));
+        // The unchanged server receipt also fails if this ever opens a new document.
+        return blocked.Settled&&blocked.Inventory is null&&blocked.RetiredDocuments==0;
+    }
+
+    private static bool VerifyUnsettledRetention()
+    {
+        var ticket=NexusPublicAuditLease.TryAcquireProfile();
+        if(ticket is null)return false;
+        NexusPublicAuditLease.ReleaseInventoryProfileIfSettled(ticket,false);
+        return NexusPublicAuditLease.TryAcquireProfile() is null;
+    }
+
+    private static async Task<bool> Run(CoreWebView2Environment env,IntPtr parent,string repository,bool expected,bool revokeAfterMetadata=false)
+    {
+        using var revoke=new CancellationTokenSource();
+        var result=await NexusGitHubTreeNativeRunner.Run(env,parent,new(repository,Commit,true,false,false,revoke.Token,()=>true),
+            count=>{
+                if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
+                if(revokeAfterMetadata&&count==1)revoke.Cancel();
+            });
+        if(!result.Settled)return false;
+        if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.RefusedPhase is null;
+        if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.ExactReceiptsNoAdvance&&
+            result.RefusedPhase==NexusGitHubTreeBrowserPlan.Phase.Metadata;
+        return result.RetiredDocuments==3&&result.Inventory is {Rows:1,FilesRead:0} inventory&&inventory.Candidates.Count==1;
     }
 }

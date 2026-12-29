@@ -254,14 +254,14 @@ internal sealed class BrowserTab : UserControl
     private GitHubFileDocument? _gitHubFileDocument, _gitHubFileCandidate;
     // Native open/read lease is shared even if a timed-out isolated tab closes.
     // Never open a second stream while the original native I/O is still pending.
-    private static readonly NexusGitHubFile.ReadFlight<bool> _gitHubFileRead = new();
+    private static readonly NexusGitHubFile.ReadFlight<bool> _gitHubFileRead = NexusPublicAuditLease.FileRead;
     private readonly NexusGitHubFile.ResponseReceipt<object> _publicResponse = new();
     private NexusGitHubFile.EventCapture? _publicCapture;
     private CancellationTokenSource? _publicCaptureCancellation;
     private readonly NexusGitHubFile.Request? _publicFileRequest;
     private bool _publicProfileReady,_publicNavigationSent,_publicNavigationAccepted,_publicDocumentRequestSeen,_publicAuthBlocked,_publicCaptureAttempted;
-    private static int _publicProfileInUse;
-    private bool _ownsPublicProfile,_publicInitializing;
+    private NexusPublicAuditLease.ProfileTicket? _publicProfileTicket;
+    private bool _publicInitializing;
     internal bool IsPublicAuditTab => _publicFileRequest is not null;
 
     internal sealed record GitHubFileDocument(NexusGitHubFile.Request Request, ulong NavigationId);
@@ -355,9 +355,9 @@ internal sealed class BrowserTab : UserControl
     }
 
     private void ReleasePublicProfile() {
-        if (_ownsPublicProfile && !_publicInitializing) {
-            _ownsPublicProfile=false;
-            Interlocked.Exchange(ref _publicProfileInUse,0);
+        if (_publicProfileTicket is { } ticket && !_publicInitializing) {
+            _publicProfileTicket=null;
+            NexusPublicAuditLease.ReleaseProfile(ticket);
         }
     }
 
@@ -369,10 +369,11 @@ internal sealed class BrowserTab : UserControl
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             if (IsDisposed || Disposing) return;
             if (IsPublicAuditTab) {
-                if (Interlocked.CompareExchange(ref _publicProfileInUse,1,0)!=0) {
+                var ticket=NexusPublicAuditLease.TryAcquireProfile();
+                if (ticket is null) {
                     _status.Text="Chiudi l'altra scheda audit pubblica.";return;
                 }
-                _ownsPublicProfile=true;_publicInitializing=true;
+                _publicProfileTicket=ticket;_publicInitializing=true;
                 var options=env.CreateCoreWebView2ControllerOptions();
                 options.ProfileName=NexusGitHubFile.IsolatedProfileName;
                 options.IsInPrivateModeEnabled=true;
