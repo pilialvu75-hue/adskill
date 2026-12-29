@@ -129,10 +129,23 @@ public static class SavedSitesSmoke {
         UIntPtr result;
         return TextIn(edit,0x000C,UIntPtr.Zero,text,2,500,out result)!=IntPtr.Zero && result!=UIntPtr.Zero;
     }
-    public static int ComboCount(IntPtr combo) {
+    public static int ListCount(IntPtr list) {
         UIntPtr result;
-        if (Number(combo,0x0146,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
         return unchecked((int)result.ToUInt64());
+    }
+    public static int ListIndex(IntPtr list) {
+        UIntPtr result;
+        if (Number(list,0x0188,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -2;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static string ListText(IntPtr list, int index) {
+        if (index<0 || index>=ListCount(list)) return "";
+        UIntPtr result;
+        if (Number(list,0x018A,(UIntPtr)(uint)index,IntPtr.Zero,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        var b=new StringBuilder(256);
+        if (TextOut(list,0x0189,(UIntPtr)(uint)index,b,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        return b.ToString();
     }
     public static bool SelectOnlyItem(IntPtr list) {
         UIntPtr n;
@@ -368,12 +381,19 @@ Add-Type -TypeDefinition $native
         } $name
         return (Find-NexusControl $parent $name)
     }
-    function First-NexusChoice([IntPtr]$parent,[string]$name) {
-        $node=Focus-NexusControl $parent $name
-        [Windows.Forms.SendKeys]::SendWait('%{DOWN}{HOME}{ENTER}')
+    function First-NexusListChoice([IntPtr]$parent,[string]$name) {
+        $node=Find-NexusControl $parent $name
+        if (!$node -or !$node.Current.NativeWindowHandle) {throw ("Missing list "+$name)}
         $handle=[IntPtr]$node.Current.NativeWindowHandle
-        $null=Wait-Until { $handle -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($handle).StartsWith('Scheda ') } ('selected '+$name)
-        return [SavedSitesSmoke]::Text($handle)
+        if ([SavedSitesSmoke]::ListCount($handle) -lt 1) {throw ("Empty list "+$name)}
+        if ($name -ceq "Destinatario audit" -and [SavedSitesSmoke]::ListIndex($handle) -ne -1) {
+            throw "Audit recipient must default unselected"
+        }
+        $node=Focus-NexusControl $parent $name
+        $handle=[IntPtr]$node.Current.NativeWindowHandle
+        [Windows.Forms.SendKeys]::SendWait('{HOME}')
+        $null=Wait-Until { [SavedSitesSmoke]::ListIndex($handle) -eq 0 -and [SavedSitesSmoke]::ListText($handle,0).StartsWith('Scheda ') } ('selected '+$name)
+        return [SavedSitesSmoke]::ListText($handle,0)
     }
     function Check-Nexus([IntPtr]$parent,[string]$name) {
         $null=Wait-Until {$node=Find-NexusControl $parent $name; return ($node -and $node.Current.IsEnabled)} ('enabled '+$name)
@@ -406,12 +426,12 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Applica gruppo'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'two live qualification tabs applied'
     $memberCombo=Find-NexusControl $nexus 'Scheda partecipante'
-    if (!$memberCombo -or [SavedSitesSmoke]::ComboCount([IntPtr]$memberCombo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two Nexus tabs'}
-    $fakeRecipient=First-NexusChoice $nexus 'Scheda partecipante'
+    if (!$memberCombo -or [SavedSitesSmoke]::ListCount([IntPtr]$memberCombo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two Nexus tabs'}
+    $fakeRecipient=First-NexusListChoice $nexus 'Scheda partecipante'
     Set-NexusFileInput $nexus 'Etichetta personalizzata' 'QA preview only'
     Invoke-Ui $nexus 'Salva nome personalizzato'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'local QA recipient label saved'
-    $fakeRecipient=First-NexusChoice $nexus 'Scheda partecipante'
+    $fakeRecipient=First-NexusListChoice $nexus 'Scheda partecipante'
     if (!$fakeRecipient.EndsWith(' · QA preview only')) {throw 'Expected exact local QA recipient'}
     Set-NexusFileInput $nexus 'Repository esatto' $liveRepo
     Invoke-Ui $nexus 'Leggi intenti locali'
@@ -421,7 +441,7 @@ Add-Type -TypeDefinition $native
     if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Premature clipboard change'}
     Invoke-Ui $nexus 'Audit file GitHub pubblico'
     $audit=Window 'Audit file GitHub · un solo destinatario'
-    $chosen=First-NexusChoice $audit 'Destinatario audit'
+    $chosen=First-NexusListChoice $audit 'Destinatario audit'
     if ($chosen -cne $fakeRecipient) {throw 'Selected recipient changed'}
     Invoke-Ui $audit 'Leggi questo file (max 8 KiB)'
     $null=Wait-Until {[SavedSitesSmoke]::Child($audit,'STATIC','Conferma il file pubblico e seleziona un destinatario autorizzato; verifica la scheda.') -ne [IntPtr]::Zero} 'live capture without consent denied'
