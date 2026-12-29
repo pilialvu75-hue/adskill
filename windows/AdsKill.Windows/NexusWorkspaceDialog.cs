@@ -11,6 +11,7 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly Func<IReadOnlyList<int>> _live;
     private readonly Func<int, bool> _open;
     private readonly Func<NexusGitHubFile.Source?>? _fileSource;
+    private readonly Func<NexusInventorySource?>? _inventorySource;
     internal NexusGitHubFile.Request? RequestedPublicFileLink { get; private set; }
     private readonly CheckedListBox _tabs = new() { Width = 650, Height = 85, CheckOnClick = true, AccessibleName = "Schede del gruppo" };
     private readonly ListBox _member = VisibleMemberChoice("Scheda partecipante");
@@ -29,9 +30,9 @@ internal sealed class NexusWorkspaceDialog : Form
     private const string Warning = "Solo contenuto scelto da te. Non inserire credenziali o dati privati. Il copia usa gli appunti di sistema: nessun invio o incollaggio automatico.";
 
     internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open,
-        Func<NexusGitHubFile.Source?>? fileSource = null)
+        Func<NexusGitHubFile.Source?>? fileSource = null,Func<NexusInventorySource?>? inventorySource=null)
     {
-        _group = group; _live = live; _open = open; _fileSource=fileSource;
+        _group = group; _live = live; _open = open; _fileSource=fileSource;_inventorySource=inventorySource;
         Text = "AIVEXUS Nexus"; Width = 735; Height = 760; MinimumSize = new(700,500);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
@@ -57,9 +58,10 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Row(ActionButton("Salva intenti in memoria", SaveIntents),ActionButton("Revoca tutto", RevokeIntents)));
         panel.Controls.Add(Row(ActionButton("Audit a due (manuale)", OpenAudit)));
         if (_fileSource is not null) panel.Controls.Add(Row(ActionButton("Audit file GitHub pubblico", OpenPublicFileAudit)));
-        // The metadata index is not connected to a qualified browser route.
-        // Never start a direct request from a normal or proxy/Tor session.
-        panel.Controls.Add(Line("Elenco repository non ancora disponibile: trasporto isolato dei metadati da verificare. Nessuna connessione diretta che possa aggirare proxy o Tor. L'audit per singolo file resta disponibile."));
+        if (_inventorySource is not null) {
+            panel.Controls.Add(Line("Inventario pubblico: solo metadati, stessa rete di sistema del browser; nessun invio o accesso privato."));
+            panel.Controls.Add(Row(ActionButton("Inventario GitHub pubblico",OpenRepositoryInventory)));
+        }
         panel.Controls.Add(Row(ActionButton("Audit multifile · lotto", OpenFileBatch)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
@@ -234,6 +236,80 @@ internal sealed class NexusWorkspaceDialog : Form
         Text = title, Width = 705, Height = height, MinimumSize = new(675,420),
         StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false
     };
+    private void OpenRepositoryInventory() {
+        var source=_inventorySource?.Invoke();
+        if(source is null||!source.Current()) {
+            Info("Apri una scheda normale inizializzata del browser. Non usare una scheda audit o privata.");return;
+        }
+        if(_group.HasFileBatch(_live())||_group.PrepareIndexedBrowsePage(0,null,0,_live()) is not null) {
+            Info("Apri Audit multifile per continuare il lotto o svuotare esplicitamente l'inventario già presente.");return;
+        }
+        var participants=_group.Participants(_live());
+        if(!participants.Contains(source.Tab)||participants.Count<2) {
+            Info("Includi nel gruppo la scheda normale attiva e un destinatario distinto. Abilita Lettura/audit per il repository esatto sul destinatario.");return;
+        }
+        using var dialog=AuditWindow("Inventario GitHub pubblico · solo metadati",690);
+        var panel=AuditPanel(dialog);
+        panel.Controls.Add(AuditLine("Fonte locale: "+NameFor(source.Tab)+". Tre documenti API esatti: repository pubblico, commit immutabile, albero. Nessun contenuto di file letto; repository privati e risposte non verificabili vengono rifiutati."));
+        var repo=AuditInput("owner/repository pubblico",140);
+        if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
+        var commit=AuditInput("Commit esatto (40 caratteri esadecimali)",40);
+        var recipient=VisibleMemberChoice("Destinatario inventario locale");
+        foreach(var id in participants.Where(id=>id!=source.Tab))recipient.Items.Add(new Member(id,NameFor(id)));
+        recipient.SelectedIndex=-1;
+        panel.Controls.Add(repo);panel.Controls.Add(commit);
+        panel.Controls.Add(AuditLine("Scegli un destinatario distinto con intento Lettura/audit per questo repository. L'etichetta non è una identità verificata."));
+        panel.Controls.Add(recipient);
+        var consent=new CheckBox{Text="Confermo repository pubblico e commit esatto; nessun dato privato.",AutoSize=true};
+        var network=new CheckBox{Text="Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.",AutoSize=true};
+        panel.Controls.Add(consent);panel.Controls.Add(network);
+        panel.Controls.Add(AuditLine("La lettura usa l'ambiente WebView2 esistente con eventuale proxy di sistema, profilo InPrivate isolato. Non verifica anonimato o Tor: se richiedi Tor o un contesto privato, annulla. Nessun login, copia o invio."));
+        var status=AuditLine("Nessuna lettura effettuata.");status.AccessibleName="Esito inventario pubblico";panel.Controls.Add(status);
+        var start=new Button{Text="Conferma ricerca metadati pubblici",AutoSize=true};
+        var open=new Button{Text="Apri inventario locale",AutoSize=true,Enabled=false};
+        panel.Controls.Add(Row(start,open,ActionButton("Annulla / chiudi",dialog.Close)));
+        using var ownerCancel=new CancellationTokenSource();
+        dialog.FormClosing+=(_,_)=>{try{ownerCancel.Cancel();}catch(AggregateException){}};
+        NexusGroup.RepositoryIndexTicket? attached=null;
+        bool started=false,openPicker=false;
+        bool VisibleCurrent()=>!IsDisposed&&!Disposing&&!dialog.IsDisposed&&!dialog.Disposing&&dialog.Visible;
+        start.Click+=async (_,_)=>{
+            if(started||!consent.Checked||!network.Checked||Selected(recipient) is not int target||
+                !source.Current()||!VisibleCurrent()||
+                _group.PrepareRepositoryIndex(source.Tab,target,repo.Text,commit.Text.ToLowerInvariant(),true,_live()) is not { } ticket) {
+                status.Text="Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.";return;
+            }
+            started=true;start.Enabled=false;repo.Enabled=false;commit.Enabled=false;recipient.Enabled=false;consent.Enabled=false;network.Enabled=false;
+            status.Text="Lettura autorizzata dei soli metadati…";
+            NexusGroup.RepositoryIndexSummary? summary=null;
+            try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token);} catch {}
+            if(!VisibleCurrent()||ownerCancel.IsCancellationRequested||!source.Current()) {
+                if(summary is not null)_group.RollbackRepositoryIndex(ticket);
+                _group.CancelRepositoryIndex(ticket);return;
+            }
+            if(summary is null||_group.PrepareIndexedInventorySummary(ticket,_live())!=summary) {
+                if(summary is not null)_group.RollbackRepositoryIndex(ticket);
+                _group.CancelRepositoryIndex(ticket);
+                status.Text="Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.";return;
+            }
+            attached=ticket;
+            status.Text=summary.Repository+" · commit "+summary.Commit+"\nTree "+summary.TreeSha+
+                "\n"+summary.Eligible+" candidati eleggibili; "+summary.Directories+" cartelle; esclusi (solo conteggi) "+
+                summary.ExcludedType+"/"+summary.ExcludedPath+"/"+summary.ExcludedSize+
+                ". Zero contenuti letti. Nessun invio o analisi esterna dimostrata.";
+            open.Enabled=true;
+        };
+        open.Click+=(_,_)=>{
+            if(attached is null||_group.PrepareIndexedInventorySummary(attached,_live()) is null) {
+                status.Text="Inventario scaduto.";return;
+            }
+            openPicker=true;dialog.DialogResult=DialogResult.OK;
+        };
+        dialog.ShowDialog(this);ClearAuditText(panel);
+        if(openPicker&&attached is not null&&_group.PrepareIndexedInventorySummary(attached,_live()) is not null)
+            OpenFileBatch();
+    }
+
     private void PreparePublicFileLink() {
         using var setup=AuditWindow("Apri un file GitHub pubblico · riferimento esatto",460);
         var panel=AuditPanel(setup);

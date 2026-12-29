@@ -211,34 +211,45 @@ internal static class InventoryNativeQa
         if(!group.Select([1,2],live)||!group.ReplaceIntents(2,repository,[NexusGroup.Scope.AuditRead],live))return false;
         var binding=group.PrepareRepositoryIndex(1,2,repository,Commit,true,live);
         if(binding is null)return false;
-        var result=await NexusGitHubTreeNativeRunner.Run(env,parent,new(repository,Commit,true,false,false,revoke.Token,
-            ()=>group.RepositoryIndexCurrent(binding,live)),
+        var noConsent=await NexusInventorySession.Read(env,parent,group,binding,1,false,()=>live,()=>true,revoke.Token);
+        var denied=await NexusInventorySession.Read(env,parent,group,binding,3,true,()=>live,()=>true,revoke.Token);
+        if(noConsent is not null||denied is not null)return false;
+        var result=await NexusInventorySession.Read(env,parent,group,binding,1,true,()=>live,()=>true,revoke.Token,
             count=>{
                 if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
                 if(revokeAfterMetadata&&count==1){group.RevokeIntents(2,repository,live);revoke.Cancel();}
-            },binding);
-        if(!result.Settled)return false;
+            });
+        if(result is null||!result.Settled)return false;
         if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null;
         if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.Receipt is null&&result.ExactReceiptsNoAdvance&&
             result.RefusedPhase==NexusGitHubTreeBrowserPlan.Phase.Metadata;
         if(result.RetiredDocuments!=3||result.Inventory is not {Rows:3,FilesRead:0,Directories:1} inventory||
             inventory.Candidates.Count!=2||result.Receipt is null)return false;
-        return VerifyLocalIndexedBatch(group,binding,result.Receipt,inventory,live);
+        return VerifyLocalIndexedBatch(group,binding,result,inventory,live,revoke.Token);
     }
     // Actual closed native metadata receipt; synthetic local file evidence
     // exercises the pure group guards only. No fourth native request or copy.
     private static bool VerifyLocalIndexedBatch(NexusGroup group,NexusGroup.RepositoryIndexTicket binding,
-        NexusGitHubTreeNativeRunner.InventoryReceipt receipt,NexusGitHubTreeIndex.Index inventory,int[] live)
+        NexusGitHubTreeNativeRunner.Outcome result,NexusGitHubTreeIndex.Index inventory,int[] live,CancellationToken revoked)
     {
+        if(result.Receipt is not { } receipt||!NexusGitHubTreeNativeRunner.VerifySessionLateCancellationForQa(inventory,live))return false;
+        using var foreign=new CancellationTokenSource();
+        if(NexusInventorySession.TryAttach(result,group,binding,1,()=>live,()=>true,foreign.Token) is not null)return false;
         var item=inventory.Candidates.Single(entry=>entry.Path=="example.cs");
         var second=inventory.Candidates.Single(entry=>entry.Path=="src/guide.md");
         var other=new NexusGroup();
         if(!other.Select([1,2],live)||!other.ReplaceIntents(2,binding.Repository,[NexusGroup.Scope.AuditRead],live)||
             other.AttachRepositoryIndex(binding,receipt,live)||
             group.AttachRepositoryIndex(binding with {},receipt,live)||
-            !group.AttachRepositoryIndex(binding,receipt,live)||group.AttachRepositoryIndex(binding,receipt,live)||
+            NexusInventorySession.TryAttach(result,group,binding,3,()=>live,()=>true,revoked) is not null||
+            NexusInventorySession.TryAttach(result,group,binding,1,()=>live,()=>true,revoked) is not {Eligible:2,LocallyVerified:0}||
+            group.AttachRepositoryIndex(binding,receipt,live)||
+            NexusInventorySession.TryAttach(result,group,binding,1,()=>live,()=>true,revoked) is not null||
+            group.PrepareRepositoryIndex(1,2,binding.Repository,binding.Commit,true,live) is not null||
             group.PrepareIndexedPublicFile(binding,item,false,live) is not null||
             group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:0,CompletedLocalBatches:0})return false;
+        group.RollbackRepositoryIndex(binding with {});
+        if(group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:0})return false;
         var request=group.PrepareIndexedPublicFile(binding,item,true,live);
         if(request is null||request.Commit!=binding.Commit)return false;
         var browse=group.PrepareIndexedBrowsePage(0,null,0,live);
@@ -343,5 +354,26 @@ internal static class InventoryNativeQa
         return group.PrepareIndexedInventorySummary(binding,live) is null&&
             group.PrepareIndexedPublicFile(binding,item,true,live) is null&&
             group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live) is null;
+    }
+}
+
+// This partial is compiled ONLY into the disposable closed native QA executable.
+// No additional native request: exercise the shared attachment boundary with
+// a synthetic receipt from fixture metadata and a canceled original token.
+internal static partial class NexusGitHubTreeNativeRunner
+{
+    internal static bool VerifySessionLateCancellationForQa(NexusGitHubTreeIndex.Index inventory,int[] live) {
+        var group=new NexusGroup();
+        if(!group.Select([1,2],live)||!group.ReplaceIntents(2,inventory.Repository,[NexusGroup.Scope.AuditRead],live))return false;
+        var ticket=group.PrepareRepositoryIndex(1,2,inventory.Repository,inventory.Commit,true,live);
+        if(ticket is null)return false;
+        using var revoked=new CancellationTokenSource();
+        var receipt=IssueInventoryReceipt(ticket,inventory,revoked.Token);
+        if(receipt is null||!group.RepositoryIndexCurrent(ticket,live))return false;
+        var result=new Outcome(inventory,3,null,false,true,receipt);
+        revoked.Cancel();
+        return NexusInventorySession.TryAttach(result,group,ticket,1,()=>live,()=>true,revoked.Token) is null&&
+            group.RepositoryIndexCurrent(ticket,live)&&group.PrepareIndexedInventorySummary(ticket,live) is null&&
+            receipt.Take(ticket) is null;
     }
 }
