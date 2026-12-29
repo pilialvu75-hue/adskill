@@ -17,6 +17,11 @@ on:
       - '.github/workflows/ads-kill-beta26b13-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b12-generic-sign.yml'
       - .github/workflows/ads-kill-beta26b11-generic-sign.yml
+      - android/app/src/main/java/dev/aivexus/adskill/FavoriteAutomaticPoint.java
+      - android/app/src/main/java/dev/aivexus/adskill/FavoriteMethodLease.java
+      - android/app/src/everydayCandidate/java/dev/aivexus/geckoprobe/FavoriteMethodAccess.java
+      - android/app/src/directArm64Assets/favorite-method/**
+      - android/qa/tests/favorite-method-proof.test.cjs
       - android/app/src/main/java/dev/aivexus/adskill/FavoriteResume.java
       - android/app/src/main/java/dev/aivexus/adskill/SavedHomeShortcut.java
       - android/tests/FavoriteSiteFallbackTest.java
@@ -75,6 +80,7 @@ jobs:
           node "$GITHUB_WORKSPACE/android/qa/tests/release-proof-rearm.test.cjs"
           node "$GITHUB_WORKSPACE/android/qa/tests/site-ready-background.test.cjs"
           node "$GITHUB_WORKSPACE/android/qa/tests/site-ready-content.test.cjs"
+          python3 -B refresh_favorite_scroll_test.py
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail
@@ -126,6 +132,8 @@ jobs:
                   "Open split anchor chapter":1, "Next split whole chapter":1,
                   "Read split chapter part":1, "Finish split chapter":1,
                   "Read next split part":1, "Read next split chapter":1,
+                  "Read generic next":1, "Read generic query":1, "Read generic redirect":1,
+                  "Submit generic form":1, "Read unchecked generic next":1, "Read legacy next":2,
               },
           }
           for filename, labels in files.items():

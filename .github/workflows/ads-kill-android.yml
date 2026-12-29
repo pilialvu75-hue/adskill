@@ -73,6 +73,15 @@ jobs:
             android/tests/BrowserTrackerShieldTest.java
           java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.BrowserTrackerShieldTest
           node android/tests/reader-overlay.test.cjs
+          javac -d "$RUNNER_TEMP/adskill-tests" -cp "$RUNNER_TEMP/adskill-tests" \
+            android/app/src/main/java/dev/aivexus/adskill/SavedHomeShortcut.java \
+            android/app/src/main/java/dev/aivexus/adskill/FavoriteAutomaticPoint.java \
+            android/app/src/main/java/dev/aivexus/adskill/FavoriteMethodLease.java \
+            android/tests/FavoriteAutomaticPointTest.java \
+            android/tests/FavoriteMethodLeaseTest.java
+          java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.FavoriteAutomaticPointTest
+          java -cp "$RUNNER_TEMP/adskill-tests" dev.aivexus.adskill.FavoriteMethodLeaseTest
+          node android/qa/tests/favorite-method-proof.test.cjs
       - name: Test Starter Pack diagnostics and original signing checks
         shell: bash
         run: |

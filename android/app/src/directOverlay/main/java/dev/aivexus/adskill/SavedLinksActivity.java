@@ -245,7 +245,9 @@ public final class SavedLinksActivity extends Activity {
         boolean enabled = resume.enabled(entry.id, entry.url);
         boolean automatic = FavoriteResume.readingAnchor(entry.url, resume.destination(entry.id, entry.url)) != null;
         boolean manual = FavoriteResume.safeManualOrigin(entry.url);
-        boolean canResume = enabled && (automatic || manual);
+        boolean genericAvailable=FavoriteResume.canEnableAutomatic(entry.url);
+        boolean generic=resume.automaticEnabled(entry.id,entry.url);
+        boolean canResume=enabled&&(automatic||manual||generic);
         // Normal opening respects the explicit per-favorite switch. The original remains available.
         if (!manage) { labels.add(t("favorites_open")); callbacks.add(() -> openEntry(entry, true)); }
         labels.add(t("favorites_rename")); callbacks.add(() -> rename(entry));
@@ -275,7 +277,20 @@ public final class SavedLinksActivity extends Activity {
         check.setChecked(enabled);
         header.addView(check);
         var detail = new TextView(this);
-        detail.setText(automatic ? "Automatico sui passaggi riconosciuti tra capitoli. Altrimenti, usa «Salva questo punto»."
+        if(genericAvailable) {
+            String scope=FavoriteAutomaticPoint.origin(entry.url);
+            String host=java.net.URI.create(scope).getHost();
+            detail.setText(host+"\n"+favoriteText(this,true,
+                    "Attivando la ripresa consenti a questo preferito di salvare localmente indirizzi leggibili dello stesso sito. Il permesso temporaneo del browser in Gecko verifica solo il metodo delle navigazioni mentre il preferito è attivo. Nessun contenuto, password o invio; le pagine non verificabili non vengono salvate.",
+                    "Activer la reprise autorise ce favori à enregistrer localement les adresses lisibles du même site. L’autorisation temporaire de Gecko vérifie seulement la méthode des navigations lorsque le favori est actif. Aucun contenu, mot de passe ou envoi ; les pages non vérifiables ne sont pas enregistrées.",
+                    "Enabling resume allows this favorite to save readable addresses from the same site locally. Gecko's temporary permission verifies only navigation methods while the favorite is active. No content, passwords or sending; unverifiable pages are not saved.",
+                    "Activar la reanudación permite guardar localmente direcciones legibles del mismo sitio. El permiso temporal de Gecko verifica solo el método de navegación mientras el favorito está activo. Sin contenido, contraseñas ni envíos; las páginas no verificables no se guardan.")
+                +(enabled&&!generic?"\n"+favoriteText(this,true,
+                    "Ripresa precedente attiva: tocca la spunta per scegliere se autorizzare la nuova ripresa senza perdere il punto o disattivarla.",
+                    "Ancienne reprise active : touchez la case pour autoriser la nouvelle reprise sans perdre le point ou la désactiver.",
+                    "Previous resume active: tap the checkbox to authorize the new resume without losing the point, or disable it.",
+                    "Reanudación anterior activa: toca la casilla para autorizar la nueva reanudación sin perder el punto o desactivarla."):""));
+        } else detail.setText(automatic ? "Automatico sui passaggi riconosciuti tra capitoli. Altrimenti, usa «Salva questo punto»."
                 : manual ? "Manuale: usa «Salva questo punto» dal menu della pagina"
                 : "Questo indirizzo non può conservare un punto sicuro; puoi sempre aprire l’originale.");
         header.addView(detail);
@@ -283,7 +298,23 @@ public final class SavedLinksActivity extends Activity {
             .setItems(labels.toArray(String[]::new), (d, which) -> callbacks.get(which).run())
             .setNegativeButton("Annulla", null).create();
         check.setOnCheckedChangeListener((button, checked) -> {
-            if (checked) resume.enableOrReset(entry.id, entry.url);
+            if(!checked&&enabled&&genericAvailable&&!generic){
+                dialog.dismiss();
+                new CaptureDialogBuilder(this)
+                    .setTitle(favoriteText(this,true,"Ripresa per questo sito","Reprise pour ce site","Resume for this site","Reanudación para este sitio"))
+                    .setMessage(detail.getText())
+                    .setPositiveButton(favoriteText(this,true,"Autorizza nuova ripresa","Autoriser la nouvelle reprise","Authorize new resume","Autorizar nueva reanudación"),(d,which)->{
+                        resume.upgradeAutomatic(entry.id,entry.url);refresh();actions(entry);
+                    })
+                    .setNegativeButton(favoriteText(this,true,"Disattiva","Désactiver","Disable","Desactivar"),(d,which)->{
+                        resume.disable(entry.id);refresh();actions(entry);
+                    })
+                    .setNeutralButton(favoriteText(this,true,"Annulla","Annuler","Cancel","Cancelar"),(d,which)->actions(entry))
+                    .show();
+                return;
+            }
+            if(checked&&genericAvailable)resume.enableAutomatic(entry.id,entry.url);
+            else if(checked)resume.enableOrReset(entry.id,entry.url);
             else resume.disable(entry.id);
             dialog.dismiss();
             refresh();
@@ -332,8 +363,9 @@ public final class SavedLinksActivity extends Activity {
             var store = new FavoriteResume(context);
             if (id <= 0 || original == null || destination == null || !store.enabled(id, original)
                     || !java.util.Objects.equals(store.destination(id, original), destination)
-                    || !(FavoriteResume.supported(original) || FavoriteResume.safeManualOrigin(original))) return null;
-            return new FavoriteResume.ReadingSession(id, original, destination);
+                    || !(FavoriteResume.supported(original)||FavoriteResume.safeManualOrigin(original)
+                        ||store.automaticEnabled(id,original)))return null;
+            return new FavoriteResume.ReadingSession(id,original,destination,store.automaticEnabled(id,original),store.revision(id));
         }
         public static FavoriteOpen from(Intent intent) {
             return new FavoriteOpen(intent.getLongExtra(RESUME_FAVORITE, -1),
@@ -344,7 +376,7 @@ public final class SavedLinksActivity extends Activity {
     private static FavoriteOpen selection(Context context, SavedLinkDatabase.Entry entry, boolean resumeRequested) {
         var resume = new FavoriteResume(context);
         boolean eligible = resumeRequested && resume.enabled(entry.id, entry.url)
-                && (FavoriteResume.supported(entry.url) || FavoriteResume.safeManualOrigin(entry.url));
+                && (FavoriteResume.supported(entry.url)||FavoriteResume.safeManualOrigin(entry.url)||resume.automaticEnabled(entry.id,entry.url));
         return eligible ? new FavoriteOpen(entry.id, entry.url, resume.destination(entry.id, entry.url))
                 : new FavoriteOpen(-1, null, entry.url);
     }

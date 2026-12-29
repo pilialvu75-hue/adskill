@@ -38,12 +38,20 @@ class Proxy(socketserver.StreamRequestHandler):
         with TLS.wrap_socket(self.request, server_side=True) as conn, conn.makefile('rb') as src:
             conn.settimeout(8)
             request = src.readline(8192).split()
-            if len(request) != 3 or request[0] != b'GET':
+            if len(request) != 3:
+                return
+            # One closed synthetic empty-form POST, no real site or body capture.
+            qa_post = (line[1] == b'manhuaplus.com:443' and request[0] == b'POST'
+                       and request[1] == b'/catalogo/post-result/')
+            if request[0] != b'GET' and not qa_post:
                 return
             for _ in range(100):
                 row = src.readline(8192)
                 if row == b'\r\n':
                     break
+                if qa_post and (row.lower().startswith(b'transfer-encoding:')
+                        or (row.lower().startswith(b'content-length:') and row.split(b':',1)[1].strip()!=b'0')):
+                    return
             else:
                 return
             path = urlsplit(request[1].decode('ascii', errors='replace')).path
@@ -193,6 +201,17 @@ class Proxy(socketserver.StreamRequestHandler):
                     '/manga/dotted-reading-fixture/chapter-542/': ('BOOK_DOTTED_JUMP', 'Chapter 542', '', ''),
                     '/manga/another-reading-series/chapter-2/': ('BOOK_WRONG_TITLE', 'Other fixture title', '', ''),
                     '/unrelated-fixture/': ('BOOK_UNRELATED', 'Unrelated test page', '', ''),
+                    '/catalogo/collezione-estate/': ('BOOK_GENERIC_FIRST', 'Initial readable page', 'Read generic next', '/news/public-story/'),
+                    '/news/public-story/': ('BOOK_GENERIC_NEXT', 'Next readable page', '', ''),
+                    '/catalogo/query-result/': ('BOOK_GENERIC_QUERY', 'Query route not saved', '', ''),
+                    '/catalogo/redirect-result/': ('BOOK_GENERIC_REDIRECT', 'Redirect route not saved', '', ''),
+                    '/catalogo/post-result/': ('BOOK_GENERIC_POST' if qa_post else 'BOOK_GENERIC_POST_WRONG_METHOD',
+                        'POST route not saved', '', ''),
+                    '/catalogo/unchecked-start/': ('BOOK_GENERIC_UNCHECKED_FIRST', 'Unchecked readable page', 'Read unchecked generic next', '/catalogo/unchecked-next/'),
+                    '/catalogo/unchecked-next/': ('BOOK_GENERIC_UNCHECKED_NEXT', 'Unchecked next readable page', '', ''),
+                    '/read/legacy-start/': ('BOOK_GENERIC_LEGACY_START', 'Previous favorite initial page', '', ''),
+                    '/read/legacy-point/': ('BOOK_GENERIC_LEGACY_POINT', 'Previous saved point', 'Read legacy next', '/read/legacy-next/'),
+                    '/read/legacy-next/': ('BOOK_GENERIC_LEGACY_NEXT', 'Previous favorite next point', '', ''),
                     unchecked + '1/': ('BOOK_UNCHECKED_FIRST', 'Initial unchecked chapter', 'Unchecked next chapter', unchecked + '2/'),
                     unchecked + '2/': ('BOOK_UNCHECKED_SECOND', 'Next unchecked chapter', '', ''),
                 }
@@ -214,6 +233,9 @@ class Proxy(socketserver.StreamRequestHandler):
                     print('BOOK_DOTTED_REDIRECT', flush=True)
                 elif path == dotted + '545/':
                     print('BOOK_DOTTED_FAR', flush=True)
+                if path == '/catalogo/redirect-entry/':
+                    conn.sendall(b'HTTP/1.1 302 Found\r\nLocation: /catalogo/redirect-result/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                    return
                 picked = pages.get(path)
                 if picked is not None:
                     marker, title, action, href = picked
@@ -221,6 +243,10 @@ class Proxy(socketserver.StreamRequestHandler):
                     link = f'<a href="{href}">{action}</a>' if action else ''
                     if path == '/':
                         link += f'<p><a href="{split_anchor}540.6/">Open split anchor chapter</a></p>'
+                    if path == '/news/public-story/':
+                        link += ('<p><a href="/catalogo/query-result/?qa=synthetic">Read generic query</a></p>'
+                                 '<p><a href="/catalogo/redirect-entry/">Read generic redirect</a></p>'
+                                 '<form method="post" action="/catalogo/post-result/"><button type="submit">Submit generic form</button></form>')
                     if path == testbase + '2/':
                         link += '<p><a href="/manga/another-reading-series/chapter-2/">Other title fixture</a></p>'
                     if path == anchored + '542/':

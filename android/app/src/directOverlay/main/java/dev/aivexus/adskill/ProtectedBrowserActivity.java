@@ -1665,7 +1665,8 @@ public final class ProtectedBrowserActivity extends Activity {
         // persist a point while this tab is inactive or its Activity is paused.
         if (!resumed || !isActive(tab) || !url.equals(tab.favoriteFinishedPage)
                 || !url.equals(tab.visiblePage) || !url.equals(view.getUrl())) return;
-        if (!flow.commit(new FavoriteResume(this), url)) tab.reading = null;
+        // Any pending generic navigation was accepted only by ordinaryGet in observeReadingRequest.
+        if (!flow.commit(new FavoriteResume(this), url,true)) tab.reading = null;
     }
 
     private URI activeReaderPage(Tab tab) {
