@@ -13,7 +13,7 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly Func<NexusGitHubFile.Source?>? _fileSource;
     internal NexusGitHubFile.Request? RequestedPublicFileLink { get; private set; }
     private readonly CheckedListBox _tabs = new() { Width = 650, Height = 85, CheckOnClick = true, AccessibleName = "Schede del gruppo" };
-    private readonly ComboBox _member = Choice("Scheda partecipante");
+    private readonly ListBox _member = VisibleMemberChoice("Scheda partecipante");
     private readonly ComboBox _source = Choice("Fonte indicata da te");
     private readonly ComboBox _recipient = Choice("Destinatario manuale");
     private readonly ComboBox _alias = Choice("Etichetta locale");
@@ -43,7 +43,9 @@ internal sealed class NexusWorkspaceDialog : Form
         panel.Controls.Add(Line("Scheda partecipante · etichetta locale"));
         foreach (var a in Enum.GetValues<NexusGroup.Alias>()) _alias.Items.Add(AliasName(a));
         _alias.SelectedIndex = 0;
-        panel.Controls.Add(Row(_member,_alias,ActionButton("Salva etichetta", LabelMember),ActionButton("Apri scheda", OpenMember)));
+        panel.Controls.Add(Line("Seleziona esplicitamente la scheda nella lista, poi configura etichetta o intenti."));
+        panel.Controls.Add(_member);
+        panel.Controls.Add(Row(_alias,ActionButton("Salva etichetta", LabelMember),ActionButton("Apri scheda", OpenMember)));
         panel.Controls.Add(Row(_customLabel,ActionButton("Salva nome personalizzato", LabelCustomMember)));
         panel.Controls.Add(Line("Il nome è solo locale: non usare indirizzi, credenziali o dati privati."));
         panel.Controls.Add(Line("Permessi repository · promemoria locali, nessun accesso GitHub conferito."));
@@ -81,6 +83,9 @@ internal sealed class NexusWorkspaceDialog : Form
     }
 
     private static ComboBox Choice(string label) => new() { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = label };
+    private static ListBox VisibleMemberChoice(string label) => new() {
+        Width = 590, Height = 88, IntegralHeight = false, SelectionMode = SelectionMode.One, AccessibleName = label
+    };
     private static Label Line(string text) => new() { Text = text, AutoSize = true, MaximumSize = new(650,0), Margin = new(3,8,3,3) };
     private static Button ActionButton(string text, Action action) {
         var b = new Button {Text = text, AutoSize = true}; b.Click += (_,_) => action(); return b;
@@ -103,6 +108,7 @@ internal sealed class NexusWorkspaceDialog : Form
     private string NameFor(int id) => "Scheda " + id +
         LabelSuffix(_group.Label(id), _group.CustomLabel(id));
     private int? Selected(ComboBox box) => (box.SelectedItem as Member)?.Id;
+    private int? Selected(ListBox box) => (box.SelectedItem as Member)?.Id;
     private void Notice(string message) => _status.Text = message;
     private void Info(string text) => MessageBox.Show(this,text,"AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
     private void RefreshGroup()
@@ -111,7 +117,10 @@ internal sealed class NexusWorkspaceDialog : Form
         var ids = _group.Participants(live);
         _tabs.Items.Clear();
         foreach (var id in live) _tabs.Items.Add(new Member(id,NameFor(id)),ids.Contains(id));
-        foreach(var box in new[] {_member,_source,_recipient}) {
+        _member.Items.Clear();
+        foreach(var id in ids) _member.Items.Add(new Member(id,NameFor(id)));
+        _member.SelectedIndex = -1;
+        foreach(var box in new[] {_source,_recipient}) {
             box.Items.Clear();
             foreach(var id in ids) box.Items.Add(new Member(id,NameFor(id)));
             box.SelectedIndex = -1;
@@ -264,7 +273,9 @@ internal sealed class NexusWorkspaceDialog : Form
         var panel=AuditPanel(dialog);
         panel.Controls.Add(AuditLine("File richiesto: "+source.Request.Repository+" · "+source.Request.Commit+" · "+source.Request.Path));
         panel.Controls.Add(AuditLine("Fonte: "+NameFor(source.Tab)+" · riferimento API HTTPS nella scheda InPrivate isolata. Le identità locali non sono verificate."));
-        var recipient=Choice("Destinatario audit");foreach(var id in recipients)recipient.Items.Add(new Member(id,NameFor(id)));
+        var recipient=VisibleMemberChoice("Destinatario audit");foreach(var id in recipients)recipient.Items.Add(new Member(id,NameFor(id)));
+        recipient.SelectedIndex=-1;
+        panel.Controls.Add(AuditLine("Seleziona esplicitamente il destinatario autorizzato dalla lista. Nessuna selezione automatica."));
         panel.Controls.Add(recipient);
         var consent=new CheckBox{Text="Confermo: repository e file pubblici, nessuna credenziale o dato privato.",AutoSize=true};
         panel.Controls.Add(consent);
