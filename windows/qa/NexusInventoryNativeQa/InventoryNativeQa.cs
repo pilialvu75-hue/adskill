@@ -241,6 +241,14 @@ internal static class InventoryNativeQa
             group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:0,CompletedLocalBatches:0})return false;
         var request=group.PrepareIndexedPublicFile(binding,item,true,live);
         if(request is null||request.Commit!=binding.Commit)return false;
+        var browse=group.PrepareIndexedBrowsePage(0,null,0,live);
+        var folder=group.PrepareIndexedBrowsePage(0,"src",0,live);
+        if(browse is not {GroupCount:2,FileCount:2}||browse.Groups.Count!=2||
+            browse.Groups.Any(groupEntry=>groupEntry.TopLevel is not ("" or "src"))||
+            folder is not {FileCount:1}||folder.Files.Single().Path!=second.Path||
+            group.PrepareIndexedBrowsePage(40,null,0,live) is not null||
+            group.PrepareIndexedBrowsePage(0,"credentials",0,live) is not null||
+            group.PrepareIndexedBrowsePage(0,null,40,live) is not null)return false;
         // A retired source may close; the recipient and its exact scope remain.
         group.Forget(1);
         int[] rotated=[2,3];
@@ -250,8 +258,19 @@ internal static class InventoryNativeQa
             group.BeginFileBatch(2,binding.Repository,binding.Commit,true,live)||
             group.PrepareFileBatchPlanSelection(2,binding.Repository,binding.Commit,item.Path,live) is not null)return false;
         var selection=group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live);
-        if(selection is null||group.BeginPlannedFileBatch(selection,false,live)||
-            !group.BeginPlannedFileBatch(selection,true,live))return false;
+        var metadata=group.PrepareIndexedMetadataPreview(selection,0,live);
+        if(selection is null||metadata is null||metadata.PacketBytes>NexusGroup.MaxFileBatchPacketBytes||
+            !metadata.Packet.Contains("nessun contenuto di file in questo pacchetto",StringComparison.Ordinal)||
+            !metadata.Packet.Contains("src/",StringComparison.Ordinal)||
+            !metadata.Packet.Contains(item.Path,StringComparison.Ordinal)||
+            metadata.Packet.Contains(second.Path,StringComparison.Ordinal)||
+            metadata.Packet.Contains("class Example",StringComparison.Ordinal)||
+            group.ConfirmIndexedMetadataCopy(metadata,false,live) is not null||
+            group.ConfirmIndexedMetadataCopy(metadata with {Packet=metadata.Packet+"!"},true,live) is not null||
+            group.ConfirmIndexedMetadataCopy(metadata,true,live)!=metadata.Packet||
+            group.BeginPlannedFileBatch(selection,false,live)||
+            !group.BeginPlannedFileBatch(selection,true,live)||
+            group.ConfirmIndexedMetadataCopy(metadata,true,live) is not null)return false;
         var ticket=group.PrepareFileAudit(3,2,request,live);
         if(ticket is null)return false;
         const string text="class Example {  }\r\n";
@@ -269,14 +288,30 @@ internal static class InventoryNativeQa
         if(preview is null||preview.PacketBytes>NexusGroup.MaxFileBatchPacketBytes||
             !preview.Packet.Contains("tree "+inventory.TreeSha,StringComparison.Ordinal)||
             !preview.Packet.Contains("1/2 candidati eleggibili. Questo non prova invio o analisi esterna.",StringComparison.Ordinal)||
+            group.GetIndexedBatchDeliveryState(preview,live) is not {ClipboardWritten:false,OwnerDeclaredSubmitted:false}||
+            group.RecordIndexedBatchOwnerDeclaration(preview,true,live)||
             group.FinishIndexedFileBatchLocally(preview,false,live)||
             group.FinishIndexedFileBatchLocally(preview with {Packet=preview.Packet+"!"},true,live)||
             !group.FinishIndexedFileBatchLocally(preview,true,live)||
             group.FinishIndexedFileBatchLocally(preview,true,live)||
             group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live) is not null||
             group.ConfirmFileBatchCopy(preview,true,live) is not null||
-            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:1,CompletedLocalBatches:1})return false;
+            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:1,CompletedLocalBatches:1,
+                ClipboardCompletedBatches:0,OwnerDeclaredCompletedBatches:0})return false;
 
+        // Discard a pending lot without losing the completed first batch or
+        // its packet chain. Only an exact current plan may be cancelled.
+        var cancelSelection=group.PrepareIndexedFileBatchPlanSelection(binding,second.Path,live);
+        if(cancelSelection is null||!group.BeginPlannedFileBatch(cancelSelection,true,live))return false;
+        var cancelPlan=group.PreparePlannedFileBatch(live);
+        if(cancelPlan is null||!group.IsIndexedFileBatch(cancelPlan,live)||
+            group.CancelIndexedFileBatch(cancelPlan,false,live)||
+            group.CancelIndexedFileBatch(cancelPlan with {PendingPaths="not-listed.cs"},true,live)||
+            group.ClearIndexedInventory(binding,true,live)||
+            !group.CancelIndexedFileBatch(cancelPlan,true,live)||
+            group.CancelIndexedFileBatch(cancelPlan,true,live)||
+            group.ClearIndexedInventory(binding with {},true,live)||
+            group.PrepareIndexedInventorySummary(binding,live) is not {LocallyVerified:1,CompletedLocalBatches:1})return false;
         var secondRequest=group.PrepareIndexedPublicFile(binding,second,true,live);
         var secondSelection=group.PrepareIndexedFileBatchPlanSelection(binding,second.Path,live);
         if(secondRequest is null||secondSelection is null||!group.BeginPlannedFileBatch(secondSelection,true,live))return false;
@@ -292,9 +327,16 @@ internal static class InventoryNativeQa
             !next.Packet.Contains("SHA-256 pacchetto locale precedente: "+priorDigest,StringComparison.Ordinal)||
             next.Packet.Contains("class Example {  }",StringComparison.Ordinal)||
             next.Packet.Contains(item.Path,StringComparison.Ordinal)||
+            group.RecordIndexedBatchClipboardSuccess(preview,live)||
+            group.RecordIndexedBatchOwnerDeclaration(next,true,live)||
+            // Simulated host observation only; closed QA never touches clipboard.
+            !group.RecordIndexedBatchClipboardSuccess(next,live)||
+            group.RecordIndexedBatchOwnerDeclaration(next,false,live)||
+            !group.RecordIndexedBatchOwnerDeclaration(next,true,live)||
             !group.FinishIndexedFileBatchLocally(next,true,live)||
             group.PrepareIndexedFileBatchPlanSelection(binding,second.Path,live) is not null||
-            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:2,CompletedLocalBatches:2})return false;
+            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:2,CompletedLocalBatches:2,
+                ClipboardCompletedBatches:1,OwnerDeclaredCompletedBatches:1})return false;
 
         group.RevokeIntents(2,binding.Repository,live);
         if(!group.ReplaceIntents(2,binding.Repository,[NexusGroup.Scope.AuditRead],live))return false;
