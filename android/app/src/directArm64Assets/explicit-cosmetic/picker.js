@@ -114,10 +114,10 @@
   const restore = () => {
     const saved = changed;
     changed = null;
-    if (saved && saved.node.style.getPropertyValue('visibility') === 'hidden'
-        && saved.node.style.getPropertyPriority('visibility') === 'important') {
-      if (saved.value) saved.node.style.setProperty('visibility',saved.value,saved.priority);
-      else saved.node.style.removeProperty('visibility');
+    if (saved && saved.node.style.getPropertyValue('display') === 'none'
+        && saved.node.style.getPropertyPriority('display') === 'important') {
+      if (saved.value) saved.node.style.setProperty('display',saved.value,saved.priority);
+      else saved.node.style.removeProperty('display');
     }
     close();
   };
@@ -145,10 +145,13 @@
       if (!now || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
         showCandidates(unavailable); return;
       }
-      changed = {node,value:node.style.getPropertyValue('visibility'),
-        priority:node.style.getPropertyPriority('visibility')};
+      // CSS visibility can be overridden by a visible descendant. The already
+      // selected fixed panel is out of normal flow; remove only its boxes and
+      // keep the exact prior inline display for reversible restoration.
+      changed = {node,value:node.style.getPropertyValue('display'),
+        priority:node.style.getPropertyPriority('display')};
       globalThis[stateKey] = restore;
-      node.style.setProperty('visibility','hidden','important');
+      node.style.setProperty('display','none','important');
       outline.style.display = 'none';
       render(words[5]); button(words[6],restore); focusControl();
     });

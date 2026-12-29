@@ -27,7 +27,7 @@ fixture = '''
                 <h1>Panel content QA</h1><video id="qa-media" controls width="180" height="90"></video>
                 <p id="qa-consent" role="dialog">Cookie consent fixture</p></main>
                 <div id="qa-ad" data-ad-slot="fixture" aria-label="Advertisement" style="position:fixed;bottom:15px;left:8px;
-                    width:190px;height:60px;background:#fff2b0;">Marked fixture ad</div>
+                    width:190px;height:60px;background:#fff2b0;"><span id="qa-ad-child" style="display:block;width:100%;height:100%;background:#fff2b0;visibility:visible!important">Marked fixture ad</span></div>
                 <script>
                 const ad=document.querySelector('#qa-ad');
                 const earlier=document.createDocumentFragment();
@@ -41,12 +41,23 @@ fixture = '''
                 const safe=()=>['#qa-media','#qa-consent','#qa-neighbor'].filter(s=>document.querySelector(s))
                     .every(s=>getComputedStyle(document.querySelector(s)).visibility==='visible');
                 const say=path=>fetch('/'+path,{cache:'no-store'});
-                let last=getComputedStyle(ad).visibility;
+                const child=document.querySelector('#qa-ad-child');
+                // The old Gecko visibility-only hide reports success while an
+                // explicitly visible child still has painted descendant boxes.
+                // Require the real native compositor document's actual geometry.
+                const panelState=()=>{
+                  const c=getComputedStyle(ad);
+                  if(c.display==='none'&&ad.getClientRects().length===0&&child.getClientRects().length===0)
+                    return 'hidden';
+                  if(c.visibility==='hidden'||c.display==='none')return 'regression';
+                  return 'restored';
+                };
+                let last=panelState();
                 const observer=new MutationObserver(()=>{
-                  const next=getComputedStyle(ad).visibility;
+                  const next=panelState();
                   if(next===last)return;
                   last=next;
-                  say(!safe()?'cosmetic-regression':next==='hidden'?'cosmetic-hidden':'cosmetic-restored');
+                  say(!safe()||next==='regression'?'cosmetic-regression':next==='hidden'?'cosmetic-hidden':'cosmetic-restored');
                 });
                 observer.observe(ad,{attributes:true,attributeFilter:['style']});
                 addEventListener('load',()=>{
@@ -62,9 +73,9 @@ fixture = '''
                 </script>"""
                 if path == '/cosmetic-nested-qa':
                     assert body.count(b'<div id="qa-ad"') == 1
-                    assert body.count(b'Marked fixture ad</div>') == 1
+                    assert body.count(b'Marked fixture ad</span></div>') == 1
                     body = body.replace(b'<div id="qa-ad"', b'<div id="qa-portal"><div id="qa-neighbor">Unrelated sibling</div><div id="qa-ad"')
-                    body = body.replace(b'Marked fixture ad</div>', b'Marked fixture ad</div></div>')
+                    body = body.replace(b'Marked fixture ad</span></div>', b'Marked fixture ad</span></div></div>')
             elif path.startswith('/cosmetic-state/'):
                 print('COSMETIC_FIXTURE_STATE '+path, flush=True)
             elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
@@ -224,12 +235,12 @@ snapshot after-confirmation
 wait_count COSMETIC_HIDDEN 1
 wait_visual picker after-confirmation
 test "$(count COSMETIC_REGRESSION)" = 0
-first_control  # Trusted tap restores inline visibility without a reload.
+first_control  # Trusted tap restores exact inline display without a reload.
 wait_count COSMETIC_RESTORED 1
 wait_visual ordinary after-restore
 test "$(count COSMETIC_PAGE)" = 1  # Undo is in-place; no reload.
 test "$(count COSMETIC_REGRESSION)" = 0
-echo 'PASS: installed Gecko bottom toolbar, native taps for preview, Cancel, Hide and Restore, no reload; consent/video element untouched on a closed local fixture.'
+echo 'PASS: installed Gecko bottom toolbar, native taps for preview, Cancel, Hide and Restore, no reload; explicitly visible ad descendant has no boxes, consent/video element untouched on a closed local fixture.'
 
 # Same native action on a separate document with one neutral portal wrapper.
 # The direct-body path above remains mandatory.
