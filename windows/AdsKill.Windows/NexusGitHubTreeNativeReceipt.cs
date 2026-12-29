@@ -29,6 +29,7 @@ internal static partial class NexusGitHubTreeNativeRunner
             _ticket=ticket;_inventory=inventory;_revoked=revoked;
         }
         internal bool IsRevoked=>!_revoked.CanBeCanceled||_revoked.IsCancellationRequested;
+        internal bool MatchesRevocationToken(CancellationToken revoked)=>_revoked==revoked;
         internal NexusGitHubTreeIndex.Index? Take(NexusGroup.RepositoryIndexTicket ticket) {
             if(!ReferenceEquals(ticket,_ticket))return null;
             // Even a canceled receipt is consumed once for the exact ticket.

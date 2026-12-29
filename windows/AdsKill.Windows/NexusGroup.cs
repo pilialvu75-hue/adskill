@@ -80,9 +80,20 @@ internal sealed class NexusGroup
         string repository,string? commit,bool ownerConfirmedPublic,IReadOnlyCollection<int> live) {
         if (!ownerConfirmedPublic || source==recipient || !Participants(live).Contains(source) ||
             !RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
-            !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null) return null;
-        _attachedRepositoryIndex=null;_issuedPlanSelection=null;
+            !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null ||
+            CurrentRepositoryIndex(live) is not null) return null;
+        _issuedPlanSelection=null;
         return _issuedRepositoryIndex=new(source,recipient,repository,commit,_revision,_fileIntentEpoch);
+    }
+    internal void CancelRepositoryIndex(RepositoryIndexTicket ticket) {
+        if(ReferenceEquals(ticket,_issuedRepositoryIndex))_issuedRepositoryIndex=null;
+    }
+    // A canceled native entry may have attached just before its caller
+    // closed. Roll back only that exact unpublished, unused attachment.
+    internal void RollbackRepositoryIndex(RepositoryIndexTicket ticket) {
+        if(_fileBatch is null&&ReferenceEquals(ticket,_attachedRepositoryIndex?.Ticket)) {
+            _attachedRepositoryIndex=null;_issuedPlanSelection=null;
+        }
     }
     internal bool RepositoryIndexCurrent(RepositoryIndexTicket ticket,IReadOnlyCollection<int> live) =>
         ticket is not null && ReferenceEquals(ticket,_issuedRepositoryIndex) &&

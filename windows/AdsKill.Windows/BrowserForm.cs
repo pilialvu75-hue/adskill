@@ -133,10 +133,54 @@ internal sealed class BrowserForm : Form
         });
     }
 
+    private NexusInventorySource? CurrentNexusInventorySource() {
+        if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
+            !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
+            browser.CurrentInventoryContext() is not { } context) return null;
+        var epoch=_nexusTabEpoch;
+        bool IsCurrent() {
+            try {
+                if(IsDisposed||Disposing||!ReferenceEquals(_nexusTabEpoch,epoch)||
+                    _tabs.SelectedTab!=page||page.IsDisposed||page.Controls.Count==0||
+                    !ReferenceEquals(page.Controls[0],browser)||!_nexusIds.TryGetValue(page,out var liveId)||liveId!=id||
+                    browser.CurrentInventoryContext() is not { } current)return false;
+                return ReferenceEquals(current.Environment,context.Environment)&&ReferenceEquals(current.Core,context.Core)&&
+                    current.Parent==context.Parent;
+            } catch {return false;}
+        }
+        return new(id,IsCurrent,async (ticket,ownerConfirmedSystemNetwork,ownerCancel)=>{
+            if(!ownerConfirmedSystemNetwork)return null;
+            using var revoked=CancellationTokenSource.CreateLinkedTokenSource(ownerCancel);
+            bool Current()=>NexusInventorySession.Current(_nexusGroup,ticket,id,LiveNexusTabs,IsCurrent,revoked.Token);
+            if(!Current())return null;
+            using var watcher=new System.Windows.Forms.Timer {Interval=150};
+            void Revoke() {watcher.Stop();try{revoked.Cancel();}catch(AggregateException){}}
+            EventHandler invalidated=(_,_)=>Revoke();
+            FormClosingEventHandler closing=(_,_)=>Revoke();
+            watcher.Tick+=(_,_)=>{if(!Current())Revoke();};
+            _tabs.SelectedIndexChanged+=invalidated;
+            page.Disposed+=invalidated;browser.Disposed+=invalidated;FormClosing+=closing;
+            try {
+                watcher.Start();
+                var result=await NexusInventorySession.Read(context.Environment,context.Parent,_nexusGroup,ticket,id,
+                    ownerConfirmedSystemNetwork,LiveNexusTabs,IsCurrent,revoked.Token);
+                // Stop checking the pending ticket before its intentional
+                // consumption; tab/source/form events still revoke promptly.
+                watcher.Stop();
+                // Keep the linked external token alive through receipt Take.
+                return NexusInventorySession.TryAttach(result,_nexusGroup,ticket,id,LiveNexusTabs,IsCurrent,revoked.Token);
+            } finally {
+                watcher.Stop();_tabs.SelectedIndexChanged-=invalidated;
+                page.Disposed-=invalidated;browser.Disposed-=invalidated;FormClosing-=closing;
+            }
+        });
+    }
+
     private void OpenNexus()
     {
         var page=_tabs.SelectedTab; var epoch=_nexusTabEpoch;
-        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab, CurrentNexusGitHubSource);
+        using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab, CurrentNexusGitHubSource,
+            CurrentNexusInventorySource);
         dialog.ShowDialog(this);
         // A public file must never use the authenticated normal profile.
         // Explicit preview opens one dedicated tab through the same browser environment.
@@ -270,6 +314,19 @@ internal sealed class BrowserTab : UserControl
     private long _nextExternalPrompt;
     internal string? CanReopenPage => IsPublicAuditTab ? null : _reopenCandidate;
     private bool _started;
+    // Exact environment/core used successfully by this normal BrowserTab.
+    // No alternative environment or private profile is accepted as source.
+    private CoreWebView2Environment? _normalEnvironment;
+    private CoreWebView2? _normalInventoryCore;
+    internal sealed record InventoryContext(CoreWebView2Environment Environment,CoreWebView2 Core,IntPtr Parent);
+    internal InventoryContext? CurrentInventoryContext() {
+        if(IsPublicAuditTab||IsDisposed||Disposing||!Visible||!IsHandleCreated||
+            _normalEnvironment is not { } env||_normalInventoryCore is not { } core||
+            !ReferenceEquals(_view.CoreWebView2,core))return null;
+        try {
+            return !core.Profile.IsInPrivateModeEnabled?new(env,core,Handle):null;
+        } catch {return null;}
+    }
     internal event Action<string>? TitleChanged;
     internal event Action<string>? OpenConfirmedPage;
 
@@ -605,6 +662,7 @@ internal sealed class BrowserTab : UserControl
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
             };
+            if(!IsPublicAuditTab) {_normalEnvironment=env;_normalInventoryCore=core;}
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = !IsPublicAuditTab;
             RefreshHome();

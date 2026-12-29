@@ -1921,6 +1921,10 @@ public final class ProtectedBrowserActivity extends Activity {
         address.setText(tab.address);
         if (favoriteTool != null) favoriteTool.endEditing();
         setStatus(tab, "Browser protetto · " + tab.guard.origin());
+        // This is an accepted native load, not a tentative gesture. A WebView
+        // main-frame onPageStarted callback may arrive only after response headers.
+        tab.nativeLoadingUrl = tab.address;
+        renderProgress(tab);
         tab.web.loadUrl(tab.address);
     }
 

@@ -28,7 +28,9 @@ wait_spinner() {
     fi
     sleep .5
   done
-  echo "Missing expected spinner state: $expected"; return 1
+  echo "Missing expected spinner state: $expected"
+  grep -E '^FAVORITE_(MAIN|READY|LOAD|HELD|RELEASED|ERROR)' "$d/pixels.log" || true
+  return 1
 }
 favorite_tabs() {
   if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then tap "Tabs ($1/8)"
@@ -119,27 +121,27 @@ else
   # Observe the actual native foreground window, page marker, exact page star,
   # and absent loading indicator before delivering a single deliberate gesture.
   # A failure to return to this state remains a failure; no retry of the swipe.
-  focus_ready=0
+  favorite_ui_ready=0
   for i in {1..15}; do
     fallback_xml
-    focused_window="$(adb -s "$serial" shell dumpsys window windows | grep -m1 'mCurrentFocus=' || true)"
-    if [[ "$focused_window" == *dev.aivexus.geckoprobe.EverydayBrowser* ]] &&
-       grep -Fq 'content-desc="Edit favorite"' "$d/favorite-menu.xml" &&
+    if grep -Fq 'content-desc="Edit favorite"' "$d/favorite-menu.xml" &&
        ! grep -Fq 'content-desc="Page loading"' "$d/favorite-menu.xml" &&
        ! grep -Fq 'resource-id="android:id/message"' "$d/favorite-menu.xml" &&
        [[ "$(count FAVORITE_LOAD_READY)" == 1 ]]; then
-      focus_ready=1
+      favorite_ui_ready=1
       break
     fi
     sleep .5
   done
-  if [[ "$focus_ready" != 1 ]]; then
-    echo 'Browser did not regain a settled native foreground after favorite dialog'
-    printf '%s\n' "$focused_window"
+  if [[ "$favorite_ui_ready" != 1 ]]; then
+    echo 'Browser did not regain a settled native favorite UI after dialog'
     return 1
   fi
   # Same stabilization as the independent integrated-gestures 90dp fixture.
   sleep 2
+  # Reuse the runner's tested full dumpsys-window plus topResumedActivity
+  # collector (two stable samples, fail closed on ANR or missing evidence).
+  focus_ready gecko favorite-revisit-before-pull
   test "$(count FAVORITE_LOADING_PAGE)" = 1
   swipe 355 375 355 510
   wait_count FAVORITE_LOAD_READY 2
@@ -217,19 +219,29 @@ fallback_xml
 adb -s "$serial" shell input keyevent KEYCODE_BACK
 # Main-frame response itself has not committed; unlike the interactive image
 # fixture, neither star nor ready state may appear. Switch back while pending.
+echo 'QA_FAVORITE_STAGE main-headers-held initial'
 go favorite-main-held www.iana.org
 wait_marker FAVORITE_MAIN_HELD
+test "$(count FAVORITE_MAIN_RESPONSE_READY)" = 0
+test "$(count FAVORITE_MAIN_EXPIRED)" = 0
 wait_spinner yes
 no_bar_star
+echo 'QA_FAVORITE_STAGE main-headers-held switch-away'
 favorite_tabs 1
 tap 'Aggiungi una scheda'
 wait_spinner no
+echo 'QA_FAVORITE_STAGE main-headers-held reselect'
 favorite_tabs 2
 favorite_card 1
+test "$(count FAVORITE_MAIN_RESPONSE_READY)" = 0
+test "$(count FAVORITE_MAIN_EXPIRED)" = 0
 wait_spinner yes
 no_bar_star
+echo 'QA_FAVORITE_STAGE main-headers-held cancel-home'
 tap 'Home'
 wait_spinner no
+test "$(count FAVORITE_MAIN_RESPONSE_READY)" = 0
+test "$(count FAVORITE_MAIN_EXPIRED)" = 0
 touch "$d/favorite-main-release"
 no_bar_star
 favorite_tabs 2

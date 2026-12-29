@@ -152,6 +152,7 @@ class Proxy(socketserver.StreamRequestHandler):
                     if not os.path.exists(release):
                         print('FAVORITE_MAIN_EXPIRED', flush=True)
                         return
+                    print('FAVORITE_MAIN_RESPONSE_READY', flush=True)
                     body = b'<title>Released main frame</title><h1>Released main frame</h1>'
                 elif path == '/favorite-query':
                     print('FAVORITE_QUERY_PAGE', flush=True)

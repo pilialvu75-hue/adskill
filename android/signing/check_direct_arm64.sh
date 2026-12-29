@@ -13,7 +13,8 @@ python3 - "$APK" <<'PY'
 import hashlib, pathlib, sys, zipfile
 expected = {str(p.relative_to("android/app/src/directArm64Assets")): hashlib.sha256(p.read_bytes()).digest()
     for p in pathlib.Path("android/app/src/directArm64Assets/release-proof").glob("*") if p.is_file()}
-assert set(expected) == {"release-proof/manifest.json", "release-proof/proof.js", "release-proof/prove.js"}
+assert set(expected) == {"release-proof/manifest.json", "release-proof/proof.js", "release-proof/prove.js",
+                         "release-proof/siteproof.js"}
 with zipfile.ZipFile(sys.argv[1]) as apk:
     names = apk.namelist()
     assert not any(n.startswith(("assets/probe/", "assets/public-tracker/")) or "libbrave_" in n or n.endswith("cert9.db") for n in names)
