@@ -61,6 +61,24 @@ public static class SavedSitesSmoke {
         if (QueryMessage(combo,0x0146,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
         return unchecked((int)result.ToUInt64());
     }
+    public static int ListCount(IntPtr list) {
+        UIntPtr result;
+        if (QueryMessage(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static int ListIndex(IntPtr list) {
+        UIntPtr result;
+        if (QueryMessage(list,0x0188,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -2;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static string ListText(IntPtr list, int index) {
+        if (index<0 || index>=ListCount(list)) return "";
+        UIntPtr result;
+        if (QueryMessage(list,0x018A,(UIntPtr)(uint)index,IntPtr.Zero,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        var b=new StringBuilder(256);
+        if (TextOut(list,0x0189,(UIntPtr)(uint)index,b,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        return b.ToString();
+    }
     public static bool DefaultsNo(IntPtr dialog) {
         UIntPtr result;
         if (QueryMessage(dialog,0x0400,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return false;
@@ -725,6 +743,20 @@ Add-Type -TypeDefinition $native
         $null=Wait-Until { $handle -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($handle).StartsWith('Scheda ') } ('selected '+$name)
         return [SavedSitesSmoke]::Text($handle)
     }
+    function First-NexusListChoice([IntPtr]$parent,[string]$name) {
+        $node=Find-NexusControl $parent $name
+        if (!$node -or !$node.Current.NativeWindowHandle) {throw ("Missing list "+$name)}
+        $handle=[IntPtr]$node.Current.NativeWindowHandle
+        if ([SavedSitesSmoke]::ListCount($handle) -lt 1) {throw ("Empty list "+$name)}
+        if ($name -ceq "Destinatario audit" -and [SavedSitesSmoke]::ListIndex($handle) -ne -1) {
+            throw "Audit recipient must default unselected"
+        }
+        $node=Focus-NexusControl $parent $name
+        $handle=[IntPtr]$node.Current.NativeWindowHandle
+        [Windows.Forms.SendKeys]::SendWait('{HOME}')
+        $null=Wait-Until { [SavedSitesSmoke]::ListIndex($handle) -eq 0 -and [SavedSitesSmoke]::ListText($handle,0).StartsWith('Scheda ') } ('selected '+$name)
+        return [SavedSitesSmoke]::ListText($handle,0)
+    }
     function Check-Nexus([IntPtr]$parent,[string]$name) {
         $null=Wait-Until {$node=Find-NexusControl $parent $name; return ($node -and $node.Current.IsEnabled)} ('enabled '+$name)
         $node=Find-NexusControl $parent $name
@@ -742,12 +774,12 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Applica gruppo'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'two synthetic group tabs applied'
     $memberCombo=Find-NexusControl $nexus 'Scheda partecipante'
-    if (!$memberCombo -or [SavedSitesSmoke]::ComboCount([IntPtr]$memberCombo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two selected Nexus tabs'}
-    $fakeRecipient=First-NexusChoice $nexus 'Scheda partecipante'
+    if (!$memberCombo -or [SavedSitesSmoke]::ListCount([IntPtr]$memberCombo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two selected Nexus tabs'}
+    $fakeRecipient=First-NexusListChoice $nexus 'Scheda partecipante'
     Set-NexusFileInput $nexus 'Etichetta personalizzata' 'Gemini QA'
     Invoke-Ui $nexus 'Salva nome personalizzato'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'fake recipient label saved'
-    $fakeRecipient=First-NexusChoice $nexus 'Scheda partecipante'
+    $fakeRecipient=First-NexusListChoice $nexus 'Scheda partecipante'
     if (!$fakeRecipient.EndsWith(' · Gemini QA')) {throw 'Expected exact local fake recipient'}
     Set-NexusFileInput $nexus 'Repository esatto' 'fixture/public-repo'
     Invoke-Ui $nexus 'Leggi intenti locali'
@@ -757,7 +789,7 @@ Add-Type -TypeDefinition $native
     if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-QA-CLIPBOARD-SENTINEL') {throw 'Data copied before capture'}
     Invoke-Ui $nexus 'Audit file GitHub pubblico'
     $audit=Window 'Audit file GitHub · un solo destinatario'
-    $chosen=First-NexusChoice $audit 'Destinatario audit'
+    $chosen=First-NexusListChoice $audit 'Destinatario audit'
     if ($chosen -cne $fakeRecipient) {throw 'Selected recipient changed'}
     # Actual native button with exact recipient but no owner consent must not
     # issue even a single isolated request or change the clipboard.
@@ -905,13 +937,13 @@ Add-Type -TypeDefinition $native
         Invoke-Ui $nw 'Applica gruppo'
         $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'two group tabs applied for batch'
         $combo=Find-NexusControl $nw 'Scheda partecipante'
-        if (!$combo -or [SavedSitesSmoke]::ComboCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two selected Nexus batch tabs'}
+        if (!$combo -or [SavedSitesSmoke]::ListCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2) {throw 'Expected exactly two selected Nexus batch tabs'}
         if ($first) {
-            $null=First-NexusChoice $nw 'Scheda partecipante'
+            $null=First-NexusListChoice $nw 'Scheda partecipante'
             Set-NexusFileInput $nw 'Etichetta personalizzata' 'Gemini QA'
             Invoke-Ui $nw 'Salva nome personalizzato'
             $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'synthetic label saved'
-            $recipientName=First-NexusChoice $nw 'Scheda partecipante'
+            $recipientName=First-NexusListChoice $nw 'Scheda partecipante'
             if (!$recipientName.EndsWith(' · Gemini QA')) {throw 'Expected local synthetic recipient name'}
             Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
             Invoke-Ui $nw 'Leggi intenti locali'
@@ -921,7 +953,7 @@ Add-Type -TypeDefinition $native
         }
         Invoke-Ui $nw 'Audit file GitHub pubblico'
         $a=Window 'Audit file GitHub · un solo destinatario'
-        if ((First-NexusChoice $a 'Destinatario audit') -cne $recipientName) {throw 'Unexpected batch recipient'}
+        if ((First-NexusListChoice $a 'Destinatario audit') -cne $recipientName) {throw 'Unexpected batch recipient'}
         $retain=Find-NexusControl $a 'Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).'
         if (!$retain -or $retain.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {throw 'Batch retention must default off'}
         Check-Nexus $a 'Confermo: repository e file pubblici, nessuna credenziale o dato privato.'
@@ -1001,7 +1033,7 @@ Add-Type -TypeDefinition $native
     Mark 'NEXUS_BATCH_EXPLICIT_COPY_EXACT'
     Invoke-Ui $batch 'Chiudi'
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Audit multifile · lotto verificato') -eq [IntPtr]::Zero} 'copied batch closed'
-    if ((First-NexusChoice $nexus 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected revocation recipient'}
+    if ((First-NexusListChoice $nexus 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected revocation recipient'}
     Set-NexusFileInput $nexus 'Repository esatto' 'fixture/public-repo'
     Invoke-Ui $nexus 'Revoca tutto'
     $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni locali revocate.') -ne [IntPtr]::Zero} 'batch recipient revoked'
@@ -1035,7 +1067,7 @@ Add-Type -TypeDefinition $native
         }
     }
     function Grant-PlanRecipient([IntPtr]$nw) {
-        if ((First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned recipient'}
+        if ((First-NexusListChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned recipient'}
         Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
         Invoke-Ui $nw 'Leggi intenti locali'
         Check-Nexus $nw 'Lettura / audit'
@@ -1043,7 +1075,7 @@ Add-Type -TypeDefinition $native
         $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Intenzioni salvate solo in memoria.') -ne [IntPtr]::Zero} 'planned recipient intent explicitly saved'
     }
     function Revoke-PlanRecipient([IntPtr]$nw) {
-        if ((First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned revocation recipient'}
+        if ((First-NexusListChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned revocation recipient'}
         Set-NexusFileInput $nw 'Repository esatto' 'fixture/public-repo'
         Invoke-Ui $nw 'Revoca tutto'
         $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Intenzioni locali revocate.') -ne [IntPtr]::Zero} 'planned recipient intent revoked'
@@ -1112,12 +1144,12 @@ Add-Type -TypeDefinition $native
         Invoke-Ui $nw 'Applica gruppo'
         $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'planned source explicitly included in group'
         $combo=Find-NexusControl $nw 'Scheda partecipante'
-        if (!$combo -or [SavedSitesSmoke]::ComboCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2 -or
-            (First-NexusChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned source/recipient group'}
+        if (!$combo -or [SavedSitesSmoke]::ListCount([IntPtr]$combo.Current.NativeWindowHandle) -ne 2 -or
+            (First-NexusListChoice $nw 'Scheda partecipante') -cne $batchRecipient) {throw 'Unexpected planned source/recipient group'}
         return $nw
     }
     function Assert-PlanCaptureDefaults([IntPtr]$a) {
-        if ((First-NexusChoice $a 'Destinatario audit') -cne $batchRecipient) {throw 'Planned recipient changed before capture'}
+        if ((First-NexusListChoice $a 'Destinatario audit') -cne $batchRecipient) {throw 'Planned recipient changed before capture'}
         foreach ($label in @('Confermo: repository e file pubblici, nessuna credenziale o dato privato.','Prepara aggiunta al lotto (solo memoria; stesso destinatario e commit).')) {
             $node=Find-NexusControl $a $label
             if (!$node -or $node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {

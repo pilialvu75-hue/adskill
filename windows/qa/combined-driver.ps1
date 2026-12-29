@@ -122,7 +122,26 @@ public static class SavedSitesSmoke {
         if (Number(combo,0x14E,(UIntPtr)(uint)index,IntPtr.Zero,2,500,out result)==IntPtr.Zero || result.ToUInt64()!=(ulong)index) return false;
         return Post(GetParent(combo),0x111,(IntPtr)((GetDlgCtrlID(combo)&0xffff)|(1<<16)),combo);
     }
-    public static bool ClickCheckedItem(IntPtr list, int index) {
+    public static int ListCount(IntPtr list) {
+        UIntPtr result;
+        if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static int ListIndex(IntPtr list) {
+        UIntPtr result;
+        if (Number(list,0x0188,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero) return -2;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static string ListText(IntPtr list, int index) {
+        if (index<0 || index>=ListCount(list)) return "";
+        UIntPtr result;
+        if (Number(list,0x018A,(UIntPtr)(uint)index,IntPtr.Zero,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        var b=new StringBuilder(256);
+        if (ItemText(list,0x0189,(UIntPtr)(uint)index,b,2,500,out result)==IntPtr.Zero || result.ToUInt64()>255) return "";
+        return b.ToString();
+    }
+    public static bool ClickCheckedItem(IntPtr list, int index) { return ClickListItem(list,index); }
+    public static bool ClickListItem(IntPtr list, int index) {
         var rect=new Rect();
         UIntPtr result;
         if (GetRect(list,0x198,(UIntPtr)(uint)index,ref rect,2,500,out result)==IntPtr.Zero || unchecked((int)result.ToUInt64())<0) return false;
@@ -166,6 +185,13 @@ Add-Type -TypeDefinition $native
         if (![SavedSitesSmoke]::SelectCombo($combo,$index)) { throw "Cannot select $name" }
         Start-Sleep -Milliseconds 200
         return $combo
+    }
+    function Pick-List([IntPtr]$parent,[string]$name,[int]$index) {
+        $list=Named-Control $parent $name
+        if ($index -lt 0 -or $index -ge [SavedSitesSmoke]::ListCount($list) -or
+            ![SavedSitesSmoke]::ClickListItem($list,$index)) { throw "Cannot select $name" }
+        $null=Wait-Until { [SavedSitesSmoke]::ListIndex($list) -eq $index } ("selected "+$name)
+        return $list
     }
     function Window([string]$name) {
         return Wait-Until { [SavedSitesSmoke]::Window($p.Id,$name) } $name
@@ -226,29 +252,30 @@ Add-Type -TypeDefinition $native
     }
     Invoke-Ui $nexus 'Applica gruppo'
     $member = Named-Control $nexus 'Scheda partecipante'
-    $null = Wait-Until { [SavedSitesSmoke]::ComboCount($member) -eq 2 } 'two selected opaque tab serials'
-    if ([SavedSitesSmoke]::ComboText($member,0) -cne 'Scheda 1' -or
-        [SavedSitesSmoke]::ComboText($member,1) -cne 'Scheda 2') { throw 'Unexpected tab identities' }
+    $null = Wait-Until { [SavedSitesSmoke]::ListCount($member) -eq 2 } 'two selected opaque tab serials'
+    if ([SavedSitesSmoke]::ListIndex($member) -ne -1) { throw 'Participant selection must default empty' }
+    if ([SavedSitesSmoke]::ListText($member,0) -cne 'Scheda 1' -or
+        [SavedSitesSmoke]::ListText($member,1) -cne 'Scheda 2') { throw 'Unexpected tab identities' }
     Mark 'NATIVE_NEXUS_TWO_OPAQUE_TABS'
-    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $null = Pick-List $nexus 'Scheda partecipante' 0
     $null = Pick-Combo $nexus 'Etichetta locale' 1
     Invoke-Ui $nexus 'Salva etichetta'
-    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,0) -ceq 'Scheda 1 · Dudù' } 'user-assigned alias label'
+    $null = Wait-Until { [SavedSitesSmoke]::ListText($member,0) -ceq 'Scheda 1 · Dudù' } 'user-assigned alias label'
     Mark 'NATIVE_NEXUS_LOCAL_ALIAS'
     # Windows parity: a separate local ChatGPT preset, then a custom name
     # on the explicit forwarding recipient. No account or page is read.
-    $null = Pick-Combo $nexus 'Scheda partecipante' 1
+    $null = Pick-List $nexus 'Scheda partecipante' 1
     $null = Pick-Combo $nexus 'Etichetta locale' 2
     Invoke-Ui $nexus 'Salva etichetta'
-    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,1) -ceq 'Scheda 2 · ChatGPT' } 'distinct local ChatGPT preset'
+    $null = Wait-Until { [SavedSitesSmoke]::ListText($member,1) -ceq 'Scheda 2 · ChatGPT' } 'distinct local ChatGPT preset'
     Mark 'NATIVE_NEXUS_CHATGPT_DISTINCT'
-    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $null = Pick-List $nexus 'Scheda partecipante' 0
     $localName = Named-Control $nexus 'Etichetta personalizzata'
     if (![SavedSitesSmoke]::SetText($localName,'Revisore locale')) { throw 'Synthetic local label could not be entered' }
     Invoke-Ui $nexus 'Salva nome personalizzato'
-    $null = Wait-Until { [SavedSitesSmoke]::ComboText($member,0) -ceq 'Scheda 1 · Revisore locale' } 'custom local name on exact recipient'
+    $null = Wait-Until { [SavedSitesSmoke]::ListText($member,0) -ceq 'Scheda 1 · Revisore locale' } 'custom local name on exact recipient'
     Mark 'NATIVE_NEXUS_CUSTOM_RECIPIENT'
-    $null = Pick-Combo $nexus 'Scheda partecipante' 0
+    $null = Pick-List $nexus 'Scheda partecipante' 0
     $repo = Named-Control $nexus 'Repository esatto'
     if (![SavedSitesSmoke]::SetText($repo,'owner/repo')) { throw 'Synthetic repository could not be entered' }
     Invoke-Ui $nexus 'Leggi intenti locali'
