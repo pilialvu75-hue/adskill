@@ -5,7 +5,8 @@ namespace AdsKill.Windows;
 // The UI sees only an attached local summary. No raw metadata response,
 // credentials, native environment or automatic transfer crosses this boundary.
 internal sealed record NexusInventorySource(int Tab,Func<bool> Current,
-    Func<NexusGroup.RepositoryIndexTicket,bool,CancellationToken,Task<NexusGroup.RepositoryIndexSummary?>> ReadAndAttach);
+    Func<NexusGroup.RepositoryIndexTicket,bool,CancellationToken,Task<NexusGroup.RepositoryIndexSummary?>> ReadAndAttach,
+    NexusInventoryHint? Hint=null);
 
 // Shared by the normal product BrowserTab boundary and the closed native QA.
 // The caller owns the external token until receipt consumption finishes.
