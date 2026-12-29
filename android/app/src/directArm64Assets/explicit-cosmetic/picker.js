@@ -102,9 +102,13 @@
   const focusControl = () => firstControl?.focus({preventScroll:true});
   const close = () => {
     host.remove();
-    window.removeEventListener('pagehide', restore);
     document.removeEventListener('visibilitychange', checkVisible);
-    if (!changed) delete globalThis[stateKey];
+    // A confirmed hide remains scoped to this document even if the tab becomes hidden.
+    // Keep its one pagehide restoration until the user undoes it or the page leaves.
+    if (!changed) {
+      window.removeEventListener('pagehide', restore);
+      delete globalThis[stateKey];
+    }
   };
   const checkVisible = () => { if (!visible()) close(); };
   const restore = () => {

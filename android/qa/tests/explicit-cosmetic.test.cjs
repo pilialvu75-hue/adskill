@@ -21,7 +21,7 @@ vm.runInNewContext(source,{URL,browser:{
 }});
 
 function fake(vendorHost = 'publisher.example.test', language = 'en') {
-  const events = {};
+  const events = {}, docEvents = {};
   const mk = (tag) => {
     const styles = {}, handlers = {};
     return {tag,styles,children:[],textContent:'',id:'',className:'',isConnected:true,
@@ -37,7 +37,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     };
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
-    createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
+    createElement:mk,addEventListener:(name,fn)=>docEvents[name]=fn,removeEventListener:name=>delete docEvents[name]};
   const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins'), generic=mk('div');
   for(const node of [ad,consent,player,vendor,slot]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
@@ -71,7 +71,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,doc};
+  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,docEvents,doc};
 }
 
 (async()=>{
@@ -114,6 +114,33 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   assert.equal(t.ad.style.getPropertyValue('visibility'),'','stale URL');
   t=fake(); t.run();t.buttons()[0].click();t.buttons()[0].click();t.events.pagehide();
   assert.equal(t.ad.style.getPropertyValue('visibility'),'','pagehide restores before BFCache');
+  // A tab may become hidden before a subsequent pagehide. Closing only the
+  // picker UI must not remove the confirmed document's restoration hook.
+  t=fake();t.ad.style.setProperty('visibility','visible','important');
+  t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'hidden','confirmed point remains in its document');
+  assert.equal(typeof t.events.pagehide,'function','background UI close retains pagehide restore');
+  t.events.pagehide();
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'visible');
+  assert.equal(t.ad.style.getPropertyPriority('visibility'),'important');
+  assert.equal(t.events.pagehide,undefined,'restoration removes the hook');
+  assert.equal(t.docEvents.visibilitychange,undefined,'inactive UI listener cleaned up');
+  t=fake();t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  t.doc.visibilityState='visible';t.run(); // native toolbar again, existing in-document undo
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'');
+  assert.equal(t.events.pagehide,undefined);
+  assert.equal(t.docEvents.visibilitychange,undefined);
+  t=fake();t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.ad.style.setProperty('visibility','visible','important'); // page-owned replacement
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();t.events.pagehide();
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'visible','page-owned replacement preserved');
+  assert.equal(t.ad.style.getPropertyPriority('visibility'),'important');
+  assert.equal(t.events.pagehide,undefined);
+  t=fake();t.run();t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  assert.equal(t.events.pagehide,undefined,'unconfirmed picker does not retain permission/lifecycle hook');
+  assert.equal(t.docEvents.visibilitychange,undefined);
   t=fake('www.manhuaplus.com'); t.run();
   assert.equal(t.buttons().length,3,'exact legacy vendor panel appears on known host only');
   t.buttons()[1].click(); t.buttons()[0].click();
@@ -247,5 +274,6 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   }
   console.log('PASS: bounded empty-picker reasons, local count-only feedback, protected content and hide gates unchanged, four languages.');
   console.log('PASS: neutral single portal on two unrelated hosts, 15 rejected nested weak/sensitive cases, stale portal, trusted confirmation and undo.');
+  console.log('PASS: confirmed background picker UI close retains pagehide restoration; undo, stale page-owned style and inactive cleanup preserved.');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
