@@ -466,10 +466,36 @@ Add-Type -TypeDefinition $native
     Mark 'LIVE_INVENTORY_EXACT_PREFILL_NO_IMPLICIT_INTENT_OR_CONSENT'
     Check-Nexus $inventory $systemConsent
     Invoke-Ui $inventory 'Conferma ricerca metadati pubblici'
-    $null=Wait-Until {
-        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($inventory,'BUTTON','Apri inventario locale')) -and
-          [SavedSitesSmoke]::ChildStartsWith($inventory,'STATIC',"$liveRepo · commit $fileCommit") -ne [IntPtr]::Zero
-    } 'three authorized native metadata reads completed'
+    # Only the existing fixed outcome classifications, never raw native
+    # status text, URLs, response content or network/credential details.
+    $inventoryRefused='Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.'
+    $inventoryReading='Lettura autorizzata dei soli metadati…'
+    try {
+        $null=Wait-Until {
+            if ([SavedSitesSmoke]::Child($inventory,'STATIC',$inventoryRefused) -ne [IntPtr]::Zero) {
+                throw 'LIVE_INVENTORY_REFUSED'
+            }
+            if ([SavedSitesSmoke]::Child($inventory,'STATIC','Inventario scaduto.') -ne [IntPtr]::Zero) {
+                throw 'LIVE_INVENTORY_STALE'
+            }
+            if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($inventory,'BUTTON','Apri inventario locale'))) {
+                if ([SavedSitesSmoke]::ChildStartsWith($inventory,'STATIC',"$liveRepo · commit $fileCommit") -eq [IntPtr]::Zero) {
+                    throw 'LIVE_INVENTORY_SUMMARY_MISMATCH'
+                }
+                return $true
+            }
+            return $false
+        } 'three authorized native metadata reads completed'
+    } catch {
+        if ($_.Exception.Message -in @('LIVE_INVENTORY_REFUSED','LIVE_INVENTORY_STALE','LIVE_INVENTORY_SUMMARY_MISMATCH')) {throw}
+        if ([SavedSitesSmoke]::Child($inventory,'STATIC',$denied) -ne [IntPtr]::Zero) {
+            throw 'LIVE_INVENTORY_PRECONDITION_OR_DISPATCH'
+        }
+        if ([SavedSitesSmoke]::Child($inventory,'STATIC',$inventoryReading) -ne [IntPtr]::Zero) {
+            throw 'LIVE_INVENTORY_NO_TERMINAL_RECEIPT'
+        }
+        throw 'LIVE_INVENTORY_UNCLASSIFIED_NO_RECEIPT'
+    }
     if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Inventory modified clipboard'}
     Mark 'LIVE_INVENTORY_EXPLICIT_DUAL_CONSENT_EXACT_METADATA_NO_COPY'
     Invoke-Ui $inventory 'Annulla / chiudi'
