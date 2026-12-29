@@ -32,7 +32,33 @@ internal static class NexusGitHubTreeBrowserPlanTests
         bool Body()=>plan.AcceptBody(n.Response,n.Identity,n.Id,n.Document.ApiUrl,n.Bytes,true);
         return navFirst?Nav()&&Body():Body()&&Nav();
     }
+    private static void VerifyVisibleHint(Action<bool,string> verify) {
+        const string page="https://github.com/"+Repo+"/tree/"+Commit;
+        const string commitPage="https://github.com/"+Repo+"/commit/"+Commit;
+        NexusInventoryHint? Hint(string? url,string? completed=null,string? shown=null,
+            ulong? navigation=17,bool approved=true,bool redirected=false)=>
+            NexusInventoryHint.FromVisible(url,completed??url,shown??url,navigation,approved,redirected);
+        verify(Hint(page)==new NexusInventoryHint(Repo,Commit,page,17) &&
+            Hint(commitPage)==new NexusInventoryHint(Repo,Commit,commitPage,17),
+            "Nexus inventory hint: only exact visible immutable tree or commit URL");
+        var upper="https://github.com/"+Repo+"/commit/"+new string('A',40);
+        verify(Hint(upper)?.Commit==new string('a',40),
+            "Nexus inventory hint: full hexadecimal commit normalized");
+        foreach(var invalid in new[]{page+"/",page+"?x=1",page+"#fragment",
+            page.Replace("https://","http://"),page.Replace("github.com","github.com.evil"),
+            page.Replace("github.com","user@github.com"),page.Replace("github.com","github.com:443"),
+            page.Replace("/Fixture/","/%46ixture/"),page.Replace("/Repo/","/../Repo/"),
+            page.Replace("/tree/","/blob/"),page.Replace(Commit,"main"),
+            page.Replace(Commit,Commit[..39]),page.Replace(Commit,new string('g',40)),
+            page.Replace("/Repo/","/bad..repo/")," "+page,page+"\n"})
+            verify(Hint(invalid)==null,"Nexus inventory hint: malformed, mutable, or noncanonical address denied");
+        verify(Hint(page,completed:commitPage)==null&&Hint(page,shown:commitPage)==null&&
+            Hint(page,navigation:null)==null&&Hint(page,approved:false)==null&&
+            Hint(page,redirected:true)==null&&Hint(page,navigation:18)!=Hint(page),
+            "Nexus inventory hint: stale/native identity, reload, private or redirected context not accepted");
+    }
     internal static void Run(Action<bool,string> verify) {
+        VerifyVisibleHint(verify);
         using var owner=new CancellationTokenSource();
         foreach(var denied in new[]{Scope(owner.Token,false),Scope(owner.Token,tor:true),
             Scope(owner.Token,privateContext:true),Scope(CancellationToken.None),

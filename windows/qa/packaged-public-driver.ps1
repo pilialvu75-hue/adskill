@@ -386,7 +386,7 @@ Add-Type -TypeDefinition $native
         if (!$node -or !$node.Current.NativeWindowHandle) {throw ("Missing list "+$name)}
         $handle=[IntPtr]$node.Current.NativeWindowHandle
         if ([SavedSitesSmoke]::ListCount($handle) -lt 1) {throw ("Empty list "+$name)}
-        if ($name -ceq "Destinatario audit" -and [SavedSitesSmoke]::ListIndex($handle) -ne -1) {
+        if (($name -ceq "Destinatario audit" -or $name -ceq "Destinatario inventario locale") -and [SavedSitesSmoke]::ListIndex($handle) -ne -1) {
             throw "Audit recipient must default unselected"
         }
         $node=Focus-NexusControl $parent $name
@@ -403,6 +403,109 @@ Add-Type -TypeDefinition $native
         $null=Wait-Until {$pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On} ('checked '+$name)
     }
 
+
+    # A normal committed GitHub immutable page suggests only the two fields.
+    # This is the same existing public fixture repository, with no login.
+    Invoke-Ui $browser 'Nuova scheda'
+    Expect-Count 'Schede: 2/8'
+    Expect-Blank
+    $inventoryPage="https://github.com/$liveRepo/tree/$fileCommit"
+    Set-Url $browser $inventoryPage
+    Submit-Address
+    $null=Wait-Until {
+        $edit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+        [SavedSitesSmoke]::Text($edit) -ceq $inventoryPage -and
+          [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
+    } 'normal immutable GitHub page committed'
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    function Expect-NexusInput([IntPtr]$parent,[string]$name,[string]$value) {
+        $null=Wait-Until {
+            $node=Find-NexusControl $parent $name
+            $node -and $node.Current.NativeWindowHandle -ne 0 -and
+              [SavedSitesSmoke]::Text([IntPtr]$node.Current.NativeWindowHandle) -ceq $value
+        } ('exact suggested '+$name)
+    }
+    Expect-NexusInput $nexus 'Repository esatto' $liveRepo
+    $null=Focus-NexusControl $nexus 'Schede del gruppo'
+    [Windows.Forms.SendKeys]::SendWait('{HOME} ')
+    [Windows.Forms.SendKeys]::SendWait('{END} ')
+    Invoke-Ui $nexus 'Applica gruppo'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'two inventory tabs applied'
+    $null=First-NexusListChoice $nexus 'Scheda partecipante'
+    Invoke-Ui $nexus 'Leggi intenti locali'
+    $scope=Find-NexusControl $nexus 'Lettura / audit'
+    if (!$scope -or $scope.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Suggested repo must not grant an audit intent'
+    }
+    Check-Nexus $nexus 'Lettura / audit'
+    Invoke-Ui $nexus 'Salva intenti in memoria'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni salvate solo in memoria.') -ne [IntPtr]::Zero} 'exact explicit inventory intent saved'
+    Invoke-Ui $nexus 'Inventario GitHub pubblico'
+    $inventory=Window 'Inventario GitHub pubblico · solo metadati'
+    Expect-NexusInput $inventory 'owner/repository pubblico' $liveRepo
+    Expect-NexusInput $inventory 'Commit esatto (40 caratteri esadecimali)' $fileCommit
+    $publicConsent='Confermo repository pubblico e commit esatto; nessun dato privato.'
+    $systemConsent='Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.'
+    foreach($name in @($publicConsent,$systemConsent)) {
+        $node=Find-NexusControl $inventory $name
+        if (!$node -or $node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+            throw 'Address suggestion must not consent'
+        }
+    }
+    $null=Wait-Until {[SavedSitesSmoke]::Child($inventory,'STATIC','Nessuna lettura effettuata.') -ne [IntPtr]::Zero} 'no inventory lookup before explicit consent'
+    $null=First-NexusListChoice $inventory 'Destinatario inventario locale'
+    Invoke-Ui $inventory 'Conferma ricerca metadati pubblici'
+    $denied='Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($inventory,'STATIC',$denied) -ne [IntPtr]::Zero} 'no consent denied'
+    Check-Nexus $inventory $publicConsent
+    Invoke-Ui $inventory 'Conferma ricerca metadati pubblici'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($inventory,'STATIC',$denied) -ne [IntPtr]::Zero} 'single consent denied'
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($inventory,'BUTTON','Apri inventario locale'))) {throw 'Premature inventory'}
+    if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Prefill modified clipboard'}
+    Mark 'LIVE_INVENTORY_EXACT_PREFILL_NO_IMPLICIT_INTENT_OR_CONSENT'
+    Check-Nexus $inventory $systemConsent
+    Invoke-Ui $inventory 'Conferma ricerca metadati pubblici'
+    # Only the existing fixed outcome classifications, never raw native
+    # status text, URLs, response content or network/credential details.
+    $inventoryRefused='Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.'
+    $inventoryReading='Lettura autorizzata dei soli metadati…'
+    try {
+        $null=Wait-Until {
+            if ([SavedSitesSmoke]::Child($inventory,'STATIC',$inventoryRefused) -ne [IntPtr]::Zero) {
+                throw 'LIVE_INVENTORY_REFUSED'
+            }
+            if ([SavedSitesSmoke]::Child($inventory,'STATIC','Inventario scaduto.') -ne [IntPtr]::Zero) {
+                throw 'LIVE_INVENTORY_STALE'
+            }
+            if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($inventory,'BUTTON','Apri inventario locale'))) {
+                if ([SavedSitesSmoke]::ChildStartsWith($inventory,'STATIC',"$liveRepo · commit $fileCommit") -eq [IntPtr]::Zero) {
+                    throw 'LIVE_INVENTORY_SUMMARY_MISMATCH'
+                }
+                return $true
+            }
+            return $false
+        } 'three authorized native metadata reads completed'
+    } catch {
+        if ($_.Exception.Message -in @('LIVE_INVENTORY_REFUSED','LIVE_INVENTORY_STALE','LIVE_INVENTORY_SUMMARY_MISMATCH')) {throw}
+        if ([SavedSitesSmoke]::Child($inventory,'STATIC',$denied) -ne [IntPtr]::Zero) {
+            throw 'LIVE_INVENTORY_PRECONDITION_OR_DISPATCH'
+        }
+        if ([SavedSitesSmoke]::Child($inventory,'STATIC',$inventoryReading) -ne [IntPtr]::Zero) {
+            throw 'LIVE_INVENTORY_NO_TERMINAL_RECEIPT'
+        }
+        throw 'LIVE_INVENTORY_UNCLASSIFIED_NO_RECEIPT'
+    }
+    if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Inventory modified clipboard'}
+    Mark 'LIVE_INVENTORY_EXPLICIT_DUAL_CONSENT_EXACT_METADATA_NO_COPY'
+    Invoke-Ui $inventory 'Annulla / chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Inventario GitHub pubblico · solo metadati') -eq [IntPtr]::Zero} 'inventory modal closed'
+    Invoke-Ui $nexus 'Svuota gruppo'
+    Invoke-Ui $nexus 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'inventory group cleared'
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Count 'Schede: 1/8'
+    Expect-Blank
     Invoke-Ui $browser 'Nexus'
     $nexus=Window 'AIVEXUS Nexus'
     Invoke-Ui $nexus 'Audit file GitHub pubblico'

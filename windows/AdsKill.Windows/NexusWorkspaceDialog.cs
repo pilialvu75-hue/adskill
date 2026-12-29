@@ -81,6 +81,10 @@ internal sealed class NexusWorkspaceDialog : Form
         _repo.TextChanged += (_,_) => ResetScopes();
         _role.SelectedIndexChanged += (_,_) => _source.Enabled = _role.SelectedIndex != 0;
         _source.Enabled = false;
+        // Suggest the exact repository for local intent, never grant it.
+        if(_repo.TextLength==0&&_inventorySource?.Invoke() is { } initial&&
+            initial.Hint is { } hint&&initial.Current())
+            _repo.Text=hint.Repository;
         RefreshGroup();
     }
 
@@ -252,8 +256,14 @@ internal sealed class NexusWorkspaceDialog : Form
         var panel=AuditPanel(dialog);
         panel.Controls.Add(AuditLine("Fonte locale: "+NameFor(source.Tab)+". Tre documenti API esatti: repository pubblico, commit immutabile, albero. Nessun contenuto di file letto; repository privati e risposte non verificabili vengono rifiutati."));
         var repo=AuditInput("owner/repository pubblico",140);
-        if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
         var commit=AuditInput("Commit esatto (40 caratteri esadecimali)",40);
+        if(source.Hint is { } hint) {
+            repo.Text=hint.Repository;commit.Text=hint.Commit;
+            panel.Controls.Add(AuditLine("Repository e commit suggeriti dall'indirizzo della scheda visibile. Visibilità pubblica non ancora verificata: controlla i campi e conferma esplicitamente."));
+        } else {
+            if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
+            panel.Controls.Add(AuditLine("Nessun indirizzo immutabile verificabile nella scheda visibile: inserisci repository e commit manualmente."));
+        }
         var recipient=VisibleMemberChoice("Destinatario inventario locale");
         foreach(var id in participants.Where(id=>id!=source.Tab))recipient.Items.Add(new Member(id,NameFor(id)));
         recipient.SelectedIndex=-1;

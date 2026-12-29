@@ -10,6 +10,26 @@ namespace AdsKill.Windows;
 // use the same OS-routed WebView2 environment and fixed fresh InPrivate profile,
 // and keep that lease until each actual native operation/controller settles.
 // This object does not itself attest that the caller's native receipt is genuine.
+// Local address suggestion only; it proves neither repository visibility nor
+// authority. Inspect the literal browser-owned completed address, not the DOM
+// or a normalized user input. The metadata/consent gates remain independent.
+internal sealed record NexusInventoryHint(string Repository,string Commit,string Page,ulong NavigationId) {
+    private static readonly Regex ExactPage=new(
+        @"\Ahttps://github\.com/(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?<repo>[A-Za-z0-9][A-Za-z0-9._-]{0,99})/(?:tree|commit)/(?<sha>[A-Fa-f0-9]{40})\z",
+        RegexOptions.CultureInvariant);
+    internal static NexusInventoryHint? FromVisible(string? current,string? completed,string? shown,
+        ulong? navigationId,bool normalApproved,bool redirected) {
+        if(!normalApproved||redirected||navigationId is null||current is null||
+            !string.Equals(current,completed,StringComparison.Ordinal)||
+            !string.Equals(current,shown,StringComparison.Ordinal))return null;
+        var match=ExactPage.Match(current);
+        if(!match.Success)return null;
+        var repository=match.Groups["owner"].Value+"/"+match.Groups["repo"].Value;
+        return NexusGroup.RepositoryValid(repository)
+            ?new(repository,match.Groups["sha"].Value.ToLowerInvariant(),current,navigationId.Value):null;
+    }
+}
+
 internal sealed class NexusGitHubTreeBrowserPlan : IDisposable
 {
     internal enum Phase { Metadata, Commit, Tree }
