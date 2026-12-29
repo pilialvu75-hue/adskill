@@ -1317,7 +1317,7 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $nexus 'Leggi intenti locali'
     Check-Nexus $nexus 'Lettura / audit'
     Invoke-Ui $nexus 'Salva intenti in memoria'
-    Expect-ExactLabel $nexus 'Intenzioni salvate solo in memoria.' 'inventory recipient exact grant'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($nexus,'STATIC','Intenzioni salvate solo in memoria.') -ne [IntPtr]::Zero} 'inventory recipient exact grant'
     $publicLabel='Confermo repository pubblico e commit esatto; nessun dato privato.'
     $networkLabel='Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.'
     function Open-InventoryModal {
