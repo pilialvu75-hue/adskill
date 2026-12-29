@@ -118,6 +118,11 @@ public final class FavoriteResume {
         }
     }
 
+    /** Activity resume may revisit only an already settled native document. */
+    static boolean hasExactCommitReceipt(String current, String visible, String finished) {
+        return current != null && current.equals(visible) && current.equals(finished);
+    }
+
     private final android.content.SharedPreferences prefs;
     public FavoriteResume(Context context) {
         prefs = context.getSharedPreferences("selected_favorite_resume_v1", Context.MODE_PRIVATE);

@@ -6,7 +6,7 @@ favorite_star_xml() {
 }
 no_bar_star() {
   favorite_star_xml
-  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-star.xml"
+  ! grep -Eq 'content-desc="(Add to favorites|Edit favorite|Add site to favorites|Edit site favorite)"' "$d/favorite-star.xml"
 }
 no_favorite_star() {
   favorite_star_xml
@@ -28,7 +28,10 @@ tap 'Site bookmarked · Edit'
 tap 'Cancel'
 go 'pull-short?qa=synthetic'
 wait_count SHORT_READY 2
-no_bar_star
+tap 'Edit site favorite'
+tap 'Cancel'
+favorite_star_xml
+! grep -Eq 'content-desc="(Add to favorites|Edit favorite)"' "$d/favorite-star.xml"
 tap 'Browser menu'
 favorite_star_xml
 grep -Fq 'text="Add to favorites"' "$d/favorite-star.xml"

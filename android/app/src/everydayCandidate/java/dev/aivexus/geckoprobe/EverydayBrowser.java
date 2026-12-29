@@ -14,6 +14,7 @@ public final class EverydayBrowser extends Activity {
     private GeckoSession session;
     private GeckoRuntime runtime;
     private Button back, forward, reload, newTabButton, tabsButton;
+    private dev.aivexus.adskill.BrowserLoadingSpinner loadingSpinner;
     private TextView titleView;
     private long selectionEpoch;
     private final java.util.LinkedHashMap<GeckoSession, Tab> tabs = new java.util.LinkedHashMap<>();
@@ -29,9 +30,12 @@ public final class EverydayBrowser extends Activity {
         String addressError;
         boolean back, forward;
         boolean localStart = true;
+        String nativeLoadingUrl;
         boolean mozillaTracking;
         int zoomLevel = 100;
         String verifiedForCopy, favoriteLoading, favoriteLoaded;
+        String siteReadyUrl; // Local, site-only readiness: never a full-document grant.
+        boolean siteReadyFailed;
         PublicTrackerGrant.Commit proof;
         final AivexusAccessTab access = new AivexusAccessTab();
         final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
@@ -147,7 +151,8 @@ public final class EverydayBrowser extends Activity {
             return tab != null && !tab.access.active() && (favoriteTool == null || !favoriteTool.visible());
         });
         favoriteTool = new dev.aivexus.adskill.FavoriteToolbarControl(this, field, address,
-                this::currentFavoriteTarget, this::currentSavableOrigin, this::refreshAddressClear);
+                this::currentFavoriteTarget, this::currentSavableOrigin, this::settledFavoriteSite,
+                () -> selectionEpoch + ":" + generation, this::refreshAddressClear);
         pageTools = dev.aivexus.adskill.BrowserAddressToolbar.menu(this, toolbar,
                 menuText("Menu del browser", "Menu du navigateur", "Browser menu", "Menú del navegador"),
                 this::showPageTools);
@@ -164,11 +169,18 @@ public final class EverydayBrowser extends Activity {
         navigation.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         back = chromeButton(navigation, "‹", menuText("Indietro", "Précédent", "Back", "Atrás"), this::goBackInSelectedPage);
         forward = chromeButton(navigation, "›", menuText("Avanti", "Suivant", "Forward", "Adelante"), () -> {
-            if (session != null && tabs.get(session).forward) { resetCommit(); session.goForward(); }
+            if (session != null && tabs.get(session).forward) {
+                tabs.get(session).siteReadyUrl = null;
+                tabs.get(session).siteReadyFailed = false;
+                resetCommit();
+                session.goForward();
+            }
         });
         reload = chromeButton(navigation, "↻", menuText("Ricarica", "Actualiser", "Reload", "Recargar"), () -> {
             reloadSelectedPage();
         });
+        loadingSpinner = new dev.aivexus.adskill.BrowserLoadingSpinner(this, navigation, reload,
+                menuText("Caricamento pagina", "Chargement de la page", "Page loading", "Cargando página"));
         newTabButton = chromeButton(navigation, "+", menuText("Nuova scheda", "Nouvel onglet", "New tab", "Nueva pestaña"),
                 () -> { if (tabs.size() < MAX_TABS) openTab(); });
         tabsButton = chromeButton(navigation, "0", menuText("Scegli scheda", "Choisir un onglet", "Choose tab", "Elegir pestaña"), this::showTabs);
@@ -257,6 +269,8 @@ public final class EverydayBrowser extends Activity {
 
     private boolean goBackInSelectedPage() {
         if (!canGoBackInSelectedPage()) return false;
+        tabs.get(session).siteReadyUrl = null;
+        tabs.get(session).siteReadyFailed = false;
         resetCommit();
         session.goBack();
         return true;
@@ -285,6 +299,8 @@ public final class EverydayBrowser extends Activity {
         var tab = tabs.get(session);
         if (!visible || tab == null || tab.localStart || tab.access.active() || tab.addressError != null
                 || current.isEmpty() || engine.getSession() != session) return;
+        tab.siteReadyUrl = null;
+        tab.siteReadyFailed = false;
         resetCommit();
         session.reload();
     }
@@ -309,7 +325,15 @@ public final class EverydayBrowser extends Activity {
     private void refreshFavoriteToolbar() { if (favoriteTool != null) favoriteTool.refresh(); }
     private void reloadFavoriteToolbar() { if (favoriteTool != null) favoriteTool.invalidate(); }
 
+    private void renderLoading() {
+        var tab = tabs.get(session);
+        if (loadingSpinner != null) loadingSpinner.show(visible && tab != null
+                && !tab.localStart && tab.nativeLoadingUrl != null
+                && !current.equals(tab.siteReadyUrl));
+    }
+
     private void renderPosition() {
+        renderLoading();
         ScreenshotProtection.apply(getWindow(), screenshotMandatory());
         if (nexusInterface != null) nexusInterface.protectIfContextChanged();
         refreshFavoriteToolbar();
@@ -379,15 +403,22 @@ public final class EverydayBrowser extends Activity {
         candidate.setProgressDelegate(new GeckoSession.ProgressDelegate() {
             @Override public void onPageStart(GeckoSession source, String url) {
                 if (source != candidate) return;
+                tab.siteReadyUrl = null;
                 tab.favoriteLoaded = null;
                 tab.favoriteLoading = url;
-                if (source == session) refreshFavoriteToolbar();
+                tab.nativeLoadingUrl = url;
+                if (source == session) { renderLoading(); refreshFavoriteToolbar(); }
             }
             @Override public void onPageStop(GeckoSession source, boolean success) {
                 if (source != candidate) return;
                 tab.favoriteLoaded = success ? tab.favoriteLoading : null;
+                if (!success) {
+                    tab.siteReadyUrl = null;
+                    tab.siteReadyFailed = true;
+                }
                 tab.favoriteLoading = null;
-                if (source == session) refreshFavoriteToolbar();
+                tab.nativeLoadingUrl = null;
+                if (source == session) { renderLoading(); refreshFavoriteToolbar(); }
             }
         });
         candidate.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
@@ -404,10 +435,18 @@ public final class EverydayBrowser extends Activity {
                 }
                 if (tab.access.active()) {
                     if (source != session) return GeckoResult.deny();
+                    tab.siteReadyUrl = null;
+                    tab.siteReadyFailed = true;
                     resetCommit();
                     return tab.access.admit(req.uri, req.isRedirect) ? GeckoResult.allow() : GeckoResult.deny();
                 }
                 observeReadingRequest(tab, source, req);
+                tab.siteReadyUrl = null;
+                // Do not recover a failed same-URL custom error document simply
+                // because it emits a new load callback. A new accepted navigation
+                // or an explicit user/browser action opens a fresh readiness scope.
+                if (!req.isRedirect && (!req.uri.equals(tab.address)
+                        || req.hasUserGesture || req.isDirectNavigation)) tab.siteReadyFailed = false;
                 tab.addressError = null;
                 tab.proof = null;
                 tab.verifiedForCopy = null;
@@ -416,7 +455,12 @@ public final class EverydayBrowser extends Activity {
                 return GeckoResult.allow();
             }
             @Override public GeckoResult<String> onLoadError(GeckoSession source, String url, WebRequestError error) {
-                if (source != candidate || tab.access.active() || !EverydayAddress.allowed(url)) return null;
+                if (source != candidate) return null;
+                tab.siteReadyUrl = null;
+                if (url.equals(tab.nativeLoadingUrl) || url.equals(tab.address)) tab.siteReadyFailed = true;
+                if (url.equals(tab.nativeLoadingUrl)) tab.nativeLoadingUrl = null;
+                if (source == session) { renderLoading(); refreshFavoriteToolbar(); }
+                if (tab.access.active() || !EverydayAddress.allowed(url)) return null;
                 tab.reading = null;
                 tab.favoriteLoading = tab.favoriteLoaded = null;
                 var explanation = EverydayLoadError.explain(error);
@@ -427,6 +471,7 @@ public final class EverydayBrowser extends Activity {
                     java.util.List<GeckoSession.PermissionDelegate.ContentPermission> permissions, Boolean gesture) {
                 if (source != candidate || tab.localStart || tab.access.active() || !EverydayAddress.allowed(url)) return;
                 if (!tab.address.equals(url)) {
+                    tab.siteReadyUrl = null;
                     tab.proof = null;
                 tab.verifiedForCopy = null;
                 tab.zoomLevel = 100;
@@ -571,7 +616,11 @@ public final class EverydayBrowser extends Activity {
         }
         tabs.remove(closed);
         nexus.forget(tab.label);
-        if (extension != null) closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+        if (extension != null) {
+            closed.getWebExtensionController().setMessageDelegate(extension, null, "pixelproof");
+            if (!experimentalFilterBuild())
+                closed.getWebExtensionController().setMessageDelegate(extension, null, "sitefavoriteproof");
+        }
         closed.close();
         if (active) {
             choices.remove(closed);
@@ -611,6 +660,9 @@ public final class EverydayBrowser extends Activity {
         // The native home replaces the visible page but keeps this tab/session identity.
         // Revoke document-scoped grants and never navigate Gecko to an unapproved local URI.
         tab.localStart = true;
+        tab.siteReadyUrl = null;
+        tab.siteReadyFailed = false;
+        tab.nativeLoadingUrl = null;
         tab.reading = null;
         tab.address = "";
         tab.title = "";
@@ -675,6 +727,17 @@ public final class EverydayBrowser extends Activity {
                 || ScreenshotProtection.sensitiveAddress(current)
                 || (tab.favoriteLoading == null && tab.favoriteLoaded == null)) return null;
         return dev.aivexus.adskill.SavedHomeShortcut.siteForExplicitSave(current);
+    }
+
+    private String settledFavoriteSite() {
+        var tab = tabs.get(session);
+        String origin = manualFavoriteSite();
+        if (origin == null || tab == null || tab.siteReadyFailed) return null;
+        // A separate browser-verified interactive document can offer only its site
+        // origin before slow resources finish. No page/reading/refresh proof is granted.
+        if (current.equals(tab.siteReadyUrl)) return origin;
+        if (tab.favoriteLoading != null || tab.nativeLoadingUrl != null) return null;
+        return dev.aivexus.adskill.SavedHomeShortcut.settledSite(origin, tab.favoriteLoaded, current);
     }
 
     private void showPageTools() {
@@ -1060,6 +1123,8 @@ public final class EverydayBrowser extends Activity {
             reading = null; // No reading lease crosses into a newly opened session.
         }
         tab.reading = reading;
+        tab.siteReadyUrl = null;
+        tab.siteReadyFailed = false;
         resetCommit();
         if (favoriteTool != null) favoriteTool.endEditing();
         tab.localStart = false;
@@ -1119,6 +1184,7 @@ public final class EverydayBrowser extends Activity {
     }
 
     private void bindContent(WebExtension installed, GeckoSession candidate) {
+        if (!experimentalFilterBuild()) bindSiteProof(installed, candidate);
         candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
             @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
                 if (!"pixelproof".equals(app) || !tabs.containsKey(candidate) || tabs.get(candidate).localStart || tabs.get(candidate).access.active() || sender.session != candidate || candidate != session || !sender.isTopLevel()
@@ -1146,6 +1212,34 @@ public final class EverydayBrowser extends Activity {
                 return GeckoResult.fromValue(true);
             }
         }, "pixelproof");
+    }
+
+    private void bindSiteProof(WebExtension installed, GeckoSession candidate) {
+        candidate.getWebExtensionController().setMessageDelegate(installed, new WebExtension.MessageDelegate() {
+            @Override public GeckoResult<Object> onMessage(String app, Object message, WebExtension.MessageSender sender) {
+                var tab = tabs.get(candidate);
+                if (!"sitefavoriteproof".equals(app) || tab == null || tab.siteReadyFailed || sender.session != candidate
+                        || candidate != session || !sender.isTopLevel()
+                        || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT
+                        || !(message instanceof org.json.JSONObject obj)
+                        || sender.url == null || !sender.url.equals(obj.optString("sourceUrl"))
+                        || !current.equals(obj.optString("url"))
+                        || !obj.optString("id").matches("[0-9a-fA-F-]{36}")
+                        || obj.optInt("tab", -1) < 0 || !obj.optBoolean("ordinary"))
+                    return GeckoResult.fromValue(false);
+                // The same browser-owned document can retain its original conduit
+                // URL after pushState. Only the exact current URI from the verified
+                // site-only frame receipt is accepted; both URLs must be safe and
+                // share the canonical origin. This never updates browserCommit.
+                String origin = manualFavoriteSite();
+                if (origin == null || !origin.equals(dev.aivexus.adskill.SavedHomeShortcut.siteForExplicitSave(sender.url)))
+                    return GeckoResult.fromValue(false);
+                tab.siteReadyUrl = current;
+                renderLoading();
+                refreshFavoriteToolbar();
+                return GeckoResult.fromValue(true);
+            }
+        }, "sitefavoriteproof");
     }
 
     private void connectFilter(GeckoRuntime runtime) {
@@ -1241,6 +1335,7 @@ public final class EverydayBrowser extends Activity {
         recentlyClosed.clear();
         for (Tab tab : tabs.values()) tab.reading = null;
         visible = false;
+        renderLoading();
         syncSystemBack();
         if (engine != null) engine.cancelRefreshGesture();
         invalidateDownloads(true);
@@ -1329,7 +1424,11 @@ public final class EverydayBrowser extends Activity {
         if (extension != null) {
             extension.setMessageDelegate(null,"attachmentproof");
             if (experimentalFilterBuild()) extension.setMessageDelegate(null,"pixelfilter");
-            for (GeckoSession tab : tabs.keySet()) tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
+            for (GeckoSession tab : tabs.keySet()) {
+                tab.getWebExtensionController().setMessageDelegate(extension,null,"pixelproof");
+                if (!experimentalFilterBuild())
+                    tab.getWebExtensionController().setMessageDelegate(extension,null,"sitefavoriteproof");
+            }
         }
         worker.shutdownNow();
         if (engine != null) engine.releaseSession();

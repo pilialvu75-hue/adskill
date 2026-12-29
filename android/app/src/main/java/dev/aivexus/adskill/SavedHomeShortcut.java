@@ -31,7 +31,7 @@ public final class SavedHomeShortcut {
         return "https://" + host + (path.isEmpty() ? "/" : path);
     }
     /**
-     * Explicit menu-only site shortcut for an ordinary address that has not qualified
+     * Explicit site shortcut for an ordinary address that has not qualified
      * for the page star. Never persists the page path, query or fragment. This is
      * NOT a browser-document proof and must never enable reading progress or grants.
      */
@@ -52,6 +52,13 @@ public final class SavedHomeShortcut {
         if (fragment != null && (!fragment.matches("[A-Za-z0-9._/-]{0,256}")
                 || sensitiveKey(fragment))) return null;
         return "https://" + host + "/";
+    }
+
+    /** The site-only star never certifies a page, reading progress or another origin. */
+    public static String settledSite(String currentOrigin, String finishedUrl, String visibleUrl) {
+        if (currentOrigin == null || !currentOrigin.equals(siteForExplicitSave(currentOrigin))) return null;
+        return currentOrigin.equals(siteForExplicitSave(finishedUrl))
+                && currentOrigin.equals(siteForExplicitSave(visibleUrl)) ? currentOrigin : null;
     }
 
     private static boolean ordinaryParameters(String query) {

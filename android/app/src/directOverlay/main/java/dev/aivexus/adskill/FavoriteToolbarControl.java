@@ -13,18 +13,21 @@ import java.util.function.Supplier;
 public final class FavoriteToolbarControl {
     private final Activity activity;
     private final EditText address;
-    private final Supplier<String> page, legacyOrigin;
+    private final Supplier<String> page, legacyOrigin, settledSite, lease;
+    private record Target(String address, String lookup, String legacyOrigin, boolean siteOnly, String lease) {}
     private final Runnable changed;
     private final Button star;
     private long epoch;
     private boolean editing, keyboardVisible;
-    private String requested;
+    private Target requested;
     private SavedLinksActivity.FavoritePageState state;
 
     public FavoriteToolbarControl(Activity activity, LinearLayout field, EditText address,
-            Supplier<String> page, Supplier<String> legacyOrigin, Runnable changed) {
+            Supplier<String> page, Supplier<String> legacyOrigin, Supplier<String> settledSite,
+            Supplier<String> lease, Runnable changed) {
         this.activity = activity; this.address = address;
-        this.page = page; this.legacyOrigin = legacyOrigin; this.changed = changed;
+        this.page = page; this.legacyOrigin = legacyOrigin; this.settledSite = settledSite;
+        this.lease = lease; this.changed = changed;
         star = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         star.setTextSize(24);
         star.setTextColor(UiPrefs.textColor(activity));
@@ -48,7 +51,7 @@ public final class FavoriteToolbarControl {
         address.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
-                if (requested != null && !requested.contentEquals(value)) editing = true;
+                if (address.hasFocus() && requested != null && !requested.address().contentEquals(value)) editing = true;
                 refresh();
             }
             @Override public void afterTextChanged(Editable value) {}
@@ -82,10 +85,17 @@ public final class FavoriteToolbarControl {
         }
     }
 
-    private String eligible() {
+    private Target eligible() {
         if (activity.isFinishing() || activity.isDestroyed() || editing || !address.isEnabled()) return null;
+        String text = address.getText().toString();
         String current = page.get();
-        return current != null && current.contentEquals(address.getText()) ? current : null;
+        if (current != null) return current.equals(text)
+                ? new Target(current, current, legacyOrigin.get(), false, lease.get()) : null;
+        // The supplier checks the actual native foreground URL and settled same-origin
+        // document; this is only an explicit site bookmark, never document proof.
+        String origin = settledSite.get();
+        return origin == null || !origin.equals(SavedHomeShortcut.siteForExplicitSave(text))
+                ? null : new Target(text, origin, null, true, lease.get());
     }
 
     /** Call on explicit submit/open or tab selection, not on arbitrary web events. */
@@ -106,7 +116,7 @@ public final class FavoriteToolbarControl {
     }
 
     public void refresh() {
-        String current = eligible();
+        Target current = eligible();
         if (current == null) {
             epoch++; requested = null; state = null; hide(); return;
         }
@@ -115,13 +125,16 @@ public final class FavoriteToolbarControl {
         state = null;
         long request = ++epoch;
         hide();
-        SavedLinksActivity.favoriteState(activity, current, legacyOrigin.get(), result -> {
+        SavedLinksActivity.favoriteState(activity, current.lookup(), current.legacyOrigin(), result -> {
             if (request != epoch || !current.equals(eligible())) return;
             if (result == null) { requested = null; return; }
             state = result;
             star.setText(result.saved() ? "★" : "☆");
-            String label = result.saved() ? word("Modifica preferito", "Modifier le favori", "Edit favorite", "Editar favorito")
-                    : word("Aggiungi ai preferiti", "Ajouter aux favoris", "Add to favorites", "Añadir a favoritos");
+            String label = current.siteOnly()
+                    ? (result.saved() ? word("Modifica sito preferito", "Modifier le site favori", "Edit site favorite", "Editar sitio favorito")
+                        : word("Aggiungi sito ai preferiti", "Ajouter le site aux favoris", "Add site to favorites", "Añadir sitio a favoritos"))
+                    : (result.saved() ? word("Modifica preferito", "Modifier le favori", "Edit favorite", "Editar favorito")
+                        : word("Aggiungi ai preferiti", "Ajouter aux favoris", "Add to favorites", "Añadir a favoritos"));
             star.setContentDescription(label);
             star.setTooltipText(label);
             star.setEnabled(true);
@@ -140,7 +153,7 @@ public final class FavoriteToolbarControl {
     }
 
     private void activate() {
-        String current = eligible();
+        Target current = eligible();
         var result = state;
         long request = epoch;
         if (current == null || !current.equals(requested) || result == null || !visible()) return;
@@ -149,11 +162,16 @@ public final class FavoriteToolbarControl {
                     () -> request == epoch && current.equals(eligible()));
             return;
         }
-        String origin = legacyOrigin.get();
+        if (current.siteOnly()) {
+            SavedLinksActivity.confirmPublicOriginFavorite(activity, current.lookup(),
+                    () -> request == epoch && current.equals(eligible()), this::invalidate);
+            return;
+        }
+        String origin = current.legacyOrigin();
         // Preserve the existing generic Gecko origin action, but save recognized
         // reader routes as exact chapters. Classic has always saved the page.
-        if (origin != null && !FavoriteResume.supported(current))
+        if (origin != null && !FavoriteResume.supported(current.lookup()))
             SavedLinksActivity.savePublicOrigin(activity, origin, this::invalidate);
-        else SavedLinksActivity.savePublicPage(activity, current, this::invalidate);
+        else SavedLinksActivity.savePublicPage(activity, current.lookup(), this::invalidate);
     }
 }

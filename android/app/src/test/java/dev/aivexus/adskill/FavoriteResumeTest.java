@@ -14,6 +14,16 @@ public class FavoriteResumeTest {
     private static final String FIRST = BASE + "chapter-530-1/";
     private static final String SECOND = BASE + "chapter-530-2/";
 
+    @Test public void activityResumeRequiresBothExactNativeCommitReceipts() {
+        assertFalse(FavoriteResume.hasExactCommitReceipt(null, null, null));
+        assertFalse(FavoriteResume.hasExactCommitReceipt(FIRST, null, FIRST));
+        assertFalse(FavoriteResume.hasExactCommitReceipt(FIRST, FIRST, null));
+        assertFalse(FavoriteResume.hasExactCommitReceipt(SECOND, FIRST, FIRST));
+        assertFalse(FavoriteResume.hasExactCommitReceipt(SECOND, FIRST, SECOND));
+        assertFalse(FavoriteResume.hasExactCommitReceipt(SECOND, SECOND, FIRST));
+        assertTrue(FavoriteResume.hasExactCommitReceipt(SECOND, SECOND, SECOND));
+    }
+
     @Test public void resumeIsExplicitIndependentAndResetDoesNotChangeOriginal() {
         var ctx = RuntimeEnvironment.getApplication();
         var store = new FavoriteResume(ctx);
