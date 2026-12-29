@@ -3,7 +3,7 @@ from pathlib import Path
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 TREE = "0123456789abcdef0123456789abcdef01234568"
-BLOB = "0123456789abcdef0123456789abcdef01234569"
+BLOB = "a108ee64200057fe5727ff71c2f665e4375a293a"  # Git blob of b"class Example {  }\r\n"
 ROOT = "/repos/fixture/inventory"
 FAIL = "/repos/fixture/inventory-fail"
 NORMAL = {
@@ -14,7 +14,9 @@ DOCUMENTS = {
     ROOT: ("metadata", {"full_name":"fixture/inventory","private":False,"visibility":"public"}),
     ROOT+"/git/commits/"+COMMIT: ("commit", {"sha":COMMIT,"tree":{"sha":TREE}}),
     ROOT+"/git/trees/"+TREE+"?recursive=1": ("tree", {"sha":TREE,"truncated":False,"tree":[
-        {"path":"example.cs","mode":"100644","type":"blob","sha":BLOB,"size":20}]}),
+        {"path":"example.cs","mode":"100644","type":"blob","sha":BLOB,"size":20},
+        {"path":"src","mode":"040000","type":"tree","sha":"0123456789abcdef0123456789abcdef01234570"},
+        {"path":"src/guide.md","mode":"100644","type":"blob","sha":"f999c2dfb8221c367baf6d4db0fcd03735696b30","size":15}]}),
     FAIL: ("rejected_metadata", {"full_name":"fixture/inventory-fail","private":True,"visibility":"private"}),
     ROOT+"-revoke": ("revoked_metadata", {"full_name":"fixture/inventory-revoke","private":False,"visibility":"public"}),
 }

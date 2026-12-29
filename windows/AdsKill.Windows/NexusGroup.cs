@@ -62,11 +62,24 @@ internal sealed class NexusGroup
     internal sealed record RepositoryIndexTicket(int Source,int Recipient,
         string Repository,string Commit,long Revision,object IntentEpoch);
     private RepositoryIndexTicket? _issuedRepositoryIndex;
+    private sealed class AttachedRepositoryIndex(RepositoryIndexTicket ticket,NexusGitHubTreeIndex.Index inventory,
+        Alias label,string customLabel)
+    {
+        internal readonly RepositoryIndexTicket Ticket=ticket;
+        internal readonly NexusGitHubTreeIndex.Index Inventory=inventory;
+        internal readonly Alias Label=label;
+        internal readonly string CustomLabel=customLabel;
+        internal readonly HashSet<string> LocallyVerified=new(StringComparer.Ordinal);
+        internal int FinishedBatches;
+        internal string? PreviousPacketSha256;
+    }
+    private AttachedRepositoryIndex? _attachedRepositoryIndex;
     internal RepositoryIndexTicket? PrepareRepositoryIndex(int source,int recipient,
         string repository,string? commit,bool ownerConfirmedPublic,IReadOnlyCollection<int> live) {
         if (!ownerConfirmedPublic || source==recipient || !Participants(live).Contains(source) ||
             !RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
-            !HasIntent(recipient,repository,Scope.AuditRead,live)) return null;
+            !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null) return null;
+        _attachedRepositoryIndex=null;_issuedPlanSelection=null;
         return _issuedRepositoryIndex=new(source,recipient,repository,commit,_revision,_fileIntentEpoch);
     }
     internal bool RepositoryIndexCurrent(RepositoryIndexTicket ticket,IReadOnlyCollection<int> live) =>
@@ -75,31 +88,74 @@ internal sealed class NexusGroup
         ticket.Revision==_revision && ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) &&
         HasIntent(ticket.Recipient,ticket.Repository,Scope.AuditRead,live);
 
-    // Only a candidate from the exact complete inventory may prepare the
-    // existing isolated file-link workflow. Preparing is not navigation:
-    // the owner still opens a blank isolated tab, selects the recipient and
-    // explicitly confirms one existing verified file read there.
-    // This local model does not authenticate caller-supplied Outcomes; a
-    // future transport caller must supply its own ticket-bound verified receipt.
+    // Native receipt only. The caller must pass the exact issued live ticket;
+    // a synthetic or direct-transport Outcome is never an authorization.
+    internal bool AttachRepositoryIndex(RepositoryIndexTicket ticket,
+        NexusGitHubTreeNativeRunner.InventoryReceipt? receipt,IReadOnlyCollection<int> live) {
+        if (receipt is null || !RepositoryIndexCurrent(ticket,live) || CurrentFileBatch(live) is not null ||
+            receipt.Take(ticket) is not { } inventory) return false;
+        // Take consumes the capability. Recheck exact live authority and the
+        // external revocation token after group checks, before local attachment.
+        if (!ValidRepositoryIndex(ticket,inventory) || !RepositoryIndexCurrent(ticket,live) ||
+            CurrentFileBatch(live) is not null || receipt.IsRevoked) return false;
+        _issuedRepositoryIndex=null;_issuedPlanSelection=null;
+        _attachedRepositoryIndex=new(ticket,inventory,Label(ticket.Recipient),CustomLabel(ticket.Recipient));
+        if (receipt.IsRevoked) {_attachedRepositoryIndex=null;return false;}
+        return true;
+    }
+    private static bool ValidRepositoryIndex(RepositoryIndexTicket ticket,NexusGitHubTreeIndex.Index inventory) =>
+        RepositoryValid(inventory.Repository) &&
+        string.Equals(inventory.Repository,ticket.Repository,StringComparison.OrdinalIgnoreCase) &&
+        inventory.Commit==ticket.Commit && inventory.TreeSha is not null && Regex.IsMatch(inventory.TreeSha,@"\A[a-f0-9]{40}\z") &&
+        inventory.Rows>=0 && inventory.Rows<=NexusGitHubTreeIndex.MaxRows &&
+        inventory.Directories>=0 && inventory.ExcludedType>=0 && inventory.ExcludedPath>=0 && inventory.ExcludedSize>=0 &&
+        (long)inventory.Candidates.Count+inventory.Directories+inventory.ExcludedType+inventory.ExcludedPath+inventory.ExcludedSize==inventory.Rows &&
+        inventory.FilesRead==0 &&
+        inventory.Candidates.Select(entry=>entry.Path).Distinct(StringComparer.Ordinal).Count()==inventory.Candidates.Count &&
+        inventory.Candidates.All(entry=>entry.Path is not null && PublicAuditFileTextSafe(entry.Path) &&
+            NexusGitHubTreeIndex.EligiblePath(inventory.Repository,inventory.Commit,entry.Path) &&
+            entry.BlobSha is not null && Regex.IsMatch(entry.BlobSha,@"\A[a-f0-9]{40}\z") &&
+            entry.Bytes is >=1 and <=NexusGitHubFile.MaxFileBytes);
+    private AttachedRepositoryIndex? CurrentRepositoryIndex(IReadOnlyCollection<int> live) {
+        var attached=_attachedRepositoryIndex;
+        if (attached is null) return null;
+        var ticket=attached.Ticket;
+        // The native source must be live until receipt consumption. Once
+        // consumed, authorized source tabs may rotate; the recipient and
+        // its exact local read scope/label must remain unchanged.
+        if (!ReferenceEquals(ticket.IntentEpoch,_fileIntentEpoch) ||
+            !HasIntent(ticket.Recipient,ticket.Repository,Scope.AuditRead,live) ||
+            Label(ticket.Recipient)!=attached.Label || CustomLabel(ticket.Recipient)!=attached.CustomLabel ||
+            !ReferenceEquals(attached,_attachedRepositoryIndex)) {
+            _attachedRepositoryIndex=null;return null;
+        }
+        return attached;
+    }
+    internal sealed record RepositoryIndexSummary(string Repository,string Commit,string TreeSha,
+        int Eligible,int Directories,int ExcludedType,int ExcludedPath,int ExcludedSize,int LocallyVerified,int CompletedLocalBatches);
+    internal RepositoryIndexSummary? PrepareIndexedInventorySummary(RepositoryIndexTicket ticket,IReadOnlyCollection<int> live) {
+        if (CurrentRepositoryIndex(live) is not { } attached || !ReferenceEquals(ticket,attached.Ticket)) return null;
+        var index=attached.Inventory;
+        return new(index.Repository,index.Commit,index.TreeSha,index.Candidates.Count,index.Directories,
+            index.ExcludedType,index.ExcludedPath,index.ExcludedSize,attached.LocallyVerified.Count,attached.FinishedBatches);
+    }
     internal NexusGitHubFile.Request? PrepareIndexedPublicFile(RepositoryIndexTicket ticket,
-        NexusGitHubTreeIndex.Outcome outcome,NexusGitHubTreeIndex.Entry? selected,
-        bool ownerSelected,IReadOnlyCollection<int> live) {
-        if (!ownerSelected || selected is null || !RepositoryIndexCurrent(ticket,live) ||
-            outcome.Stage!=NexusGitHubTreeIndex.Stage.Complete || outcome.Inventory is not { } inventory ||
-            !RepositoryValid(inventory.Repository) ||
-            !string.Equals(inventory.Repository,ticket.Repository,StringComparison.OrdinalIgnoreCase) ||
-            inventory.Commit!=ticket.Commit || inventory.TreeSha is null || !Regex.IsMatch(inventory.TreeSha,@"\A[a-f0-9]{40}\z") ||
-            inventory.Rows<0 || inventory.Rows>NexusGitHubTreeIndex.MaxRows ||
-            inventory.Directories<0 || inventory.ExcludedType<0 || inventory.ExcludedPath<0 || inventory.ExcludedSize<0 ||
-            (long)inventory.Candidates.Count+inventory.Directories+inventory.ExcludedType+
-                inventory.ExcludedPath+inventory.ExcludedSize!=inventory.Rows ||
-            inventory.FilesRead!=0 || !inventory.Candidates.Contains(selected) ||
-            selected.Bytes is <1 or >NexusGitHubFile.MaxFileBytes ||
-            selected.BlobSha is null || !Regex.IsMatch(selected.BlobSha,@"\A[a-f0-9]{40}\z") ||
-            selected.Path is null || !PublicAuditFileTextSafe(selected.Path)) return null;
-        return NexusGitHubFile.ParseApi("https://api.github.com/repos/"+inventory.Repository+
+        NexusGitHubTreeIndex.Entry? selected,bool ownerSelected,IReadOnlyCollection<int> live) {
+        if (!ownerSelected || selected is null || CurrentRepositoryIndex(live) is not { } attached ||
+            !ReferenceEquals(ticket,attached.Ticket) || !attached.Inventory.Candidates.Contains(selected) ||
+            selected.Path is null || !PublicAuditFileTextSafe(selected.Path) ||
+            !NexusGitHubTreeIndex.EligiblePath(attached.Inventory.Repository,ticket.Commit,selected.Path) ||
+            attached.LocallyVerified.Contains(selected.Path)) return null;
+        return NexusGitHubFile.ParseApi("https://api.github.com/repos/"+attached.Inventory.Repository+
             "/contents/"+selected.Path+"?ref="+ticket.Commit);
     }
+    // Metadata comparison only, not a read receipt or authorization. The
+    // file still must pass the existing isolated capture and blob/text guard.
+    internal static bool MatchesIndexedFile(NexusGitHubTreeIndex.Index inventory,NexusGitHubFile.Evidence evidence) =>
+        string.Equals(inventory.Repository,evidence.Request.Repository,StringComparison.OrdinalIgnoreCase) &&
+        inventory.Commit==evidence.Request.Commit &&
+        inventory.Candidates.Any(entry=>entry.Path==evidence.Request.Path &&
+            entry.BlobSha==evidence.BlobSha && entry.Bytes==evidence.Bytes);
 
     // Manual public-file batch only. The caller must pass the existing exact
     // isolated capture receipt while source.CompletedCurrent() is true.
@@ -110,7 +166,7 @@ internal sealed class NexusGroup
     // rather than silently truncating it into a different selection.
     internal const int MaxPlannedPathsChars = MaxFileBatchFiles * 402;
     internal sealed record FileBatchPlanSelection(int Recipient,string Repository,string Commit,
-        string RawPaths,long Revision,object IntentEpoch);
+        string RawPaths,long Revision,object IntentEpoch,object? InventoryIdentity=null);
     internal sealed record PlannedFileBatchPreview(int Recipient,string Repository,string Commit,
         int Selected,int Verified,string Manifest,string PendingPaths,object BatchIdentity);
     internal sealed record FileBatchPreview(int Recipient,string Repository,string Commit,int Files,
@@ -123,13 +179,15 @@ internal sealed class NexusGroup
         internal readonly object Identity=new();
         internal readonly List<NexusGitHubFile.Evidence> Files=[];
         internal IReadOnlyList<NexusGitHubFile.Request>? PlannedRequests;
+        internal AttachedRepositoryIndex? RepositoryIndex;
     }
     private FileBatch? _fileBatch;
     private FileBatchPlanSelection? _issuedPlanSelection;
     internal bool BeginFileBatch(int recipient,string repository,string? commit,bool ownerConfirmedPublic,
         IReadOnlyCollection<int> live) {
         if (!ownerConfirmedPublic || !RepositoryValid(repository) || commit is null || !Regex.IsMatch(commit,@"\A[a-f0-9]{40}\z") ||
-            !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null) return false;
+            !HasIntent(recipient,repository,Scope.AuditRead,live) || CurrentFileBatch(live) is not null ||
+            CurrentRepositoryIndex(live) is not null) return false;
         _fileBatch=new(recipient,repository,commit,_fileIntentEpoch);return true;
     }
     // A user-entered selection, not repository discovery or file evidence.
@@ -156,8 +214,21 @@ internal sealed class NexusGroup
         string? rawPaths,IReadOnlyCollection<int> live) {
         _issuedPlanSelection=null;
         if (ParsePlannedFileRequests(repository,commit,rawPaths) is null ||
-            CurrentFileBatch(live) is not null || !HasIntent(recipient,repository,Scope.AuditRead,live)) return null;
+            CurrentFileBatch(live) is not null || CurrentRepositoryIndex(live) is not null ||
+            !HasIntent(recipient,repository,Scope.AuditRead,live)) return null;
         return _issuedPlanSelection=new(recipient,repository,commit!,rawPaths!,_revision,_fileIntentEpoch);
+    }
+
+    internal FileBatchPlanSelection? PrepareIndexedFileBatchPlanSelection(RepositoryIndexTicket ticket,
+        string? rawPaths,IReadOnlyCollection<int> live) {
+        _issuedPlanSelection=null;
+        if (CurrentFileBatch(live) is not null || CurrentRepositoryIndex(live) is not { } attached ||
+            !ReferenceEquals(ticket,attached.Ticket) ||
+            ParsePlannedFileRequests(attached.Inventory.Repository,ticket.Commit,rawPaths) is not { } requests ||
+            requests.Any(request=>attached.LocallyVerified.Contains(request.Path) ||
+                !attached.Inventory.Candidates.Any(entry=>entry.Path==request.Path))) return null;
+        return _issuedPlanSelection=new(ticket.Recipient,attached.Inventory.Repository,ticket.Commit,
+            rawPaths!,_revision,_fileIntentEpoch,attached);
     }
 
     internal bool BeginPlannedFileBatch(FileBatchPlanSelection? selection,
@@ -166,8 +237,17 @@ internal sealed class NexusGroup
             CurrentFileBatch(live) is not null || !HasIntent(selection.Recipient,selection.Repository,Scope.AuditRead,live) ||
             selection.Revision!=_revision || !ReferenceEquals(selection.IntentEpoch,_fileIntentEpoch) ||
             ParsePlannedFileRequests(selection.Repository,selection.Commit,selection.RawPaths) is not { } requests) return false;
+        AttachedRepositoryIndex? attached=null;
+        if (selection.InventoryIdentity is null && CurrentRepositoryIndex(live) is not null) return false;
+        if (selection.InventoryIdentity is not null) {
+            if (CurrentRepositoryIndex(live) is not { } current || !ReferenceEquals(current,selection.InventoryIdentity) ||
+                requests.Any(request=>current.LocallyVerified.Contains(request.Path) ||
+                    !current.Inventory.Candidates.Any(entry=>entry.Path==request.Path))) return false;
+            attached=current;
+        }
         _issuedPlanSelection=null;
-        _fileBatch=new(selection.Recipient,selection.Repository,selection.Commit,_fileIntentEpoch) { PlannedRequests=requests };
+        _fileBatch=new(selection.Recipient,selection.Repository,selection.Commit,_fileIntentEpoch) {
+            PlannedRequests=requests,RepositoryIndex=attached };
         return true;
     }
 
@@ -178,7 +258,9 @@ internal sealed class NexusGroup
     private static string PlanManifest(FileBatch batch,IReadOnlyList<NexusGitHubFile.Evidence> files) {
         if (batch.PlannedRequests is not { } plan) return "";
         var text=new StringBuilder("Piano scelto da te: ").Append(files.Count).Append('/').Append(plan.Count)
-            .Append(" file selezionati verificati; totale repository sconosciuto.\n");
+            .Append(batch.RepositoryIndex is null ?
+                " file selezionati verificati; totale repository sconosciuto.\n" :
+                " file selezionati verificati nel lotto; inventario eleggibile separato.\n");
         foreach (var request in plan) {
             text.Append(request.Path).Append(" · ").Append(files.Any(file=>file.Request==request)?
                 "verificato localmente":"non letto, non verificato").Append('\n');
@@ -213,12 +295,16 @@ internal sealed class NexusGroup
         var batch=_fileBatch;
         if (batch is null) return null;
         if (!HasIntent(batch.Recipient,batch.Repository,Scope.AuditRead,live) ||
-            !ReferenceEquals(batch.IntentEpoch,_fileIntentEpoch) || !ReferenceEquals(batch,_fileBatch)) {
+            !ReferenceEquals(batch.IntentEpoch,_fileIntentEpoch) ||
+            (batch.RepositoryIndex is not null && !ReferenceEquals(CurrentRepositoryIndex(live),batch.RepositoryIndex)) ||
+            !ReferenceEquals(batch,_fileBatch)) {
             _fileBatch=null;return null;
         }
         return batch;
     }
-    internal void ClearFileBatch() { _fileBatch=null;_issuedPlanSelection=null; }
+    internal void ClearFileBatch() {
+        _fileBatch=null;_issuedPlanSelection=null;_issuedRepositoryIndex=null;_attachedRepositoryIndex=null;
+    }
     internal bool FileBatchMatches(int recipient,string repository,string commit,IReadOnlyCollection<int> live) =>
         CurrentFileBatch(live) is { } batch && batch.Recipient==recipient &&
         batch.Repository.Equals(repository,StringComparison.OrdinalIgnoreCase) && batch.Commit==commit;
@@ -248,7 +334,10 @@ internal sealed class NexusGroup
             ticket.Request.Commit!=batch.Commit || !FileAuditCurrent(ticket,live) ||
             batch.Files.Count>=MaxFileBatchFiles || batch.Files.Any(file=>file.Request.Path==ticket.Request.Path) ||
             !PlannedRetentionAllowed(ticket.Recipient,ticket.Request,live) ||
-            !VerifiedBatchEvidence(ticket.Request,evidence)) return false;
+            !VerifiedBatchEvidence(ticket.Request,evidence) ||
+            (batch.RepositoryIndex is { } attached &&
+                (attached.LocallyVerified.Contains(evidence.Request.Path) ||
+                 !MatchesIndexedFile(attached.Inventory,evidence)))) return false;
         var proposed=batch.Files.Append(evidence).ToArray();
         if (AuditUtf8.GetByteCount(FileBatchPacket(batch,proposed))>MaxFileBatchPacketBytes) return false;
         batch.Files.Add(evidence);return true;
@@ -258,10 +347,23 @@ internal sealed class NexusGroup
         return text.EndsWith('\n')||text.EndsWith('\r')?lines[..^1]:lines;
     }
     private static string FileBatchPacket(FileBatch batch,IReadOnlyList<NexusGitHubFile.Evidence> files) {
-        var text=new StringBuilder("Audit file pubblici selezionati · copertura parziale, totale repository sconosciuto.\n");
+        var text=new StringBuilder(batch.RepositoryIndex is null ?
+            "Audit file pubblici selezionati · copertura parziale, totale repository sconosciuto.\n" :
+            "Audit file pubblici selezionati · copertura contenuti parziale, inventario metadati associato.\n");
         text.Append("Repository: ").Append(batch.Repository).Append("\nCommit richiesto: ").Append(batch.Commit)
             .Append("\nFile verificati localmente: ").Append(files.Count).Append("\nByte sorgente: ").Append(files.Sum(file=>file.Bytes))
             .Append('\n');
+        if (batch.RepositoryIndex is { } attached) {
+            var index=attached.Inventory;
+            text.Append("Inventario pubblico verificato localmente (metadati): tree ").Append(index.TreeSha)
+                .Append("\nCartelle: ").Append(index.Directories).Append("; candidati eleggibili: ").Append(index.Candidates.Count)
+                .Append("; esclusi per tipo: ").Append(index.ExcludedType).Append("; per percorso: ").Append(index.ExcludedPath)
+                .Append("; per dimensione: ").Append(index.ExcludedSize).Append('\n')
+                .Append("Lotto locale ").Append(attached.FinishedBatches+1).Append("; file distinti verificati localmente: ")
+                .Append(attached.LocallyVerified.Count+files.Count).Append('/').Append(index.Candidates.Count)
+                .Append(" candidati eleggibili. Questo non prova invio o analisi esterna.\n");
+            if (attached.PreviousPacketSha256 is { } previous) text.Append("SHA-256 pacchetto locale precedente: ").Append(previous).Append('\n');
+        }
         if (batch.PlannedRequests is not null) text.Append(PlanManifest(batch,files));
         text.Append("Manifest (righe, byte, Git blob SHA-1; non firma indipendente):\n");
         foreach(var file in files)
@@ -292,6 +394,22 @@ internal sealed class NexusGroup
     // the whole immutable packet. The caller performs one Clipboard.SetText.
     internal string? ConfirmFileBatchCopy(FileBatchPreview? preview,bool ownerConfirmedCopy,IReadOnlyCollection<int> live) =>
         ownerConfirmedCopy && preview is not null && PrepareFileBatchPreview(live)==preview?preview.Packet:null;
+
+    // Explicit local continuation only. Retain safe metadata paths and exact
+    // preview digest, never file content, the clipboard or delivery claims.
+    internal bool FinishIndexedFileBatchLocally(FileBatchPreview? preview,bool ownerConfirmedLocal,
+        IReadOnlyCollection<int> live) {
+        if (!ownerConfirmedLocal || preview is null || PrepareFileBatchPreview(live)!=preview ||
+            CurrentFileBatch(live) is not { RepositoryIndex:{ } attached } batch ||
+            batch.Files.Any(file=>attached.LocallyVerified.Contains(file.Request.Path)) ||
+            attached.LocallyVerified.Count+batch.Files.Count>attached.Inventory.Candidates.Count ||
+            attached.LocallyVerified.Count+batch.Files.Count>NexusGitHubTreeIndex.MaxRows) return false;
+        foreach (var file in batch.Files) attached.LocallyVerified.Add(file.Request.Path);
+        attached.FinishedBatches++;
+        attached.PreviousPacketSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(AuditUtf8.GetBytes(preview.Packet))).ToLowerInvariant();
+        _fileBatch=null;_issuedPlanSelection=null;
+        return true;
+    }
 
     // Deterministic owner-side lookup, not verification of a model claim.
     // Exact path and inclusive original line range must occur in this preview.
@@ -353,7 +471,10 @@ internal sealed class NexusGroup
     private void Prune()
     {
         _audit = null;
-        if (_fileBatch is { } batch && !_participants.Contains(batch.Recipient)) ClearFileBatch();
+        if ((_fileBatch is { } batch && !_participants.Contains(batch.Recipient)) ||
+            (_attachedRepositoryIndex is { } index && !_participants.Contains(index.Ticket.Recipient))) ClearFileBatch();
+        if (_issuedRepositoryIndex is { } ticket &&
+            (!_participants.Contains(ticket.Source) || !_participants.Contains(ticket.Recipient))) _issuedRepositoryIndex=null;
         foreach (var key in _aliases.Keys.Where(id => !_participants.Contains(id)).ToArray()) _aliases.Remove(key);
         foreach (var key in _customLabels.Keys.Where(id => !_participants.Contains(id)).ToArray()) _customLabels.Remove(key);
         _intents.RemoveWhere(i => !_participants.Contains(i.Participant));
@@ -368,7 +489,7 @@ internal sealed class NexusGroup
         if (!Enum.IsDefined(label) || !Participants(live).Contains(id)) return false;
         _customLabels.Remove(id);
         if (label == Alias.None) _aliases.Remove(id); else _aliases[id] = label;
-        if (_fileBatch?.Recipient==id) ClearFileBatch();
+        if (_fileBatch?.Recipient==id || _attachedRepositoryIndex?.Ticket.Recipient==id) ClearFileBatch();
         _audit = null;
         _revision++;
         return true;
@@ -387,7 +508,7 @@ internal sealed class NexusGroup
             label.Contains('@') || ObviousSecret.IsMatch(label)) return false;
         _aliases.Remove(id);
         _customLabels[id] = label;
-        if (_fileBatch?.Recipient==id) ClearFileBatch();
+        if (_fileBatch?.Recipient==id || _attachedRepositoryIndex?.Ticket.Recipient==id) ClearFileBatch();
         _audit = null;
         _revision++;
         return true;

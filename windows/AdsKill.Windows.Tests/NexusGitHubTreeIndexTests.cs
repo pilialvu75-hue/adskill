@@ -92,21 +92,28 @@ internal static class NexusGitHubTreeIndexTests
             "Nexus repository selection: exact source, recipient, repo, commit and consent required");
         var ticket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
         var item=inventory!.Candidates[0];
-        var request=group.PrepareIndexedPublicFile(ticket,good.Outcome,item,true,live);
-        verify(request is not null && request.Repository==Repo && request.Commit==Commit &&
-            request.Path==item.Path && request.ApiUrl==Root+"/contents/"+item.Path+"?ref="+Commit &&
-            group.PrepareIndexedPublicFile(ticket,good.Outcome,item,false,live) is null &&
-            good.Fixture.Urls.Count==3,
-            "Nexus repository selection: explicit item prepares exact existing isolated link, no GET");
-        var missing=new NexusGitHubTreeIndex.Entry("not-listed.cs",Blob,1);
-        verify(group.PrepareIndexedPublicFile(ticket,good.Outcome,missing,true,live) is null &&
-            group.PrepareIndexedPublicFile(ticket,new(NexusGitHubTreeIndex.Stage.Timeout),item,true,live) is null &&
-            group.PrepareIndexedPublicFile(ticket,good.Outcome with {Inventory=inventory with {Commit=Blob}},item,true,live) is null &&
-            group.PrepareIndexedPublicFile(ticket,good.Outcome with {Inventory=inventory with {Repository="Other/Repo"}},item,true,live) is null,
-            "Nexus repository selection: absent candidate, failure or wrong immutable inventory rejected");
+        // A direct/synthetic Outcome is not a native authorization or receipt.
+        verify(group.PrepareIndexedPublicFile(ticket,item,true,live) is null &&
+            !group.AttachRepositoryIndex(ticket,null,live) &&
+            group.PrepareIndexedFileBatchPlanSelection(ticket,item.Path,live) is null &&
+            good.Fixture.Urls.Count==3,"Nexus synthetic complete metadata does not authorize file selection");
+        bool forged=false;
+        try { _=new NexusGitHubTreeNativeRunner.InventoryReceipt(new object(),ticket,inventory,CancellationToken.None); }
+        catch(InvalidOperationException) { forged=true; }
+        verify(forged,"Nexus native receipt cannot be minted by an arbitrary caller");
+        NexusGitHubTreeNativeRunner.VerifyReceiptRevocationForTests(inventory,verify);
+        var request=NexusGitHubFile.ParseApi(Root+"/contents/"+item.Path+"?ref="+Commit)!;
+        var evidence=new NexusGitHubFile.Evidence(request,item.BlobSha,"fixture metadata only",item.Bytes);
+        verify(NexusGroup.MatchesIndexedFile(inventory,evidence) &&
+            !NexusGroup.MatchesIndexedFile(inventory,evidence with {BlobSha=Commit}) &&
+            !NexusGroup.MatchesIndexedFile(inventory,evidence with {Bytes=item.Bytes+1}) &&
+            !NexusGroup.MatchesIndexedFile(inventory,evidence with {Request=request with {Path="not-listed.cs"}}) &&
+            !NexusGroup.MatchesIndexedFile(inventory,evidence with {Request=request with {Commit=Blob}}) &&
+            !NexusGroup.MatchesIndexedFile(inventory,evidence with {Request=request with {Repository="Other/Repo"}}),
+            "Nexus immutable metadata comparison rejects wrong path/blob/size/repo/commit; not content proof");
         group.RevokeIntents(2,Repo,live);
         verify(!group.RepositoryIndexCurrent(ticket,live) &&
-            group.PrepareIndexedPublicFile(ticket,good.Outcome,item,true,live) is null,
+            group.PrepareIndexedPublicFile(ticket,item,true,live) is null,
             "Nexus repository selection: revoked scope invalidates exact ticket");
         group.ReplaceIntents(2,Repo,[NexusGroup.Scope.AuditRead],live);
         verify(!group.RepositoryIndexCurrent(ticket,live),
@@ -114,7 +121,7 @@ internal static class NexusGitHubTreeIndexTests
         var freshTicket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
         group.Select([1,2,3],live);
         verify(!group.RepositoryIndexCurrent(freshTicket,live) &&
-            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,live) is null,
+            group.PrepareIndexedPublicFile(freshTicket,item,true,live) is null,
             "Nexus repository selection: changed group invalidates prepared selection");
         verify(group.ReplaceIntents(2,"Other/Repo",[NexusGroup.Scope.AuditRead],live) &&
             group.ReplaceIntents(3,Repo,[NexusGroup.Scope.AuditRead],live),
@@ -124,14 +131,14 @@ internal static class NexusGitHubTreeIndexTests
             freshTicket with {Repository="Other/Repo"},freshTicket with {Recipient=3},
             freshTicket with {Source=3}}) {
             verify(!group.RepositoryIndexCurrent(clone,live) &&
-                group.PrepareIndexedPublicFile(clone,good.Outcome,item,true,live) is null,
+                group.PrepareIndexedPublicFile(clone,item,true,live) is null,
                 "Nexus repository selection: equal or changed record clones are not issued tickets");
         }
         verify(group.RepositoryIndexCurrent(freshTicket,live),
             "Nexus repository selection: rejected clones do not invalidate issued ticket");
         var replacement=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
         verify(!group.RepositoryIndexCurrent(freshTicket,live) &&
-            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,live) is null &&
+            group.PrepareIndexedPublicFile(freshTicket,item,true,live) is null &&
             group.RepositoryIndexCurrent(replacement,live),
             "Nexus repository selection: fresh issuance retires prior even identical scope");
         verify(!group.RepositoryIndexCurrent(replacement,[2,3]) &&
@@ -140,8 +147,18 @@ internal static class NexusGitHubTreeIndexTests
         group.Select([1,2,3],live);
         freshTicket=group.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
         verify(!group.RepositoryIndexCurrent(freshTicket,[1,3]) &&
-            group.PrepareIndexedPublicFile(freshTicket,good.Outcome,item,true,[1,3]) is null,
+            group.PrepareIndexedPublicFile(freshTicket,item,true,[1,3]) is null,
             "Nexus repository selection: closed recipient invalidates prepared selection");
+
+        var relabel=new NexusGroup();
+        verify(relabel.Select([1,2],live)&&relabel.ReplaceIntents(2,Repo,[NexusGroup.Scope.AuditRead],live),
+            "Nexus inventory relabel fixture");
+        var aliasTicket=relabel.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        verify(relabel.SetLabel(2,NexusGroup.Alias.Gemini,live)&&!relabel.RepositoryIndexCurrent(aliasTicket,live),
+            "Nexus alias change before receipt invalidates the issued ticket");
+        var customTicket=relabel.PrepareRepositoryIndex(1,2,Repo,Commit,true,live)!;
+        verify(relabel.SetCustomLabel(2,"Reviewer",live)&&!relabel.RepositoryIndexCurrent(customTicket,live),
+            "Nexus custom label change before receipt invalidates the issued ticket");
 
         foreach(var consent in new[] {
             new NexusGitHubTreeIndex.Consent(Repo,Commit,false,false,false,ApprovedRevocation.Token,()=>true),
@@ -298,5 +315,70 @@ internal static class NexusGitHubTreeIndexTests
         verify(freshOutcome.Stage==NexusGitHubTreeIndex.Stage.Complete && recovered.Urls.Count==3 &&
             revokeStall.Urls.Count==1,"Nexus repository index: late revoked response cannot issue subsequent GETs");
         verify(NexusGitHubTreeIndex.Deadline==TimeSpan.FromSeconds(20),"Nexus repository index: fixed whole-operation deadline");
+    }
+}
+
+// This partial is compiled ONLY into the pure test executable. It exercises
+// the private issuer without adding a product assembly minting test seam.
+namespace AdsKill.Windows
+{
+    internal static partial class NexusGitHubTreeNativeRunner
+    {
+        private sealed class CancelOnEnumeration(int[] values,CancellationTokenSource revoke,int at) : IReadOnlyCollection<int>
+        {
+            internal int Enumerations;
+            public int Count=>values.Length;
+            public IEnumerator<int> GetEnumerator() {
+                if(++Enumerations==at)revoke.Cancel();
+                return ((IEnumerable<int>)values).GetEnumerator();
+            }
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()=>GetEnumerator();
+        }
+
+        internal static void VerifyReceiptRevocationForTests(NexusGitHubTreeIndex.Index inventory,Action<bool,string> verify) {
+            int[] live=[1,2];
+            NexusGroup Fresh(out NexusGroup.RepositoryIndexTicket ticket) {
+                var group=new NexusGroup();
+                verify(group.Select(live,live)&&group.ReplaceIntents(2,inventory.Repository,[NexusGroup.Scope.AuditRead],live),
+                    "Nexus receipt synthetic group scope");
+                ticket=group.PrepareRepositoryIndex(1,2,inventory.Repository,inventory.Commit,true,live)!;
+                verify(ticket is not null,"Nexus receipt synthetic exact ticket");
+                return group;
+            }
+            using var revoke=new CancellationTokenSource();
+            var group=Fresh(out var binding);
+            var receipt=IssueInventoryReceipt(binding,inventory,revoke.Token);
+            verify(receipt is not null&&group.RepositoryIndexCurrent(binding,live),"Nexus synthetic receipt initially live");
+            revoke.Cancel();
+            verify(group.RepositoryIndexCurrent(binding,live)&&!group.AttachRepositoryIndex(binding,receipt,live)&&
+                group.RepositoryIndexCurrent(binding,live)&&receipt!.Take(binding) is null&&
+                group.PrepareIndexedInventorySummary(binding,live) is null,
+                "Nexus cancel after result denies attach with unchanged exact ticket and consumes capability");
+
+            using var during=new CancellationTokenSource();
+            var other=Fresh(out var otherBinding);
+            var otherReceipt=IssueInventoryReceipt(otherBinding,inventory,during.Token);
+            // Two participants are checked twice at the first authority check;
+            // the fifth enumeration begins the second check after Take.
+            var changingLive=new CancelOnEnumeration(live,during,5);
+            verify(otherReceipt is not null&&!other.AttachRepositoryIndex(otherBinding,otherReceipt,changingLive)&&
+                changingLive.Enumerations>=5&&during.IsCancellationRequested&&otherReceipt!.Take(otherBinding) is null&&
+                other.PrepareIndexedInventorySummary(otherBinding,live) is null,
+                "Nexus cancellation during final group recheck denies attachment after Take");
+
+            using var callbackRevocation=new CancellationTokenSource();
+            var scope=new NexusGitHubTreeBrowserPlan.Scope(inventory.Repository,inventory.Commit,true,false,false,
+                callbackRevocation.Token,()=>{callbackRevocation.Cancel();return true;});
+            verify(!ScopeStillCurrent(scope,CancellationToken.None)&&callbackRevocation.IsCancellationRequested&&
+                IssueInventoryReceipt(binding,inventory,callbackRevocation.Token) is null,
+                "Nexus current callback cannot cancel external token and authorize mint");
+
+            using var planCancellation=new CancellationTokenSource();
+            using var external=new CancellationTokenSource();
+            var planScope=new NexusGitHubTreeBrowserPlan.Scope(inventory.Repository,inventory.Commit,true,false,false,
+                external.Token,()=>{planCancellation.Cancel();return true;});
+            verify(!ScopeStillCurrent(planScope,planCancellation.Token)&&planCancellation.IsCancellationRequested,
+                "Nexus current callback cannot cancel active plan and authorize mint");
+        }
     }
 }
