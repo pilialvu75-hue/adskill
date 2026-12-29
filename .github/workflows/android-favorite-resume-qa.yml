@@ -25,7 +25,6 @@ on:
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/SavedLinksActivity.java
       - labs/gecko-trusted-request/fixture/favorite_resume_*.sh
       - labs/gecko-trusted-request/fixture/favorite_ax_diag.sh
-      - labs/gecko-trusted-request/fixture/favorite_classic_flow_diag.py
       - labs/gecko-trusted-request/fixture/favorite_ax_ocr.py
       - labs/gecko-trusted-request/fixture/favorite_ax_selftest.sh
       - android/app/src/directOverlay/main/java/dev/aivexus/adskill/FavoriteToolbarControl.java
@@ -109,11 +108,7 @@ jobs:
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: |
           if [[ "$QA_FAVORITE_ENGINE" == classic ]]; then
-          # Only this disposable closed-TLS Classic leg gets fixed-enum diagnostics.
-          # The checkout is instrumented for this test build only, never production.
-          export QA_CLASSIC_FLOW_DIAG=1
-          python3 -B favorite_classic_flow_diag.py
-          # Modify temporary synthetic fixture selectors only.
+          # Only modify temporary test selector, never production app source.
           python3 - <<'PY'
           from pathlib import Path
           files={

@@ -812,7 +812,11 @@ public final class ProtectedBrowserActivity extends Activity {
             if (!tab.forcedHome) tab.web.onResume();
             renderProgress(tab);
             tab.web.updateAutofillImportance();
-            if (tab.web.getUrl() != null) commitReading(tab, tab.web, tab.web.getUrl());
+            // Activity resume is not a native document commit. Do not feed stale
+            // pre-navigation error/URL state into a freshly opened reading lease.
+            String current = tab.web.getUrl();
+            if (FavoriteResume.hasExactCommitReceipt(current, tab.visiblePage, tab.favoriteFinishedPage))
+                commitReading(tab, tab.web, current);
             renderNavigation(tab);
         }
     }
@@ -1912,6 +1916,7 @@ public final class ProtectedBrowserActivity extends Activity {
         tab.picking = false;
         stopLoading(tab);
         if (!authorizeTab(tab, target)) return;
+        tab.favoriteFinishedPage = null;
         tab.reading = reading;
         tab.forcedHome = false;
         if (fromHome && resumed) tab.web.onResume();

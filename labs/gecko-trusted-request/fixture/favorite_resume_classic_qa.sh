@@ -87,14 +87,7 @@ assert (saved is None if chapter=="540.6" else saved is not None and saved.text=
     fi
     sleep .5
   done
-  echo "Missing persisted synthetic reading point at fully settled chapter=$chapter"
-  if [[ "${QA_CLASSIC_FLOW_DIAG:-0}" == 1 ]]; then
-    # Fixed local enums only, no timestamps, URLs, history, IDs or page text.
-    adb -s "$serial" logcat -d -v raw -s AdsQaFavorite:I '*:S' |
-      grep -Ex '(REQUEST_NO_LEASE|INITIAL_REQUEST|REQUEST_NOT_ORDINARY|REQUEST_PAUSED|REQUEST_FAILED_FRAME|REQUEST_NO_VISIBLE_PAGE|REQUEST_VIEW_URL_MISMATCH|REQUEST_FLOW_NOT_CURRENT|REQUEST_NEXT_ACCEPTED|REQUEST_NEXT_DENIED|REQUEST_NO_GESTURE|COMMIT_PROTECTED|COMMIT_WAITING|COMMIT_DENIED|COMMIT_ACCEPTED|HISTORY_MISMATCH|START_MISMATCH|LEASE_OPEN_PRESENT|LEASE_OPEN_ABSENT|LEASE_DEACTIVATE|LEASE_PAUSE|LEASE_MAINFRAME_ERROR|PENDING_AUTO|PENDING_MANUAL|STORE_ADVANCE_ACCEPTED|STORE_ADVANCE_DENIED)' |
-      tail -80 || true
-  fi
-  return 1
+  echo "Missing persisted synthetic reading point at fully settled chapter=$chapter"; return 1
 }
 source ./favorite_menu_fallback_qa.sh
 no_bar_star
