@@ -471,7 +471,7 @@ Add-Type -TypeDefinition $native
     foreach($phase in @('Metadata','Commit','Tree')) {
         foreach($stage in $nativeStages) { $receiptCodes+=@("${phase}_$stage","Failed_${phase}_$stage") }
     }
-    $receiptPrefix='Esito inventario pubblico · NEXUS_INDEX_'
+    $receiptPrefix='Ricevuta inventario locale · NEXUS_INDEX_'
     $receiptConditions=@($receiptCodes | ForEach-Object {
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,($receiptPrefix+$_))
     })

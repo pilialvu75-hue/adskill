@@ -274,11 +274,26 @@ internal sealed class NexusWorkspaceDialog : Form
         var network=new CheckBox{Text="Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.",AutoSize=true};
         panel.Controls.Add(consent);panel.Controls.Add(network);
         panel.Controls.Add(AuditLine("La lettura usa l'ambiente WebView2 esistente con eventuale proxy di sistema, profilo InPrivate isolato. Non verifica anonimato o Tor: se richiedi Tor o un contesto privato, annulla. Nessun login, copia o invio."));
-        var status=AuditLine("Nessuna lettura effettuata.");panel.Controls.Add(status);
-        // Fixed local receipt only; no URL, headers, body or native errors.
-        // AccessibleName supplies the same status through the normal UIA boundary.
-        const string statusPrefix="Esito inventario pubblico · NEXUS_INDEX_";
-        void Receipt(string stage) {status.AccessibleName=statusPrefix+stage;}
+        var status=AuditLine("Nessuna lettura effettuata.");status.AccessibleName="Esito inventario pubblico";panel.Controls.Add(status);
+        // Keep the existing status identity and exact text. A separate compact
+        // human-readable progress label exposes only a fixed local receipt.
+        var receiptLabel=AuditLine("Verifica: in attesa.");panel.Controls.Add(receiptLabel);
+        const string statusPrefix="Ricevuta inventario locale · NEXUS_INDEX_";
+        void Receipt(string stage) {
+            receiptLabel.AccessibleName=statusPrefix+stage;
+            receiptLabel.Text=stage switch {
+                "Idle"=>"Verifica: in attesa.",
+                "Click" or "Started"=>"Verifica: controllo autorizzazioni.",
+                "Precondition"=>"Verifica: conferme necessarie.",
+                "Complete"=>"Verifica: tre documenti conclusi.",
+                "Stale" or "SourceRevoked"=>"Verifica: autorizzazione non più valida.",
+                _ when stage.StartsWith("Failed_",StringComparison.Ordinal)=>"Verifica: interrotta.",
+                _ when stage.StartsWith("Metadata_",StringComparison.Ordinal)=>"Verifica 1/3: repository.",
+                _ when stage.StartsWith("Commit_",StringComparison.Ordinal)=>"Verifica 2/3: commit.",
+                _ when stage.StartsWith("Tree_",StringComparison.Ordinal)=>"Verifica 3/3: albero.",
+                _=>"Verifica: in corso."
+            };
+        }
         Receipt("Idle");
         var start=new Button{Text="Conferma ricerca metadati pubblici",AutoSize=true};
         var open=new Button{Text="Apri inventario locale",AutoSize=true,Enabled=false};
