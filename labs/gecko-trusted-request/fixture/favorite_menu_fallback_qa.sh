@@ -118,6 +118,7 @@ wait_marker FAVORITE_RELEASED
 wait_spinner no
 favorite_tabs 2
 tap 'Chiudi scheda 2'
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" != classic ]]; then tap 'Torna al browser'; fi
 test "$(count FAVORITE_HOLD_EXPIRED)" = 0
 # Verify the actual saved native list entry and reopen at the clean origin.
 tap 'Browser menu'

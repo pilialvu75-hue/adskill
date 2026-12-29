@@ -207,15 +207,99 @@ internal static class InventoryNativeQa
     private static async Task<bool> Run(CoreWebView2Environment env,IntPtr parent,string repository,bool expected,bool revokeAfterMetadata=false)
     {
         using var revoke=new CancellationTokenSource();
-        var result=await NexusGitHubTreeNativeRunner.Run(env,parent,new(repository,Commit,true,false,false,revoke.Token,()=>true),
+        var group=new NexusGroup();int[] live=[1,2,3];
+        if(!group.Select([1,2],live)||!group.ReplaceIntents(2,repository,[NexusGroup.Scope.AuditRead],live))return false;
+        var binding=group.PrepareRepositoryIndex(1,2,repository,Commit,true,live);
+        if(binding is null)return false;
+        var result=await NexusGitHubTreeNativeRunner.Run(env,parent,new(repository,Commit,true,false,false,revoke.Token,
+            ()=>group.RepositoryIndexCurrent(binding,live)),
             count=>{
                 if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
-                if(revokeAfterMetadata&&count==1)revoke.Cancel();
-            });
+                if(revokeAfterMetadata&&count==1){group.RevokeIntents(2,repository,live);revoke.Cancel();}
+            },binding);
         if(!result.Settled)return false;
-        if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.RefusedPhase is null;
-        if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.ExactReceiptsNoAdvance&&
+        if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null;
+        if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.Receipt is null&&result.ExactReceiptsNoAdvance&&
             result.RefusedPhase==NexusGitHubTreeBrowserPlan.Phase.Metadata;
-        return result.RetiredDocuments==3&&result.Inventory is {Rows:1,FilesRead:0} inventory&&inventory.Candidates.Count==1;
+        if(result.RetiredDocuments!=3||result.Inventory is not {Rows:3,FilesRead:0,Directories:1} inventory||
+            inventory.Candidates.Count!=2||result.Receipt is null)return false;
+        return VerifyLocalIndexedBatch(group,binding,result.Receipt,inventory,live);
+    }
+    // Actual closed native metadata receipt; synthetic local file evidence
+    // exercises the pure group guards only. No fourth native request or copy.
+    private static bool VerifyLocalIndexedBatch(NexusGroup group,NexusGroup.RepositoryIndexTicket binding,
+        NexusGitHubTreeNativeRunner.InventoryReceipt receipt,NexusGitHubTreeIndex.Index inventory,int[] live)
+    {
+        var item=inventory.Candidates.Single(entry=>entry.Path=="example.cs");
+        var second=inventory.Candidates.Single(entry=>entry.Path=="src/guide.md");
+        var other=new NexusGroup();
+        if(!other.Select([1,2],live)||!other.ReplaceIntents(2,binding.Repository,[NexusGroup.Scope.AuditRead],live)||
+            other.AttachRepositoryIndex(binding,receipt,live)||
+            group.AttachRepositoryIndex(binding with {},receipt,live)||
+            !group.AttachRepositoryIndex(binding,receipt,live)||group.AttachRepositoryIndex(binding,receipt,live)||
+            group.PrepareIndexedPublicFile(binding,item,false,live) is not null||
+            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:0,CompletedLocalBatches:0})return false;
+        var request=group.PrepareIndexedPublicFile(binding,item,true,live);
+        if(request is null||request.Commit!=binding.Commit)return false;
+        // A retired source may close; the recipient and its exact scope remain.
+        group.Forget(1);
+        int[] rotated=[2,3];
+        live=rotated;
+        if(!group.Select(rotated,live)||group.PrepareIndexedPublicFile(binding,item,true,live)!=request||
+            group.PrepareIndexedFileBatchPlanSelection(binding,"not-listed.cs",live) is not null||
+            group.BeginFileBatch(2,binding.Repository,binding.Commit,true,live)||
+            group.PrepareFileBatchPlanSelection(2,binding.Repository,binding.Commit,item.Path,live) is not null)return false;
+        var selection=group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live);
+        if(selection is null||group.BeginPlannedFileBatch(selection,false,live)||
+            !group.BeginPlannedFileBatch(selection,true,live))return false;
+        var ticket=group.PrepareFileAudit(3,2,request,live);
+        if(ticket is null)return false;
+        const string text="class Example {  }\r\n";
+        string Blob(string value) {
+            var data=System.Text.Encoding.UTF8.GetBytes(value);
+            var prefix=System.Text.Encoding.ASCII.GetBytes($"blob {data.Length}\0");
+            return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(prefix.Concat(data).ToArray())).ToLowerInvariant();
+        }
+        var wrong=text.Replace("Example","Renamed",StringComparison.Ordinal);
+        // Same size, internally valid own blob, but wrong tree identity.
+        if(group.AppendVerifiedFileBatch(ticket,new(request,Blob(wrong),wrong,wrong.Length),true,live)||
+            !group.AppendVerifiedFileBatch(ticket,new(request,Blob(text),text,text.Length),true,live)||
+            group.AppendVerifiedFileBatch(ticket,new(request,Blob(text),text,text.Length),true,live))return false;
+        var preview=group.PrepareFileBatchPreview(live);
+        if(preview is null||preview.PacketBytes>NexusGroup.MaxFileBatchPacketBytes||
+            !preview.Packet.Contains("tree "+inventory.TreeSha,StringComparison.Ordinal)||
+            !preview.Packet.Contains("1/2 candidati eleggibili. Questo non prova invio o analisi esterna.",StringComparison.Ordinal)||
+            group.FinishIndexedFileBatchLocally(preview,false,live)||
+            group.FinishIndexedFileBatchLocally(preview with {Packet=preview.Packet+"!"},true,live)||
+            !group.FinishIndexedFileBatchLocally(preview,true,live)||
+            group.FinishIndexedFileBatchLocally(preview,true,live)||
+            group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live) is not null||
+            group.ConfirmFileBatchCopy(preview,true,live) is not null||
+            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:1,CompletedLocalBatches:1})return false;
+
+        var secondRequest=group.PrepareIndexedPublicFile(binding,second,true,live);
+        var secondSelection=group.PrepareIndexedFileBatchPlanSelection(binding,second.Path,live);
+        if(secondRequest is null||secondSelection is null||!group.BeginPlannedFileBatch(secondSelection,true,live))return false;
+        var secondTicket=group.PrepareFileAudit(3,2,secondRequest,live);
+        const string secondText="Project notes.\n";
+        if(secondTicket is null||!group.AppendVerifiedFileBatch(secondTicket,
+            new(secondRequest,Blob(secondText),secondText,secondText.Length),true,live))return false;
+        var priorDigest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(preview.Packet))).ToLowerInvariant();
+        var next=group.PrepareFileBatchPreview(live);
+        if(next is null||!next.Packet.Contains("Lotto locale 2;",StringComparison.Ordinal)||
+            !next.Packet.Contains("2/2 candidati eleggibili. Questo non prova invio o analisi esterna.",StringComparison.Ordinal)||
+            !next.Packet.Contains("SHA-256 pacchetto locale precedente: "+priorDigest,StringComparison.Ordinal)||
+            next.Packet.Contains("class Example {  }",StringComparison.Ordinal)||
+            next.Packet.Contains(item.Path,StringComparison.Ordinal)||
+            !group.FinishIndexedFileBatchLocally(next,true,live)||
+            group.PrepareIndexedFileBatchPlanSelection(binding,second.Path,live) is not null||
+            group.PrepareIndexedInventorySummary(binding,live) is not {Eligible:2,LocallyVerified:2,CompletedLocalBatches:2})return false;
+
+        group.RevokeIntents(2,binding.Repository,live);
+        if(!group.ReplaceIntents(2,binding.Repository,[NexusGroup.Scope.AuditRead],live))return false;
+        return group.PrepareIndexedInventorySummary(binding,live) is null&&
+            group.PrepareIndexedPublicFile(binding,item,true,live) is null&&
+            group.PrepareIndexedFileBatchPlanSelection(binding,item.Path,live) is null;
     }
 }
