@@ -14,6 +14,90 @@ public class FavoriteResumeTest {
     private static final String FIRST = BASE + "chapter-530-1/";
     private static final String SECOND = BASE + "chapter-530-2/";
 
+    @Test public void explicitWideUpgradePreservesPreviouslySavedPointAndOldOptInNeverGrants() {
+        var store=new FavoriteResume(RuntimeEnvironment.getApplication());
+        String original="https://reader.example.org/read/public-guide/",saved=original+"next-part/";
+        store.enableOrReset(274,original);
+        assertTrue(store.saveManual(274,original,saved));
+        assertFalse(store.automaticEnabled(274,original));
+        long before=store.revision(274);
+        assertTrue(store.upgradeAutomatic(274,original));
+        assertTrue(store.automaticEnabled(274,original));
+        assertEquals(saved,store.destination(274,original));
+        assertTrue(store.revision(274)>before);
+        store.disable(274);
+        assertFalse(store.upgradeAutomatic(274,original));
+        assertFalse(store.automaticEnabled(274,original));
+    }
+
+    @Test public void wideOptInRequiresVerifiedMethodAndPreservesLegacyBoundaries() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var store=new FavoriteResume(ctx);
+        String root="https://reader.example.org/",first=root+"catalogo/collezione-estate", next=root+"wiki/Example_Title";
+        store.enableOrReset(271,root);
+        assertFalse(store.automaticEnabled(271,root));
+        store.enableAutomatic(271,root);
+        assertTrue(store.automaticEnabled(271,root));
+        var flow=new FavoriteResume.ReadingSession(271,root,root,true,store.revision(271));
+        assertTrue(flow.initialRequest(root,true));
+        assertTrue(flow.commit(store,root));
+        assertFalse(flow.nextRequest(root,first,false));
+        assertFalse(flow.nextRequest(root,first+"?token=synthetic",true));
+        assertTrue(flow.nextRequest(root,first,true));
+        assertTrue(flow.pendingMethodRequired());
+        assertFalse(flow.commit(store,first));
+        assertEquals(root,store.destination(271,root));
+        assertTrue(flow.commit(store,first,true));
+        assertEquals(first,store.destination(271,root));
+        assertTrue(flow.nextRequest(first,next,true));
+        assertTrue(flow.commit(store,next,true));
+        assertEquals(next,new FavoriteResume(ctx).destination(271,root));
+        assertTrue(flow.nextRequest(next,first,true));
+        store.enableOrReset(271,root);
+        assertFalse(flow.commit(store,first,true));
+        assertEquals(root,store.destination(271,root));
+        flow=new FavoriteResume.ReadingSession(271,root,root,true,store.revision(271));
+        assertTrue(flow.initialRequest(root,true));
+        assertTrue(flow.commit(store,root));
+        assertTrue(flow.nextRequest(root,first,true));
+        store.disable(271);
+        assertFalse(flow.commit(store,first,true));
+        assertEquals(root,store.destination(271,root));
+    }
+
+    @Test public void wideRootFirstVerifiedChapterAcquiresBoundedAnchorAndKeepsTitle() {
+        var store=new FavoriteResume(RuntimeEnvironment.getApplication());
+        String root="https://reader.example.org/",landing=root+"manga/synthetic-reading-series/",
+                first=landing+"chapter-540.6/",next=landing+"chapter-541/";
+        store.enableAutomatic(272,root);
+        var flow=new FavoriteResume.ReadingSession(272,root,root,true,store.revision(272));
+        assertTrue(flow.initialRequest(root,true));
+        assertTrue(flow.commit(store,root));
+        assertTrue(flow.nextRequest(root,landing,true));
+        assertTrue(flow.commit(store,landing,true));
+        assertTrue(flow.nextRequest(landing,first,true));
+        assertTrue(flow.commit(store,first,true));
+        assertTrue(flow.methodScope());
+        assertEquals(first,store.destination(272,root));
+        assertTrue(flow.nextRequest(first,next,true));
+        assertFalse(flow.commit(store,next));
+        assertTrue(flow.commit(store,next,true));
+        assertEquals(next,store.destination(272,root));
+        assertTrue(flow.nextRequest(next,root+"manga/other-reading-series/chapter-1/",true));
+        assertTrue(flow.commit(store,root+"manga/other-reading-series/chapter-1/"));
+        assertEquals(next,store.destination(272,root));
+        store.enableAutomatic(273,landing);
+        flow=new FavoriteResume.ReadingSession(273,landing,landing,true,store.revision(273));
+        assertTrue(flow.initialRequest(landing,true));
+        assertTrue(flow.commit(store,landing));
+        assertTrue(flow.nextRequest(landing,first,true));
+        assertTrue(flow.commit(store,first,true));
+        assertTrue(flow.nextRequest(first,next,true));
+        assertFalse(flow.commit(store,next));
+        assertTrue(flow.commit(store,next,true));
+        assertEquals(next,store.destination(273,landing));
+    }
+
     @Test public void activityResumeRequiresBothExactNativeCommitReceipts() {
         assertFalse(FavoriteResume.hasExactCommitReceipt(null, null, null));
         assertFalse(FavoriteResume.hasExactCommitReceipt(FIRST, null, FIRST));

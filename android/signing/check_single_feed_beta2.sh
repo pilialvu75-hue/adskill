@@ -38,7 +38,7 @@ grep -Fx "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" "$RUNNER_TEMP/s
 ! grep -F 'application-debuggable' "$RUNNER_TEMP/single-feed.badging" || exit 1
 "$bt/zipalign" -c -P 16 4 "$APK"
 python3 - "$APK" "$code" <<'PY'
-import hashlib, pathlib, sys, zipfile
+import hashlib, json, pathlib, sys, zipfile
 expected = {str(p.relative_to("android/app/src/directArm64Assets")): hashlib.sha256(p.read_bytes()).digest()
     for p in pathlib.Path("android/app/src/directArm64Assets/release-proof").glob("*") if p.is_file()}
 assert set(expected) == {"release-proof/manifest.json", "release-proof/proof.js", "release-proof/prove.js",
@@ -49,8 +49,22 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     actual = {n.removeprefix("assets/"): hashlib.sha256(apk.read(n)).digest()
         for n in names if n.startswith("assets/release-proof/") and not n.endswith("/")}
     assert actual == expected
+    method_root = pathlib.Path("android/app/src/directArm64Assets/favorite-method")
+    method_expected = {str(p.relative_to(method_root.parent)): hashlib.sha256(p.read_bytes()).digest()
+        for p in method_root.glob("*") if p.is_file()}
+    assert set(method_expected) == {"favorite-method/manifest.json", "favorite-method/method-proof.js"}
+    method_actual = {n.removeprefix("assets/"): hashlib.sha256(apk.read(n)).digest()
+        for n in names if n.startswith("assets/favorite-method/") and not n.endswith("/")}
+    assert method_actual == method_expected
+    manifest = json.loads(apk.read("assets/favorite-method/manifest.json"))
+    assert manifest["permissions"] == ["nativeMessaging", "geckoViewAddons"]
+    assert manifest["optional_permissions"] == ["webRequest", "https://*/*"]
+    assert not any(key in manifest for key in ("host_permissions", "content_scripts", "web_accessible_resources"))
     dex = b"".join(apk.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
     assert b"Ldev/aivexus/geckoprobe/EverydayBrowser;" in dex
+    assert b"Ldev/aivexus/geckoprobe/FavoriteMethodAccess;" in dex
+    assert b"Ldev/aivexus/adskill/FavoriteMethodLease;" in dex
+    assert b"Ldev/aivexus/adskill/FavoriteAutomaticPoint;" in dex
     if sys.argv[2] in ("46", "48", "49", "52"):
         assert b"Ldev/aivexus/geckoprobe/NexusGroup;" in dex
         assert b"Ldev/aivexus/geckoprobe/NexusGroupDialog;" in dex

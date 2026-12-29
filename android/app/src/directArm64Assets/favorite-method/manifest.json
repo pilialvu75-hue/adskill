@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "ADS Kill local favorite method proof",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "adskill-favorite-method@aivexus.test"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "optional_permissions": [
+    "webRequest",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "method-proof.js"
+    ]
+  }
+}

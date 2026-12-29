@@ -294,13 +294,24 @@ with sqlite3.connect(sys.argv[1]) as db:
         ('https://manhuaplus.com/manga/dotted-reading-fixture/chapter-540.6/', 'Dotted fixture', 'dotted fixture'),
         ('https://manhuaplus.com/manga/whole-reading-fixture/chapter-540/', 'Whole fixture', 'whole fixture'),
         ('https://manhuaplus.com/', 'Origin fixture', 'origin fixture'),
-        ('https://manhuaplus.com/manga/synthetic-split-pair/chapter-542-1/', 'Split pair fixture', 'split pair fixture');
+        ('https://manhuaplus.com/manga/synthetic-split-pair/chapter-542-1/', 'Split pair fixture', 'split pair fixture'),
+        ('https://manhuaplus.com/catalogo/collezione-estate/', 'Generic fixture', 'generic fixture'),
+        ('https://manhuaplus.com/catalogo/unchecked-start/', 'Generic unchecked fixture', 'generic unchecked fixture'),
+        ('https://manhuaplus.com/catalogo/legacy-start/', 'Generic legacy fixture', 'generic legacy fixture');
     """)
 PYDB
   adb -s "$serial" shell mkdir -p "$dir/databases"
   adb -s "$serial" push "$d/saved_links.db" "$dir/databases/saved_links.db"
   adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$dir/databases"
   adb -s "$serial" shell restorecon -R "$dir/databases"
+  cat > "$d/selected_favorite_resume_v1.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<map><boolean name="opt_11" value="true" /><string name="resume_11">https://manhuaplus.com/catalogo/legacy-point/</string></map>
+XML
+  adb -s "$serial" push "$d/selected_favorite_resume_v1.xml" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
+  adb -s "$serial" shell chown "$app_uid:$app_uid" "$dir/shared_prefs/selected_favorite_resume_v1.xml"
+  adb -s "$serial" shell chmod 600 "$dir/shared_prefs/selected_favorite_resume_v1.xml"
+  adb -s "$serial" shell restorecon "$dir/shared_prefs/selected_favorite_resume_v1.xml"
 fi
 adb -s "$serial" shell input keyevent KEYCODE_WAKEUP
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then

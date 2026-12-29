@@ -1,9 +1,9 @@
-# This root bookmark lacks a chapter anchor until a manual save. Merely
-# observing navigation must not pick a series, even with its own switch on.
+# A newly consented root favorite may seed a recognized title only from a deliberate
+# verified chapter navigation, then it remains bounded to that exact title.
 open_anchored_favorite 'Origin fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_ORIGIN_ROOT 1
-sleep 2
+sleep 4
 tap 'Open anchored chapter 540'
 wait_count BOOK_ANCHOR_FIRST 1
 sleep 2
@@ -11,9 +11,14 @@ tap 'Next anchored chapter'
 wait_count BOOK_ANCHOR_SECOND 1
 sleep 2
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
+wait_count BOOK_ANCHOR_SECOND 2
+test "$(count BOOK_ORIGIN_ROOT)" = 1
+# Reset keeps consent but discards the point, and the explicit manual save remains available.
+open_anchored_favorite 'Origin fixture' 'Azzera avanzamento'
+tap 'Origin fixture'
+tap 'Open in protected browser'
 wait_count BOOK_ORIGIN_ROOT 2
-# Now explicitly save chapter 540. A fresh reopening is the only anchor acquisition.
-sleep 2
+sleep 4
 tap 'Open anchored chapter 540'
 wait_count BOOK_ANCHOR_FIRST 2
 sleep 2
@@ -23,10 +28,10 @@ open_anchored_favorite 'Origin fixture' 'Open in protected browser'
 wait_count BOOK_ANCHOR_FIRST 3
 sleep 2
 tap 'Next anchored chapter'
-wait_count BOOK_ANCHOR_SECOND 2
+wait_count BOOK_ANCHOR_SECOND 3
 sleep 2
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
-wait_count BOOK_ANCHOR_SECOND 3
+wait_count BOOK_ANCHOR_SECOND 4
 test "$(count BOOK_ORIGIN_ROOT)" = 2
 # Reopen after a real process restart; no new manual save or history.
 adb -s "$serial" shell am force-stop "$app"
@@ -37,19 +42,19 @@ else
   wait_activity EverydayBrowser
 fi
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
-wait_count BOOK_ANCHOR_SECOND 4
+wait_count BOOK_ANCHOR_SECOND 5
 # Deliberate query-bearing pages, redirected pages and an unrelated series
 # never replace the explicitly anchored favorite.
 sleep 2
 tap 'Query anchored chapter'
 wait_count BOOK_ANCHOR_QUERY 1
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
-wait_count BOOK_ANCHOR_SECOND 5
+wait_count BOOK_ANCHOR_SECOND 6
 sleep 2
 tap 'Redirect anchored chapter'
 wait_count BOOK_ANCHOR_REDIRECT 1
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
-wait_count BOOK_ANCHOR_SECOND 6
+wait_count BOOK_ANCHOR_SECOND 7
 sleep 2
 tap 'Other anchored title'
 wait_count BOOK_ANCHOR_OTHER 1
@@ -58,19 +63,19 @@ tap 'Next other anchored chapter'
 wait_count BOOK_ANCHOR_OTHER_NEXT 1
 sleep 2
 open_anchored_favorite 'Origin fixture' 'Open in protected browser'
-wait_count BOOK_ANCHOR_SECOND 7
+wait_count BOOK_ANCHOR_SECOND 8
 # Reset the opt-in switch: even the former anchored point is no longer resumed.
 open_anchored_favorite 'Origin fixture' 'Ripresa attiva per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_ORIGIN_ROOT 3
-echo 'PASS: root favorite acquires series only from an explicitly saved chapter, 540 -> 542 survives a cold app restart; query, redirect, other series and disabled opt-in do not move it.' | tee -a "$GITHUB_STEP_SUMMARY"
+echo 'PASS: newly consented root favorite acquires exact title from verified deliberate chapter; manual save/reset remain available, cold restart and query/redirect/other title/disabled guards preserved.' | tee -a "$GITHUB_STEP_SUMMARY"
 
-# The same root favorite must also accept the already supported split chapter
-# grammar, without acquiring any anchor before the owner's explicit save.
+# Newly consented root also supports exact split chapter grammar with verified method;
+# the explicit manual save remains available.
 open_anchored_favorite 'Origin fixture' 'Attiva ripresa per questo preferito'
 tap 'Open in protected browser'
 wait_count BOOK_ORIGIN_ROOT 4
-sleep 2
+sleep 4
 tap 'Open split anchor chapter'
 wait_count BOOK_SPLIT_ANCHOR_FIRST 1
 sleep 2
@@ -135,3 +140,72 @@ wait_count BOOK_PAIR_NEXT 2
 test "$(count BOOK_PAIR_FIRST)" = 1
 test "$(count BOOK_PAIR_SECOND)" = 2
 echo 'PASS: explicit publisher split pair 542.1 -> 542.6 -> 543.1 resumes through normal favorite and cold restart.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Generic sites: ordinary descriptive links across path prefixes, with local address only.
+open_anchored_favorite 'Generic fixture' 'Attiva ripresa per questo preferito'
+tap 'Open in protected browser'
+wait_count BOOK_GENERIC_FIRST 1
+sleep 4
+tap 'Read generic next'
+wait_count BOOK_GENERIC_NEXT 1
+sleep 3
+open_anchored_favorite 'Generic fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_NEXT 2
+test "$(count BOOK_GENERIC_FIRST)" = 1
+sleep 4
+tap 'Read generic query'
+wait_count BOOK_GENERIC_QUERY 1
+open_anchored_favorite 'Generic fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_NEXT 3
+sleep 4
+tap 'Read generic redirect'
+wait_count BOOK_GENERIC_REDIRECT 1
+open_anchored_favorite 'Generic fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_NEXT 4
+sleep 4
+tap 'Submit generic form'
+wait_count BOOK_GENERIC_POST 1
+test "$(count BOOK_GENERIC_POST_WRONG_METHOD)" = 0
+open_anchored_favorite 'Generic fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_NEXT 5
+test "$(count BOOK_GENERIC_FIRST)" = 1
+# A different same-origin favorite was never opted in. It cannot inherit the prior grant.
+open_anchored_favorite 'Generic unchecked fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_UNCHECKED_FIRST 1
+sleep 2
+tap 'Read unchecked generic next'
+wait_count BOOK_GENERIC_UNCHECKED_NEXT 1
+open_anchored_favorite 'Generic unchecked fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_UNCHECKED_FIRST 2
+# Revoke the original favorite's permission/point via its own existing checkbox.
+open_anchored_favorite 'Generic fixture' 'Ripresa attiva per questo preferito'
+tap 'Open in protected browser'
+wait_count BOOK_GENERIC_FIRST 2
+echo 'PASS: consented readable page across prefixes resumes; query/redirect/POST, unchecked same-site favorite and disabled toggle preserve original or last eligible point.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Existing opt-in must not acquire optional permission silently; cancel preserves old point.
+open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
+tap 'Annulla'
+tap 'Open in protected browser'
+wait_count BOOK_GENERIC_LEGACY_POINT 1
+sleep 4
+tap 'Read legacy next'
+wait_count BOOK_GENERIC_LEGACY_NEXT 1
+open_anchored_favorite 'Generic legacy fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_LEGACY_POINT 2
+sleep 2
+open_anchored_favorite 'Generic legacy fixture' 'Ripresa attiva per questo preferito'
+tap 'Autorizza nuova ripresa'
+tap 'Open in protected browser'
+wait_count BOOK_GENERIC_LEGACY_POINT 3
+sleep 4
+tap 'Read legacy next'
+wait_count BOOK_GENERIC_LEGACY_NEXT 2
+sleep 3
+open_anchored_favorite 'Generic legacy fixture' 'Open in protected browser'
+wait_count BOOK_GENERIC_LEGACY_NEXT 3
+if [[ "${QA_FAVORITE_ENGINE:-gecko}" == gecko ]]; then
+  adb -s "$serial" logcat -d -s FavoriteMethod:D | grep 'EXACT_SCOPE_ARMED' >/dev/null
+  adb -s "$serial" logcat -d -s FavoriteMethod:D | grep 'OPTIONAL_SCOPE_CLEARED' >/dev/null
+fi
+echo 'PASS: existing favorite retains its old point when consent is declined, explicit upgrade retains it and enables verified next point.' | tee -a "$GITHUB_STEP_SUMMARY"
