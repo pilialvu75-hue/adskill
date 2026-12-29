@@ -211,18 +211,26 @@ internal static class InventoryNativeQa
         if(!group.Select([1,2],live)||!group.ReplaceIntents(2,repository,[NexusGroup.Scope.AuditRead],live))return false;
         var binding=group.PrepareRepositoryIndex(1,2,repository,Commit,true,live);
         if(binding is null)return false;
-        var noConsent=await NexusInventorySession.Read(env,parent,group,binding,1,false,()=>live,()=>true,revoke.Token);
-        var denied=await NexusInventorySession.Read(env,parent,group,binding,3,true,()=>live,()=>true,revoke.Token);
-        if(noConsent is not null||denied is not null)return false;
+        var notices=new List<NexusGitHubTreeNativeRunner.Notice>();
+        var noConsent=await NexusInventorySession.Read(env,parent,group,binding,1,false,()=>live,()=>true,revoke.Token,observer:notices.Add);
+        var denied=await NexusInventorySession.Read(env,parent,group,binding,3,true,()=>live,()=>true,revoke.Token,observer:notices.Add);
+        if(noConsent is not null||denied is not null||notices.Count!=0)return false;
         var result=await NexusInventorySession.Read(env,parent,group,binding,1,true,()=>live,()=>true,revoke.Token,
             count=>{
                 if(NexusPublicAuditLease.TryAcquireProfile() is not null)throw new InvalidOperationException("Inventory lease lost.");
                 if(revokeAfterMetadata&&count==1){group.RevokeIntents(2,repository,live);revoke.Cancel();}
-            });
+            },notices.Add);
         if(result is null||!result.Settled)return false;
-        if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null;
+        var stages=new[]{NexusGitHubTreeNativeRunner.Stage.Preparing,NexusGitHubTreeNativeRunner.Stage.RequestAdmitted,
+            NexusGitHubTreeNativeRunner.Stage.ResponseAdmitted,NexusGitHubTreeNativeRunner.Stage.Retired};
+        var metadata=NexusGitHubTreeBrowserPlan.Phase.Metadata;
+        if(revokeAfterMetadata)return result.RetiredDocuments==1&&result.Inventory is null&&result.Receipt is null&&result.RefusedPhase is null&&
+            notices.SequenceEqual(stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)));
         if(!expected)return result.RetiredDocuments==0&&result.Inventory is null&&result.Receipt is null&&result.ExactReceiptsNoAdvance&&
-            result.RefusedPhase==NexusGitHubTreeBrowserPlan.Phase.Metadata;
+            result.RefusedPhase==metadata&&notices.SequenceEqual(stages.Take(3).Append(NexusGitHubTreeNativeRunner.Stage.PayloadRefused)
+                .Select(stage=>new NexusGitHubTreeNativeRunner.Notice(metadata,stage)));
+        if(!notices.SequenceEqual(new[]{metadata,NexusGitHubTreeBrowserPlan.Phase.Commit,NexusGitHubTreeBrowserPlan.Phase.Tree}
+            .SelectMany(phase=>stages.Select(stage=>new NexusGitHubTreeNativeRunner.Notice(phase,stage)))))return false;
         if(result.RetiredDocuments!=3||result.Inventory is not {Rows:3,FilesRead:0,Directories:1} inventory||
             inventory.Candidates.Count!=2||result.Receipt is null)return false;
         return VerifyLocalIndexedBatch(group,binding,result,inventory,live,revoke.Token);

@@ -81,6 +81,10 @@ internal sealed class NexusWorkspaceDialog : Form
         _repo.TextChanged += (_,_) => ResetScopes();
         _role.SelectedIndexChanged += (_,_) => _source.Enabled = _role.SelectedIndex != 0;
         _source.Enabled = false;
+        // Suggest the exact repository for local intent, never grant it.
+        if(_repo.TextLength==0&&_inventorySource?.Invoke() is { } initial&&
+            initial.Hint is { } hint&&initial.Current())
+            _repo.Text=hint.Repository;
         RefreshGroup();
     }
 
@@ -252,8 +256,14 @@ internal sealed class NexusWorkspaceDialog : Form
         var panel=AuditPanel(dialog);
         panel.Controls.Add(AuditLine("Fonte locale: "+NameFor(source.Tab)+". Tre documenti API esatti: repository pubblico, commit immutabile, albero. Nessun contenuto di file letto; repository privati e risposte non verificabili vengono rifiutati."));
         var repo=AuditInput("owner/repository pubblico",140);
-        if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
         var commit=AuditInput("Commit esatto (40 caratteri esadecimali)",40);
+        if(source.Hint is { } hint) {
+            repo.Text=hint.Repository;commit.Text=hint.Commit;
+            panel.Controls.Add(AuditLine("Repository e commit suggeriti dall'indirizzo della scheda visibile. Visibilità pubblica non ancora verificata: controlla i campi e conferma esplicitamente."));
+        } else {
+            if(NexusGroup.RepositoryValid(_repo.Text))repo.Text=_repo.Text;
+            panel.Controls.Add(AuditLine("Nessun indirizzo immutabile verificabile nella scheda visibile: inserisci repository e commit manualmente."));
+        }
         var recipient=VisibleMemberChoice("Destinatario inventario locale");
         foreach(var id in participants.Where(id=>id!=source.Tab))recipient.Items.Add(new Member(id,NameFor(id)));
         recipient.SelectedIndex=-1;
@@ -264,7 +274,12 @@ internal sealed class NexusWorkspaceDialog : Form
         var network=new CheckBox{Text="Confermo la rete di sistema del browser normale, non una richiesta Tor o privata.",AutoSize=true};
         panel.Controls.Add(consent);panel.Controls.Add(network);
         panel.Controls.Add(AuditLine("La lettura usa l'ambiente WebView2 esistente con eventuale proxy di sistema, profilo InPrivate isolato. Non verifica anonimato o Tor: se richiedi Tor o un contesto privato, annulla. Nessun login, copia o invio."));
-        var status=AuditLine("Nessuna lettura effettuata.");status.AccessibleName="Esito inventario pubblico";panel.Controls.Add(status);
+        var status=AuditLine("Nessuna lettura effettuata.");panel.Controls.Add(status);
+        // Fixed local receipt only; no URL, headers, body or native errors.
+        // AccessibleName supplies the same status through the normal UIA boundary.
+        const string statusPrefix="Esito inventario pubblico · NEXUS_INDEX_";
+        void Receipt(string stage) {status.AccessibleName=statusPrefix+stage;}
+        Receipt("Idle");
         var start=new Button{Text="Conferma ricerca metadati pubblici",AutoSize=true};
         var open=new Button{Text="Apri inventario locale",AutoSize=true,Enabled=false};
         panel.Controls.Add(Row(start,open,ActionButton("Annulla / chiudi",dialog.Close)));
@@ -274,34 +289,43 @@ internal sealed class NexusWorkspaceDialog : Form
         bool started=false,openPicker=false;
         bool VisibleCurrent()=>!IsDisposed&&!Disposing&&!dialog.IsDisposed&&!dialog.Disposing&&dialog.Visible;
         start.Click+=async (_,_)=>{
+            Receipt("Click");
             if(started||!consent.Checked||!network.Checked||Selected(recipient) is not int target||
                 !source.Current()||!VisibleCurrent()||
                 _group.PrepareRepositoryIndex(source.Tab,target,repo.Text,commit.Text.ToLowerInvariant(),true,_live()) is not { } ticket) {
-                status.Text="Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.";return;
+                status.Text="Verifica repository pubblico, commit completo, consenso e destinatario con intento Lettura/audit.";
+                Receipt("Precondition");return;
             }
             started=true;start.Enabled=false;repo.Enabled=false;commit.Enabled=false;recipient.Enabled=false;consent.Enabled=false;network.Enabled=false;
-            status.Text="Lettura autorizzata dei soli metadati…";
+            status.Text="Lettura autorizzata dei soli metadati…";Receipt("Started");
             NexusGroup.RepositoryIndexSummary? summary=null;
-            try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token);} catch {}
+            NexusGitHubTreeNativeRunner.Notice? lastNotice=null;
+            try {summary=await source.ReadAndAttach(ticket,network.Checked,ownerCancel.Token,notice=>{
+                lastNotice=notice;
+                if(VisibleCurrent())Receipt(notice.Phase+"_"+notice.Stage);
+            });} catch {}
             if(!VisibleCurrent()||ownerCancel.IsCancellationRequested||!source.Current()) {
                 if(summary is not null)_group.RollbackRepositoryIndex(ticket);
-                _group.CancelRepositoryIndex(ticket);return;
+                _group.CancelRepositoryIndex(ticket);
+                if(VisibleCurrent())Receipt("SourceRevoked");
+                return;
             }
             if(summary is null||_group.PrepareIndexedInventorySummary(ticket,_live())!=summary) {
                 if(summary is not null)_group.RollbackRepositoryIndex(ticket);
                 _group.CancelRepositoryIndex(ticket);
-                status.Text="Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.";return;
+                status.Text="Inventario non disponibile, annullato o non verificabile. Nessun contenuto letto o inviato. Chiudi e riprova esplicitamente.";
+                Receipt(lastNotice is { } notice?"Failed_"+notice.Phase+"_"+notice.Stage:"Failed_NoNativeNotice");return;
             }
             attached=ticket;
             status.Text=summary.Repository+" · commit "+summary.Commit+"\nTree "+summary.TreeSha+
                 "\n"+summary.Eligible+" candidati eleggibili; "+summary.Directories+" cartelle; esclusi (solo conteggi) "+
                 summary.ExcludedType+"/"+summary.ExcludedPath+"/"+summary.ExcludedSize+
                 ". Zero contenuti letti. Nessun invio o analisi esterna dimostrata.";
-            open.Enabled=true;
+            open.Enabled=true;Receipt("Complete");
         };
         open.Click+=(_,_)=>{
             if(attached is null||_group.PrepareIndexedInventorySummary(attached,_live()) is null) {
-                status.Text="Inventario scaduto.";return;
+                status.Text="Inventario scaduto.";Receipt("Stale");return;
             }
             openPicker=true;dialog.DialogResult=DialogResult.OK;
         };

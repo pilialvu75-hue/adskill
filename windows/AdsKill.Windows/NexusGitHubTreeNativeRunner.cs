@@ -24,10 +24,19 @@ internal static class NexusPublicAuditLease
 // OS-routed environment and its own proven, live owner authority.
 internal static partial class NexusGitHubTreeNativeRunner
 {
+    internal enum Stage { Preparing, RequestAdmitted, ResponseAdmitted, Retired,
+        NativeUnavailable, NavigationRefused, RequestRefused, ResponseRefused,
+        EncodedResponseRefused, FramingRefused, BodyRefused, PayloadRefused,
+        DeadlineOrRevoked, SettlementRefused }
+    internal sealed record Notice(NexusGitHubTreeBrowserPlan.Phase Phase,Stage Stage);
+    private static void Report(Action<Notice>? observer,Notice notice) {
+        try {observer?.Invoke(notice);} catch {/* diagnostics never changes authority */}
+    }
     internal sealed record Outcome(NexusGitHubTreeIndex.Index? Inventory,int RetiredDocuments,
         NexusGitHubTreeBrowserPlan.Phase? RefusedPhase,bool ExactReceiptsNoAdvance,bool Settled,InventoryReceipt? Receipt=null);
     internal static async Task<Outcome> Run(CoreWebView2Environment env,IntPtr parent,
-        NexusGitHubTreeBrowserPlan.Scope scope,Action<int>? afterRetired=null,NexusGroup.RepositoryIndexTicket? binding=null)
+        NexusGitHubTreeBrowserPlan.Scope scope,Action<int>? afterRetired=null,NexusGroup.RepositoryIndexTicket? binding=null,
+        Action<Notice>? observer=null)
     {
         if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA||
            SynchronizationContext.Current is not System.Windows.Forms.WindowsFormsSynchronizationContext)
@@ -46,12 +55,17 @@ internal static partial class NexusGitHubTreeNativeRunner
             if(NexusPublicAuditLease.FileRead.IsBusy)return new(null,0,null,false,true);
             while(plan.PrepareDocument() is { } document) {
                 settled=false;
-                var outcome=await ReadDocument(env,parent,plan,document);
+                Report(observer,new(document.Phase,Stage.Preparing));
+                var outcome=await ReadDocument(env,parent,plan,document,observer);
                 settled=outcome.Settled;
                 if(!settled||!outcome.Accepted)
                     return new(null,count,document.Phase,outcome.ExactReceiptsNoAdvance,settled);
-                if(!plan.RetireDocument(document,true,true))return new(null,count,document.Phase,false,settled);
+                if(!plan.RetireDocument(document,true,true)) {
+                    Report(observer,new(document.Phase,Stage.SettlementRefused));
+                    return new(null,count,document.Phase,false,settled);
+                }
                 count++;
+                Report(observer,new(document.Phase,Stage.Retired));
                 // Optional closed-QA observer, after retirement only. It can
                 // revoke the scope before the next typed document is prepared.
                 afterRetired?.Invoke(count);
@@ -78,7 +92,7 @@ internal static partial class NexusGitHubTreeNativeRunner
 
     private sealed record DocumentResult(bool Accepted,bool Settled,bool ExactReceiptsNoAdvance);
     private static async Task<DocumentResult> ReadDocument(CoreWebView2Environment env,IntPtr parent,
-        NexusGitHubTreeBrowserPlan plan,NexusGitHubTreeBrowserPlan.Document document)
+        NexusGitHubTreeBrowserPlan plan,NexusGitHubTreeBrowserPlan.Document document,Action<Notice>? observer)
     {
         CoreWebView2Controller? controller=null;
         Task? physicalRead=null;
@@ -86,9 +100,10 @@ internal static partial class NexusGitHubTreeNativeRunner
         var identity=new object();
         ulong? navigation=null;
         bool requestSeen=false,reading=false,bodyAccepted=false,navigationAccepted=false,failed=false,closed=false,exactBody=false,exactNavigation=false,exactReceiptsNoAdvance=false,disposalUncertain=false;
-        void Fail() {
+        void Fail(Stage failure=Stage.NativeUnavailable) {
             if(failed)return;
             failed=true;
+            Report(observer,new(document.Phase,failure));
             try {plan.Abort();}catch {}
             done.TrySetResult(false);
         }
@@ -104,14 +119,14 @@ internal static partial class NexusGitHubTreeNativeRunner
                 body=await Task.Run(()=>ReadExact(stream,receipt.DeclaredBytes,plan.Cancellation));
             } catch {} finally {
                 if(stream is not null)try{stream.Dispose();disposalOk=true;}catch{disposalUncertain=true;}
-                if(!disposalOk||body is null||!Live())Fail();
+                if(!disposalOk||body is null||!Live())Fail(Live()?Stage.BodyRefused:Stage.DeadlineOrRevoked);
                 else try {
                     exactBody=true;
                     bodyAccepted=plan.AcceptBody(receipt,identity,nav,document.ApiUrl,body,true);
                     // The plan failed to advance despite both exact observations.
                     // A concurrent deadline can also cause refusal; do not infer why.
-                    if(!bodyAccepted){exactReceiptsNoAdvance=exactNavigation;Fail();}else Ready();
-                } catch {Fail();}
+                    if(!bodyAccepted){exactReceiptsNoAdvance=exactNavigation;Fail(Stage.PayloadRefused);}else Ready();
+                } catch {Fail(Stage.BodyRefused);}
             }
         }
         bool accepted=false;
@@ -141,17 +156,17 @@ internal static partial class NexusGitHubTreeNativeRunner
                 core.NavigationStarting+=(_,e)=>{
                     try {
                         if(!Live()||navigation is not null||!plan.BindNavigation(document,identity,e.NavigationId,e.Uri,e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.IsRedirected)) {
-                            e.Cancel=true;Fail();return;
+                            e.Cancel=true;Fail(Stage.NavigationRefused);return;
                         }
                         navigation=e.NavigationId;
-                    } catch {e.Cancel=true;Fail();}
+                    } catch {e.Cancel=true;Fail(Stage.NavigationRefused);}
                 };
                 core.NavigationCompleted+=(_,e)=>{
                     try {
                         exactNavigation=Live()&&navigation==e.NavigationId&&core.Source==document.ApiUrl&&e.IsSuccess&&e.HttpStatusCode==200;
                         navigationAccepted=exactNavigation&&plan.NavigationCompleted(document,identity,e.NavigationId,core.Source,true);
-                        if(!navigationAccepted){exactReceiptsNoAdvance=exactNavigation&&exactBody;Fail();}else Ready();
-                    }catch{Fail();}
+                        if(!navigationAccepted){exactReceiptsNoAdvance=exactNavigation&&exactBody;Fail(exactNavigation?Stage.PayloadRefused:Stage.NavigationRefused);}else Ready();
+                    }catch{Fail(Stage.NavigationRefused);}
                 };
                 core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
                 core.WebResourceRequested+=(_,e)=>{
@@ -159,9 +174,11 @@ internal static partial class NexusGitHubTreeNativeRunner
                         if(e.Request.Uri==document.ApiUrl&&Live()&&navigation is ulong nav&&!requestSeen&&
                             !HasCredentials(e.Request.Headers)&&
                             plan.AllowDocumentRequest(document,identity,nav,e.Request.Uri,e.Request.Method,
-                                e.ResourceContext==CoreWebView2WebResourceContext.Document)) {requestSeen=true;return;}
-                        if(e.Request.Uri==document.ApiUrl)Fail();
-                    }catch{Fail();}
+                                e.ResourceContext==CoreWebView2WebResourceContext.Document)) {
+                            requestSeen=true;Report(observer,new(document.Phase,Stage.RequestAdmitted));return;
+                        }
+                        if(e.Request.Uri==document.ApiUrl)Fail(Stage.RequestRefused);
+                    }catch{Fail(Stage.RequestRefused);}
                     e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
                 };
                 core.WebResourceResponseReceived+=(_,e)=>{
@@ -170,27 +187,33 @@ internal static partial class NexusGitHubTreeNativeRunner
                         // This post-response presence check observes committed
                         // headers, not pre-wire anonymity. Server-side fixed
                         // boolean receipts are required in the closed fixture.
-                        if(!Live()||!requestSeen||reading||navigation is not ulong nav||HasCredentials(e.Request.Headers)) {Fail();return;}
+                        if(!Live()||!requestSeen||reading||navigation is not ulong nav||HasCredentials(e.Request.Headers)) {Fail(Stage.ResponseRefused);return;}
                         var headers=e.Response.Headers;
                         if(!Single(headers,"Content-Type",out var type)||!Single(headers,"Content-Length",out var length)||
-                            !Single(headers,"Content-Encoding",out var encoding)) {Fail();return;}
+                            !Single(headers,"Content-Encoding",out var encoding)) {Fail(Stage.FramingRefused);return;}
+                        var transferEncoded=headers.Contains("Transfer-Encoding");
                         var receipt=plan.AdmitResponse(document,identity,nav,e.Request.Uri,e.Request.Method,e.Response.StatusCode,
-                            true,type,length,encoding,headers.Contains("Transfer-Encoding"));
-                        if(receipt is null){Fail();return;}
-                        reading=true;
+                            true,type,length,encoding,transferEncoded);
+                        if(receipt is null) {
+                            // Classify only observed unsafe framing, never disclose header values.
+                            Fail(encoding is not null&&!string.Equals(encoding,"identity",StringComparison.OrdinalIgnoreCase)
+                                ?Stage.EncodedResponseRefused:transferEncoded||length is null?Stage.FramingRefused:Stage.ResponseRefused);
+                            return;
+                        }
+                        reading=true;Report(observer,new(document.Phase,Stage.ResponseAdmitted));
                         physicalRead=Read(e.Response,receipt,nav);
-                    }catch{Fail();}
+                    }catch{Fail(Stage.ResponseRefused);}
                 };
                 if(Live())core.Navigate(document.ApiUrl);
-                try {accepted=await done.Task.WaitAsync(plan.Cancellation);}catch(OperationCanceledException){Fail();}
+                try {accepted=await done.Task.WaitAsync(plan.Cancellation);}catch(OperationCanceledException){Fail(Stage.DeadlineOrRevoked);}
             }
         } catch {Fail();}
         finally {
             // Actual pending native open/read remains owned even after deadline.
             // No second controller until stream disposal and Close returned.
             // A hung native operation belongs to the disposable runner watchdog.
-            if(physicalRead is not null)try{await physicalRead;}catch{Fail();}
-            if(controller is not null)try{controller.Close();closed=true;}catch{Fail();}
+            if(physicalRead is not null)try{await physicalRead;}catch{Fail(Stage.SettlementRefused);}
+            if(controller is not null)try{controller.Close();closed=true;}catch{Fail(Stage.SettlementRefused);}
         }
         // Close is not attestation of shared browser-process/network drain.
         // On unknown state fail closed; this receipt cannot activate production.
