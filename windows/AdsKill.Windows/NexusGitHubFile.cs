@@ -140,7 +140,10 @@ internal static class NexusGitHubFile
                 var actual=lease.TryBegin(async ()=>{
                     ReadOutcome outcome;
                     try {outcome=await ReadResponseContent(open,length,Current,cancel);}
-                    catch(Exception ex) {outcome=ReadFailure(ReadStage.ReadError,ex);}
+                    catch(Exception ex) {lease.MarkUncertain();outcome=ReadFailure(ReadStage.ReadError,ex);}
+                    // A stale/cancelled outward result must not mask failed
+                    // native disposal. The shared lease stays blocked.
+                    if(outcome.Stage==ReadStage.ResponseDisposeError)lease.MarkUncertain();
                     bool stillCurrent;
                     try {stillCurrent=Current();} catch {stillCurrent=false;}
                     if (!stillCurrent) Reject(cancel.IsCancellationRequested?new(ReadStage.Timeout):Stale(ReadFailureKind.ReadAuthority));
@@ -253,19 +256,44 @@ internal static class NexusGitHubFile
         }
     }
 
-    // UI-thread lease follows the entire response-open/read task, not the
-    // shorter caller wait; a timed-out native stream cannot accumulate.
+    // Reservation precedes the synchronous native open callback. The lock
+    // protects ownership only; never hold it across that callback or a wait.
+    // Unknown disposal/settlement is not availability. There is no reset.
     internal sealed class ReadFlight<T> {
+        private readonly object _gate=new();
         private Task<T>? _pending;
-        internal bool IsBusy => _pending is {IsCompleted:false};
+        private bool _starting,_uncertain;
+        private bool BlockedCore() {
+            if(_starting||_uncertain)return true;
+            if(_pending is null)return false;
+            if(!_pending.IsCompleted)return true;
+            if(!_pending.IsCompletedSuccessfully) {
+                _ = _pending.Exception;
+                _uncertain=true;
+                return true;
+            }
+            return false;
+        }
+        internal bool IsBusy {get {lock(_gate)return BlockedCore();}}
+        internal bool IsUncertain {get {lock(_gate){_ = BlockedCore();return _uncertain;}}}
+        internal void MarkUncertain() {lock(_gate)_uncertain=true;}
         internal Task<T>? TryBegin(Func<Task<T>> start) {
-            if (_pending is { IsCompleted:false }) return null;
-            if (_pending?.IsFaulted==true) _ = _pending.Exception;
-            var actual=start();
-            _pending=actual;
-            _=actual.ContinueWith(task=>{_ = task.Exception;},CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
-            return actual;
+            lock(_gate) {
+                if(BlockedCore())return null;
+                _starting=true;
+            }
+            try {
+                var actual=start()??throw new InvalidOperationException("Native response task unavailable.");
+                _=actual.ContinueWith(task=>{_ = task.Exception;},CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+                lock(_gate) {_pending=actual;_starting=false;}
+                return actual;
+            } catch {
+                // Starting native work may have partially succeeded; do not
+                // manufacture availability if the actual task was not returned.
+                lock(_gate) {_uncertain=true;_starting=false;}
+                throw;
+            }
         }
     }
     private static readonly Regex Api = new(@"\Ahttps://api\.github\.com/repos/(?<repo>[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})/contents/(?<path>[A-Za-z0-9._/-]{1,400})\?ref=(?<sha>[a-f0-9]{40})\z", RegexOptions.CultureInvariant);

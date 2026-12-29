@@ -1,0 +1,215 @@
+using Microsoft.Web.WebView2.Core;
+
+namespace AdsKill.Windows;
+
+// Shared ownership only: file and inventory routes must not overlap. The
+// native file read continues holding its existing ReadFlight after UI timeout.
+internal static class NexusPublicAuditLease
+{
+    internal sealed class ProfileTicket { }
+    private static ProfileTicket? _profileInUse;
+    internal static readonly NexusGitHubFile.ReadFlight<bool> FileRead = new();
+    internal static ProfileTicket? TryAcquireProfile() {
+        var ticket=new ProfileTicket();
+        return Interlocked.CompareExchange(ref _profileInUse,ticket,null) is null?ticket:null;
+    }
+    internal static bool ReleaseProfile(ProfileTicket ticket)=>ReferenceEquals(
+        Interlocked.CompareExchange(ref _profileInUse,null,ticket),ticket);
+    internal static void ReleaseInventoryProfileIfSettled(ProfileTicket ticket,bool settled) {if(settled)ReleaseProfile(ticket);}
+}
+
+// Shared native metadata runner. Currently used ONLY by the closed hosted QA.
+// No environment creation, proxy overrides, fixture host mapping, UI, file
+// content or outbound AI send. The future caller must provide the established
+// OS-routed environment and its own proven, live owner authority.
+internal static class NexusGitHubTreeNativeRunner
+{
+    internal sealed record Outcome(NexusGitHubTreeIndex.Index? Inventory,int RetiredDocuments,
+        NexusGitHubTreeBrowserPlan.Phase? RefusedPhase,bool ExactReceiptsNoAdvance,bool Settled);
+    internal static async Task<Outcome> Run(CoreWebView2Environment env,IntPtr parent,
+        NexusGitHubTreeBrowserPlan.Scope scope,Action<int>? afterRetired=null)
+    {
+        if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA||
+           SynchronizationContext.Current is not System.Windows.Forms.WindowsFormsSynchronizationContext)
+            return new(null,0,null,false,false);
+        var plan=NexusGitHubTreeBrowserPlan.Start(scope);
+        if(plan is null)return new(null,0,null,false,true);
+        var ticket=NexusPublicAuditLease.TryAcquireProfile();
+        if(ticket is null){plan.Dispose();return new(null,0,null,false,true);}
+        var settled=true;
+        var count=0;
+        try {
+            // A prior file tab may have closed while its native read is still
+            // pending. No new controller before that actual operation settles.
+            if(NexusPublicAuditLease.FileRead.IsBusy)return new(null,0,null,false,true);
+            while(plan.PrepareDocument() is { } document) {
+                settled=false;
+                var outcome=await ReadDocument(env,parent,plan,document);
+                settled=outcome.Settled;
+                if(!settled||!outcome.Accepted)
+                    return new(null,count,document.Phase,outcome.ExactReceiptsNoAdvance,settled);
+                if(!plan.RetireDocument(document,true,true))return new(null,count,document.Phase,false,settled);
+                count++;
+                // Optional closed-QA observer, after retirement only. It can
+                // revoke the scope before the next typed document is prepared.
+                afterRetired?.Invoke(count);
+            }
+            return new(plan.TakeInventory(),count,null,false,settled);
+        } finally {
+            // If owner-thread disposal throws, do not release an uncertain lease.
+            plan.Dispose();
+            NexusPublicAuditLease.ReleaseInventoryProfileIfSettled(ticket,settled);
+        }
+    }
+
+    private sealed record DocumentResult(bool Accepted,bool Settled,bool ExactReceiptsNoAdvance);
+    private static async Task<DocumentResult> ReadDocument(CoreWebView2Environment env,IntPtr parent,
+        NexusGitHubTreeBrowserPlan plan,NexusGitHubTreeBrowserPlan.Document document)
+    {
+        CoreWebView2Controller? controller=null;
+        Task? physicalRead=null;
+        var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var identity=new object();
+        ulong? navigation=null;
+        bool requestSeen=false,reading=false,bodyAccepted=false,navigationAccepted=false,failed=false,closed=false,exactBody=false,exactNavigation=false,exactReceiptsNoAdvance=false,disposalUncertain=false;
+        void Fail() {
+            if(failed)return;
+            failed=true;
+            try {plan.Abort();}catch {}
+            done.TrySetResult(false);
+        }
+        void Ready(){if(!failed&&bodyAccepted&&navigationAccepted)done.TrySetResult(true);}
+        bool Live()=>!failed&&!plan.Cancellation.IsCancellationRequested;
+        async Task Read(CoreWebView2WebResourceResponseView response,NexusGitHubTreeBrowserPlan.Response receipt,ulong nav) {
+            Stream? stream=null;
+            byte[]? body=null;
+            bool disposalOk=false;
+            try {
+                stream=await response.GetContentAsync();
+                if(stream is null)return;
+                body=await Task.Run(()=>ReadExact(stream,receipt.DeclaredBytes,plan.Cancellation));
+            } catch {} finally {
+                if(stream is not null)try{stream.Dispose();disposalOk=true;}catch{disposalUncertain=true;}
+                if(!disposalOk||body is null||!Live())Fail();
+                else try {
+                    exactBody=true;
+                    bodyAccepted=plan.AcceptBody(receipt,identity,nav,document.ApiUrl,body,true);
+                    // The plan failed to advance despite both exact observations.
+                    // A concurrent deadline can also cause refusal; do not infer why.
+                    if(!bodyAccepted){exactReceiptsNoAdvance=exactNavigation;Fail();}else Ready();
+                } catch {Fail();}
+            }
+        }
+        bool accepted=false;
+        try {
+            var options=env.CreateCoreWebView2ControllerOptions();
+            // Exactly the existing product's exclusive InPrivate profile.
+            // Its behavior across controllers must be qualified by closed QA.
+            options.ProfileName=NexusGitHubFile.IsolatedProfileName;
+            options.IsInPrivateModeEnabled=true;
+            controller=await env.CreateCoreWebView2ControllerAsync(parent,options);
+            controller.IsVisible=false;
+            var core=controller.CoreWebView2;
+            if(!Live()||!NexusGitHubFile.IsIsolatedProfile(core.Profile.ProfileName,core.Profile.IsInPrivateModeEnabled)||core.Profile.ProfileName!=options.ProfileName)Fail();
+            else {
+                core.Settings.IsScriptEnabled=false;
+                core.Settings.AreHostObjectsAllowed=false;
+                core.Settings.IsWebMessageEnabled=false;
+                core.Settings.AreDevToolsEnabled=false;
+                core.Settings.IsPasswordAutosaveEnabled=false;
+                core.Settings.IsGeneralAutofillEnabled=false;
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;Fail();};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;Fail();};
+                core.NewWindowRequested+=(_,e)=>{e.Handled=true;Fail();};
+                core.FrameNavigationStarting+=(_,e)=>{e.Cancel=true;Fail();};
+                core.DownloadStarting+=(_,e)=>{e.Cancel=true;Fail();};
+                core.PermissionRequested+=(_,e)=>{e.State=CoreWebView2PermissionState.Deny;Fail();};
+                core.NavigationStarting+=(_,e)=>{
+                    try {
+                        if(!Live()||navigation is not null||!plan.BindNavigation(document,identity,e.NavigationId,e.Uri,e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.IsRedirected)) {
+                            e.Cancel=true;Fail();return;
+                        }
+                        navigation=e.NavigationId;
+                    } catch {e.Cancel=true;Fail();}
+                };
+                core.NavigationCompleted+=(_,e)=>{
+                    try {
+                        exactNavigation=Live()&&navigation==e.NavigationId&&core.Source==document.ApiUrl&&e.IsSuccess&&e.HttpStatusCode==200;
+                        navigationAccepted=exactNavigation&&plan.NavigationCompleted(document,identity,e.NavigationId,core.Source,true);
+                        if(!navigationAccepted){exactReceiptsNoAdvance=exactNavigation&&exactBody;Fail();}else Ready();
+                    }catch{Fail();}
+                };
+                core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested+=(_,e)=>{
+                    try {
+                        if(e.Request.Uri==document.ApiUrl&&Live()&&navigation is ulong nav&&!requestSeen&&
+                            !HasCredentials(e.Request.Headers)&&
+                            plan.AllowDocumentRequest(document,identity,nav,e.Request.Uri,e.Request.Method,
+                                e.ResourceContext==CoreWebView2WebResourceContext.Document)) {requestSeen=true;return;}
+                        if(e.Request.Uri==document.ApiUrl)Fail();
+                    }catch{Fail();}
+                    e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
+                };
+                core.WebResourceResponseReceived+=(_,e)=>{
+                    try {
+                        if(e.Request.Uri!=document.ApiUrl)return; // denied subresources never admitted
+                        // This post-response presence check observes committed
+                        // headers, not pre-wire anonymity. Server-side fixed
+                        // boolean receipts are required in the closed fixture.
+                        if(!Live()||!requestSeen||reading||navigation is not ulong nav||HasCredentials(e.Request.Headers)) {Fail();return;}
+                        var headers=e.Response.Headers;
+                        if(!Single(headers,"Content-Type",out var type)||!Single(headers,"Content-Length",out var length)||
+                            !Single(headers,"Content-Encoding",out var encoding)) {Fail();return;}
+                        var receipt=plan.AdmitResponse(document,identity,nav,e.Request.Uri,e.Request.Method,e.Response.StatusCode,
+                            true,type,length,encoding,headers.Contains("Transfer-Encoding"));
+                        if(receipt is null){Fail();return;}
+                        reading=true;
+                        physicalRead=Read(e.Response,receipt,nav);
+                    }catch{Fail();}
+                };
+                if(Live())core.Navigate(document.ApiUrl);
+                try {accepted=await done.Task.WaitAsync(plan.Cancellation);}catch(OperationCanceledException){Fail();}
+            }
+        } catch {Fail();}
+        finally {
+            // Actual pending native open/read remains owned even after deadline.
+            // No second controller until stream disposal and Close returned.
+            // A hung native operation belongs to the disposable runner watchdog.
+            if(physicalRead is not null)try{await physicalRead;}catch{Fail();}
+            if(controller is not null)try{controller.Close();closed=true;}catch{Fail();}
+        }
+        // Close is not attestation of shared browser-process/network drain.
+        // On unknown state fail closed; this receipt cannot activate production.
+        return new(accepted&&!failed&&Live()&&closed,closed&&!disposalUncertain&&(physicalRead is null||physicalRead.IsCompletedSuccessfully),exactReceiptsNoAdvance);
+    }
+    private static bool HasCredentials(CoreWebView2HttpRequestHeaders headers)=>
+        headers.Contains("Cookie")||headers.Contains("Authorization")||headers.Contains("Proxy-Authorization");
+    private static bool Single(CoreWebView2HttpResponseHeaders headers,string name,out string? value) {
+        value=null;
+        if(!headers.Contains(name))return true;
+        using var iter=headers.GetHeaders(name);
+        if(!iter.MoveNext())return false;
+        var item=iter.Current;
+        if(!string.Equals(item.Key,name,StringComparison.OrdinalIgnoreCase)||iter.MoveNext())return false;
+        value=item.Value;return true;
+    }
+    internal static byte[]? ReadExact(Stream stream,int declared,CancellationToken cancel) {
+        if(declared<1||declared>NexusGitHubTreeIndex.MaxTreeBytes)return null;
+        // WebView2's stream may implement zero destination offset only,
+        // as the existing single-file path's regression fixtures demonstrate.
+        // Read exactly the declared content plus a one-byte EOF probe.
+        var bytes=new byte[declared];
+        var scratch=new byte[Math.Min(declared,65536)];
+        int count=0;
+        while(count<bytes.Length) {
+            cancel.ThrowIfCancellationRequested();
+            var requested=Math.Min(scratch.Length,bytes.Length-count);
+            var n=stream.Read(scratch,0,requested);
+            if(n<=0||n>requested)return null;
+            Buffer.BlockCopy(scratch,0,bytes,count,n);
+            count+=n;
+        }
+        cancel.ThrowIfCancellationRequested();
+        return stream.Read(scratch,0,1)==0?bytes:null;
+    }
+}
