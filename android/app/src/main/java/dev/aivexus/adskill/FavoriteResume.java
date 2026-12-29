@@ -197,8 +197,21 @@ public final class FavoriteResume {
     private static String autoOpt(long id){return "auto_opt_"+id;}
     private static String rev(long id){return "rev_"+id;}
     public long revision(long id){return prefs.getLong(rev(id),0);}
+    // Bind new permission to the exact canonical bookmark identity, not merely its database ID.
+    // Hash only the already-saved address; do not persist a second raw address.
+    private static String consentIdentity(String original) {
+        try {
+            byte[] bytes=java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(("favorite-resume-v1\0"+original).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder result=new StringBuilder(64);
+            for(byte b:bytes) result.append(Character.forDigit((b>>>4)&15,16)).append(Character.forDigit(b&15,16));
+            return result.toString();
+        }catch(java.security.NoSuchAlgorithmException error){throw new IllegalStateException(error);}
+    }
     public boolean automaticEnabled(long id,String original) {
-        return enabled(id,original)&&canEnableAutomatic(original)&&prefs.getBoolean(autoOpt(id),false);
+        if(!enabled(id,original)||!canEnableAutomatic(original))return false;
+        try{return consentIdentity(original).equals(prefs.getString(autoOpt(id),null));}
+        catch(ClassCastException invalidLegacyFlag){return false;}
     }
     private long nextRevision(long id){long r=revision(id);return r==Long.MAX_VALUE?1:r+1;}
 
@@ -258,18 +271,22 @@ public final class FavoriteResume {
                 ||automaticEnabled(id,original)&&automaticPoint(original,saved))?saved:original;
     }
     public void enableOrReset(long id, String original) {
-        if(id>0)prefs.edit().putBoolean(opt(id),true).remove(key(id)).putLong(rev(id),nextRevision(id)).apply();
+        if(id>0){
+            var edit=prefs.edit().putBoolean(opt(id),true).remove(key(id)).putLong(rev(id),nextRevision(id));
+            if(!automaticEnabled(id,original))edit.remove(autoOpt(id));
+            edit.apply();
+        }
     }
     /** Called only by the explicit checkbox consent UI. Old enabled favorites never gain this silently. */
     public void enableAutomatic(long id,String original) {
         if(id>0&&canEnableAutomatic(original))
-            prefs.edit().putBoolean(opt(id),true).putBoolean(autoOpt(id),true)
+            prefs.edit().putBoolean(opt(id),true).putString(autoOpt(id),consentIdentity(original))
                     .remove(key(id)).putLong(rev(id),nextRevision(id)).apply();
     }
     /** Explicit upgrade of a previously opted-in favorite; retain its existing safe point. */
     public boolean upgradeAutomatic(long id,String original) {
         if(id<=0||!enabled(id,original)||!canEnableAutomatic(original))return false;
-        prefs.edit().putBoolean(autoOpt(id),true).putLong(rev(id),nextRevision(id)).apply();
+        prefs.edit().putString(autoOpt(id),consentIdentity(original)).putLong(rev(id),nextRevision(id)).apply();
         return true;
     }
     public void disable(long id) {

@@ -13,6 +13,8 @@ final class FavoriteMethodAccess {
     private String scope, nonce;
     private int tab=-1;
     private boolean ready, granting, clearing, disposed, clearAfterGrant;
+    private long revokeEpoch;
+    private final android.os.Handler revokeWatchdog=new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable available;
     private Listener listener;
     interface Listener {
@@ -52,7 +54,7 @@ final class FavoriteMethodAccess {
                             scope=null;clearing=false;ready=true;
                             android.util.Log.d("FavoriteMethod", "OPTIONAL_SCOPE_CLEARED");
                             available.run();
-                        } else {ready=false;clearing=false;}
+                        } else {removeKnownScope();}
                     }
                     case "armed" -> {
                         if(nonce!=null&&nonce.equals(row.optString("nonce"))&&tab==row.optInt("tab",-1)) {
@@ -134,8 +136,15 @@ final class FavoriteMethodAccess {
         else removeKnownScope();
     }
     private void sendClear() {
-        try{JSONObject row=new JSONObject();row.put("kind","clear");port.postMessage(row);}
-        catch(org.json.JSONException|RuntimeException unavailable){removeKnownScope();}
+        final String expected=scope;
+        final WebExtension.Port expectedPort=port;
+        final long epoch=++revokeEpoch;
+        try{JSONObject row=new JSONObject();row.put("kind","clear");port.postMessage(row);
+            // Do not leave an optional host permission active if the extension stops acknowledging.
+            revokeWatchdog.postDelayed(()->{
+                if(clearing&&epoch==revokeEpoch&&expected!=null&&expected.equals(scope)&&port==expectedPort)removeKnownScope();
+            },2000);
+        }catch(org.json.JSONException|RuntimeException unavailable){removeKnownScope();}
     }
     private void removeKnownScope() {
         String previous=scope;scope=null;nonce=null;ready=false;clearing=false;
@@ -150,6 +159,7 @@ final class FavoriteMethodAccess {
         disposed=true;
         clear();
         if(!granting)removeKnownScope();
+        revokeWatchdog.removeCallbacksAndMessages(null);
         if(extension!=null)extension.setMessageDelegate(null,"favorite-method-proof");
         extension=null;port=null;runtime=null;listener=null;available=null;
     }

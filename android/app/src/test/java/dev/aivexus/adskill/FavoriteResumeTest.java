@@ -30,6 +30,34 @@ public class FavoriteResumeTest {
         assertFalse(store.automaticEnabled(274,original));
     }
 
+    @Test public void wideConsentBindsExactFavoriteIdentityAndDoesNotTrustBooleanFlags() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var store=new FavoriteResume(ctx);
+        long id=275;
+        String original="https://reader.example.org/catalogo/collezione-estate/",
+                changed="https://reader.example.org/catalogo/collezione-inverno/",
+                other="https://other.example.org/catalogo/collezione-estate/";
+        store.enableAutomatic(id,original);
+        assertTrue(store.automaticEnabled(id,original));
+        assertFalse(store.automaticEnabled(id,changed));
+        assertFalse(store.automaticEnabled(id,other));
+        var pending=new FavoriteResume.ReadingSession(id,changed,changed,true,store.revision(id));
+        assertTrue(pending.initialRequest(changed,true));
+        assertFalse(pending.commit(store,changed));
+        store.enableOrReset(id,original);
+        assertTrue(store.automaticEnabled(id,original));
+        store.enableOrReset(id,changed);
+        assertFalse(store.automaticEnabled(id,original));
+        assertFalse(store.automaticEnabled(id,changed));
+        store.enableAutomatic(id,other);
+        assertTrue(store.automaticEnabled(id,other));
+        assertFalse(store.automaticEnabled(id,original));
+        ctx.getSharedPreferences("selected_favorite_resume_v1",android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("auto_opt_"+id,true).apply();
+        assertFalse(store.automaticEnabled(id,other));
+        assertFalse(store.automaticEnabled(id,original));
+    }
+
     @Test public void wideOptInRequiresVerifiedMethodAndPreservesLegacyBoundaries() {
         var ctx=RuntimeEnvironment.getApplication();
         var store=new FavoriteResume(ctx);
