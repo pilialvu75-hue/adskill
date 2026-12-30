@@ -515,7 +515,12 @@ internal sealed class NexusLocalContextArchive
         cancel.ThrowIfCancellationRequested();
         return parts.AsReadOnly();
     }
-    internal string ExportAuditPack(string ownerSelectedParent,bool ownerConfirmedPreview,CancellationToken cancel=default) {
+    internal sealed record AuditPacketReceipt(string Name,int Bytes,string Sha256);
+    internal sealed record AuditExportReceipt(Identity Identity,string DirectoryPath,IReadOnlyList<AuditPacketReceipt> Files);
+    internal string ExportAuditPack(string ownerSelectedParent,bool ownerConfirmedPreview,CancellationToken cancel=default) =>
+        ExportAuditPackReceipt(ownerSelectedParent,ownerConfirmedPreview,cancel).DirectoryPath;
+
+    internal AuditExportReceipt ExportAuditPackReceipt(string ownerSelectedParent,bool ownerConfirmedPreview,CancellationToken cancel=default) {
         Need(ownerConfirmedPreview,"Anteprima non confermata.");
         // Build and bound the whole packet before creating any output.
         var packets=BuildAuditPack(cancel:cancel);
@@ -525,6 +530,7 @@ internal sealed class NexusLocalContextArchive
         Need(!Directory.Exists(target)&&!File.Exists(target)&&!Directory.Exists(incomplete)&&!File.Exists(incomplete),
             "Destinazione esistente.");
         Directory.CreateDirectory(incomplete);CheckAncestors(incomplete);
+        var files=new List<AuditPacketReceipt>();
         foreach(var packet in packets) {
             cancel.ThrowIfCancellationRequested();CheckAncestors(incomplete);
             var path=Path.Combine(incomplete,packet.Name);
@@ -538,9 +544,34 @@ internal sealed class NexusLocalContextArchive
             using(var check=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
                 Need(ReadExactlyBounded(check,packet.Bytes.Length,cancel).AsSpan().SequenceEqual(packet.Bytes),
                     "Controllo rilettura pacchetto TXT fallito.");
+            files.Add(new(packet.Name,packet.Bytes.Length,Convert.ToHexString(SHA256.HashData(packet.Bytes)).ToLowerInvariant()));
         }
         cancel.ThrowIfCancellationRequested();CheckAncestors(incomplete);
         Directory.Move(incomplete,target);
-        return target;
+        return new(Snapshot,target,files.AsReadOnly());
+    }
+
+    // One bounded local recheck before an explicitly requested handoff. It
+    // verifies current bytes, not any future manual upload or provider action.
+    internal static void VerifyAuditExportReceipt(AuditExportReceipt receipt,CancellationToken cancel=default) {
+        string path=Path.GetFullPath(receipt.DirectoryPath);
+        Need(!path.EndsWith(".incomplete",StringComparison.OrdinalIgnoreCase)&&
+            !Directory.Exists(path+".incomplete")&&!File.Exists(path+".incomplete"),
+            "Esportazione TXT incompleta.");
+        CheckLocalExport(path);
+        var expected=receipt.Files;
+        Need(expected.Count>=2&&expected.Count<=AuditPacketMaxParts+1,"Numero pacchetti TXT non valido.");
+        var entries=Directory.EnumerateFileSystemEntries(path).Take(expected.Count+1).Select(x=>Path.GetFileName(x)).ToArray();
+        Need(entries.Length==expected.Count,"Cartella TXT modificata.");
+        for(int i=0;i<expected.Count;i++) {
+            cancel.ThrowIfCancellationRequested();
+            var entry=expected[i];
+            string name=i==0?"context-index.txt":"context-part-"+i.ToString("00",System.Globalization.CultureInfo.InvariantCulture)+".txt";
+            Need(entry.Name==name&&entries.Contains(name)&&entry.Bytes is >0 and <=AuditPacketMaxPartBytes&&
+                Sha256Pattern.IsMatch(entry.Sha256),"Ricevuta TXT non valida.");
+            using var input=OpenSelectedInput(Path.Combine(path,name));
+            Need(input.Length==entry.Bytes&&Convert.ToHexString(SHA256.HashData(ReadExactlyBounded(input,entry.Bytes,cancel)))
+                .Equals(entry.Sha256,StringComparison.OrdinalIgnoreCase),"Pacchetto TXT modificato.");
+        }
     }
 }

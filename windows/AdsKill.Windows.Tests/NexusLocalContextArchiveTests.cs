@@ -162,7 +162,29 @@ internal static class NexusLocalContextArchiveTests
             verify(exhausted.SelectedBytes==3900,"Nexus TXT exhaustion fixture fits raw data budget");
             Reject(()=>exhausted.BuildAuditPack(4096,1),"Nexus TXT framing exhausts max parts without silently dropping data");
             Reject(()=>offline.ExportAuditPack(root,false),"Nexus TXT requires explicit export consent");
-            string txtExport=offline.ExportAuditPack(root,true);
+            var txtReceipt=offline.ExportAuditPackReceipt(root,true);
+            string txtExport=txtReceipt.DirectoryPath;
+            NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt);
+            verify(txtReceipt.Identity==offline.Snapshot&&txtReceipt.Files.Count==2&&
+                txtReceipt.Files.Zip(pack).All(x=>x.First.Name==x.Second.Name&&x.First.Bytes==x.Second.Bytes.Length&&
+                x.First.Sha256==Convert.ToHexString(SHA256.HashData(x.Second.Bytes)).ToLowerInvariant()),
+                "Nexus TXT receipt reflects exact identity and all exported bytes");
+            var partPath=Path.Combine(txtExport,pack[1].Name);
+            var modified=pack[1].Bytes.ToArray();modified[0]^=1;File.WriteAllBytes(partPath,modified);
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt),"Nexus TXT handoff refuses same-length changed bytes");
+            File.WriteAllBytes(partPath,pack[1].Bytes);
+            var extraPath=Path.Combine(txtExport,"extra.txt");File.WriteAllText(extraPath,"extra");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt),"Nexus TXT handoff refuses extra files");
+            File.Delete(extraPath);
+            File.Delete(partPath);
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt),"Nexus TXT handoff refuses missing files");
+            File.WriteAllBytes(partPath,pack[1].Bytes);
+            Directory.CreateDirectory(txtExport+".incomplete");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt),"Nexus TXT handoff refuses incomplete sibling");
+            Directory.Delete(txtExport+".incomplete");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt with{Files=txtReceipt.Files.Reverse().ToArray()}),
+                "Nexus TXT handoff refuses noncanonical receipt order");
+            NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt);
             verify(Directory.GetFiles(txtExport).Length==2&&
                 pack.All(x=>File.ReadAllBytes(Path.Combine(txtExport,x.Name)).SequenceEqual(x.Bytes))&&
                 !Directory.Exists(txtExport+".incomplete"),
