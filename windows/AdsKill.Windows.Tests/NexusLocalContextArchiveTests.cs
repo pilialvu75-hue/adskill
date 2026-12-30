@@ -31,8 +31,8 @@ internal static class NexusLocalContextArchiveTests
         }
         return memory.ToArray();
     }
-    private static Fixture Make(string change="",string content="hello\n") {
-        byte[] readme=Encoding.UTF8.GetBytes(content),note=Encoding.UTF8.GetBytes("nested\n"),icon=[0xff,0];
+    private static Fixture Make(string change="",string content="hello\n",string noteContent="nested\n") {
+        byte[] readme=Encoding.UTF8.GetBytes(content),note=Encoding.UTF8.GetBytes(noteContent),icon=[0xff,0];
         var rh=Git("blob",readme);var nh=Git("blob",note);var ih=Git("blob",icon);
         var docs=Tree(("100644","note.txt",nh));
         var root=Tree(("100644","README.md",rh),("40000","docs",docs),("100644","icon.ico",ih));
@@ -109,6 +109,64 @@ internal static class NexusLocalContextArchiveTests
                 !receipt.RootElement.GetProperty("upload_authorized").GetBoolean()&&
                 !receipt.RootElement.GetProperty("external_analysis_demonstrated").GetBoolean(),
                 "Nexus export receipt never implies excluded content verification, upload or audit");
+
+            var pack=offline.BuildAuditPack();
+            verify(pack.Count==2&&pack[0].Name=="context-index.txt"&&pack[1].Name=="context-part-01.txt",
+                "Nexus TXT packs all selected files in one bounded packet plus index");
+            using var index=JsonDocument.Parse(pack[0].Bytes);
+            var ip=index.RootElement;var row=ip.GetProperty("packets")[0];
+            verify(ip.GetProperty("selected_blobs_verified").GetInt32()==2&&
+                ip.GetProperty("selected_bytes").GetInt64()==13&&
+                ip.GetProperty("tracked_metadata_rows").GetInt32()==3&&
+                ip.GetProperty("full_selected_scope_in_packets").GetBoolean()&&
+                ip.GetProperty("token_count_not_measured").GetBoolean()&&
+                !ip.GetProperty("upload_authorized").GetBoolean()&&
+                !ip.GetProperty("external_analysis_demonstrated").GetBoolean()&&
+                row.GetProperty("sha256").GetString()==Convert.ToHexString(SHA256.HashData(pack[1].Bytes)).ToLowerInvariant(),
+                "Nexus TXT full partition and exact part hash; no token, provider or upload claim");
+            string text=Encoding.UTF8.GetString(pack[1].Bytes);
+            verify(text.Contains("\nhello\n\nNEXUS-BOUNDARY-",StringComparison.Ordinal)&&
+                text.Contains("\nnested\n\nNEXUS-BOUNDARY-",StringComparison.Ordinal)&&
+                !text.Contains("icon.ico",StringComparison.Ordinal)&&
+                ip.GetProperty("files").EnumerateArray().Single(x=>x.GetProperty("path").GetString()=="icon.ico")
+                    .GetProperty("packet").ValueKind==JsonValueKind.Null,
+                "Nexus TXT exact payloads, excluded metadata only in index");
+            var crlf=Read(Make(content:"a\r\nb"),false).BuildAuditPack();
+            verify(Encoding.UTF8.GetString(crlf[1].Bytes).Contains("\na\r\nb\nNEXUS-BOUNDARY-",StringComparison.Ordinal),
+                "Nexus TXT preserves CRLF and absent final newline");
+            Reject(()=>offline.BuildAuditPack(1024,1),"Nexus TXT rejects budget rather than silently dropping files");
+            Reject(()=>Read(Make(content:new string('z',1_000_000)),false).BuildAuditPack(),
+                "Nexus TXT rejects unfit file, no partial packet");
+            // The archive hash is part of the production delimiter. Deliberately
+            // inserting its own digest into a ZIP would require a hash fixed point;
+            // exercise the exact production collision predicate directly instead.
+            var artificialMarker=Encoding.ASCII.GetBytes("NEXUS-BOUNDARY-"+new string('a',64));
+            verify(NexusLocalContextArchive.AuditBoundaryOccurs(
+                Encoding.UTF8.GetBytes("prefix "+Encoding.ASCII.GetString(artificialMarker)+" suffix"),artificialMarker)&&
+                !NexusLocalContextArchive.AuditBoundaryOccurs(Encoding.UTF8.GetBytes("ordinary text"),artificialMarker),
+                "Nexus TXT rejects the production boundary predicate on deliberate payload collision");
+            var multipart=Read(Make(content:new string('a',2400),noteContent:new string('b',2400)),false);
+            var mp= multipart.BuildAuditPack(4096,2);
+            var mpAgain=multipart.BuildAuditPack(4096,2);
+            verify(mp.Count==3&&mp.All(x=>x.Bytes.Length<=4096)&&
+                mp.Zip(mpAgain).All(x=>x.First.Name==x.Second.Name&&x.First.Bytes.SequenceEqual(x.Second.Bytes)),
+                "Nexus TXT deterministic complete multipart in a small bounded budget");
+            using var mpIndex=JsonDocument.Parse(mp[0].Bytes);
+            var mpFiles=mpIndex.RootElement.GetProperty("files").EnumerateArray().Where(x=>x.GetProperty("selected").GetBoolean()).ToArray();
+            verify(mpFiles.Length==2&&mpFiles.Select(x=>x.GetProperty("packet").GetString()).Distinct().Count()==2&&
+                mp[1].Name=="context-part-01.txt"&&mp[2].Name=="context-part-02.txt"&&
+                Encoding.UTF8.GetString(mp[1].Bytes).Contains("\n"+new string('a',2400)+"\nNEXUS-BOUNDARY-",StringComparison.Ordinal)&&
+                Encoding.UTF8.GetString(mp[2].Bytes).Contains("\n"+new string('b',2400)+"\nNEXUS-BOUNDARY-",StringComparison.Ordinal),
+                "Nexus TXT multipart has every full original payload in exactly one mapped part");
+            var exhausted=Read(Make(content:new string('c',1950),noteContent:new string('d',1950)),false);
+            verify(exhausted.SelectedBytes==3900,"Nexus TXT exhaustion fixture fits raw data budget");
+            Reject(()=>exhausted.BuildAuditPack(4096,1),"Nexus TXT framing exhausts max parts without silently dropping data");
+            Reject(()=>offline.ExportAuditPack(root,false),"Nexus TXT requires explicit export consent");
+            string txtExport=offline.ExportAuditPack(root,true);
+            verify(Directory.GetFiles(txtExport).Length==2&&
+                pack.All(x=>File.ReadAllBytes(Path.Combine(txtExport,x.Name)).SequenceEqual(x.Bytes))&&
+                !Directory.Exists(txtExport+".incomplete"),
+                "Nexus TXT fresh export includes exact packet bytes and index only");
             if(!OperatingSystem.IsWindows()) {
                 string link=Path.Combine(root,"linked");Directory.CreateSymbolicLink(link,first);
                 Reject(()=>offline.Export(link,true),"Nexus rejects symlink destination");
