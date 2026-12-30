@@ -169,6 +169,23 @@ internal static class NexusLocalContextArchiveTests
                 txtReceipt.Files.Zip(pack).All(x=>x.First.Name==x.Second.Name&&x.First.Bytes==x.Second.Bytes.Length&&
                 x.First.Sha256==Convert.ToHexString(SHA256.HashData(x.Second.Bytes)).ToLowerInvariant()),
                 "Nexus TXT receipt reflects exact identity and all exported bytes");
+            int shellCalls=0;
+            string shellStatus=NexusLocalContextShell.RequestOpen(txtReceipt,launch=>{
+                shellCalls++;
+                verify(launch.FileName==txtExport&&launch.UseShellExecute&&
+                    launch.Arguments.Length==0&&launch.ArgumentList.Count==0,
+                    "Nexus TXT shell handoff requests only the verified local folder");
+                return null; // An existing Explorer instance may handle the request.
+            });
+            verify(shellCalls==1&&shellStatus=="Richiesta apertura al sistema; nessuna conferma di apertura, nessun invio.",
+                "Nexus TXT null Process handle is a request, not an opening confirmation or a failure");
+            NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt);
+            var shellError=new InvalidOperationException("synthetic shell failure");
+            bool propagated=false;
+            try {
+                NexusLocalContextShell.RequestOpen(txtReceipt,_=>throw shellError);
+            } catch(InvalidOperationException ex) when(ReferenceEquals(ex,shellError)) { propagated=true; }
+            verify(propagated,"Nexus TXT real shell exception propagates to existing receipt revocation");
             var partPath=Path.Combine(txtExport,pack[1].Name);
             var modified=pack[1].Bytes.ToArray();modified[0]^=1;File.WriteAllBytes(partPath,modified);
             Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt),"Nexus TXT handoff refuses same-length changed bytes");

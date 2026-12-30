@@ -226,13 +226,7 @@ internal static class NexusLocalContextDialog
                     if(!OperatingSystem.IsWindows()||HostsElevation.IsElevated()) {
                         status.Text="Apertura cartella non consentita da un processo elevato.";return;
                     }
-                    using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
-                        FileName=receipt.DirectoryPath,UseShellExecute=true
-                    });
-                    if(process is null) {
-                        InvalidateHandoff();status.Text="Apertura cartella non confermata dal sistema. Ripeti esportazione.";return;
-                    }
-                    status.Text="Apertura cartella richiesta al sistema; nessun invio.";
+                    status.Text=NexusLocalContextShell.RequestOpen(receipt,System.Diagnostics.Process.Start);
                 }
             } catch {
                 if(Visible()) {
