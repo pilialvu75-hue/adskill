@@ -245,9 +245,14 @@ fi
 adb -s "$serial" shell cmd connectivity airplane-mode enable
 # The stock build is non-debuggable. Prepare only the disposable guest's
 # app-private fixture via its existing root bridge; never modify production trust.
-adb -s "$serial" root
-adb -s "$serial" wait-for-device
-test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
+if [[ "${QA_SCREENSHOT_ROOT_TRANSPORT:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic ]]; then
+  source fixture_root_transport_qa.sh
+  qa_fixture_root "$serial" "$ep"
+else
+  adb -s "$serial" root
+  adb -s "$serial" wait-for-device
+  test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
+fi
 adb -s "$serial" reverse tcp:18445 tcp:18445
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   adb -s "$serial" shell settings put global http_proxy 127.0.0.1:18445

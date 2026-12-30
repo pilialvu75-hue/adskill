@@ -21,7 +21,7 @@ vm.runInNewContext(source,{URL,browser:{
 }});
 
 function fake(vendorHost = 'publisher.example.test', language = 'en') {
-  const events = {};
+  const events = {}, docEvents = {};
   const mk = (tag) => {
     const styles = {}, handlers = {};
     return {tag,styles,children:[],textContent:'',id:'',className:'',isConnected:true,
@@ -37,7 +37,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     };
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
-    createElement:mk,addEventListener:()=>{},removeEventListener:()=>{}};
+    createElement:mk,addEventListener:(name,fn)=>docEvents[name]=fn,removeEventListener:name=>delete docEvents[name]};
   const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins'), generic=mk('div');
   for(const node of [ad,consent,player,vendor,slot]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
@@ -63,7 +63,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   const w={}; w.top=w;
   const site={href:'https://'+vendorHost+'/article',hostname:vendorHost};
   const context=vm.createContext({window:w,document:doc,navigator:{language},location:site,
-    innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:'block',position:'fixed',
+    innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:node.style.getPropertyValue('display')||'block',position:'fixed',
       visibility:node.style.getPropertyValue('visibility')||'visible'}),
     console
   });
@@ -71,7 +71,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   w.removeEventListener=name=>delete events[name];
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,doc};
+  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,docEvents,doc};
 }
 
 (async()=>{
@@ -90,11 +90,29 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   assert.deepEqual(host.styles['pointer-events'],['none','important']);
   assert.equal(t.buttons()[0].focused,true,'initial choice obtains focus for accessibility');
   assert.equal(t.buttons().length,2,'only the benign marked panel and Cancel');
-  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
-  t.buttons()[0].click(false); assert.equal(t.ad.style.getPropertyValue('visibility'),'');
-  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('visibility'),'hidden');
-  for (const protectedNode of [t.consent,t.player]) assert.equal(protectedNode.style.getPropertyValue('visibility'),'');
-  t.run(); assert.equal(t.ad.style.getPropertyValue('visibility'),'','second browser action undoes');
+  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('display'),'');
+  t.buttons()[0].click(false); assert.equal(t.ad.style.getPropertyValue('display'),'');
+  t.buttons()[0].click(); assert.equal(t.ad.style.getPropertyValue('display'),'none');
+  for (const protectedNode of [t.consent,t.player]) {
+    assert.equal(protectedNode.style.getPropertyValue('display'),'');
+    assert.equal(protectedNode.style.getPropertyValue('visibility'),'');
+  }
+  t.run(); assert.equal(t.ad.style.getPropertyValue('display'),'','second browser action undoes');
+  // CSS2.2 §11.2: explicitly visible descendants survive ancestor visibility:hidden.
+  // Remove only the confirmed fixed panel's boxes; preserve unrelated inline styles.
+  t=fake();t.ad.style.setProperty('display','grid','important');
+  t.ad.style.setProperty('visibility','visible','important');
+  t.run();t.buttons()[0].click();t.buttons()[0].click();
+  assert.equal(t.ad.style.getPropertyValue('display'),'none');
+  assert.equal(t.ad.style.getPropertyPriority('display'),'important');
+  assert.equal(t.ad.style.getPropertyValue('visibility'),'visible');
+  assert.equal(t.ad.style.getPropertyPriority('visibility'),'important');
+  t.buttons()[0].click();
+  assert.equal(t.ad.style.getPropertyValue('display'),'grid');
+  assert.equal(t.ad.style.getPropertyPriority('display'),'important');
+  t=fake();t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.ad.style.setProperty('display','block','important');t.buttons()[0].click();
+  assert.equal(t.ad.style.getPropertyValue('display'),'block','page-owned replacement display not overwritten');
   t=fake();t.run();t.ad.isConnected=false;t.buttons()[0].click();
   assert.match(feedback(t),/No panel was hidden/);
   assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel']);
@@ -103,23 +121,50 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   t.ad.getBoundingClientRect=()=>({x:10,y:463,top:463,left:10,bottom:563,right:260,width:250,height:100});
   t.buttons()[0].click();
   assert.match(feedback(t),/The panel changed/);
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'','moving panel not hidden');
+  assert.equal(t.ad.style.getPropertyValue('display'),'','moving panel not hidden');
   assert.equal(t.doc.body.children.at(-1).shadow.children[0].style.display,'none');
   assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel']);
   t.buttons()[0].click();t.buttons()[0].click();
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'hidden','new preview explicitly confirmed');
+  assert.equal(t.ad.style.getPropertyValue('display'),'none','new preview explicitly confirmed');
   t.buttons()[0].click();
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'','undo remains available');
+  assert.equal(t.ad.style.getPropertyValue('display'),'','undo remains available');
   t=fake(); t.run();t.buttons()[0].click();t.site.href+='?next=1';t.buttons()[0].click();
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'','stale URL');
+  assert.equal(t.ad.style.getPropertyValue('display'),'','stale URL');
   t=fake(); t.run();t.buttons()[0].click();t.buttons()[0].click();t.events.pagehide();
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'','pagehide restores before BFCache');
+  assert.equal(t.ad.style.getPropertyValue('display'),'','pagehide restores before BFCache');
+  // A tab may become hidden before a subsequent pagehide. Closing only the
+  // picker UI must not remove the confirmed document's restoration hook.
+  t=fake();t.ad.style.setProperty('display','grid','important');
+  t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  assert.equal(t.ad.style.getPropertyValue('display'),'none','confirmed point remains in its document');
+  assert.equal(typeof t.events.pagehide,'function','background UI close retains pagehide restore');
+  t.events.pagehide();
+  assert.equal(t.ad.style.getPropertyValue('display'),'grid');
+  assert.equal(t.ad.style.getPropertyPriority('display'),'important');
+  assert.equal(t.events.pagehide,undefined,'restoration removes the hook');
+  assert.equal(t.docEvents.visibilitychange,undefined,'inactive UI listener cleaned up');
+  t=fake();t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  t.doc.visibilityState='visible';t.run(); // native toolbar again, existing in-document undo
+  assert.equal(t.ad.style.getPropertyValue('display'),'');
+  assert.equal(t.events.pagehide,undefined);
+  assert.equal(t.docEvents.visibilitychange,undefined);
+  t=fake();t.run();t.buttons()[0].click();t.buttons()[0].click();
+  t.ad.style.setProperty('display','grid','important'); // page-owned replacement
+  t.doc.visibilityState='hidden';t.docEvents.visibilitychange();t.events.pagehide();
+  assert.equal(t.ad.style.getPropertyValue('display'),'grid','page-owned replacement preserved');
+  assert.equal(t.ad.style.getPropertyPriority('display'),'important');
+  assert.equal(t.events.pagehide,undefined);
+  t=fake();t.run();t.doc.visibilityState='hidden';t.docEvents.visibilitychange();
+  assert.equal(t.events.pagehide,undefined,'unconfirmed picker does not retain permission/lifecycle hook');
+  assert.equal(t.docEvents.visibilitychange,undefined);
   t=fake('www.manhuaplus.com'); t.run();
   assert.equal(t.buttons().length,3,'exact legacy vendor panel appears on known host only');
   t.buttons()[1].click(); t.buttons()[0].click();
-  assert.equal(t.vendor.style.getPropertyValue('visibility'),'hidden');
+  assert.equal(t.vendor.style.getPropertyValue('display'),'none');
   t.buttons()[0].click();
-  assert.equal(t.vendor.style.getPropertyValue('visibility'),'');
+  assert.equal(t.vendor.style.getPropertyValue('display'),'');
   t=fake('manhuaplus.com'); t.vendor.querySelector=()=>({tag:'iframe'}); t.run();
   assert.equal(t.buttons().length,2,'iframe remains ineligible even on known host');
   t=fake('manhuaplus.com'); t.vendor.textContent='Cookie choices'; t.run();
@@ -132,8 +177,8 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   t.vendor.classList=['pax3wrap-ab31']; t.run();
   assert.equal(t.buttons().length,3,'exact Classic wrapper class is selected');
   t.buttons()[1].click(); t.buttons()[0].click();
-  assert.equal(t.vendor.style.getPropertyValue('visibility'),'hidden');
-  t.buttons()[0].click(); assert.equal(t.vendor.style.getPropertyValue('visibility'),'');
+  assert.equal(t.vendor.style.getPropertyValue('display'),'none');
+  t.buttons()[0].click(); assert.equal(t.vendor.style.getPropertyValue('display'),'');
   t=fake('manhuaplus.com'); t.vendor.className='pax3wrap-invalid!';
   t.vendor.classList=['pax3wrap-invalid!']; t.run();
   assert.equal(t.buttons().length,2,'wrapper name must match whole token');
@@ -143,9 +188,9 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   for (const [tag, site] of [['div', 'one.example.test'], ['section', 'two.example.test']]) {
     t=fake(site); t.generic.tag=tag; t.doc.querySelectorAll=()=>[t.generic]; t.run();
     assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel'],tag+' with exact ad evidence');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'hidden');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'none');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'');
   }
   for (const conflict of [
       n=>{n.isMarked=false;},
@@ -175,11 +220,11 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     t.generic.parentElement=wrapper; t.doc.querySelectorAll=()=>[t.generic]; t.run();
     assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel'],
       'doubly marked fixed panel in a single neutral portal');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'','preview only');
-    t.buttons()[0].click(false); assert.equal(t.generic.style.getPropertyValue('visibility'),'','untrusted confirmation denied');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'hidden');
-    assert.equal(t.player.style.getPropertyValue('visibility'),'','other page element unchanged');
-    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('visibility'),'','restore');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'','preview only');
+    t.buttons()[0].click(false); assert.equal(t.generic.style.getPropertyValue('display'),'','untrusted confirmation denied');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'none');
+    assert.equal(t.player.style.getPropertyValue('display'),'','other page element unchanged');
+    t.buttons()[0].click(); assert.equal(t.generic.style.getPropertyValue('display'),'','restore');
   }
   // Deny deeper containers, semantic or editable wrappers, sensitive ancestors
   // and descendants, and missing evidence. These are not new hide rules.
@@ -207,7 +252,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel'],'nested aside with only one marker remains denied');
   t=fake();t.generic.parentElement=portal(t);t.doc.querySelectorAll=()=>[t.generic];t.run();
   t.buttons()[0].click();t.generic.parentElement.hasAttribute=name=>name==='role';t.buttons()[0].click();
-  assert.equal(t.generic.style.getPropertyValue('visibility'),'','portal revalidated before hide');
+  assert.equal(t.generic.style.getPropertyValue('display'),'','portal revalidated before hide');
   assert.match(feedback(t),/No panel was hidden/);
   // Explicit local no-candidate feedback: count only guard outcomes already
   // inspected, never raw page text, identifiers, URL or unbounded DOM.
@@ -227,13 +272,13 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     assert.ok(!feedback(t).includes('PRIVATE_FIXTURE_TOKEN'));
     assert.ok(!feedback(t).includes(t.site.href));
     assert.deepEqual(t.buttons().map(b=>b.textContent),['Cancel']);
-    assert.equal(t.generic.style.getPropertyValue('visibility'),'');
+    assert.equal(t.generic.style.getPropertyValue('display'),'');
   }
   t=fake(); t.doc.querySelectorAll=()=>Array(96).fill(t.consent).concat(t.ad); t.run();
   assert.match(feedback(t),/Candidates checked: 96/);
   assert.match(feedback(t),/protected content: 96/);
   assert.match(feedback(t),/96-candidate limit reached/);
-  assert.equal(t.ad.style.getPropertyValue('visibility'),'');
+  assert.equal(t.ad.style.getPropertyValue('display'),'');
   t=fake(); t.doc.querySelectorAll=()=>[t.ad]; t.run();
   assert.equal(feedback(t),'Recognized advertising panels','no diagnostic text when a valid candidate exists');
   for (const [language,expected] of [
@@ -247,5 +292,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   }
   console.log('PASS: bounded empty-picker reasons, local count-only feedback, protected content and hide gates unchanged, four languages.');
   console.log('PASS: neutral single portal on two unrelated hosts, 15 rejected nested weak/sensitive cases, stale portal, trusted confirmation and undo.');
+  console.log('PASS: exact fixed subtree display suppression, prior inline style/priority restored, page-owned replacement preserved.');
+  console.log('PASS: confirmed background picker UI close retains pagehide restoration; undo, stale page-owned style and inactive cleanup preserved.');
   console.log('PASS: document-only opt-in, private and sensitive navigation denial, preview, trusted confirmation, undo, stale page, and protected fixtures.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
