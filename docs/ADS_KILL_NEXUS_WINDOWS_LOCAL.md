@@ -46,3 +46,12 @@ capture. An already used isolated tab cannot retry; close it to start a new
 explicit audit. The event-time response read is a qualification candidate,
 not proof of real GitHub access or an automated conversation with Gemini.
 Clipboard copy remains a separate explicit confirmation of the exact preview.
+
+
+## Offline owner-review repository context
+
+From the existing Nexus dialog, choose **Contesto repository offline · ZIP**. If an exact native repository inventory is still attached and current, the owner can select only the previously prepared owner-review ZIP; all receipt blob paths/modes/hashes rebuild its trusted Git tree. Otherwise select the independently acquired public recursive tree JSON separately from the review ZIP and enter the exact repository/commit/tree identity; no trust is inferred from that ZIP's own receipt. This local route does not establish current online repository visibility, or cryptographic commit-to-tree provenance for owner-supplied metadata.
+
+The local verifier admits only the bounded ordinary ZIP32 owner-review structure, validates path/size/hash and complete selected/excluded partition, recomputes the Git tree, and re-verifies every selected source blob. Excluded contents are absent and are not independently reverified; their reasons are declared only. The native-anchor route also treats excluded sizes as declared. Windows export conservatively rejects non-ASCII/unsafe paths, links/reparse points, source credentials matching obvious patterns, and malformed, duplicate or oversized packages rather than silently dropping files. It does not prove that no secrets are present. Review the exact list and file previews before choosing export. The app creates a fresh local folder (known sync/network roots refused; choose an unsynced local location), writes only selected files with no overwrite, verifies exported bytes, and places the receipt outside `import-folder`. Any failure leaves at most a uniquely named `.incomplete` folder, never a successful export target.
+
+The owner alone can inspect the completed folder and choose `import-folder` in the official ChatGPT/Gemini code-folder import UI if supported by their account. No browser navigation, session access, clipboard, provider upload, automatic submission, credential provisioning or paid API is added. No external analysis is claimed; this route does not alter the existing inventory or per-file audit workflows.

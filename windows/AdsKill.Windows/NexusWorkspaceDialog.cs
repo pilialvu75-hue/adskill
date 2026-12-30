@@ -63,6 +63,7 @@ internal sealed class NexusWorkspaceDialog : Form
             panel.Controls.Add(Row(ActionButton("Inventario GitHub pubblico",OpenRepositoryInventory)));
         }
         panel.Controls.Add(Row(ActionButton("Audit multifile · lotto", OpenFileBatch)));
+        panel.Controls.Add(Row(ActionButton("Contesto repository offline · ZIP",OpenLocalContextArchive)));
         panel.Controls.Add(Line("Conversazione (max 20 messaggi · solo memoria)"));
         _role.Items.AddRange(["Tu · messaggio", "Evidenza scelta da te", "Risposta esterna non verificata"]);
         _role.SelectedIndex = 0;
@@ -236,6 +237,15 @@ internal sealed class NexusWorkspaceDialog : Form
         Text = title, Width = 705, Height = height, MinimumSize = new(675,420),
         StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false
     };
+    private void OpenLocalContextArchive() {
+        var anchor=_group.PrepareIndexedBrowsePage(0,null,0,_live());
+        NexusLocalContextArchive.Identity? CurrentAnchor() {
+            if(anchor is null||IsDisposed||Disposing)return null;
+            var summary=_group.PrepareIndexedInventorySummary(anchor.Ticket,_live());
+            return summary is null?null:new(summary.Repository,summary.Commit,summary.TreeSha);
+        }
+        NexusLocalContextDialog.Open(this,CurrentAnchor,_repo.Text);
+    }
     private void OpenRepositoryInventory() {
         var source=_inventorySource?.Invoke();
         if(source is null||!source.Current()) {
