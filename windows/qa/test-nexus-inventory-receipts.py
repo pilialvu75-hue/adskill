@@ -1,12 +1,13 @@
 """Offline HTTP dispatch and exact receipt regressions, no network sockets."""
-import contextlib, io, runpy, unittest
+import contextlib, http.server, io, runpy, ssl, unittest
+from unittest import mock
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
 FIXTURE=runpy.run_path(str(HERE/"nexus-inventory-fixture.py"))
 RECEIPTS=runpy.run_path(str(HERE/"nexus-inventory-receipts.py"))
 
-def dispatch(raw):
+def dispatch(raw,diagnostics=False):
     # Exercise the actual BaseHTTPRequestHandler dispatching path without
     # listening on TCP, creating certificates, or contacting any site.
     handler=FIXTURE["Fixture"].__new__(FIXTURE["Fixture"])
@@ -14,9 +15,12 @@ def dispatch(raw):
     handler.wfile=io.BytesIO()
     handler.client_address=("127.0.0.1",1)
     handler.close_connection=True
-    with contextlib.redirect_stdout(io.StringIO()) as captured:
+    with mock.patch.dict(FIXTURE["unexpected"].__globals__,{"_reason_count":0}), \
+            contextlib.redirect_stdout(io.StringIO()) as captured, \
+            contextlib.redirect_stderr(io.StringIO()) as reason:
         handler.handle_one_request()
-    return captured.getvalue().splitlines(),handler.wfile.getvalue()
+    result=(captured.getvalue().splitlines(),handler.wfile.getvalue())
+    return (*result,reason.getvalue().splitlines()) if diagnostics else result
 
 def request(method,target=None,host="api.github.com"):
     return f"{method} {target or FIXTURE['ROOT']} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii")
@@ -77,10 +81,73 @@ class ReceiptTests(unittest.TestCase):
         handler.rfile=TimedOut()
         handler.wfile=io.BytesIO()
         handler.close_connection=False
-        with contextlib.redirect_stdout(io.StringIO()) as captured:
+        with mock.patch.dict(FIXTURE["unexpected"].__globals__,{"_reason_count":0}), \
+                contextlib.redirect_stdout(io.StringIO()) as captured, \
+                contextlib.redirect_stderr(io.StringIO()) as reason:
             handler.handle_one_request()
         self.assertEqual(captured.getvalue().splitlines(),["NEXUS_INDEX_UNEXPECTED"])
+        self.assertEqual(reason.getvalue().splitlines(),["NEXUS_INDEX_REASON HTTP_READ_TIMEOUT"])
         self.assertTrue(handler.close_connection)
+
+    def test_unexpected_reason_taxonomy_keeps_strict_marker(self):
+        for raw,reason in (
+            (request("POST"),"HTTP_METHOD_UNSUPPORTED"),
+            (request("GET",host="other.invalid"),"HTTP_WRONG_HOST"),
+            (request("GET","/outside"),"HTTP_WRONG_PATH"),
+            (b"GET / HTTP/not-a-version\r\n\r\n","HTTP_BAD_REQUEST"),
+            (b"GET / HTTP/1.1 extra\r\n\r\n","HTTP_BAD_REQUEST")):
+            with self.subTest(reason=reason):
+                lines,_,reasons=dispatch(raw,diagnostics=True)
+                self.assertEqual(lines,["NEXUS_INDEX_UNEXPECTED"])
+                self.assertEqual(reasons,["NEXUS_INDEX_REASON "+reason])
+        class Raw:
+            closed=False
+            def settimeout(self,_):pass
+            def close(self):self.closed=True
+        for error,reason in ((ssl.SSLEOFError(),"TLS_EOF"),(ConnectionResetError(),"TLS_RESET"),
+                             (TimeoutError(),"TLS_TIMEOUT"),(OSError(),"TLS_OTHER")):
+            raw=Raw()
+            server=FIXTURE["ClosedFixtureServer"].__new__(FIXTURE["ClosedFixtureServer"])
+            server.tls_context=mock.Mock()
+            server.tls_context.wrap_socket.side_effect=error
+            with mock.patch.object(http.server.ThreadingHTTPServer,"get_request",return_value=(raw,("127.0.0.1",1))), \
+                    mock.patch.dict(FIXTURE["unexpected"].__globals__,{"_reason_count":0}), \
+                    contextlib.redirect_stdout(io.StringIO()) as captured, \
+                    contextlib.redirect_stderr(io.StringIO()) as reasons:
+                with self.assertRaises(type(error)):server.get_request()
+            self.assertTrue(raw.closed)
+            self.assertEqual(captured.getvalue().splitlines(),["NEXUS_INDEX_UNEXPECTED"])
+            self.assertEqual(reasons.getvalue().splitlines(),["NEXUS_INDEX_REASON "+reason])
+
+    def test_reason_sidecar_is_bounded_and_never_qualifies(self):
+        expected=RECEIPTS["EXPECTED"]
+        native="NEXUS_INDEX_NATIVE_PASS\n"
+        for reason in FIXTURE["REASONS"]:
+            with self.subTest(reason=reason):
+                server="\n".join(["NEXUS_INDEX_FIXTURE_READY",expected[0],"NEXUS_INDEX_UNEXPECTED",*expected[1:],"NEXUS_INDEX_FIXTURE_STOPPED"])+"\n"
+                side="NEXUS_INDEX_REASON "+reason+"\n"
+                output=RECEIPTS["diagnose_reasons"](("Observed",server),("Observed",side))
+                self.assertTrue(output.startswith("NEXUS_INDEX_REASONS state=Observed first=1 expected=1:1:1:1:1:1:1 "))
+                self.assertEqual(sum(map(int,output.split("reasons=")[1].split(":"))),1)
+                self.assertFalse(RECEIPTS["verify"](server,native))
+        good="\n".join(["NEXUS_INDEX_FIXTURE_READY",*expected,"NEXUS_INDEX_FIXTURE_STOPPED"])+"\n"
+        self.assertTrue(RECEIPTS["verify"](good,native))
+        self.assertIn("state=Invalid",RECEIPTS["diagnose_reasons"](("Observed",good),("Observed","NEXUS_INDEX_REASON TLS_OTHER\n")))
+        bad=good.replace(expected[0],"NEXUS_INDEX_UNEXPECTED\n"+expected[0])
+        for payload in ("PRIVATE/raw/path?secret=1\n","NEXUS_INDEX_REASON OVERFLOW\n",""):
+            output=RECEIPTS["diagnose_reasons"](("Observed",bad),("Observed",payload))
+            self.assertIn("state=Invalid",output)
+            self.assertNotIn("PRIVATE",output)
+            self.assertFalse(RECEIPTS["verify"](bad,native))
+        with mock.patch.dict(FIXTURE["unexpected"].__globals__,{"_reason_count":0}), \
+                contextlib.redirect_stdout(io.StringIO()) as captured, \
+                contextlib.redirect_stderr(io.StringIO()) as reasons:
+            for _ in range(35):FIXTURE["unexpected"]("TLS_OTHER")
+        self.assertEqual(captured.getvalue().splitlines(),["NEXUS_INDEX_UNEXPECTED"]*35)
+        self.assertEqual(reasons.getvalue().splitlines(),["NEXUS_INDEX_REASON TLS_OTHER"]*32+["NEXUS_INDEX_REASON OVERFLOW"])
+        output=RECEIPTS["diagnose_reasons"](("Observed",captured.getvalue()),("Observed",reasons.getvalue()))
+        self.assertIn("state=Invalid",output)
+        self.assertFalse(RECEIPTS["verify"](captured.getvalue(),native))
 
     def test_normal_stop_requires_frozen_server_marker(self):
         class FakeStop:
