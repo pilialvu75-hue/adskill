@@ -494,6 +494,17 @@ foreach (var entry in new[] { "https://", "http://example.com", "//example.com",
     "http: sito", "query /path", "   " })
     Verify(!BrowserAddress.TrySubmit(entry, out _), "deny URL-like input without search fallback");
 Verify(!BrowserAddress.TryAddress("parole sintetiche", out _), "renderer guard never searches on navigation");
+var externalGeminiLaunch = NexusGeminiSystemBrowser.CreateLaunch(false);
+Verify(externalGeminiLaunch is not null &&
+    externalGeminiLaunch.FileName == "https://gemini.google.com/" &&
+    externalGeminiLaunch.UseShellExecute &&
+    externalGeminiLaunch.Arguments.Length == 0 &&
+    externalGeminiLaunch.ArgumentList.Count == 0 &&
+    externalGeminiLaunch.Verb.Length == 0 &&
+    externalGeminiLaunch.WorkingDirectory.Length == 0,
+    "Nexus manual provisional Gemini opens only official fixed root in system browser, no args or elevation");
+Verify(NexusGeminiSystemBrowser.CreateLaunch(true) is null,
+    "Nexus manual Gemini launch refuses elevated process");
 
 
 // Android NexusGroup parity fixtures, with a stricter native public-link guard.

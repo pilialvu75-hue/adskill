@@ -245,6 +245,8 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser 'Nexus'
     $nexus = Window 'AIVEXUS Nexus'
     $null = Wait-Until { [SavedSitesSmoke]::Child($nexus,'STATIC','Chat locale · account non collegati. Le etichette sono scelte da te, non identità verificate.') } 'unverified identity notice'
+    # Verify the explicit provisional button exists; do not activate an external browser in closed QA.
+    $null = Named-Control $nexus 'Apri Gemini nel browser di sistema'
     $groupList = Named-Control $nexus 'Schede del gruppo'
     foreach ($index in @(0,1)) {
         if (![SavedSitesSmoke]::ClickCheckedItem($groupList,$index)) { throw 'Synthetic group checkbox click failed' }
