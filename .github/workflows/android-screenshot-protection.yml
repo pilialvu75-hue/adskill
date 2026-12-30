@@ -68,10 +68,12 @@ jobs:
           QA_RELEASE_BETA22: '1'
           QA_FOCUSED_BOOT_READY: '1'
           QA_FOCUSED_BOOT_BROADCAST_EXTENDED: '1'
+          QA_SCREENSHOT_ROOT_TRANSPORT: '1'
           QA_FAVORITE_ENGINE: ${{ matrix.engine }}
         run: |
           # Reuse established disposable exact beta22 harness, never alter installed app trust.
           # Only replace the temporary checkout's scenario selector, not production source.
           cp screenshot_protection_qa.sh favorite_resume_qa.sh
           cp screenshot_protection_qa.sh favorite_resume_classic_qa.sh
+          bash fixture_root_transport_test.sh
           bash refresh_qa.sh
