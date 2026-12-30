@@ -39,6 +39,8 @@ internal sealed class NexusWorkspaceDialog : Form
             WrapContents = false, AutoScroll = true, Padding = new(12) };
         Controls.Add(panel);
         panel.Controls.Add(Line("Chat locale · account non collegati. Le etichette sono scelte da te, non identità verificate."));
+        panel.Controls.Add(Row(ActionButton("Apri Gemini nel browser di sistema", OpenGeminiSystemBrowser)));
+        panel.Controls.Add(Line("Percorso provvisorio: accesso e allegati solo manuali nel browser di sistema. Nexus non trasferisce dati o account."));
         panel.Controls.Add(Line("Seleziona fino a 4 schede aperte")); panel.Controls.Add(_tabs);
         panel.Controls.Add(Row(ActionButton("Applica gruppo", ApplyGroup),ActionButton("Svuota gruppo", ClearGroup)));
         panel.Controls.Add(Line("Scheda partecipante · etichetta locale"));
@@ -113,6 +115,20 @@ internal sealed class NexusWorkspaceDialog : Form
     private int? Selected(ComboBox box) => (box.SelectedItem as Member)?.Id;
     private int? Selected(ListBox box) => (box.SelectedItem as Member)?.Id;
     private void Notice(string message) => _status.Text = message;
+    private void OpenGeminiSystemBrowser()
+    {
+        switch (NexusGeminiSystemBrowser.Open()) {
+            case NexusGeminiSystemBrowser.Result.Requested:
+                Notice("Apertura di Gemini richiesta al browser di sistema; accesso e allegati restano manuali.");
+                break;
+            case NexusGeminiSystemBrowser.Result.Elevated:
+                Info("Chiudi e riapri ADS Kill senza Esegui come amministratore.");
+                break;
+            default:
+                Info("Impossibile aprire Gemini nel browser di sistema. Apri manualmente https://gemini.google.com/.");
+                break;
+        }
+    }
     private void Info(string text) => MessageBox.Show(this,text,"AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
     private void RefreshGroup()
     {
