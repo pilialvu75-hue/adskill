@@ -1,4 +1,4 @@
-import http.server, json, ssl, sys
+import http.server, json, ssl, sys, threading
 from pathlib import Path
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -21,6 +21,31 @@ DOCUMENTS = {
     ROOT+"-revoke": ("revoked_metadata", {"full_name":"fixture/inventory-revoke","private":False,"visibility":"public"}),
 }
 
+# Failure-only finite side channel. The existing strict stdout receipt is
+# unchanged: every unexpected event still records exactly the old marker.
+REASONS=("TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_OTHER","HTTP_READ_TIMEOUT",
+         "HTTP_BAD_REQUEST","HTTP_METHOD_UNSUPPORTED","HTTP_WRONG_HOST",
+         "HTTP_WRONG_PATH","HTTP_OTHER")
+REASON_CAP=32
+_reason_lock=threading.Lock()
+_reason_count=0
+
+def unexpected(reason):
+    global _reason_count
+    with _reason_lock:
+        print("NEXUS_INDEX_UNEXPECTED",flush=True)
+        if _reason_count > REASON_CAP:return
+        marker=(reason if reason in REASONS else "HTTP_OTHER") if _reason_count < REASON_CAP else "OVERFLOW"
+        _reason_count+=1
+        try:print("NEXUS_INDEX_REASON "+marker,file=sys.stderr,flush=True)
+        except OSError:pass # Missing side channel never changes the strict stdout verdict.
+
+def tls_reason(error):
+    if isinstance(error,ssl.SSLEOFError):return "TLS_EOF"
+    if isinstance(error,ConnectionResetError):return "TLS_RESET"
+    if isinstance(error,TimeoutError):return "TLS_TIMEOUT"
+    return "TLS_OTHER"
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -28,16 +53,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         # A partial request that times out must not disappear from the receipt.
         # send_error already marks its own failures; do not duplicate them.
         if format == "Request timed out: %r":
-            print("NEXUS_INDEX_UNEXPECTED",flush=True)
-    def send_error(self, code, message=None, explain=None):
+            unexpected("HTTP_READ_TIMEOUT")
+    def send_error(self, code, message=None, explain=None, *, reason=None):
         # BaseHTTPRequestHandler dispatches malformed lines and unsupported
         # methods here, before do_GET can observe them. One fixed marker only;
         # never print an arbitrary method, target or header.
-        print("NEXUS_INDEX_UNEXPECTED",flush=True)
+        reason=reason or ("HTTP_BAD_REQUEST" if code in (400,414,431) else
+                          "HTTP_METHOD_UNSUPPORTED" if code==501 else "HTTP_OTHER")
+        unexpected(reason)
         super().send_error(code,"Unexpected closed fixture request")
     def do_GET(self):
-        if self.headers.get("Host")!="api.github.com" or self.path not in DOCUMENTS and self.path not in NORMAL:
-            self.send_error(404)
+        if self.headers.get("Host")!="api.github.com":
+            self.send_error(404,reason="HTTP_WRONG_HOST")
+            return
+        if self.path not in DOCUMENTS and self.path not in NORMAL:
+            self.send_error(404,reason="HTTP_WRONG_PATH")
             return
         normal=self.path in NORMAL
         phase, value = NORMAL[self.path] if normal else DOCUMENTS[self.path]
@@ -73,9 +103,9 @@ class ClosedFixtureServer(http.server.ThreadingHTTPServer):
         try:
             raw.settimeout(3)
             return self.tls_context.wrap_socket(raw,server_side=True),address
-        except OSError:
+        except OSError as error:
             raw.close()
-            print("NEXUS_INDEX_UNEXPECTED",flush=True)
+            unexpected(tls_reason(error))
             raise
 
 def serve_until(server,stop):

@@ -49,7 +49,38 @@ def diagnose(server,native,driver):
     exact=int(lines==["NEXUS_INDEX_FIXTURE_READY",*EXPECTED,"NEXUS_INDEX_FIXTURE_STOPPED"])
     return f"NEXUS_INDEX_DIAG driver={d} native={n} wire={state} prefix={prefix} other={other} unexpected={unexpected} stopped={stopped} exact={exact}"
 
+# Fixed-size failure diagnosis only. A matching reason sidecar is never
+# consulted by verify(), and cannot convert a strict receipt failure to success.
+REASONS=("TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_OTHER","HTTP_READ_TIMEOUT",
+         "HTTP_BAD_REQUEST","HTTP_METHOD_UNSUPPORTED","HTTP_WRONG_HOST",
+         "HTTP_WRONG_PATH","HTTP_OTHER")
+REASON_CAP=32
+
+def diagnose_reasons(server,sidecar):
+    state,text=server
+    side_state,side_text=sidecar
+    lines=text.splitlines() if state=="Observed" else []
+    markers=lines.count("NEXUS_INDEX_UNEXPECTED")
+    counts=[min(REASON_CAP,lines.count(x)) for x in EXPECTED]
+    first="none"
+    if markers:
+        position=lines.index("NEXUS_INDEX_UNEXPECTED")
+        first=str(min(REASON_CAP,sum(line in EXPECTED for line in lines[:position])))
+    codes=side_text.splitlines() if side_state=="Observed" else []
+    valid_codes=["NEXUS_INDEX_REASON "+x for x in REASONS]
+    if (state!="Observed" or markers>REASON_CAP or side_state=="Invalid" or
+            len(codes)!=markers or any(x not in valid_codes for x in codes)):
+        side_state="Invalid"
+        reason_counts=[0]*len(REASONS)
+    else:
+        reason_counts=[codes.count(x) for x in valid_codes]
+    return (f"NEXUS_INDEX_REASONS state={side_state} first={first} "
+            f"expected={':'.join(map(str,counts))} reasons={':'.join(map(str,reason_counts))}")
+
 if __name__=="__main__":
+    if len(sys.argv)==4 and sys.argv[1]=="--diagnose-reasons":
+        print(diagnose_reasons(*(read_diagnostic(path) for path in sys.argv[2:])))
+        raise SystemExit(0)
     if len(sys.argv)==5 and sys.argv[1]=="--diagnose":
         print(diagnose(*(read_diagnostic(path) for path in sys.argv[2:])))
         raise SystemExit(0)

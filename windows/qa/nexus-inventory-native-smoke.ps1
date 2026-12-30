@@ -104,6 +104,14 @@ try {
                 Write-Host $diag[0]
             } else { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
         } catch { Write-Host 'NEXUS_INDEX_DIAG_UNAVAILABLE' }
+        try {
+            $reason=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose-reasons "$temp/fixture.log" "$temp/fixture.err" 2>$null)
+            $count='([0-9]|[12][0-9]|3[0-2])'
+            $grammar='^NEXUS_INDEX_REASONS state=(Observed|Missing|Invalid) first=(none|'+$count+') expected=('+ $count+':){6}'+$count+' reasons=('+ $count+':){9}'+$count+'$'
+            if ($LASTEXITCODE -eq 0 -and $reason.Count -eq 1 -and $reason[0] -cmatch $grammar) {
+                Write-Host $reason[0]
+            } else { Write-Host 'NEXUS_INDEX_REASONS_UNAVAILABLE' }
+        } catch { Write-Host 'NEXUS_INDEX_REASONS_UNAVAILABLE' }
     }
     try {
         if ($cert) {
