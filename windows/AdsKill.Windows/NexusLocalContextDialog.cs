@@ -55,11 +55,15 @@ internal static class NexusLocalContextDialog
         var reviewed=new CheckBox{Text="Ho esaminato la selezione e voglio preparare la cartella locale (nessun invio).",
             AutoSize=true,Enabled=false};panel.Controls.Add(reviewed);
         var export=Button("Esporta in nuova cartella locale");export.Enabled=false;
+        var exportTxt=Button("Esporta indice + pacchetti TXT (chat)");exportTxt.Enabled=false;
         var close=Button("Annulla / chiudi");close.Click+=(_,_)=>form.Close();form.CancelButton=close;
-        panel.Controls.Add(Row(export,close));
+        panel.Controls.Add(Row(export,exportTxt,close));
         panel.Controls.Add(Line("Dopo l'esportazione, controlla il contenuto e seleziona manualmente solo import-folder "
             +"nell'interfaccia ufficiale ChatGPT/Gemini, se disponibile per il tuo account. "
             +"Il receipt rimane fuori dalla cartella da importare. Non garantiamo limiti, disponibilità o analisi esterna."));
+        panel.Controls.Add(Line("Alternativa TXT: indice + tutti i pacchetti numerati nello stesso prompt manuale. "
+            +"Massimo 1 MB per allegato, 8 pacchetti dati più indice. Se non entra tutto, rifiuto senza omissioni. "
+            +"Non è un conteggio token: il provider può leggere solo parte del contesto. Controlla contenuto e nomi dei file esclusi prima di inviare; nessuna garanzia di assenza di segreti."));
         using var cancelSource=new CancellationTokenSource();
         var token=cancelSource.Token;
         NexusLocalContextArchive? verified=null;
@@ -97,7 +101,7 @@ internal static class NexusLocalContextDialog
                     "Contenuto escluso non disponibile. Motivo dichiarato nel receipt, non prova del suo contenuto.";
             }
         };
-        reviewed.CheckedChanged+=(_,_)=>export.Enabled=reviewed.Checked&&verified is not null&&!busy;
+        reviewed.CheckedChanged+=(_,_)=>export.Enabled=exportTxt.Enabled=reviewed.Checked&&verified is not null&&!busy;
         form.FormClosing+=(_,_)=>cancelSource.Cancel();
         inspect.Click+=async (_,_)=>{
             if(busy||verified is not null)return;
@@ -142,31 +146,36 @@ internal static class NexusLocalContextDialog
                 }
             }
         };
-        export.Click+=async (_,_)=>{
+        async Task ExportSelected(bool textPack) {
             if(busy||verified is null||!reviewed.Checked||!AnchorStillCurrent(verified.Snapshot)) {
                 if(Visible())status.Text="Anteprima o inventario non più valido.";return;
             }
             using var folder=new FolderBrowserDialog{Description="Scegli cartella padre locale NON sincronizzata per la NUOVA cartella di contesto",ShowNewFolderButton=false};
             if(folder.ShowDialog(form)!=DialogResult.OK)return;
-            if(MessageBox.Show(form,"Creare una nuova cartella locale con soli file verificati? "
+            if(MessageBox.Show(form,(textPack?"Creare indice + pacchetti TXT con tutti i file selezionati? "
+                :"Creare una nuova cartella locale con soli file verificati? ")
                 +"Non verrà aperto né caricato nulla presso un provider. Non scegliere cartelle sincronizzate: l'app non controlla programmi di sync del PC.","AIVEXUS Nexus",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(!AnchorStillCurrent(verified.Snapshot)||!Visible())return;
             var exact=verified;string parent=folder.SelectedPath;
-            busy=true;export.Enabled=reviewed.Enabled=false;status.Text="Esportazione locale in corso…";
+            busy=true;export.Enabled=exportTxt.Enabled=reviewed.Enabled=false;status.Text="Esportazione locale in corso…";
             try {
-                var path=await Task.Run(()=>exact.Export(parent,true,token),token);
+                var path=await Task.Run(()=>textPack?exact.ExportAuditPack(parent,true,token):exact.Export(parent,true,token),token);
                 if(!Visible())return;
-                status.Text="Cartella locale pronta: "+path+"\nControlla i file e seleziona solo import-folder per un eventuale import manuale. Nessun invio eseguito.";
+                status.Text="Cartella locale pronta: "+path+(textPack?"\nControlla e allega manualmente context-index.txt e TUTTI i context-part-*.txt nello stesso prompt. Nessun invio eseguito.":"\nControlla i file e seleziona solo import-folder per un eventuale import manuale. Nessun invio eseguito.");
                 MessageBox.Show(form,"Cartella preparata e verificata:\n"+path+"\n\nNon è stato inviato nulla.","AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            } catch(NexusLocalContextArchive.Rejected ex) {
+                if(Visible())status.Text="Esportazione rifiutata: "+ex.Message+" Non importare eventuali cartelle .incomplete.";
             } catch(OperationCanceledException) {
                 if(Visible())status.Text="Esportazione annullata. Non importare eventuali cartelle .incomplete.";
             } catch {
                 if(Visible())status.Text="Esportazione non completata. Non importare eventuali cartelle .incomplete.";
             } finally {
-                if(Visible()){busy=false;reviewed.Enabled=true;export.Enabled=reviewed.Checked;}
+                if(Visible()){busy=false;reviewed.Enabled=true;export.Enabled=exportTxt.Enabled=reviewed.Checked;}
             }
-        };
+        }
+        export.Click+=async (_,_)=>await ExportSelected(false);
+        exportTxt.Click+=async (_,_)=>await ExportSelected(true);
         SyncInputs();
         form.ShowDialog(owner);
     }
