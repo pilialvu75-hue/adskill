@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/ads-kill-beta26b25-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b26-generic-sign.yml'
+      - '.github/workflows/ads-kill-beta26b27-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b24-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b23-generic-sign.yml'
       - '.github/workflows/ads-kill-beta26b22-generic-sign.yml'
