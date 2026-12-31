@@ -60,7 +60,9 @@ internal static class NexusLocalContextDialog
         var export=Button("Esporta in nuova cartella locale");export.Enabled=false;
         var exportTxt=Button("Esporta TXT completi (archivio locale)");exportTxt.Enabled=false;
         var exportFocused=Button("Esporta TXT mirato (audit)");exportFocused.Enabled=false;
+        var sharedAudit=Button("Caso audit condiviso Gemini / Gru");sharedAudit.Enabled=false;
         var close=Button("Annulla / chiudi");close.Click+=(_,_)=>form.Close();form.CancelButton=close;
+        panel.Controls.Add(Row(sharedAudit));
         panel.Controls.Add(Row(exportFocused));
         panel.Controls.Add(Row(export,exportTxt,close));
         var openTxt=Button("Apri cartella TXT");openTxt.Enabled=false;
@@ -93,7 +95,7 @@ internal static class NexusLocalContextDialog
             list.SelectedItems.Cast<FileRow>().Sum(x=>(long)x.Entry.Bytes)<=NexusLocalContextArchive.FocusedAuditMaxBytes;
         void UpdateExports() {
             bool available=reviewed.Checked&&consent.Checked&&verified is not null&&!busy;
-            export.Enabled=exportTxt.Enabled=available;
+            export.Enabled=exportTxt.Enabled=sharedAudit.Enabled=available;
             exportFocused.Enabled=available&&FocusEligible();
             focusedStatus.Text=list.SelectedItems.Count==0?"Nessuna selezione mirata.":
                 list.SelectedItems.Count+" righe evidenziate · "+
@@ -289,6 +291,14 @@ internal static class NexusLocalContextDialog
         export.Click+=async (_,_)=>await ExportSelected(false);
         exportTxt.Click+=async (_,_)=>await ExportSelected(true);
         exportFocused.Click+=async (_,_)=>await ExportSelected(true,true);
+        sharedAudit.Click+=(_,_)=>{
+            if(busy||verified is not {} exact||!reviewed.Checked||!consent.Checked||
+                !AnchorStillCurrent(exact.Snapshot)||!Visible())return;
+            InvalidateHandoff();
+            NexusSharedAuditDialog.Open(form,exact,()=>Visible()&&!busy&&ReferenceEquals(verified,exact)&&
+                reviewed.Checked&&consent.Checked&&AnchorStillCurrent(exact.Snapshot));
+            UpdateExports();UpdateHandoff();
+        };
         SyncInputs();
         form.ShowDialog(owner);
     }
