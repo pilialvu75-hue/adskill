@@ -342,6 +342,22 @@ internal sealed class NexusLocalContextArchive
         return new(expected,entries.OrderBy(x=>x.Path,StringComparer.Ordinal).ToList().AsReadOnly(),archiveSha,
             selectedBytes,nativeTreeAnchor,picked);
     }
+    // Existing verified local bytes, not a new archive reader or transport.
+    internal NexusRepositoryAuditLedger OpenRepositoryAudit(string brief,bool ownerConfirmed,
+        CancellationToken cancel=default) =>
+        new(this,brief,ownerConfirmed,cancel);
+    // Only the verified archive determines exact UTF-8 segment boundaries.
+    // Return a copy, never expose mutable backing arrays or a new transport.
+    internal byte[] ReadVerifiedAuditSegment(string path,int offset) {
+        if(path is null||!_selected.TryGetValue(path,out var data))throw new Rejected("File non verificato.");
+        Need(offset>=0&&(offset<data.Length||offset==0&&data.Length==0)&&
+            (offset==data.Length||(data[offset]&0xc0)!=0x80),"Confine UTF-8 non valido.");
+        int end=Math.Min(offset+NexusRepositoryAuditLedger.MaxSegmentBytes,data.Length);
+        while(end<data.Length&&(data[end]&0xc0)==0x80)end--;
+        Need(end>offset||data.Length==0,"Confine UTF-8 non valido.");
+        return data.AsSpan(offset,end-offset).ToArray();
+    }
+
     internal string ReadPreview(string path) {
         Need(_selected.TryGetValue(path,out var bytes),"File escluso.");
         return bytes!.Length<=512*1024?Utf8.GetString(bytes):
@@ -381,6 +397,33 @@ internal sealed class NexusLocalContextArchive
         Need(!mode.HasFlag(FileAttributes.ReparsePoint)&&!mode.HasFlag(FileAttributes.Directory),"File locale non regolare.");
         return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
     }
+    // Explicit owner-chosen fresh local folder, with existing path/sync
+    // guards. No overwrite, no networking and no automatic provider upload.
+    internal string ExportSharedAuditFile(string ownerSelectedParent,byte[] bytes,bool checkpoint,
+        bool confirmed,CancellationToken cancel=default) {
+        Need(confirmed&&bytes is not null&&bytes.Length>0&&bytes.Length<=(checkpoint?
+            NexusRepositoryAuditCase.MaxCheckpointBytes:NexusRepositoryAuditLedger.MaxPacketBytes),
+            "Contenuto audit non confermato o oltre il limite.");
+        var parent=Path.GetFullPath(ownerSelectedParent);CheckLocalExport(parent);
+        string target=Path.Combine(parent,"Nexus-caso-"+Guid.NewGuid().ToString("N"));
+        string incomplete=target+".incomplete";
+        Need(!Directory.Exists(target)&&!File.Exists(target)&&!Directory.Exists(incomplete)&&!File.Exists(incomplete),
+            "Destinazione esistente.");
+        Directory.CreateDirectory(incomplete);CheckAncestors(incomplete);
+        string filename=checkpoint?"caso-audit.json":"lotto-audit.txt";
+        string path=Path.Combine(incomplete,filename);
+        using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+            cancel.ThrowIfCancellationRequested();output.Write(bytes!);
+        }
+        CheckAncestors(incomplete);
+        Need(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint),"File esportato non regolare.");
+        using(var check=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Need(ReadExactlyBounded(check,bytes!.Length,cancel).AsSpan().SequenceEqual(bytes),
+                "Controllo rilettura audit fallito.");
+        cancel.ThrowIfCancellationRequested();CheckAncestors(incomplete);Directory.Move(incomplete,target);
+        return Path.Combine(target,filename);
+    }
+
     internal string Export(string ownerSelectedParent,bool ownerConfirmedPreview,CancellationToken cancel=default) {
         Need(ownerConfirmedPreview,"Anteprima non confermata.");
         var parent=Path.GetFullPath(ownerSelectedParent);CheckLocalExport(parent);

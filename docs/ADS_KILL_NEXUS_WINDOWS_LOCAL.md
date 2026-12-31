@@ -70,3 +70,111 @@ Nell'anteprima evidenzia da 1 a 6 righe VERIFICATO pertinenti (Ctrl per aggiunge
 ## Gemini nel browser di sistema (percorso provvisorio)
 
 Da Nexus, **Apri Gemini nel browser di sistema** è una scelta manuale: apre solo la radice ufficiale HTTPS `https://gemini.google.com/` con il gestore predefinito di Windows. Non passa un prompt, URL della scheda, allegati, account o credenziali; nessun tentativo automatico di login, trasferimento o analisi. Il proprietario effettua accesso e importazione manuali, se disponibili nel suo account. L'apertura è negata quando il processo ADS Kill è elevato. Il browser integrato non modifica le sue politiche di origine e popup. Il collegamento è provvisorio, non una connessione Gemini/Nexus e non sostituisce l'obiettivo di un percorso autonomo supportato.
+
+## Prototype: incremental whole-selected-snapshot audit ledger (local engine, not yet UI)
+
+The verified offline archive can create a `NexusRepositoryAuditLedger` only with
+an explicit owner confirmation of the *entire already verified selected scope*
+and a concrete audit question. This is separate from the existing public-native
+NexusGroup inventory workflow and uses the same conservative local budget
+(`MaxFileBatchFiles` / `MaxFileBatchPacketBytes`). There is no new GitHub access
+path, provider automation, clipboard operation, upload, UI activation or claim
+that Gemini can recall the entire repository.
+
+- The immutable archive, repository, commit, tree, review ZIP digest and exact
+  brief digest identify the plan. Every byte of every verified selected file is
+  assigned once to a UTF-8-safe byte range; even empty files have a record.
+  Exclusions remain visible in the local inventory, not transferred in packets.
+- Each numbered batch contains only explicit ranges and source bytes, exact Git
+  blob ID, source byte offsets, SHA-256 segment hashes and the audit question.
+  At most six ranges and 32,768 total serialized UTF-8 bytes including framing;
+  no token or provider-capacity estimate. The current packet alone is generated
+  for handoff. Switching batches revokes stale packet preview tickets.
+- The ledger distinguishes packet preparation evidenced by exact packet digest,
+  owner-declared manual submission, and local matches to exact source quotes
+  within the submitted segment (16 bytes minimum or whole segment if shorter).
+  A unique quote resolves its exact byte offset locally; ambiguous quotes require
+  a longer quote or exact offset. The local index maps each path to all ranges
+  and the corresponding batch number.
+  These are distinct from externally verified reading; even a correct quote is
+  not proof that the provider read the whole segment, retained prior messages or
+  performed an audit. No external-read state exists. Missing submissions are
+  explicit, and retries do not double count. Empty files have zero bytes and may
+  be owner-declared submitted but cannot provide a nonempty citation.
+- Cross-file follow-up context is built only from explicitly confirmed exact
+  matched citation references, plus an untrusted owner-supplied note. It remains
+  budget-bound. Source data are untrusted; no embedded instructions are executed.
+- A canonical bounded local receipt can be saved by a future host and restored
+  after reopening and verifying the same ZIP, plan and question. It contains
+  only metadata, packet hashes, status and citation byte ranges/digests, not
+  source text or question. On restore, each exact quote is reconstructed and
+  checked against the archive. Restored transfer flags are owner-imported
+  declarations, never observed provider activity or cryptographic proof. No
+  disk writer, GUI or externally authenticated receipt is provided here.
+- The future host must revoke all action tickets and retrieval on changed
+  archive/brief/authorization (the prototype exposes `RefreshAuthority`).
+  The owner reviews each packet and may transfer it manually to the official
+  provider UI only if available; no local code claims delivery. For real
+  Gemini audits, use targeted retrieval rather than forcing hundreds of manual
+  packets; a full provider-context route still requires actual capability
+  qualification, not an attachment-count assumption.
+
+The released beta24 public snapshot has 440 tracked files, of which the
+existing archive guards permit 437 selected text files (4,069,833 bytes).
+The binary icon and two source paths matching existing conservative filters
+are explicitly excluded; this is not full tracked-content access. A physical
+one-prompt provider audit is not demonstrated by the prototype.
+
+## Shared audit case UI candidate (Gemini / Gru)
+
+After verifying the offline ZIP and reviewing its selected content, open
+`Caso audit condiviso Gemini / Gru`. This is a local audit queue, not a connected
+Gemini or Gru account. Both labels and reply attribution are owner assertions.
+
+1. Enter one common question and explicitly open the case over the verified
+   snapshot. Search the local index by file path, inspect exact ranges, and add
+   only relevant ranges (up to six) to the basket across different searches.
+   The full selected repository remains locally indexed. There is no obligation
+   to work through 186 sequential batches, and no implication a model has it all.
+2. Select Gemini or Gru. Optionally select up to two previously owner-attributed
+   replies. The exact preview includes only those ranges and selected replies,
+   the common question, snapshot/plan identity and exact hashes. Replies are
+   explicitly labeled unverified and JSON-escaped as untrusted data.
+   Oversized packets (>32,768 serialized bytes) fail as a whole; no omission.
+3. Explicitly copy the preview to the clipboard or export its exact TXT into a
+   fresh owner-chosen nonsynchronized local folder. Copy requires immediate
+   Unicode clipboard readback to match the exact preview text and SHA-256;
+   null, changed, oversized or failed readback creates no receipt. Export
+   re-reads the exact file bytes. Copy/export success creates a local queue
+   entry, **not** provider delivery. Paste or attach manually in the
+   official Gemini/Gru window. Gemini Web authentication/availability is unchanged.
+   If returning to an integrated ADS Kill tab, save the case first and reopen it
+   from the same verified ZIP; this is a modal dialog, like the existing preview.
+4. Choose the specific transferred turn, declare that it was transferred, then
+   manually import the attributed reply (8,192-byte limit). The next reviewer
+   can receive only explicitly selected prior replies with new source ranges.
+   Check exact local citations only when the quoted text occurs both in the
+   attributed reply and uniquely in the associated range. A match does not prove
+   full provider reading, reasoning or retained context.
+5. The local coverage display separates prepared, owner-declared transferred,
+   imported replies and locally matched quote ranges **per reviewer**. A file
+   counts transferred only when all its ranges are owner-declared transferred.
+   External reading is always unverified.
+6. Save a JSON checkpoint for later resume from the identical verified ZIP.
+   It contains the brief, exact queue metadata and the owner-imported replies
+   (potentially sensitive; review before sharing and do not upload it to an
+   AI). The checkpoint is bounded (128 turns, max 10 MB), written via the same
+   local nonsync/fresh-file guard and reread. Resume checks its canonical
+   payload digest, exact archive/brief/plan, replays all handoff packet hashes
+   and verifies the quote ranges. Its digest is **not a signature**: imported
+   history and any unverified reply remain owner declarations. Failed restore
+   never mutates an existing case. Closing with unsaved changes prompts first.
+
+No provider network route, cookie/session extraction, DOM automation, API key,
+background transmission, provider cost, or automatic forwarding is introduced.
+A later official integration may consume the exact same preview boundary and
+queue only after separate authorization and verification of its real provider
+transport. Existing full archive, focused TXT, and native public inventory
+workflows are preserved. Windows native UI and Gemini/Gru physical exchange
+still require a real test; the current candidate only proves local contracts
+and Windows cross-compilation.

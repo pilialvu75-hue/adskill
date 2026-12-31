@@ -21,6 +21,8 @@
     <Compile Include="../AdsKill.Windows/NexusGitHubTreeBrowserPlan.cs" Link="NexusGitHubTreeBrowserPlan.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGitHubTreeNativeReceipt.cs" Link="NexusGitHubTreeNativeReceipt.cs"/>
     <Compile Include="../AdsKill.Windows/NexusLocalContextArchive.cs" Link="NexusLocalContextArchive.cs"/>
+    <Compile Include="../AdsKill.Windows/NexusRepositoryAuditLedger.cs" Link="NexusRepositoryAuditLedger.cs"/>
+    <Compile Include="../AdsKill.Windows/NexusRepositoryAuditCase.cs" Link="NexusRepositoryAuditCase.cs"/>
     <Compile Include="../AdsKill.Windows/NexusLocalContextShell.cs" Link="NexusLocalContextShell.cs"/>
   </ItemGroup>
 </Project>
