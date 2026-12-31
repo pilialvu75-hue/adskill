@@ -14,11 +14,17 @@ boundary = "# Home and the installed fixtures must never issue an unsolicited re
 assert harness.count(boundary) == 1
 checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
-(dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"'))
+(dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"').replace(
+    '[[ "$host" == www.mozilla.org ||', '[[ "$host" == manhuaplus.com || "$host" == www.mozilla.org ||', 1))
 proxy = Path("refresh_proxy.py").read_text()
 # Match only the generic response at its exact line indentation, not held subresource replies.
 anchor = "\n            conn.sendall(b\'HTTP/1.1 200 OK"
 assert proxy.count(anchor) == 1
+# This generated proxy is still closed: one more synthetic CONNECT hostname,
+# no outbound sockets, no live fixture, and no new app permissions.
+connect_anchor = "and not (line[1] in (b'manhuaplus.com:443', b'www.iana.org:443')"
+assert proxy.count(connect_anchor) == 1
+proxy = proxy.replace(connect_anchor, "and line[1] != b'manhuaplus.com:443' " + connect_anchor)
 fixture = '''
             if path in ('/cosmetic-qa', '/cosmetic-nested-qa'):
                 print('COSMETIC_PAGE', flush=True)
@@ -79,6 +85,67 @@ fixture = '''
             elif path.startswith('/cosmetic-state/'):
                 print('COSMETIC_FIXTURE_STATE '+path, flush=True)
             elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
+                print(path[1:].upper().replace('-','_'), flush=True)
+            elif line[1] == b'manhuaplus.com:443' and path in ('/cosmetic-vendor-qa', '/cosmetic-vendor-next'):
+                print('VENDOR_PAGE', flush=True)
+                body = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'none'">
+                <title>Inert SafeFrame QA</title><style>
+                body{background:white;margin:8px} main{height:1300px}
+                .pubadx-adcash-sticky{position:fixed;left:8px;right:8px;bottom:15px;pointer-events:none}
+                .card{position:relative;pointer-events:auto;width:190px;height:60px;background:#fff2b0}
+                .card iframe{width:190px;height:60px;border:0;background:#fff2b0}
+                .pubadx-adcash-sticky-close{position:absolute;right:0;bottom:100%;width:22px;height:22px;padding:0}
+                </style><main><h1>Inert SafeFrame QA</h1><video id="qa-media" controls width="180" height="90"></video>
+                <p id="qa-consent" role="dialog">Cookie consent fixture</p></main>
+                <ins class="pubadx-slot" data-zoneid="123456"><div class="pubadx-offer"><div class="pubadx-adcash-sticky stky-a-2"><div class="card"><iframe src="https://sf.diveinthebluesky.biz/sf.html" sandbox="allow-scripts allow-same-origin"></iframe><button class="pubadx-adcash-sticky-close" type="button" aria-label="Close">×</button></div></div></div></ins>
+                <script>
+                const say=name=>fetch('/vendor-'+name,{cache:'no-store'});
+                let slot=document.querySelector('ins.pubadx-slot');
+                let replacement=false, last=false, count=0;
+                const safe=()=>['#qa-media','#qa-consent'].every(s=>document.querySelector(s).getClientRects().length>0);
+                const shell=()=>slot.querySelector('.pubadx-adcash-sticky');
+                const hidden=()=>getComputedStyle(shell()).display==='none'&&
+                  [shell(),...shell().querySelectorAll('div,iframe,button')].every(e=>e.getClientRects().length===0);
+                const watch=()=>{
+                  if(!safe()){say('regression');return;}
+                  if(getComputedStyle(shell()).display==='none'&&!hidden()){say('regression');return;}
+                  const next=hidden();
+                  if(next===last)return;
+                  last=next;
+                  if(next){
+                    count++;
+                    say(replacement?'hidden-replacement':'hidden-initial');
+                    if(!replacement&&location.pathname==='/cosmetic-vendor-qa'){
+                      // Replacement only after the actual native hide; never hide in page script.
+                      setTimeout(()=>{
+                        const old=slot;
+                        slot=old.cloneNode(true);
+                        slot.querySelector('.pubadx-adcash-sticky').style.removeProperty('display');
+                        old.replaceWith(slot);replacement=true;last=false;
+                        if(shell().getClientRects().length===0){say('regression');return;}
+                        say('replaced');
+                      },1000);
+                    }
+                  }else say('restored');
+                };
+                document.addEventListener('click',e=>{
+                  if(e.target.closest('.pubadx-adcash-sticky-close'))say('regression');
+                });
+                new MutationObserver(watch).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
+                addEventListener('load',()=>{
+                  const r=shell().querySelector('.card').getBoundingClientRect();
+                  if(!safe()||hidden()||r.width!==190||r.height!==60){say('regression');return;}
+                  say('ready');
+                });
+                // New document must remain visible with no inherited rule.
+                if(location.pathname==='/cosmetic-vendor-next')setTimeout(()=>{
+                  if(hidden()||!safe())say('regression');else say('next-visible');
+                },2500);
+                </script>""".encode('utf-8')
+            elif line[1] == b'manhuaplus.com:443' and path in (
+                '/vendor-ready','/vendor-hidden-initial','/vendor-replaced','/vendor-hidden-replacement',
+                '/vendor-restored','/vendor-next-visible','/vendor-regression'):
                 print(path[1:].upper().replace('-','_'), flush=True)
 '''
 (dest / "refresh_proxy.py").write_text(proxy.replace(anchor, fixture + anchor))
@@ -174,6 +241,8 @@ def painted(data, mode):
                  for x in range(42,112))
     if mode == 'picker':
         return border >= 350 and button >= 80
+    if mode == 'vendor-ordinary':
+        return border == 0 and near(rgb(350,400),(255,255,255))
     if mode == 'ordinary':
         return border == 0 and near(rgb(100,1100),(255,242,176)) and near(rgb(100,1130),(255,242,176)) and near(rgb(350,400),(255,255,255))
     raise ValueError('unknown stage')
@@ -268,3 +337,44 @@ wait_visual ordinary nested-restored
 test "$(count COSMETIC_PAGE)" = 2
 test "$(count COSMETIC_REGRESSION)" = 0
 echo 'PASS: nested explicitly marked ad under one neutral portal, native confirmation and restore; sibling, consent and media remain visible.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Exact synthetic vendor SafeFrame, same native control and closed TLS proxy.
+# The iframe URL is an inert marker: CSP forbids all frame loads; the closed
+# proxy cannot open external sockets or accept its CONNECT even on failure.
+go cosmetic-vendor-qa manhuaplus.com
+wait_count VENDOR_PAGE 1
+wait_count VENDOR_READY 1
+wait_visual vendor-ordinary vendor-before-toolbar
+tap 'Hide a panel'
+wait_visual picker vendor-picker
+first_control
+wait_visual picker vendor-preview
+test "$(count VENDOR_HIDDEN_INITIAL)" = 0
+test "$(count VENDOR_HIDDEN_REPLACEMENT)" = 0
+first_control
+wait_count VENDOR_HIDDEN_INITIAL 1
+wait_count VENDOR_REPLACED 1
+wait_count VENDOR_HIDDEN_REPLACEMENT 1
+test "$(count VENDOR_REGRESSION)" = 0
+wait_visual picker vendor-replacement-hidden
+first_control
+wait_count VENDOR_RESTORED 1
+wait_visual vendor-ordinary vendor-replacement-restored
+test "$(count VENDOR_PAGE)" = 1
+# Re-confirm on the now-visible replacement, then navigate without undo.
+tap 'Hide a panel'
+wait_visual picker vendor-reconfirm-picker
+first_control
+wait_visual picker vendor-reconfirm-preview
+test "$(count VENDOR_HIDDEN_REPLACEMENT)" = 1
+first_control
+wait_count VENDOR_HIDDEN_REPLACEMENT 2
+go cosmetic-vendor-next manhuaplus.com
+wait_count VENDOR_PAGE 2
+wait_count VENDOR_READY 2
+wait_marker VENDOR_NEXT_VISIBLE
+test "$(count VENDOR_REGRESSION)" = 0
+test "$(count VENDOR_HIDDEN_INITIAL)" = 1
+test "$(count VENDOR_HIDDEN_REPLACEMENT)" = 2
+wait_visual vendor-ordinary vendor-new-document
+echo 'PASS: inert exact SafeFrame native preview, explicit hide, replacement re-hide, undo and no inheritance on chapter navigation; close control, consent and media untouched.' | tee -a "$GITHUB_STEP_SUMMARY"
