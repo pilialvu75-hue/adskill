@@ -37,11 +37,101 @@
       && !node.matches('[role],[contenteditable],[tabindex]')
       && !node.querySelector('nav,header,footer,[role=main],[role=navigation],[contenteditable]');
   };
-  // Classification is local UI feedback only. Keep the same guard order and
-  // eligibility conditions; no more DOM inspection or broader hide permission.
+  // PubADX's published SafeFrame sticky renderer has one exact envelope.
+  // Never inspect the frame document or execute the page's close handler.
+  const stickySelector = 'div.pubadx-adcash-sticky';
+  const strictAttributes = ['role','aria-label','aria-labelledby','aria-modal','aria-hidden',
+    'tabindex','contenteditable','hidden','inert'];
+  const neutral = node => node && !strictAttributes.some(name => node.hasAttribute(name))
+    && !blocked.test(node.id + ' ' + node.className);
+  const knownFrame = frame => {
+    if (frame.tagName !== 'IFRAME' || frame.hasAttribute('srcdoc') || !neutral(frame)
+        || frame.getAttribute('src') !== 'https://sf.diveinthebluesky.biz/sf.html') return false;
+    const tokens = (frame.getAttribute('sandbox') || '').trim().split(/\s+/).sort().join(' ');
+    return tokens === 'allow-same-origin allow-scripts' ||
+      tokens === 'allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-top-navigation-by-user-activation';
+  };
+  const fullRect = r => r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0
+    && r.right <= innerWidth && r.bottom <= innerHeight;
+  // A full-width publisher shell may surround a smaller visible card. Only the
+  // verified child card determines preview geometry; the shell must be fixed.
+  const stickyIdentity = node => {
+    if (!legacyVendorHost || !node.isConnected || !node.matches(stickySelector) || !node.classList) return null;
+    const variant = [...node.classList].filter(token => /^stky-a-[1-6]$/.test(token));
+    if (variant.length !== 1 || node.classList.length !== 2) return null;
+    const offer = node.parentElement, slot = offer?.parentElement;
+    if (!offer || offer.tagName !== 'DIV' || offer.className !== 'pubadx-offer'
+        || !slot || slot.tagName !== 'INS' || slot.parentElement !== document.body
+        || !slot.classList?.contains('pubadx-slot')) return null;
+    const zone = slot.getAttribute('data-zoneid') || '';
+    return /^\d{1,12}$/.test(zone) ? zone + ':' + variant[0] : null;
+  };
+  const onlyElementOrWhitespace = node => node.childNodes && node.childNodes.length <= 8
+    && [...node.childNodes].every(child => child.nodeType === 1 ||
+      child.nodeType === 3 && !/\S/.test(child.nodeValue || ''));
+  const matchingSlots = key => {
+    const list = document.querySelectorAll('ins.pubadx-slot[data-zoneid]');
+    if (list.length > 16) return null;
+    const zone = key.split(':')[0];
+    return [...list].filter(slot => slot.parentElement === document.body &&
+      slot.getAttribute('data-zoneid') === zone);
+  };
+  const matchingSticky = key => {
+    const list = document.querySelectorAll(stickySelector);
+    if (list.length > 16) return null;
+    return [...list].filter(node => stickyIdentity(node) === key);
+  };
+  const vendorEnvelope = (node, mode = 'visible') => {
+    const key = stickyIdentity(node);
+    if (!key || !neutral(node) || !neutral(node.parentElement)
+        || !neutral(node.parentElement.parentElement) || node.parentElement.children.length !== 1
+        || !onlyElementOrWhitespace(node.parentElement)
+        || !onlyElementOrWhitespace(node) || node.children.length !== 1) return null;
+    const wrap = node.children[0];
+    if (wrap.tagName !== 'DIV' || !neutral(wrap) || !onlyElementOrWhitespace(wrap) || wrap.children.length !== 2) return null;
+    const [frame] = [...wrap.children].filter(child => child.tagName === 'IFRAME');
+    const [closeButton] = [...wrap.children].filter(child => child.tagName === 'BUTTON');
+    if (!frame || !closeButton || !knownFrame(frame)
+        || closeButton.className !== 'pubadx-adcash-sticky-close'
+        || closeButton.getAttribute('type') !== 'button'
+        || closeButton.getAttribute('aria-label') !== 'Close'
+        || closeButton.children.length !== 0 || closeButton.textContent.trim() !== '×'
+        || strictAttributes.filter(name => name !== 'aria-label').some(name => closeButton.hasAttribute(name))
+        || blocked.test(closeButton.id + ' ' + closeButton.className)) return null;
+    const css = getComputedStyle(node);
+    if (css.position !== 'fixed' || css.visibility !== 'visible' || css.pointerEvents !== 'none') return null;
+    if (mode === 'structure') return {key, rect:null};
+    if (mode === 'owned-hidden') return css.display === 'none' ? {key, rect:null} : null;
+    if (css.display === 'none') return null;
+    const card = wrap.getBoundingClientRect(), buttonRect = closeButton.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    const cardCss = getComputedStyle(wrap), buttonCss = getComputedStyle(closeButton), frameCss = getComputedStyle(frame);
+    const top = Number(key.slice(-1)) >= 4;
+    const adjacent = Math.abs(buttonRect.right-card.right) <= 4 &&
+      (top ? Math.abs(buttonRect.top-card.bottom) <= 4 : Math.abs(buttonRect.bottom-card.top) <= 4);
+    if (!fullRect(card) || card.width < 100 || card.height < 35
+        || card.width*card.height > innerWidth*innerHeight*0.4
+        || !fullRect(frameRect) || frameRect.width < 100 || frameRect.height < 35
+        || frameRect.left < card.left-2 || frameRect.right > card.right+2
+        || frameRect.top < card.top-2 || frameRect.bottom > card.bottom+2
+        || frameCss.display === 'none' || frameCss.visibility !== 'visible'
+        || cardCss.position !== 'relative' || cardCss.pointerEvents !== 'auto'
+        || cardCss.display === 'none' || cardCss.visibility !== 'visible'
+        || !adjacent || buttonCss.position !== 'absolute' || !fullRect(buttonRect) || buttonRect.width < 18 || buttonRect.width > 32
+        || buttonRect.height < 18 || buttonRect.height > 32
+        || buttonCss.display === 'none' || buttonCss.visibility !== 'visible') return null;
+    return {key, rect:card};
+  };
+  // General classification stays unchanged. Only the exact vendor envelope
+  // above has a separate, bounded eligibility path.
   const inspect = node => {
     if (!node.isConnected) return {rect:null,reason:'changed'};
     if (!node.matches(marked)) return {rect:null,reason:'evidence'};
+    const known = vendorEnvelope(node);
+    if (known) {
+      const same = matchingSticky(known.key), slots = matchingSlots(known.key);
+      if (slots?.length === 1 && same?.length === 1 && same[0] === node) return {rect:known.rect,reason:null,vendorKey:known.key};
+    }
     if (!allowedPlacement(node)) return {rect:null,reason:'placement'};
     if (node.matches(sensitive) || node.querySelector(sensitive)
         || blocked.test(node.id + ' ' + node.className + ' ' + node.textContent.slice(0,2000)))
@@ -57,7 +147,6 @@
       && r.right <= innerWidth && r.bottom <= innerHeight && r.width*r.height <= innerWidth*innerHeight*0.4;
     return eligible ? {rect:r,reason:null} : {rect:null,reason:'geometry'};
   };
-  const bounds = node => inspect(node).rect;
   const host = document.createElement('div'), pane = host.attachShadow({mode:'closed'});
   const box = document.createElement('section'), info = document.createElement('p');
   const outline = document.createElement('div');
@@ -99,26 +188,123 @@
     return reasonWords[1]+': '+scanned+'. '+reasons+'.'+(limited ? ' '+reasonWords[7] : '');
   };
   let changed = null, firstControl = null;
+  let retained = null, observer = null, observedSlot = null, scanTimer = null, routeTimer = null;
+  const ownsDisplay = node => node.style.getPropertyValue('display') === 'none'
+    && node.style.getPropertyPriority('display') === 'important';
+  const restoreNode = saved => {
+    if (!saved || !ownsDisplay(saved.node)) return;
+    if (saved.value) saved.node.style.setProperty('display',saved.value,saved.priority);
+    else saved.node.style.removeProperty('display');
+  };
+  // A hidden box cannot supply fresh geometry. Keep only the exact, bounded
+  // structural and style proof captured at the moment of hiding; invalidate it
+  // on any relevant mutation instead of trusting an old rectangle.
+  const hiddenProof = node => {
+    const offer=node.parentElement, slot=offer.parentElement, wrap=node.children[0];
+    const members=[document.documentElement,document.body,slot,offer,node,wrap,...wrap.children];
+    return {members, viewport:[innerWidth,innerHeight], signature:members.map(member => {
+      const css=getComputedStyle(member);
+      return [member.className,member.style.cssText,member.getAttribute?.('width'),member.getAttribute?.('height'),
+        css.position,css.display,css.visibility,css.pointerEvents,css.width,css.height,css.transform,css.overflow];
+    })};
+  };
+  const sameHiddenProof = (a,b) => !!a && a.members.length===b.members.length
+    && a.members.every((member,i)=>member===b.members[i])
+    && JSON.stringify(a.viewport)===JSON.stringify(b.viewport)
+    && JSON.stringify(a.signature)===JSON.stringify(b.signature);
+  const hideNode = (node,key) => {
+    changed = {node,value:node.style.getPropertyValue('display'),
+      priority:node.style.getPropertyPriority('display')};
+    node.style.setProperty('display','none','important');
+    if (key) changed.proof = hiddenProof(node);
+  };
+  const stopRetention = () => {
+    retained = null;
+    observer?.disconnect(); observer = null; observedSlot = null;
+    if (scanTimer !== null) clearTimeout(scanTimer);
+    if (routeTimer !== null) clearInterval(routeTimer);
+    scanTimer = routeTimer = null;
+    document.removeEventListener('visibilitychange',wakeRetention);
+    window.removeEventListener('popstate',watchRoute);
+    window.removeEventListener('hashchange',watchRoute);
+    window.removeEventListener('resize',restore);
+  };
+  // No new navigation access: only the current explicitly confirmed document.
+  const watchRoute = () => { if (retained && location.href !== page) restore(); };
+  const scanRetention = () => {
+    scanTimer = null;
+    if (!retained) return;
+    if (location.href !== page) { restore(); return; }
+    if (!visible()) return;
+    const matches = matchingSticky(retained), slots = matchingSlots(retained);
+    // Duplicate even if malformed means ambiguous; never select a replacement.
+    if (!slots || slots.length > 1 || !matches || matches.length > 1
+        || (changed?.node.isConnected && !matches.includes(changed.node))) {
+      restore(); return;
+    }
+    const slot = slots[0] || null, candidate = matches[0];
+    if (slot !== observedSlot) observeSlot(slot);
+    const owned = !!candidate && changed?.node === candidate && ownsDisplay(candidate);
+    if (candidate && !vendorEnvelope(candidate,'structure')) { restore(); return; }
+    if (changed && changed.node !== candidate) { restoreNode(changed); changed = null; }
+    if (!candidate) return;
+    const proof = vendorEnvelope(candidate,owned ? 'owned-hidden' : 'visible');
+    if (!proof) {
+      // A replacement may start at one pixel while the vendor fits its frame.
+      // No hiding yet; only observe scoped future changes, never weaken geometry.
+      if (owned || changed?.node === candidate) restore();
+      return;
+    }
+    if (owned && !sameHiddenProof(changed.proof,hiddenProof(candidate))) { restore(); return; }
+    if (!owned) hideNode(candidate,retained);
+  };
+  const wakeRetention = () => {
+    if (retained && location.href !== page) { restore(); return; }
+    if (!retained || !visible() || scanTimer !== null) return;
+    scanTimer = setTimeout(scanRetention,180);
+  };
+  const observeSlot = slot => {
+    observer.disconnect();
+    // The verified slot is a direct body child. Observe only its subtree and
+    // direct replacements of that slot; don't observe the whole page subtree.
+    observer.observe(document.body,{childList:true,attributes:true,attributeFilter:['style','class','hidden']});
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:['style','class','hidden']});
+    observedSlot = slot;
+    if (slot) observer.observe(slot,{subtree:true,childList:true,attributes:true,characterData:true,
+      attributeFilter:['class','id','style','role','aria-label','aria-labelledby','aria-modal','aria-hidden',
+        'tabindex','contenteditable','hidden','inert','src','srcdoc','sandbox','type','data-zoneid','width','height']});
+  };
+  const startRetention = key => {
+    if (!key || typeof MutationObserver !== 'function') return;
+    try {
+      retained = key;
+      observer = new MutationObserver(wakeRetention);
+      observeSlot(changed.node.parentElement.parentElement);
+      document.addEventListener('visibilitychange',wakeRetention);
+      window.addEventListener('popstate',watchRoute);
+      window.addEventListener('hashchange',watchRoute);
+      window.addEventListener('resize',restore);
+      // pushState does not dispatch popstate. URL-only check, no DOM polling.
+      routeTimer = setInterval(watchRoute,1000);
+    } catch (_) { stopRetention(); }
+  };
   const focusControl = () => firstControl?.focus({preventScroll:true});
   const close = () => {
     host.remove();
     document.removeEventListener('visibilitychange', checkVisible);
     // A confirmed hide remains scoped to this document even if the tab becomes hidden.
     // Keep its one pagehide restoration until the user undoes it or the page leaves.
-    if (!changed) {
+    if (!changed && !retained) {
       window.removeEventListener('pagehide', restore);
       delete globalThis[stateKey];
     }
   };
   const checkVisible = () => { if (!visible()) close(); };
   const restore = () => {
+    stopRetention();
     const saved = changed;
     changed = null;
-    if (saved && saved.node.style.getPropertyValue('display') === 'none'
-        && saved.node.style.getPropertyPriority('display') === 'important') {
-      if (saved.value) saved.node.style.setProperty('display',saved.value,saved.priority);
-      else saved.node.style.removeProperty('display');
-    }
+    restoreNode(saved);
     close();
   };
   const button = (text, fn) => {
@@ -136,22 +322,21 @@
   };
   const render = (text) => { box.replaceChildren(info); firstControl = null; info.textContent = text; };
   const confirm = node => {
-    const r = bounds(node);
+    const first = inspect(node), r = first.rect;
     if (!r) { showCandidates(unavailable); return; }
     Object.assign(outline.style,{display:'block',top:r.top+'px',left:r.left+'px',width:r.width+'px',height:r.height+'px'});
     render(words[0]);
     button(words[3], () => {
-      const now = bounds(node);
-      if (!now || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
+      const offered = inspect(node), now = offered.rect;
+      if (!now || offered.vendorKey !== first.vendorKey || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
         showCandidates(unavailable); return;
       }
       // CSS visibility can be overridden by a visible descendant. The already
       // selected fixed panel is out of normal flow; remove only its boxes and
       // keep the exact prior inline display for reversible restoration.
-      changed = {node,value:node.style.getPropertyValue('display'),
-        priority:node.style.getPropertyPriority('display')};
+      hideNode(node,offered.vendorKey);
       globalThis[stateKey] = restore;
-      node.style.setProperty('display','none','important');
+      startRetention(offered.vendorKey);
       outline.style.display = 'none';
       render(words[5]); button(words[6],restore); focusControl();
     });

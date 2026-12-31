@@ -21,13 +21,22 @@ vm.runInNewContext(source,{URL,browser:{
 }});
 
 function fake(vendorHost = 'publisher.example.test', language = 'en') {
-  const events = {}, docEvents = {};
+  const events = {}, docEvents = {}, eventLists = {}, docEventLists = {};
+  const register = (target, lists, name, fn) => {
+    (lists[name] ||= new Set()).add(fn);
+    target[name]=()=>[...(lists[name]||[])].forEach(handler=>handler());
+  };
+  const unregister = (target, lists, name, fn) => {
+    lists[name]?.delete(fn);
+    if (!lists[name]?.size) { delete target[name]; delete lists[name]; }
+  };
+  let mutation=null, timer=null, interval=null, disconnected=0;
   const mk = (tag) => {
     const styles = {}, handlers = {};
     return {tag,styles,children:[],textContent:'',id:'',className:'',isConnected:true,
       style:{setProperty:(name,value,priority)=>styles[name]=[value,priority],
              getPropertyValue:name=>styles[name]?.[0]||'',getPropertyPriority:name=>styles[name]?.[1]||'',
-             removeProperty:name=>delete styles[name]},
+             removeProperty:name=>delete styles[name],get cssText(){return JSON.stringify(styles);}},
       append(...items){this.children.push(...items);},
       replaceChildren(...items){this.children=items;},
       attachShadow(){return this.shadow=mk('shadow');},
@@ -37,7 +46,7 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     };
   };
   const doc = {body:mk('body'),documentElement:mk('html'),visibilityState:'visible',
-    createElement:mk,addEventListener:(name,fn)=>docEvents[name]=fn,removeEventListener:name=>delete docEvents[name]};
+    createElement:mk,addEventListener:(name,fn)=>register(docEvents,docEventLists,name,fn),removeEventListener:(name,fn)=>unregister(docEvents,docEventLists,name,fn)};
   const ad=mk('aside'), consent=mk('aside'), player=mk('aside'), vendor=mk('div'), slot=mk('ins'), generic=mk('div');
   for(const node of [ad,consent,player,vendor,slot]){
     node.parentElement=doc.body;node.getAttribute=name=>name==='aria-label'?'Advertisement':null;
@@ -63,15 +72,21 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   const w={}; w.top=w;
   const site={href:'https://'+vendorHost+'/article',hostname:vendorHost};
   const context=vm.createContext({window:w,document:doc,navigator:{language},location:site,
-    innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:node.style.getPropertyValue('display')||'block',position:'fixed',
-      visibility:node.style.getPropertyValue('visibility')||'visible'}),
+    innerWidth:360,innerHeight:640, getComputedStyle:node=>({display:node.style.getPropertyValue('display')||'block',position:node.pos||'fixed',
+      visibility:node.style.getPropertyValue('visibility')||'visible',pointerEvents:node.pointer||'auto'}),
+    MutationObserver: class { constructor(cb){ mutation=cb; } observe(){} disconnect(){ disconnected++; } },
+    setTimeout:cb=>(timer=cb,1), clearTimeout:()=>timer=null,
+    setInterval:cb=>(interval=cb,1), clearInterval:()=>interval=null,
     console
   });
-  w.addEventListener=(name,fn)=>events[name]=fn;
-  w.removeEventListener=name=>delete events[name];
+  w.addEventListener=(name,fn)=>register(events,eventLists,name,fn);
+  w.removeEventListener=(name,fn)=>unregister(events,eventLists,name,fn);
   const run=()=>vm.runInContext(picker,context);
   const buttons=()=>doc.body.children.at(-1).shadow.children[1].children.filter(x=>x.tag==='button');
-  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,docEvents,doc};
+  return {ad,vendor,slot,consent,player,generic,run,site,buttons,events,docEvents,doc,
+    mutate(){mutation?.();if(timer){const fn=timer;timer=null;fn();}},
+    routeTick(){interval?.();}, get disconnected(){return disconnected;},
+    get scheduled(){return !!interval||!!timer;}};
 }
 
 (async()=>{
@@ -254,6 +269,151 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   t.buttons()[0].click();t.generic.parentElement.hasAttribute=name=>name==='role';t.buttons()[0].click();
   assert.equal(t.generic.style.getPropertyValue('display'),'','portal revalidated before hide');
   assert.match(feedback(t),/No panel was hidden/);
+
+  // Inert fixture of the independently observed vendor SafeFrame shell.
+  // No external renderer, frame navigation, page click or script execution.
+  function exactSticky(t, zone='123456') {
+    function elem(tagName, className='', attrs={}, pos='static', pointer='auto') {
+      const styles={};
+      const n={tagName,className,id:'',attrs,pos,pointer,isConnected:true,nodeType:1,textContent:'',
+        children:[],childNodes:[],parentElement:null,
+        style:{setProperty:(name,value,priority)=>styles[name]=[value,priority],
+          getPropertyValue:name=>styles[name]?.[0]||'',getPropertyPriority:name=>styles[name]?.[1]||'',
+          removeProperty:name=>delete styles[name],get cssText(){return JSON.stringify(styles);}},
+        getAttribute:name=>Object.hasOwn(attrs,name)?attrs[name]:null,
+        hasAttribute:name=>Object.hasOwn(attrs,name),
+        classList:Object.assign(className.split(' ').filter(Boolean),{contains(k){return this.includes(k);}}),
+        append(...children){this.children.push(...children); this.childNodes.push(...children); children.forEach(c=>c.parentElement=this);},
+        matches(selector){
+          return (tagName==='DIV'&&className.includes('pubadx-adcash-sticky')&&selector.includes('div.pubadx-adcash-sticky'))||
+            (tagName==='INS'&&className==='pubadx-slot'&&selector.includes('ins.pubadx-slot[data-zoneid]'));
+        },
+        querySelector(selector){
+          if (selector.includes('iframe') && (this.children.some(c=>c.tagName==='IFRAME') ||
+              this.children.some(c=>c.querySelector?.(selector)))) return frame;
+          return null;
+        }
+      };
+      return n;
+    }
+    const slot=elem('INS','pubadx-slot',{'data-zoneid':zone});
+    slot.parentElement=t.doc.body;
+    const offer=elem('DIV','pubadx-offer');
+    const shell=elem('DIV','pubadx-adcash-sticky stky-a-2',{},'fixed','none');
+    const wrap=elem('DIV','',{},'relative','auto');
+    const frame=elem('IFRAME','',{src:'https://sf.diveinthebluesky.biz/sf.html',
+      sandbox:'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation'});
+    const close=elem('BUTTON','pubadx-adcash-sticky-close',{type:'button','aria-label':'Close'},'absolute','auto');
+    close.textContent='×';
+    const rect=(x,y,width,height)=>({x,y,left:x,top:y,width,height,right:x+width,bottom:y+height});
+    shell.getBoundingClientRect=()=>rect(0,320,360,320); // disallowed broad envelope area
+    wrap.getBoundingClientRect=()=>rect(30,420,300,200);
+    frame.getBoundingClientRect=wrap.getBoundingClientRect;
+    close.getBoundingClientRect=()=>rect(308,398,22,22);
+    slot.append(offer);offer.append(shell);shell.append(wrap);wrap.append(frame,close);
+    return {slot,offer,shell,wrap,frame,close,rect};
+  }
+  function stickyPage(host='manhuaplus.com') {
+    const t=fake(host); let items=[];
+    t.doc.querySelectorAll=s=>s==='div.pubadx-adcash-sticky'?
+      items.filter(x=>x.shell.isConnected).map(x=>x.shell):
+      s==='ins.pubadx-slot[data-zoneid]'?items.filter(x=>x.slot.isConnected).map(x=>x.slot):
+      items.flatMap(x=>[x.slot,x.shell]).filter(x=>x.isConnected);
+    const add=(zone)=>{const x=exactSticky(t,zone);items.push(x);return x;};
+    const remove=x=>{x.slot.isConnected=x.shell.isConnected=false;};
+    function hide(x) {
+      t.run();assert.deepEqual(t.buttons().map(b=>b.textContent),['Panel 1','Cancel']);
+      const original=x.shell.style.getPropertyValue('display');
+      t.buttons()[0].click(); assert.equal(x.shell.style.getPropertyValue('display'),original,'preview only');
+      t.buttons()[0].click(false); assert.equal(x.shell.style.getPropertyValue('display'),original,'synthetic confirm denied');
+      t.buttons()[0].click();assert.equal(x.shell.style.getPropertyValue('display'),'none');
+      assert.equal(x.frame.style.getPropertyValue('display'),'','frame not edited');
+      assert.equal(x.close.style.getPropertyValue('display'),'','close control not invoked/edited');
+    }
+    return {t,add,remove,hide};
+  }
+  let page=stickyPage(), old=page.add(); old.shell.style.setProperty('display','flex','');
+  page.hide(old);
+  old.shell.style.setProperty('display','grid','important');page.t.mutate();
+  assert.equal(old.shell.style.getPropertyValue('display'),'none','same proven node reappears');
+  page.remove(old);page.t.mutate();
+  assert.equal(old.shell.style.getPropertyValue('display'),'grid','old page-owned display restored when detached');
+  let fresh=page.add();page.t.mutate();
+  assert.equal(fresh.shell.style.getPropertyValue('display'),'none','one exact replacement hidden after revalidation');
+  page.t.run(); assert.equal(fresh.shell.style.getPropertyValue('display'),'','toolbar undo');
+  assert.equal(page.t.scheduled,false);page.t.mutate();
+  assert.equal(fresh.shell.style.getPropertyValue('display'),'','revocation stops further mutation action');
+
+  page=stickyPage();old=page.add();page.hide(old);page.remove(old);
+  fresh=page.add();fresh.frame.getBoundingClientRect=()=>fresh.rect(30,420,1,1);
+  page.t.mutate();assert.equal(fresh.shell.style.getPropertyValue('display'),'','geometry initially unfit');
+  fresh.frame.getBoundingClientRect=fresh.wrap.getBoundingClientRect;page.t.mutate();
+  assert.equal(fresh.shell.style.getPropertyValue('display'),'none','replacement fit qualifies only after mutation');
+  page.t.site.href+='/next';page.t.routeTick();
+  assert.equal(fresh.shell.style.getPropertyValue('display'),'','same-document URL changed: restore');
+  assert.equal(page.t.scheduled,false);
+
+  page=stickyPage();old=page.add();page.hide(old);
+  const duplicate=page.add();page.t.mutate();
+  assert.equal(old.shell.style.getPropertyValue('display'),'','ambiguous same zone restores prior hide');
+  assert.equal(duplicate.shell.style.getPropertyValue('display'),'','ambiguous duplicate never hidden');
+  assert.equal(page.t.scheduled,false);
+
+  for(const conflict of [
+    x=>{x.frame.attrs.src='https://evil.example/frame';},
+    x=>{x.frame.attrs.sandbox='allow-scripts';},
+    x=>{x.frame.attrs.srcdoc='<div>Anything</div>';},
+    x=>{x.offer.attrs.role='dialog';},
+    x=>{x.wrap.children.push({tagName:'FORM'});},
+    x=>{x.slot.parentElement={tagName:'MAIN'};},
+    x=>{x.close.attrs['aria-label']='Open';},
+  ]) {
+    page=stickyPage();old=page.add();conflict(old);page.t.run();
+    assert.deepEqual(page.t.buttons().map(b=>b.textContent),['Cancel'],'exact shape or protected content denied');
+    assert.equal(old.shell.style.getPropertyValue('display'),'');
+  }
+
+  page=stickyPage();old=page.add();old.shell.style.setProperty('display','flex','');
+  page.t.run();page.t.buttons()[0].click();old.frame.attrs.sandbox='allow-scripts';
+  page.t.buttons()[0].click();assert.equal(old.shell.style.getPropertyValue('display'),'flex','stale frame changed after preview; no hide');
+  assert.match(feedback(page.t),/No panel was hidden/);
+  page=stickyPage();old=page.add();let wrongDuplicate=page.add();wrongDuplicate.frame.attrs.src='https://invalid.example/';
+  page.t.run();assert.deepEqual(page.t.buttons().map(b=>b.textContent),['Cancel'],'initial malformed duplicate still ambiguous');
+
+  page=stickyPage('notmanhuaplus.example'); old=page.add();page.t.run();
+  assert.deepEqual(page.t.buttons().map(b=>b.textContent),['Cancel'],'other host not eligible');
+  page=stickyPage();old=page.add();page.hide(old);
+  old.frame.attrs.src='https://example.test/other';page.t.mutate();
+  assert.equal(old.shell.style.getPropertyValue('display'),'','changed frame source restores old hidden shell');
+  assert.equal(page.t.scheduled,false);
+
+  for(const geometryChange of [
+    x=>x.wrap.style.setProperty('width','95vw',''),
+    x=>x.frame.attrs.width='9999',
+    x=>x.slot.style.setProperty('height','1px',''),
+    x=>x.offer.style.setProperty('transform','scale(5)',''),
+  ]) {
+    page=stickyPage();old=page.add();page.hide(old);geometryChange(old);page.t.mutate();
+    assert.equal(old.shell.style.getPropertyValue('display'),'','changed hidden geometry proof restores');
+    assert.equal(page.t.scheduled,false);
+  }
+  page=stickyPage();old=page.add();page.hide(old);page.t.events.resize();
+  assert.equal(old.shell.style.getPropertyValue('display'),'','viewport resize revokes stale geometry');
+  assert.equal(page.t.scheduled,false);
+
+  page=stickyPage();old=page.add();page.hide(old);page.remove(old);
+  fresh=page.add('987654');page.t.mutate();
+  assert.equal(fresh.shell.style.getPropertyValue('display'),'','different zone not authorized');
+  page.t.events.pagehide();assert.equal(page.t.scheduled,false);
+
+  page=stickyPage();old=page.add();old.shell.style.setProperty('display','grid','important');page.hide(old);
+  page.t.doc.visibilityState='hidden'; page.t.docEvents.visibilitychange();
+  assert.equal(old.shell.style.getPropertyValue('display'),'none');
+  page.t.events.pagehide();assert.equal(old.shell.style.getPropertyValue('display'),'grid');
+  assert.equal(old.shell.style.getPropertyPriority('display'),'important');
+  assert.equal(page.t.scheduled,false,'pagehide removes retention timers');
+  console.log('PASS: exact known SafeFrame shell only, trusted confirm, same-page reappearance, replacement geometry, ambiguity, changed identity, undo, pagehide and URL revoke.');
+
   // Explicit local no-candidate feedback: count only guard outcomes already
   // inspected, never raw page text, identifiers, URL or unbounded DOM.
   t=fake(); t.doc.querySelectorAll=()=>[]; t.run();
