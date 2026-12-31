@@ -30,6 +30,8 @@ URLS = {
     "Next other anchored chapter": BASE+"/manga/different-anchor-fixture/chapter-542/",
 }
 PACKAGE = "dev.aivexus.adskill.beta"
+class MissingTarget(AssertionError): pass
+class AmbiguousTarget(AssertionError): pass
 def viewport(file,label):
     url=URLS[label]
     root = ET.parse(file).getroot()
@@ -75,9 +77,19 @@ def target(tsv, label, bounds):
             l,t,r,b=min(x[1] for x in segment),min(x[2] for x in segment),max(x[3] for x in segment),max(x[4] for x in segment)
             if bounds[0]<=l<r<=bounds[2] and bounds[1]<=t<b<=bounds[3] and r-l<bounds[2]-bounds[0]:
                 matches.append((l,t,r,b))
-    assert len(matches)==1, f"Expected unique painted {label!r} in verified WebView, got {matches}"
+    if not matches:
+        raise MissingTarget(f"Expected unique painted {label!r} in verified WebView, got {matches}")
+    if len(matches)!=1:
+        raise AmbiguousTarget(f"Expected unique painted {label!r} in verified WebView, got {matches}")
     l,t,r,b=matches[0]
     print((l+r)//2,(t+b)//2)
 if __name__=="__main__":
     if sys.argv[1]=="bounds": print(*viewport(sys.argv[2],sys.argv[3]))
-    else: target(sys.argv[3],sys.argv[4],viewport(sys.argv[2],sys.argv[4]))
+    else:
+        try: target(sys.argv[3],sys.argv[4],viewport(sys.argv[2],sys.argv[4]))
+        except MissingTarget as error:
+            print(error,file=sys.stderr)
+            sys.exit(3)
+        except AmbiguousTarget as error:
+            print(error,file=sys.stderr)
+            sys.exit(4)
