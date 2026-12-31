@@ -34,7 +34,7 @@ tap_visual_if_ax_missing() {
   tap_painted_required "$label"
 }
 tap_painted_required() {
-  local label="$1" key bounds painted after coords x y
+  local label="$1" key bounds painted after coords x y result
   case "$label" in
     'Read chapter 541'|'Read chapter 541.6'|'Continue to chapter 542'|'Query chapter'|'Redirecting chapter'|'Unchecked next chapter'|'Jump whole to chapter 542'|'Open anchored chapter 540'|'Next anchored chapter'|'Query anchored chapter'|'Redirect anchored chapter'|'Other anchored title'|'Next other anchored chapter'|'Open split anchor chapter'|'Next split whole chapter'|'Read split chapter part'|'Finish split chapter'|'Read next split part'|'Read next split chapter'|'Read generic next'|'Read generic query'|'Read generic redirect'|'Submit generic form'|'Read unchecked generic next'|'Read legacy next') ;;
     *) return 64 ;;
@@ -58,9 +58,30 @@ tap_painted_required() {
   adb -s "$serial" exec-out screencap -p > "$RUNNER_TEMP/ax-diagnostics/$key.png"
   # OCR only the already rendered synthetic page; never inspect a browser DOM or private page.
   tesseract "$RUNNER_TEMP/ax-diagnostics/$key.png" "$RUNNER_TEMP/ax-diagnostics/$key" --psm 11 tsv
-  if ! coords="$(python3 favorite_ax_ocr.py target "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$RUNNER_TEMP/ax-diagnostics/$key.tsv" "$label")"; then
-    tesseract "$RUNNER_TEMP/ax-diagnostics/$key.png" "$RUNNER_TEMP/ax-diagnostics/$key-psm6" --psm 6 tsv
-    coords="$(python3 favorite_ax_ocr.py target "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$RUNNER_TEMP/ax-diagnostics/$key-psm6.tsv" "$label")" || coords=""
+  if coords="$(python3 favorite_ax_ocr.py target "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$RUNNER_TEMP/ax-diagnostics/$key.tsv" "$label")"; then
+    :
+  else
+    result=$?
+    coords=""
+    # For this exact synthetic submit button, retry only a missing match.
+    # An ambiguous match or invalid viewport must never lead to a touch.
+    if [[ "$label" != 'Submit generic form' || "$result" == 3 ]]; then
+      tesseract "$RUNNER_TEMP/ax-diagnostics/$key.png" "$RUNNER_TEMP/ax-diagnostics/$key-psm6" --psm 6 tsv
+      if coords="$(python3 favorite_ax_ocr.py target "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$RUNNER_TEMP/ax-diagnostics/$key-psm6.tsv" "$label")"; then
+        :
+      else
+        result=$?
+        coords=""
+        # A painted gray Chromium form button was missed by PSM 11 and 6.
+        # PSM 3 recognizes the exact words on the original PNG; retain the
+        # same verified WebView bounds, confidence and unique-match gate.
+        if [[ "$label" == 'Submit generic form' && "$result" == 3 ]]; then
+          if tesseract "$RUNNER_TEMP/ax-diagnostics/$key.png" "$RUNNER_TEMP/ax-diagnostics/$key-psm3" --psm 3 tsv; then
+            coords="$(python3 favorite_ax_ocr.py target "$RUNNER_TEMP/ax-diagnostics/$key-painted.xml" "$RUNNER_TEMP/ax-diagnostics/$key-psm3.tsv" "$label")" || coords=""
+          fi
+        fi
+      fi
+    fi
   fi
   echo "QA_FAVORITE_PAINTED_LINK $label at $coords in WebView $bounds"
   # Restore screenshot protection before the genuine link touch; same native viewport/address.
