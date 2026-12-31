@@ -131,6 +131,103 @@ internal static class NexusLocalContextArchiveTests
                 ip.GetProperty("files").EnumerateArray().Single(x=>x.GetProperty("path").GetString()=="icon.ico")
                     .GetProperty("packet").ValueKind==JsonValueKind.Null,
                 "Nexus TXT exact payloads, excluded metadata only in index");
+            // Focused review is an explicit subset of already verified ZIP bytes.
+            var focus=offline.BuildFocusedAuditPack(["docs/note.txt"]);
+            using var focusIndex=JsonDocument.Parse(focus[0].Bytes);
+            var fi=focusIndex.RootElement;
+            string focusPart=Encoding.UTF8.GetString(focus[1].Bytes);
+            string focusMeta=Encoding.UTF8.GetString(focus[0].Bytes);
+            verify(focus.Count==2&&focus.Sum(x=>x.Bytes.Length)<=NexusLocalContextArchive.FocusedAuditMaxBytes&&
+                fi.GetProperty("scope").GetString()=="focused_owner_selection"&&
+                fi.GetProperty("selected_blobs_verified").GetInt32()==1&&fi.GetProperty("original_verified_files").GetInt32()==2&&
+                fi.GetProperty("verified_files_outside_packet").GetInt32()==1&&fi.GetProperty("tracked_rows_outside_index").GetInt32()==2&&
+                !fi.GetProperty("full_selected_scope_in_packets").GetBoolean()&&
+                fi.GetProperty("full_chosen_scope_in_packets").GetBoolean()&&fi.GetProperty("not_complete_repository").GetBoolean()&&
+                fi.GetProperty("token_count_not_measured").GetBoolean()&&!fi.GetProperty("external_analysis_demonstrated").GetBoolean()&&
+                !fi.GetProperty("upload_authorized").GetBoolean()&&
+                fi.GetProperty("files").EnumerateArray().Single().GetProperty("path").GetString()=="docs/note.txt"&&
+                focusPart.Contains("\nnested\n\nNEXUS-BOUNDARY-",StringComparison.Ordinal)&&
+                !focusPart.Contains("README.md",StringComparison.Ordinal)&&!focusPart.Contains("hello",StringComparison.Ordinal)&&
+                !focusMeta.Contains("README.md",StringComparison.Ordinal)&&!focusMeta.Contains("icon.ico",StringComparison.Ordinal)&&
+                !focusPart.Contains("icon.ico",StringComparison.Ordinal)&&!focusMeta.Contains("hello",StringComparison.Ordinal),
+                "Nexus focused TXT includes exact chosen bytes, no other paths/content or external reading claim");
+            var ordered=offline.BuildFocusedAuditPack(["README.md","docs/note.txt"]);
+            var reversed=offline.BuildFocusedAuditPack(["docs/note.txt","README.md"]);
+            verify(ordered.Zip(reversed).All(x=>x.First.Name==x.Second.Name&&x.First.Bytes.SequenceEqual(x.Second.Bytes)),
+                "Nexus focused TXT canonical order does not depend on selection order");
+            Reject(()=>offline.BuildFocusedAuditPack([]),"Nexus focused TXT rejects empty selection");
+            Reject(()=>offline.BuildFocusedAuditPack(null!),"Nexus focused TXT rejects absent collection");
+            Reject(()=>offline.BuildFocusedAuditPack(new string[]{null!}),"Nexus focused TXT rejects null path");
+            Reject(()=>offline.BuildFocusedAuditPack(["README.md","README.md"]),"Nexus focused TXT rejects duplicate paths");
+            Reject(()=>offline.BuildFocusedAuditPack(["readme.md"]),"Nexus focused TXT requires exact case-sensitive paths");
+            Reject(()=>offline.BuildFocusedAuditPack(["icon.ico"]),"Nexus focused TXT rejects excluded path");
+            Reject(()=>offline.BuildFocusedAuditPack(["missing.txt"]),"Nexus focused TXT rejects unknown path");
+            Reject(()=>offline.BuildFocusedAuditPack(Enumerable.Range(0,7).Select(x=>x+".txt").ToArray()),
+                "Nexus focused TXT rejects above six files");
+            var nearly=Read(Make(content:new string('q',31_900)),false);
+            verify(nearly.SelectedBytes<32768,"Nexus focused TXT total-budget fixture has raw bytes within cap");
+            Reject(()=>nearly.BuildFocusedAuditPack(["README.md"]),"Nexus focused TXT counts index and framing, rejects oversized whole export");
+            var roomy=Read(Make(content:new string('q',28_000)),false).BuildFocusedAuditPack(["README.md"]);
+            verify(roomy.Count==2&&roomy.Sum(x=>x.Bytes.Length)<=32768&&
+                Encoding.UTF8.GetString(roomy[1].Bytes).Contains("\n"+new string('q',28_000)+"\nNEXUS-BOUNDARY-",StringComparison.Ordinal),
+                "Nexus focused TXT fits complete near-limit source without truncation");
+            var dirsBefore=Directory.GetFileSystemEntries(root).Length;
+            Reject(()=>offline.ExportFocusedAuditPackReceipt(root,["docs/note.txt"],true,false),
+                "Nexus focused TXT requires separate explicit focus consent");
+            Reject(()=>offline.ExportFocusedAuditPackReceipt(root,["docs/note.txt"],false,true),
+                "Nexus focused TXT requires review consent as well");
+            Reject(()=>nearly.ExportFocusedAuditPackReceipt(root,["README.md"],true,true),
+                "Nexus focused TXT rejects budget before creating any output");
+            using(var preCancelled=new CancellationTokenSource()) {
+                preCancelled.Cancel();
+                bool cancelled=false;
+                try {offline.ExportFocusedAuditPackReceipt(root,["docs/note.txt"],true,true,preCancelled.Token);}
+                catch(OperationCanceledException){cancelled=true;}
+                verify(cancelled,"Nexus focused TXT cancellation before export");
+            }
+            verify(Directory.GetFileSystemEntries(root).Length==dirsBefore,
+                "Nexus focused TXT refused consent, budget and cancellation create no directory");
+            string[] requested=["docs/note.txt"];
+            var focusedReceipt=offline.ExportFocusedAuditPackReceipt(root,requested,true,true);
+            requested[0]="README.md";
+            NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt);
+            verify(focusedReceipt.FocusPaths!.SequenceEqual(new[]{"docs/note.txt"})&&
+                offline.AuditReceiptMatches(focusedReceipt,["docs/note.txt"])&&
+                !offline.AuditReceiptMatches(focusedReceipt,requested)&&!offline.AuditReceiptMatches(focusedReceipt,null)&&
+                !offline.AuditReceiptMatches(focusedReceipt,["icon.ico"])&&
+                !offline.AuditReceiptMatches(focusedReceipt with{ReviewZipSha256=new string('b',64)},["docs/note.txt"])&&
+                !offline.AuditReceiptMatches(focusedReceipt with{Identity=focusedReceipt.Identity with{Commit=new string('3',40)}},["docs/note.txt"])&&
+                Directory.GetFiles(focusedReceipt.DirectoryPath).Length==2&&
+                focus.All(x=>File.ReadAllBytes(Path.Combine(focusedReceipt.DirectoryPath,x.Name)).SequenceEqual(x.Bytes)),
+                "Nexus focused TXT receipt freezes ZIP, commit/tree, exact scope and exported bytes; stale scope refused");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt with{FocusPaths=new[]{"README.md"}}),
+                "Nexus focused TXT recheck binds actual index paths to receipt");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt with{FocusPaths=null}),
+                "Nexus focused TXT recheck prevents treating focused as full archive");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt with{FocusPaths=new string[]{null!}}),
+                "Nexus focused TXT recheck rejects null receipt path");
+            var indexPath=Path.Combine(focusedReceipt.DirectoryPath,focus[0].Name);
+            void RefuseForgedIndex(byte[] bad,string label) {
+                // Deliberately substitute both local bytes AND an in-memory
+                // digest to exercise parser/scope validation rather than SHA mismatch.
+                File.WriteAllBytes(indexPath,bad);
+                var forged=focusedReceipt with{Files=new[]{
+                    new NexusLocalContextArchive.AuditPacketReceipt(focus[0].Name,bad.Length,
+                        Convert.ToHexString(SHA256.HashData(bad)).ToLowerInvariant()),
+                    focusedReceipt.Files[1]}};
+                try {Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(forged),label);}
+                finally {File.WriteAllBytes(indexPath,focus[0].Bytes);}
+            }
+            RefuseForgedIndex(Encoding.UTF8.GetBytes("{"),"Nexus focused TXT rejects malformed index despite matching digest");
+            RefuseForgedIndex(new byte[]{0x7b,0xff,0x7d},"Nexus focused TXT rejects invalid UTF-8 index despite matching digest");
+            RefuseForgedIndex(Encoding.UTF8.GetBytes("{\"scope\":\"focused_owner_selection\","+focusMeta[1..]),
+                "Nexus focused TXT rejects duplicate index property despite matching digest");
+            RefuseForgedIndex(Encoding.UTF8.GetBytes("{\"unused\":"+new string('[',25)+"0"+new string(']',25)+","+focusMeta[1..]),
+                "Nexus focused TXT rejects overly deep index despite matching digest");
+            var fp=Path.Combine(focusedReceipt.DirectoryPath,focus[1].Name);
+            var edited=focus[1].Bytes.ToArray();edited[^1]^=1;File.WriteAllBytes(fp,edited);
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt),"Nexus focused TXT rejects same-length changed bytes");
+            File.WriteAllBytes(fp,focus[1].Bytes);NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt);
             var crlf=Read(Make(content:"a\r\nb"),false).BuildAuditPack();
             verify(Encoding.UTF8.GetString(crlf[1].Bytes).Contains("\na\r\nb\nNEXUS-BOUNDARY-",StringComparison.Ordinal),
                 "Nexus TXT preserves CRLF and absent final newline");
@@ -165,6 +262,11 @@ internal static class NexusLocalContextArchiveTests
             var txtReceipt=offline.ExportAuditPackReceipt(root,true);
             string txtExport=txtReceipt.DirectoryPath;
             NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt);
+            verify(txtReceipt.FocusPaths is null&&offline.AuditReceiptMatches(txtReceipt,null)&&
+                !offline.AuditReceiptMatches(txtReceipt,["README.md"])&&ip.GetProperty("scope").GetString()=="full_verified_local_archive",
+                "Nexus TXT full local archive receipt remains distinct from focused handoff");
+            Reject(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(txtReceipt with{FocusPaths=new[]{"README.md"}}),
+                "Nexus TXT full archive cannot masquerade as focused");
             verify(txtReceipt.Identity==offline.Snapshot&&txtReceipt.Files.Count==2&&
                 txtReceipt.Files.Zip(pack).All(x=>x.First.Name==x.Second.Name&&x.First.Bytes==x.Second.Bytes.Length&&
                 x.First.Sha256==Convert.ToHexString(SHA256.HashData(x.Second.Bytes)).ToLowerInvariant()),

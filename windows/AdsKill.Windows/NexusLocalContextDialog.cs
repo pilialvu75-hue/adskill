@@ -47,16 +47,21 @@ internal static class NexusLocalContextDialog
         var status=Line("Nessuna verifica eseguita.");status.AccessibleName="Esito verifica contesto offline";
         panel.Controls.Add(Row(inspect));panel.Controls.Add(status);
         var list=new ListBox{Width=650,Height=170,HorizontalScrollbar=true,IntegralHeight=false,
-            AccessibleName="File verificati ed esclusi del contesto"};
+            SelectionMode=SelectionMode.MultiExtended,AccessibleName="File verificati ed esclusi del contesto"};
+        panel.Controls.Add(Line("Per un audit mirato seleziona solo le righe VERIFICATO pertinenti (Ctrl per aggiungerne altre). "
+            +"Seleziona un singolo file per leggere l'anteprima. Le esportazioni complete ignorano le righe evidenziate."));
         panel.Controls.Add(list);
+        var focusedStatus=Line("Nessuna selezione mirata.");panel.Controls.Add(focusedStatus);
         var preview=new TextBox{Width=650,Height=130,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,
             WordWrap=false,AccessibleName="Anteprima locale file selezionato"};
         panel.Controls.Add(preview);
-        var reviewed=new CheckBox{Text="Ho esaminato la selezione e voglio preparare la cartella locale (nessun invio).",
+        var reviewed=new CheckBox{Text="Ho esaminato lo ZIP verificato (nessun invio).",
             AutoSize=true,Enabled=false};panel.Controls.Add(reviewed);
         var export=Button("Esporta in nuova cartella locale");export.Enabled=false;
-        var exportTxt=Button("Esporta indice + pacchetti TXT (chat)");exportTxt.Enabled=false;
+        var exportTxt=Button("Esporta TXT completi (archivio locale)");exportTxt.Enabled=false;
+        var exportFocused=Button("Esporta TXT mirato (audit)");exportFocused.Enabled=false;
         var close=Button("Annulla / chiudi");close.Click+=(_,_)=>form.Close();form.CancelButton=close;
+        panel.Controls.Add(Row(exportFocused));
         panel.Controls.Add(Row(export,exportTxt,close));
         var openTxt=Button("Apri cartella TXT");openTxt.Enabled=false;
         var copyTxt=Button("Copia istruzioni TXT");copyTxt.Enabled=false;
@@ -65,9 +70,10 @@ internal static class NexusLocalContextDialog
         panel.Controls.Add(Line("Dopo l'esportazione, controlla il contenuto e seleziona manualmente solo import-folder "
             +"nell'interfaccia ufficiale ChatGPT/Gemini, se disponibile per il tuo account. "
             +"Il receipt rimane fuori dalla cartella da importare. Non garantiamo limiti, disponibilità o analisi esterna."));
-        panel.Controls.Add(Line("Alternativa TXT: indice + tutti i pacchetti numerati nello stesso prompt manuale. "
-            +"Massimo 1 MB per allegato, 8 pacchetti dati più indice. Se non entra tutto, rifiuto senza omissioni. "
-            +"Non è un conteggio token: il provider può leggere solo parte del contesto. Controlla contenuto e nomi dei file esclusi prima di inviare; nessuna garanzia di assenza di segreti."));
+        panel.Controls.Add(Line("TXT completi: conserva indice e parti insieme come archivio locale (max 1 MB per allegato, 8 parti più indice). "
+            +"Un provider può leggere solo l'inizio o ignorare allegati; non presumere una lettura completa nello stesso prompt. "
+            +"Per audit usa preferibilmente un TXT mirato: da 1 a 6 file interi selezionati, indice + una parte, max 32768 byte totali. "
+            +"Il limite non conta i token e non garantisce lettura: verifica citazioni precise, non solo il caricamento. Controlla i contenuti; nessuna garanzia di assenza di segreti."));
         using var cancelSource=new CancellationTokenSource();
         var token=cancelSource.Token;
         NexusLocalContextArchive? verified=null;
@@ -76,10 +82,29 @@ internal static class NexusLocalContextDialog
         long handoffRevision=0;
         void InvalidateHandoff() {
             handoffRevision++;
+            if(lastTxtReceipt?.FocusPaths is not null)
+                status.Text="Lotto mirato precedente non più valido per il passaggio. Ripeti l'esportazione della selezione corrente.";
             lastTxtReceipt=null;openTxt.Enabled=copyTxt.Enabled=false;
         }
+        string[] CurrentFocus()=>list.SelectedItems.Cast<FileRow>().Select(x=>x.Entry.Path)
+            .OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        bool FocusEligible()=>list.SelectedItems.Count is >=1 and <=NexusLocalContextArchive.FocusedAuditMaxFiles&&
+            list.SelectedItems.Cast<FileRow>().All(x=>x.Entry.Selected)&&
+            list.SelectedItems.Cast<FileRow>().Sum(x=>(long)x.Entry.Bytes)<=NexusLocalContextArchive.FocusedAuditMaxBytes;
+        void UpdateExports() {
+            bool available=reviewed.Checked&&consent.Checked&&verified is not null&&!busy;
+            export.Enabled=exportTxt.Enabled=available;
+            exportFocused.Enabled=available&&FocusEligible();
+            focusedStatus.Text=list.SelectedItems.Count==0?"Nessuna selezione mirata.":
+                list.SelectedItems.Count+" righe evidenziate · "+
+                list.SelectedItems.Cast<FileRow>().Sum(x=>(long)x.Entry.Bytes)+" byte sorgente (indice e intestazioni non inclusi)."+
+                (FocusEligible()?" Conferma il lotto prima di esportare.":" Selezione non valida per il lotto mirato.");
+        }
+        bool ReceiptCurrent(NexusLocalContextArchive.AuditExportReceipt receipt)=>
+            verified is not null&&verified.AuditReceiptMatches(receipt,receipt.FocusPaths is null?null:CurrentFocus());
         void UpdateHandoff() {
-            openTxt.Enabled=copyTxt.Enabled=lastTxtReceipt is not null&&!busy&&reviewed.Checked&&consent.Checked;
+            openTxt.Enabled=copyTxt.Enabled=lastTxtReceipt is not null&&ReceiptCurrent(lastTxtReceipt)&&
+                !busy&&reviewed.Checked&&consent.Checked;
         }
         bool Visible()=>!form.IsDisposed&&!form.Disposing&&form.Visible&&!token.IsCancellationRequested;
         bool AnchorStillCurrent(NexusLocalContextArchive.Identity expected) =>
@@ -111,17 +136,17 @@ internal static class NexusLocalContextDialog
         repo.TextChanged+=(_,_)=>InvalidateHandoff();
         commit.TextChanged+=(_,_)=>InvalidateHandoff();
         tree.TextChanged+=(_,_)=>InvalidateHandoff();
-        consent.CheckedChanged+=(_,_)=>InvalidateHandoff();
+        consent.CheckedChanged+=(_,_)=>{InvalidateHandoff();UpdateExports();};
         list.SelectedIndexChanged+=(_,_)=>{
             InvalidateHandoff();preview.Clear();
-            if(verified is not null&&list.SelectedItem is FileRow row) {
+            if(verified is not null&&list.SelectedItems.Count==1&&list.SelectedItem is FileRow row) {
                 preview.Text=row.Entry.Selected?verified.ReadPreview(row.Entry.Path):
                     "Contenuto escluso non disponibile. Motivo dichiarato nel receipt, non prova del suo contenuto.";
-            }
+            } else if(list.SelectedItems.Count>1)preview.Text="Selezione multipla: l'anteprima si legge un file alla volta.";
+            UpdateExports();
         };
         reviewed.CheckedChanged+=(_,_)=>{
-            InvalidateHandoff();
-            export.Enabled=exportTxt.Enabled=reviewed.Checked&&verified is not null&&!busy;
+            InvalidateHandoff();UpdateExports();
         };
         form.FormClosing+=(_,_)=>{InvalidateHandoff();cancelSource.Cancel();};
         inspect.Click+=async (_,_)=>{
@@ -167,33 +192,51 @@ internal static class NexusLocalContextDialog
                 }
             }
         };
-        async Task ExportSelected(bool textPack) {
+        async Task ExportSelected(bool textPack,bool focused=false) {
             if(busy)return;
             InvalidateHandoff();
             long exportRevision=handoffRevision;
-            if(verified is null||!reviewed.Checked||!AnchorStillCurrent(verified.Snapshot)) {
-                if(Visible())status.Text="Anteprima o inventario non più valido.";return;
+            if(verified is null||!reviewed.Checked||!consent.Checked||!AnchorStillCurrent(verified.Snapshot)||
+                (focused&&!FocusEligible())) {
+                if(Visible())status.Text="Anteprima, selezione o inventario non più valido.";return;
             }
+            var paths=focused?CurrentFocus():null;
+            bool FocusStillCurrent()=>paths is null||(FocusEligible()&&CurrentFocus().SequenceEqual(paths,StringComparer.Ordinal));
             using var folder=new FolderBrowserDialog{Description="Scegli cartella padre locale NON sincronizzata per la NUOVA cartella di contesto",ShowNewFolderButton=false};
             if(folder.ShowDialog(form)!=DialogResult.OK)return;
-            if(MessageBox.Show(form,(textPack?"Creare indice + pacchetti TXT con tutti i file selezionati? "
-                :"Creare una nuova cartella locale con soli file verificati? ")
-                +"Non verrà aperto né caricato nulla presso un provider. Non scegliere cartelle sincronizzate: l'app non controlla programmi di sync del PC.","AIVEXUS Nexus",
+            string confirm=paths is not null?"Confermare SOLO questi "+paths.Length+" file interi per l'audit mirato?\n"+
+                string.Join("\n",paths)+"\nGli altri file non saranno inclusi. Il limite totale comprende indice e intestazioni; se superato il lotto sarà rifiutato.\n\n":
+                textPack?"Creare i TXT completi di tutti i file verificati nello ZIP (non solo le righe evidenziate), per archivio locale? ":
+                    "Creare una nuova cartella locale con tutti i file verificati nello ZIP? ";
+            if(MessageBox.Show(form,confirm+
+                "Non verrà aperto né caricato nulla presso un provider. Non scegliere cartelle sincronizzate: l'app non controlla programmi di sync del PC.","AIVEXUS Nexus",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-            if(exportRevision!=handoffRevision||!reviewed.Checked||!consent.Checked||!AnchorStillCurrent(verified.Snapshot)||!Visible())return;
+            if(exportRevision!=handoffRevision||!reviewed.Checked||!consent.Checked||!AnchorStillCurrent(verified.Snapshot)||
+                !FocusStillCurrent()||!Visible())return;
             var exact=verified;string parent=folder.SelectedPath;
-            busy=true;export.Enabled=exportTxt.Enabled=reviewed.Enabled=false;status.Text="Esportazione locale in corso…";
+            busy=true;reviewed.Enabled=false;UpdateExports();status.Text="Esportazione locale in corso…";
             try {
                 NexusLocalContextArchive.AuditExportReceipt? receipt=null;
                 string path;
                 if(textPack) {
-                    receipt=await Task.Run(()=>exact.ExportAuditPackReceipt(parent,true,token),token);
+                    receipt=await Task.Run(()=>paths is not null?exact.ExportFocusedAuditPackReceipt(parent,paths,true,true,token):
+                        exact.ExportAuditPackReceipt(parent,true,token),token);
                     path=receipt.DirectoryPath;
                 } else path=await Task.Run(()=>exact.Export(parent,true,token),token);
                 if(!Visible())return;
-                if(receipt is not null&&exportRevision==handoffRevision&&reviewed.Checked&&consent.Checked&&AnchorStillCurrent(exact.Snapshot))
-                    lastTxtReceipt=receipt;
-                status.Text="Cartella locale pronta: "+path+(textPack?"\nControlla e allega manualmente context-index.txt e TUTTI i context-part-*.txt nello stesso prompt. Nessun invio eseguito.":"\nControlla i file e seleziona solo import-folder per un eventuale import manuale. Nessun invio eseguito.");
+                bool current=exportRevision==handoffRevision&&reviewed.Checked&&consent.Checked&&AnchorStillCurrent(exact.Snapshot)&&
+                    FocusStillCurrent()&&(receipt is null||ReceiptCurrent(receipt));
+                if(!current) {
+                    status.Text="Esportazione locale terminata per una revisione non più attuale. Azioni disattivate: ripeti l'esportazione.";
+                    return;
+                }
+                if(receipt is not null)lastTxtReceipt=receipt;
+                status.Text="Cartella locale pronta: "+path+(paths is not null?
+                    "\nSolo "+paths.Length+" file scelti, indice + una parte ("+receipt!.Files.Sum(x=>(long)x.Bytes)+" byte totali). "+
+                    "Verifica che il provider citi realmente i file; eventuali fonti non lette vanno segnalate.":
+                    textPack?"\nTXT completi per archivio locale. Per audit preferisci un lotto mirato: la lettura di tutti gli allegati non è garantita.":
+                    "\nControlla i file e seleziona solo import-folder per un eventuale import manuale.")+
+                    " Nessun invio eseguito.";
                 MessageBox.Show(form,"Cartella preparata e verificata:\n"+path+"\n\nNon è stato inviato nulla.","AIVEXUS Nexus",MessageBoxButtons.OK,MessageBoxIcon.Information);
             } catch(NexusLocalContextArchive.Rejected ex) {
                 if(Visible())status.Text="Esportazione rifiutata: "+ex.Message+" Non importare eventuali cartelle .incomplete.";
@@ -202,25 +245,28 @@ internal static class NexusLocalContextDialog
             } catch {
                 if(Visible())status.Text="Esportazione non completata. Non importare eventuali cartelle .incomplete.";
             } finally {
-                if(Visible()){busy=false;reviewed.Enabled=true;export.Enabled=exportTxt.Enabled=reviewed.Checked;UpdateHandoff();}
+                if(Visible()){busy=false;reviewed.Enabled=true;UpdateExports();UpdateHandoff();}
             }
         }
         async Task Handoff(bool copy) {
             var receipt=lastTxtReceipt;
-            if(busy||receipt is null||verified?.Snapshot!=receipt.Identity||!reviewed.Checked||!consent.Checked||
+            if(busy||receipt is null||!ReceiptCurrent(receipt)||!reviewed.Checked||!consent.Checked||
                 !AnchorStillCurrent(receipt.Identity)||!Visible()) {
                 InvalidateHandoff();return;
             }
-            busy=true;UpdateHandoff();export.Enabled=exportTxt.Enabled=reviewed.Enabled=false;
+            busy=true;UpdateHandoff();reviewed.Enabled=false;UpdateExports();
             try {
                 await Task.Run(()=>NexusLocalContextArchive.VerifyAuditExportReceipt(receipt,token),token);
                 if(!Visible())return;
-                if(lastTxtReceipt!=receipt||!reviewed.Checked||!consent.Checked||!AnchorStillCurrent(receipt.Identity)) {
+                if(lastTxtReceipt!=receipt||!ReceiptCurrent(receipt)||!reviewed.Checked||!consent.Checked||!AnchorStillCurrent(receipt.Identity)) {
                     InvalidateHandoff();return;
                 }
                 if(copy) {
-                    Clipboard.SetText("Controlla i contenuti. Allega manualmente context-index.txt e tutti i "+(receipt.Files.Count-1)+
-                        " context-part numerati nello stesso prompt. Nessun invio automatico; verifica che il provider legga tutti gli allegati.");
+                    Clipboard.SetText(receipt.FocusPaths is not null?
+                        "Lotto mirato di "+receipt.FocusPaths.Count+" file. Controlla e allega manualmente context-index.txt e context-part-01.txt. "+
+                        "Chiedi percorso/riga/citazione del codice per ogni fonte; indica NON LETTO dove manca. Nessuna garanzia di lettura né invio automatico.":
+                        "TXT completi di archivio locale: conserva indice e tutte le parti insieme. Non presumere che il provider legga tutti gli allegati. "+
+                        "Per audit, prepara un lotto mirato e verifica le citazioni delle fonti. Nessun invio automatico.");
                     status.Text="Istruzioni copiate negli appunti (nessun contenuto sorgente copiato).";
                 } else {
                     if(!OperatingSystem.IsWindows()||HostsElevation.IsElevated()) {
@@ -235,13 +281,14 @@ internal static class NexusLocalContextDialog
                         "Apertura non eseguita: verifica dei TXT o apertura non disponibile. Ripeti esportazione.";
                 }
             } finally {
-                if(Visible()){busy=false;reviewed.Enabled=true;export.Enabled=exportTxt.Enabled=reviewed.Checked;UpdateHandoff();}
+                if(Visible()){busy=false;reviewed.Enabled=true;UpdateExports();UpdateHandoff();}
             }
         }
         openTxt.Click+=async (_,_)=>await Handoff(false);
         copyTxt.Click+=async (_,_)=>await Handoff(true);
         export.Click+=async (_,_)=>await ExportSelected(false);
         exportTxt.Click+=async (_,_)=>await ExportSelected(true);
+        exportFocused.Click+=async (_,_)=>await ExportSelected(true,true);
         SyncInputs();
         form.ShowDialog(owner);
     }
