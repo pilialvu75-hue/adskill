@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
+  </queries>
+  <application android:label="ADS Kill · Tor per app (laboratorio)" tools:replace="android:label">
+    <activity android:name=".MainActivity" tools:node="remove"/>
+    <activity android:name=".ProtectedBrowserActivity" tools:node="remove"/>
+    <activity android:name=".SavedLinksActivity" tools:node="remove"/>
+    <service android:name=".AdsVpnService" tools:node="remove"/>
+    <provider android:name=".UpdateApkProvider" tools:node="remove"/>
+    <activity android:name=".TorPerAppPreviewActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
