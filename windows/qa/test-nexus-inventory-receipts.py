@@ -1,5 +1,5 @@
 """Offline HTTP dispatch and exact receipt regressions, no network sockets."""
-import contextlib, http.server, io, runpy, ssl, unittest
+import contextlib, http.server, io, runpy, ssl, tempfile, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -108,6 +108,7 @@ class ReceiptTests(unittest.TestCase):
                              (TimeoutError(),"TLS_TIMEOUT"),(OSError(),"TLS_OTHER")):
             raw=Raw()
             server=FIXTURE["ClosedFixtureServer"].__new__(FIXTURE["ClosedFixtureServer"])
+            server._qa_attempt=0
             server.tls_context=mock.Mock()
             server.tls_context.wrap_socket.side_effect=error
             with mock.patch.object(http.server.ThreadingHTTPServer,"get_request",return_value=(raw,("127.0.0.1",1))), \
@@ -118,6 +119,25 @@ class ReceiptTests(unittest.TestCase):
             self.assertTrue(raw.closed)
             self.assertEqual(captured.getvalue().splitlines(),["NEXUS_INDEX_UNEXPECTED"])
             self.assertEqual(reasons.getvalue().splitlines(),["NEXUS_INDEX_REASON "+reason])
+
+    def test_tls_trace_is_finite_and_does_not_change_receipts(self):
+        class FakeError(ssl.SSLError):
+            reason="PRIVATE_SECRET_STRING"
+        glob=FIXTURE["trace"].__globals__
+        with tempfile.TemporaryDirectory() as folder:
+            trace=Path(folder)/"trace.log"
+            with mock.patch.dict(glob,{"_trace_file":trace,"_trace_count":0}):
+                self.assertEqual(FIXTURE["tls_trace_reason"](FakeError()),"TLS_SSL_OTHER")
+                self.assertEqual(FIXTURE["tls_trace_reason"](ssl.SSLEOFError()),"TLS_EOF")
+                FIXTURE["trace"](1,"PRIVATE_SECRET_STRING")
+                FIXTURE["trace"](2,"TLS_BEGIN")
+                FIXTURE["trace"](2,"TLS_EOF")
+                for i in range(80):FIXTURE["trace"](i,"TLS_OK")
+                lines=trace.read_text(encoding="ascii").splitlines()
+            self.assertEqual(len(lines),64)
+            self.assertTrue(lines[0].endswith(" 2 TLS_BEGIN"))
+            self.assertTrue(lines[1].endswith(" 2 TLS_EOF"))
+            self.assertNotIn("PRIVATE_SECRET_STRING","\n".join(lines))
 
     def test_reason_sidecar_is_bounded_and_never_qualifies(self):
         expected=RECEIPTS["EXPECTED"]

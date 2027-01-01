@@ -1,4 +1,4 @@
-import http.server, json, ssl, sys, threading
+import http.server, json, ssl, sys, threading, time
 from pathlib import Path
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -29,6 +29,36 @@ REASONS=("TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_OTHER","HTTP_READ_TIMEOUT",
 REASON_CAP=32
 _reason_lock=threading.Lock()
 _reason_count=0
+
+# Independent bounded, failure-only trace; strict wire/sidecar remain unchanged.
+_TRACE_CODES={"TLS_BEGIN","TLS_OK","TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_NON_SSL",
+    "TLS_SSL_OTHER","TLS_SSL_UNEXPECTED_EOF_WHILE_READING","TLS_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
+    "TLS_SSL_TLSV1_ALERT_UNKNOWN_CA","TLS_SSL_TLSV1_ALERT_INTERNAL_ERROR",
+    "TLS_SSL_TLSV1_ALERT_DECODE_ERROR","TLS_SSL_WRONG_VERSION_NUMBER","TLS_SSL_HTTP_REQUEST",
+    "TLS_SSL_NO_SHARED_CIPHER","TLS_SSL_UNSUPPORTED_PROTOCOL","TLS_SSL_NO_SUITABLE_KEY_SHARE",
+    "HTTP_normal_seed","HTTP_normal_echo","HTTP_metadata","HTTP_commit","HTTP_tree",
+    "HTTP_rejected_metadata","HTTP_revoked_metadata"}
+_trace_file=None
+_trace_start=time.monotonic()
+_trace_count=0
+_trace_lock=threading.Lock()
+def trace(attempt,code):
+    global _trace_count
+    if _trace_file is None or code not in _TRACE_CODES:return
+    with _trace_lock:
+        if _trace_count>=64:return
+        _trace_count+=1
+        elapsed=min(600000, int((time.monotonic()-_trace_start)*1000))
+        try:
+            with _trace_file.open("a",encoding="ascii") as out:
+                out.write(f"NEXUS_INDEX_TLS_TRACE {elapsed} {min(attempt,64)} {code}\n")
+        except OSError:pass # This does not change the strict receipt.
+def tls_trace_reason(error):
+    reason=tls_reason(error)
+    if reason!="TLS_OTHER":return reason
+    if not isinstance(error,ssl.SSLError):return "TLS_NON_SSL"
+    code="TLS_SSL_"+str(error.reason)
+    return code if code in _TRACE_CODES else "TLS_SSL_OTHER"
 
 def unexpected(reason):
     global _reason_count
@@ -71,6 +101,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             return
         normal=self.path in NORMAL
         phase, value = NORMAL[self.path] if normal else DOCUMENTS[self.path]
+        trace(getattr(getattr(self,'connection',None),'_qa_attempt',0),'HTTP_'+phase)
         wire=f"NEXUS_INDEX_WIRE {phase} cookie={int('Cookie' in self.headers)} authorization={int('Authorization' in self.headers)} proxy_authorization={int('Proxy-Authorization' in self.headers)}"
         if normal:
             wire+=f" sentinel={int('nexus_normal_fixture=1' in self.headers.get('Cookie','').split('; '))}"
@@ -97,13 +128,21 @@ class ClosedFixtureServer(http.server.ThreadingHTTPServer):
     timeout=0.25
     def __init__(self,address,handler,context):
         self.tls_context=context
+        self._qa_attempt=0
         super().__init__(address,handler)
     def get_request(self):
         raw,address=super().get_request()
+        self._qa_attempt+=1
+        attempt=self._qa_attempt
+        trace(attempt,"TLS_BEGIN")
         try:
             raw.settimeout(3)
-            return self.tls_context.wrap_socket(raw,server_side=True),address
+            wrapped=self.tls_context.wrap_socket(raw,server_side=True)
+            wrapped._qa_attempt=attempt
+            trace(attempt,"TLS_OK")
+            return wrapped,address
         except OSError as error:
+            trace(attempt,tls_trace_reason(error))
             raw.close()
             unexpected(tls_reason(error))
             raise
@@ -116,6 +155,9 @@ if __name__=="__main__":
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(sys.argv[1],sys.argv[2])
     stop=Path(sys.argv[3])
+    if len(sys.argv)==5:
+        _trace_file=Path(sys.argv[4])
+        if _trace_file.exists():raise SystemExit(2)
     if stop.exists():raise SystemExit(2)
     with ClosedFixtureServer(("127.0.0.1",443),Fixture,context) as server:
         print("NEXUS_INDEX_FIXTURE_READY",flush=True)

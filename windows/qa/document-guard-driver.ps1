@@ -125,6 +125,21 @@ public static class SavedSitesSmoke {
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr h,int index);
+    public static IntPtr Parent(IntPtr h) { return GetParent(h); }
+    public static IntPtr Popup(uint pid,IntPtr browser) {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h,IntPtr _) {
+            uint owner;
+            GetWindowThreadProcessId(h,out owner);
+            if(h==browser||owner!=pid||!IsWindowVisible(h)||(GetWindowLong(h,-16)&unchecked((int)0x80000000))==0) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if(!cls.ToString().StartsWith("WindowsForms10.Window",StringComparison.Ordinal)) return true;
+            found=h; return false;
+        },IntPtr.Zero);
+        return found;
+    }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int cap);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextOut(IntPtr h,uint msg,UIntPtr w,StringBuilder s,uint flags,uint ms,out UIntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr TextIn(IntPtr h,uint msg,UIntPtr w,string s,uint flags,uint ms,out UIntPtr result);
@@ -279,6 +294,155 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://example.net/landing'
     No-Star 'address typed before loading'
     Open-Source
+    # Native page tools use the already approved closed TLS landing page.
+    # The fixture has exactly three visible AKFINDTOKEN occurrences. No
+    # discovery, external site variability or additional requests are needed.
+    $pageToolsAddress=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    $pageToolsRequests=@((Get-Content (Join-Path $Root 'fixture.log')) |
+        Where-Object { $_ -ceq 'APPROVED /landing' }).Count
+    function Focus-PageControl([IntPtr]$handle,[string]$stage) {
+        $null=Wait-Until {
+            try {
+                [Windows.Automation.AutomationElement]::FromHandle($handle).SetFocus()
+                $focus=[Windows.Automation.AutomationElement]::FocusedElement
+                $focus -and [IntPtr]$focus.Current.NativeWindowHandle -eq $handle
+            } catch [Windows.Automation.ElementNotAvailableException] { $false }
+              catch [System.InvalidOperationException] { $false }
+        } $stage
+    }
+    function Expect-PageMenuFocus([string]$name) {
+        $nameCond=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,$name)
+        $null=Wait-Until {
+            $focus=[Windows.Automation.AutomationElement]::FocusedElement
+            if ($focus -and $focus.Current.ProcessId -eq $p.Id -and $focus.Current.Name -ceq $name) { return $true }
+            $popup=[SavedSitesSmoke]::Popup($p.Id,$browser)
+            if ($popup -eq [IntPtr]::Zero) { return $false }
+            try {
+                $node=[Windows.Automation.AutomationElement]::FromHandle($popup)
+                $item=$node.FindFirst([Windows.Automation.TreeScope]::Descendants,$nameCond)
+                $item -and $item.Current.Name -ceq $name -and $item.Current.HasKeyboardFocus
+            } catch [Windows.Automation.ElementNotAvailableException] { $false }
+        } ('actual page menu focus ' + $name)
+    }
+    function Open-PageToolsMenu([int]$down,[string]$name) {
+        $menu=Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','⋮') } 'main page menu'
+        Focus-PageControl $menu 'menu keyboard focus'
+        [System.Windows.Forms.SendKeys]::SendWait(' ')
+        $popup=Wait-Until { [SavedSitesSmoke]::Popup($p.Id,$browser) } 'real same-process native page menu popup'
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        Expect-PageMenuFocus 'Aspetto'
+        if ($name -ceq 'Trova nella pagina') {
+            $popupNode=[Windows.Automation.AutomationElement]::FromHandle($popup)
+            $nodes=$popupNode.FindAll([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.Condition]::TrueCondition)
+            $find=$nodes | Where-Object { $_.Current.Name.StartsWith('Trova nella pagina',[StringComparison]::Ordinal) } | Select-Object -First 1
+            if (!$find) { throw 'Find capability command not exposed in native menu' }
+            $help=$find.Current.HelpText
+            Mark ('FIND_NATIVE_CAPABILITY name=' + $find.Current.Name + ' enabled=' + $find.Current.IsEnabled + ' detail=' + $help)
+            if (!$find.Current.IsEnabled) { throw 'Find capability unavailable on actual WebView2 runtime' }
+        }
+        for($i=0;$i -lt $down;$i++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}') }
+        Expect-PageMenuFocus $name
+    }
+    function Find-PageInput {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $name=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,'Testo da trovare nella pagina')
+        $found=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$name)
+        if ($found -and !$found.Current.IsOffscreen -and $found.Current.NativeWindowHandle) {
+            return [IntPtr]$found.Current.NativeWindowHandle
+        }
+        return [IntPtr]::Zero
+    }
+    function Expect-PageFindCount([IntPtr]$inputHandle,[IntPtr]$resultHandle,[string]$caption,[string]$stage) {
+        try {
+            $null=Wait-Until { [SavedSitesSmoke]::Text($resultHandle) -ceq $caption } $stage
+        } catch {
+            $button=[SavedSitesSmoke]::Child([SavedSitesSmoke]::Parent($inputHandle),'BUTTON','Trova')
+            Mark ('FIND_NATIVE_OBSERVED result=' + [SavedSitesSmoke]::Text($resultHandle) +
+                ' input=' + [SavedSitesSmoke]::Text($inputHandle) + ' buttonEnabled=' + [SavedSitesSmoke]::Enabled($button) +
+                ' processAlive=' + (!$p.HasExited))
+            throw
+        }
+    }
+    Open-PageToolsMenu 2 'Trova nella pagina'
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    $searchInput=Wait-Until { Find-PageInput } 'native find input opened by real menu'
+    $resultHandle=Wait-Until {
+        [SavedSitesSmoke]::ChildStartsWith([SavedSitesSmoke]::Parent($searchInput),'STATIC','WebView2 ')
+    } 'native result label in exact find toolbar'
+    $runtimeText=[SavedSitesSmoke]::Text($resultHandle)
+    if ($runtimeText -cnotmatch '^WebView2 (\d+\.\d+\.\d+\.\d+)$' -or ([version]$Matches[1]).Major -lt 139) { throw 'Native app runtime version is not supported' }
+    Mark ('NATIVE_FIND_EFFECTIVE_RUNTIME ' + $Matches[1])
+    Mark 'NATIVE_FIND_MENU_AND_INPUT_OPEN'
+    if (![SavedSitesSmoke]::SetText($searchInput,'AKFINDTOKEN')) { throw 'Cannot enter find term' }
+    # Actual pointer action through UIA geometry, not a synthetic parent click.
+    Hit-Link 'Cerca nel documento'
+    Expect-PageFindCount $searchInput $resultHandle 'Risultati: 1/3' 'actual exact native find count'
+    Mark 'NATIVE_FIND_FIRST_OF_THREE'
+    Hit-Link 'Risultato successivo'
+    Expect-PageFindCount $searchInput $resultHandle 'Risultati: 2/3' 'native next match'
+    Hit-Link 'Risultato precedente'
+    Expect-PageFindCount $searchInput $resultHandle 'Risultati: 1/3' 'native previous match'
+    if (![SavedSitesSmoke]::SetText($searchInput,'AKWINQANOMATCH71F4B2')) { throw 'Cannot enter unmatched term' }
+    Focus-PageControl $searchInput 'find field before Enter'
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Expect-PageFindCount $searchInput $resultHandle 'Risultati: 0/0' 'native find reports zero matches'
+    Focus-PageControl $searchInput 'find field before Escape'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $null=Wait-Until { (Find-PageInput) -eq [IntPtr]::Zero } 'find bar closes and clears'
+    Focus-PageControl $pageToolsAddress 'address before Ctrl+F'
+    [System.Windows.Forms.SendKeys]::SendWait('^f')
+    $searchInput=Wait-Until { Find-PageInput } 'Ctrl+F opens native page find'
+    if ([SavedSitesSmoke]::Text($searchInput) -cne '') { throw 'Closed find term was retained' }
+    Focus-PageControl $searchInput 'find field before close'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $null=Wait-Until { (Find-PageInput) -eq [IntPtr]::Zero } 'find closed before zoom'
+    Mark 'NATIVE_FIND_MENU_EXACT_NEXT_PREVIOUS_NO_MATCH_KEYBOARD_CLOSE'
+
+    function Fixture-LinkHeight {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $name=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,'Fixture same-site chapter')
+        for($i=0;$i -lt 40;$i++) {
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$name)
+            if ($node -and !$node.Current.IsOffscreen -and !$node.Current.BoundingRectangle.IsEmpty) {
+                return $node.Current.BoundingRectangle.Height
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw 'Closed fixture native link geometry not exposed'
+    }
+    $baseHeight=Fixture-LinkHeight
+    Open-PageToolsMenu 3 'Zoom: 100%'
+    [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}')
+    Expect-PageMenuFocus 'Ingrandisci'
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Open-PageToolsMenu 3 'Zoom: 110%'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    Focus-PageControl $pageToolsAddress 'address before zoom shortcut'
+    [System.Windows.Forms.SendKeys]::SendWait('^{ADD}')
+    Open-PageToolsMenu 3 'Zoom: 125%'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $null=Wait-Until { (Fixture-LinkHeight) -gt ($baseHeight*1.10) } 'native page geometry grows with zoom'
+    $largeHeight=Fixture-LinkHeight
+    Focus-PageControl $pageToolsAddress 'address before zoom-out shortcut'
+    [System.Windows.Forms.SendKeys]::SendWait('^{SUBTRACT}')
+    Open-PageToolsMenu 3 'Zoom: 110%'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $null=Wait-Until { (Fixture-LinkHeight) -lt $largeHeight } 'native page shrinks after zoom out'
+    Focus-PageControl $pageToolsAddress 'address before Ctrl+0'
+    [System.Windows.Forms.SendKeys]::SendWait('^0')
+    Open-PageToolsMenu 3 'Zoom: 100%'
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $null=Wait-Until { [Math]::Abs((Fixture-LinkHeight)-$baseHeight) -le 1 } 'native zoom restored initial geometry'
+    if ([SavedSitesSmoke]::Text($pageToolsAddress) -cne 'https://example.net/landing' -or
+        [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -eq [IntPtr]::Zero -or
+        @((Get-Content (Join-Path $Root 'fixture.log')) | Where-Object { $_ -ceq 'APPROVED /landing' }).Count -ne $pageToolsRequests) {
+        throw 'Page tools altered committed address/status or issued a navigation'
+    }
+    Mark 'NATIVE_PAGE_ZOOM_MENU_SHORTCUT_AND_RESET_NO_NEW_REQUEST'
     Invoke-Ui $browser '☆'
     $favoriteDialog = Window 'Preferito'
     $favoritesFile = Join-Path $data 'saved-sites-v1.txt'

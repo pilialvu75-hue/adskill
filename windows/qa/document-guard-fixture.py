@@ -203,7 +203,8 @@ fourth.addEventListener('click', event => {
         elif host == "example.net" and self.path == "/landing":
             html = """<!doctype html><title>Fixture landing</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
-<a href="/chapter">Fixture same-site chapter</a>"""
+<a href="/chapter">Fixture same-site chapter</a>
+<p>AKFINDTOKEN AKFINDTOKEN AKFINDTOKEN</p>"""
         elif host == "example.net" and self.path == "/chapter":
             html = """<!doctype html><title>Fixture chapter</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>

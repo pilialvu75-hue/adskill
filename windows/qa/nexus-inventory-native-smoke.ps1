@@ -62,7 +62,8 @@ try {
     $stagedDigest=Assert-InventoryDigest (Join-Path $root 'NexusInventoryNativeQa.exe') (Join-Path $root 'SHA256SUMS.txt')
     if ($stagedDigest -cne $sourceDigest) { throw 'Staged native QA executable differs from build receipt' }
     $stop=Join-Path $temp 'server.stop'
-    $server=Start-Process python -ArgumentList '-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
+    $traceFile=Join-Path $temp 'fixture.tls.trace'
+    $server=Start-Process python -ArgumentList '-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop,$traceFile -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
     for ($i=0;$i -lt 20;$i++) {
         if ($server.HasExited) { throw 'Closed TLS fixture exited' }
         if ((Test-Path "$temp/fixture.log") -and (Select-String -Quiet -SimpleMatch 'NEXUS_INDEX_FIXTURE_READY' "$temp/fixture.log")) { break }
@@ -96,6 +97,14 @@ try {
         }
     } catch { $cleanupFailed=$true }
     try { Stop-Reap $server } catch { $cleanupFailed=$true }
+    # Only the closed fixture's bounded finite diagnostic trace is surfaced.
+    try {
+        $trace=@(Get-Content -LiteralPath (Join-Path $temp 'fixture.tls.trace') -ErrorAction Stop)
+        $grammar='^NEXUS_INDEX_TLS_TRACE ([0-9]{1,6}) ([0-9]|[1-5][0-9]|6[0-4]) (TLS_BEGIN|TLS_OK|TLS_EOF|TLS_RESET|TLS_TIMEOUT|TLS_NON_SSL|TLS_SSL_OTHER|TLS_SSL_UNEXPECTED_EOF_WHILE_READING|TLS_SSL_SSLV3_ALERT_BAD_CERTIFICATE|TLS_SSL_TLSV1_ALERT_UNKNOWN_CA|TLS_SSL_TLSV1_ALERT_INTERNAL_ERROR|TLS_SSL_TLSV1_ALERT_DECODE_ERROR|TLS_SSL_WRONG_VERSION_NUMBER|TLS_SSL_HTTP_REQUEST|TLS_SSL_NO_SHARED_CIPHER|TLS_SSL_UNSUPPORTED_PROTOCOL|TLS_SSL_NO_SUITABLE_KEY_SHARE|HTTP_normal_seed|HTTP_normal_echo|HTTP_metadata|HTTP_commit|HTTP_tree|HTTP_rejected_metadata|HTTP_revoked_metadata)$'
+        if ($trace.Count -ge 1 -and $trace.Count -le 64 -and @($trace|Where-Object {$_ -cnotmatch $grammar}).Count -eq 0) {
+            $trace|Write-Host
+        } else {Write-Host 'NEXUS_INDEX_TLS_TRACE_UNAVAILABLE'}
+    } catch {Write-Host 'NEXUS_INDEX_TLS_TRACE_UNAVAILABLE'}
     if (!$verified) {
         try {
             $diag=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose "$temp/fixture.log" "$root/native.log" "$root/driver.status" 2>$null)
