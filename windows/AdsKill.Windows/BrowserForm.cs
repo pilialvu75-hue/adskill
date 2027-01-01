@@ -360,6 +360,8 @@ internal sealed partial class BrowserTab : UserControl
         Width = 32, Dock = DockStyle.Fill
     };
     private string? _favoriteDocument;
+    private ManualChapterDocument? _manualChapterDocument;
+    private ulong? _manualErrorNavigation;
     private readonly Button _clear = new() {
         Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false,
         Width = 28, Dock = DockStyle.Fill, Margin = Padding.Empty,
@@ -545,6 +547,7 @@ internal sealed partial class BrowserTab : UserControl
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
             if (!_applyingNavigatedAddress) {
+                _manualChapterDocument=null;
                 _addressDisplay.AddressEdited(_address.Text);
                 _ownerHistory.Cancel();
                 if(_reading?.HasRouteVerification==true)StopReading(FavoriteProgress.Stage.SourceMismatch);
@@ -558,6 +561,7 @@ internal sealed partial class BrowserTab : UserControl
         };
         VisibleChanged += (_, _) => {
             if (!Visible) {
+                _manualChapterDocument=null;
                 StopReading();
                 _externalOffer = null;
                 _ownerHistory.Cancel();
@@ -679,6 +683,7 @@ internal sealed partial class BrowserTab : UserControl
                 };
             }
             core.NavigationStarting += (_, e) => {
+                _manualChapterDocument=null;_manualErrorNavigation=null;
                 if (IsPublicAuditTab && _publicNavigationAccepted) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.NavigationRejected);
                 _gitHubFileDocument=null;_gitHubFileCandidate=null;
                 if (_publicFileRequest is { } pinned) {
@@ -829,6 +834,7 @@ internal sealed partial class BrowserTab : UserControl
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
+                if(e.IsNewDocument||_manualChapterDocument?.Address!=core.Source)_manualChapterDocument=null;
                 _ownerHistory.Cancel();
                 // DDG replaces or adds its canonical public web-mode route
                 // after the full document. Carry only the ordinary link
@@ -878,6 +884,7 @@ internal sealed partial class BrowserTab : UserControl
             // the same allowed top-level navigation, not a loaded frame.
             if (!IsPublicAuditTab) {
                 core.ContentLoading += (_, e) => {
+                    if(e.IsErrorPage)_manualErrorNavigation=e.NavigationId;
                     _normalDocument.ContentLoading(e.NavigationId,core.Source,_approvedOrigin,e.IsErrorPage);
                     _reading?.Content(e.NavigationId,core.Source,e.IsErrorPage);
                 };
@@ -924,7 +931,12 @@ internal sealed partial class BrowserTab : UserControl
                     SetNavigatedAddress(core.Source, preserveDraft: true);
                     if (!IsPublicAuditTab && normalEvidence != BrowserNormalDocument.Evidence.None) {
                         _reopenCandidate=SavedSites.Page(core.Source);
-                        if (_reopenCandidate is not null) _favoriteDocument=core.Source;
+                        if (_reopenCandidate is not null) {
+                            _favoriteDocument=core.Source;
+                            _manualChapterDocument=Visible&&_address.Text==core.Source?
+                                ManualChapterDocument.Capture(e.NavigationId,core.Source,_approvedOrigin,e.IsSuccess,normalEvidence,
+                                    errorPage:_manualErrorNavigation==e.NavigationId):null;
+                        }
                         _addressDisplay.MarkCompleted();
                         if (normalEvidence == BrowserNormalDocument.Evidence.PartialHttp)
                             _status.Text="Pagina HTTPS visibile; caricamento incompleto.";
@@ -1106,9 +1118,14 @@ internal sealed partial class BrowserTab : UserControl
         var document=_lastTopLevelNavigation;
         bool Current()=>!IsDisposed&&!Disposing&&Visible&&ReferenceEquals(core,_view.CoreWebView2)&&
             _lastTopLevelNavigation==document&&FavoriteCandidate()==page;
+        var manualDocument=_manualChapterDocument;
+        bool ManualCurrent()=>Current()&&core is not null&&manualDocument is not null&&
+            ReferenceEquals(manualDocument,_manualChapterDocument)&&
+            manualDocument.Current(_lastTopLevelNavigation,_address.Text,core.Source,_approvedOrigin,Visible,!IsPublicAuditTab);
         try {
-            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current,_readingDiagnostic.Summary);
+            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current,_readingDiagnostic.Summary,ManualCurrent);
             var choice=dialog.ShowDialog(this);
+            if(dialog.ManualPointMarked){StopReading();_readingDiagnostic.Note(FavoriteProgress.Stage.OwnerMarkedAddress);}
             if(!Current()){RefreshFavorite();return;}
             if(dialog.OpenManager) {
                 using var manager=new SavedSitesDialog();
@@ -1395,6 +1412,7 @@ internal sealed partial class BrowserTab : UserControl
         _externalOffer = null;
         _reopenCandidate = null;
         _favoriteDocument = null;
+        _manualChapterDocument=null;
         RefreshFavorite();
         _lastTopLevelNavigation = null;
         _addressDisplay.BeginDocument();

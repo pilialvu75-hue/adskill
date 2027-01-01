@@ -106,6 +106,18 @@ internal sealed class FavoriteCatalog(string favoritesPath,string labelsDirector
         if(!MatchesLocked(expected))return false;
         point=Progress.Get(expected.Original);return true;
     }
+    // The local bookmark and the opted-in series grant must both still be
+    // current, and the same exact anchor must still resolve for this address.
+    // Store.MarkAddress checks the grant revision again inside its own lock.
+    internal bool MarkAddress(Snapshot expected,FavoriteProgress.Entry expectedPoint,string page,out FavoriteProgress.Entry? next)
+    {
+        using var hold=Lock();next=null;
+        if(!MatchesLocked(expected)||expectedPoint.Original!=expected.Original||
+            !FavoriteProgress.NextWholeChapterRoute(expectedPoint.Last,page))return false;
+        var progress=Progress;
+        if(progress.AnchorFor(page)!=expected.Original||progress.Get(expected.Original)!=expectedPoint)return false;
+        next=progress.MarkAddress(expectedPoint,page);return next is not null;
+    }
     internal bool ChangeProgress(Snapshot expected,FavoriteProgress.Entry? expectedPoint,
         ProgressAction action,out FavoriteProgress.Entry? next)
     {

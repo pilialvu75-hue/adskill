@@ -12,8 +12,9 @@ internal sealed class BookmarkBubble : Form
     internal FavoriteProgress.Entry? ActivatedCurrentProgress {get;private set;}
     internal FavoriteProgress.Entry? SelectedProgressEntry {get;private set;}
     internal bool OpenManager {get;private set;}
+    internal bool ManualPointMarked {get;private set;}
 
-    internal BookmarkBubble(string page, Rectangle anchor, Func<bool> current,Func<string> readingDiagnostic)
+    internal BookmarkBubble(string page, Rectangle anchor, Func<bool> current,Func<string> readingDiagnostic,Func<bool> manualCurrent)
     {
         Text="Preferito";
         FormBorderStyle=FormBorderStyle.FixedToolWindow;
@@ -44,6 +45,9 @@ internal sealed class BookmarkBubble : Form
         var remember=Button("Ricorda avanzamento");var resume=Button("Riprendi lettura");
         var reset=Button("Azzera avanzamento");var openOriginal=Button("Apri originale");
         readingButtons.Controls.AddRange([remember,resume,reset,openOriginal]);
+        var markAddress=Button("Ricorda questo indirizzo capitolo");
+        markAddress.Visible=false;markAddress.AccessibleName="Ricorda questo indirizzo capitolo";
+        root.Controls.Add(markAddress);
         var diagnostic=Button("Diagnostica lettura");
         diagnostic.Click+=(_,_)=>MessageBox.Show(this,readingDiagnostic(),"Diagnostica lettura",
             MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -53,7 +57,7 @@ internal sealed class BookmarkBubble : Form
         {
             if(current())return true;
             status.Text="La pagina è cambiata. Riapri la stellina.";
-            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=false;
+            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;
             return false;
         }
         void Run(Action action)
@@ -65,7 +69,7 @@ internal sealed class BookmarkBubble : Form
         void Stale()
         {
             status.Text="Il preferito è cambiato. Riapri la stellina.";
-            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=false;
+            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;
         }
         bool Point(out FavoriteProgress.Entry? point)
         {
@@ -79,14 +83,16 @@ internal sealed class BookmarkBubble : Form
             if(!Point(out var point))return;
             bool exists=snapshot is not null;
             heading.Text=!exists?"Nuovo preferito":point is null?"Preferito salvato":
-                "Capitolo ricordato: "+new Uri(point.Last).AbsolutePath.TrimEnd('/').Split('/').Last();
+                (point.Manual?"Indirizzo segnato a mano: ":"Capitolo ricordato: ")+new Uri(point.Last).AbsolutePath.TrimEnd('/').Split('/').Last();
             remove.Enabled=exists;remember.Enabled=exists&&FavoriteProgress.Supported(original);
             remember.Text=point is null?"Ricorda avanzamento":"Disattiva avanzamento";
             resume.Enabled=reset.Enabled=openOriginal.Enabled=point is not null;
             bool reader=FavoriteProgress.Supported(original)&&exists;
             readingButtons.Visible=reader;
             diagnostic.Visible=reader;
-            ClientSize=new(420,reader?352:240);Place();
+            bool canMark=reader&&point is not null&&FavoriteProgress.NextWholeChapterRoute(point.Last,page)&&manualCurrent();
+            markAddress.Visible=markAddress.Enabled=canMark;
+            ClientSize=new(420,reader?(canMark?390:352):240);Place();
         }
         bool Confirm(string message)=>MessageBox.Show(this,message,"Avanzamento lettura",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes&&StillCurrent();
@@ -134,10 +140,20 @@ internal sealed class BookmarkBubble : Form
             if(!catalog.ChangeProgress(snapshot,point,FavoriteCatalog.ProgressAction.Reset,out _)){Stale();return;}
             ActivatedCurrentProgress=null;Refresh();
         });
+        markAddress.Click+=(_,_)=>Run(()=>{
+            if(snapshot is null||!manualCurrent()||!Point(out var point)||point is null||
+                !FavoriteProgress.NextWholeChapterRoute(point.Last,page))return;
+            if(!Confirm("Ricordare questo indirizzo capitolo come segnalibro locale?\r\n\r\n"+page+
+                "\r\n\r\nNon verifica il contenuto o la lettura; non ricarica la pagina. L'indirizzo originale resta invariato.")||
+                !manualCurrent())return;
+            if(!catalog.MarkAddress(snapshot,point,page,out _)){Stale();return;}
+            ActivatedCurrentProgress=null;ManualPointMarked=true;Refresh();
+            status.Text="Indirizzo capitolo segnato a mano.";
+        });
         resume.Click+=(_,_)=>Run(()=>Open(true));openOriginal.Click+=(_,_)=>Run(()=>Open(false));
         more.Click+=(_,_)=>{OpenManager=true;DialogResult=DialogResult.Cancel;};
         try{name.Text=snapshot?.Name??"";Refresh();}
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException){status.Text="Metadati locali non disponibili.";remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=false;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){status.Text="Metadati locali non disponibili.";remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;}
         void Place() {
             // Place below the star if possible, otherwise above; clamp to the
             // working monitor, never spill off-screen.

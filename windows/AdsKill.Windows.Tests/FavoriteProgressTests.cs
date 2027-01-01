@@ -245,6 +245,58 @@ internal static class FavoriteProgressTests
             verify(candidate.Complete(40,second,true,true,1200)&&candidateStore.Get(first)?.Last==second&&
                 File.ReadAllText(candidateSaved).Trim()==first&&!candidate.HasRouteVerification,
                 "only explicit owner CTA plus full exact reload writes progress and preserves original");
+            // Manual address marking is local-only, strict adjacent bare
+            // chapter grammar; no session or native GET is inferred.
+            var manualGrant=candidateStore.Reset(first)!;
+            foreach(var bad in new[]{third,other,second+"?reader=1",second+"#reader",
+                second.Replace("manhuaplus.com","www.manhuaplus.com")})
+                verify(candidateStore.MarkAddress(manualGrant,bad) is null&&candidateStore.Get(first)==manualGrant,
+                    "manual marker refuses skip, another series/origin, query or fragment");
+            var marked=candidateStore.MarkAddress(manualGrant,second)!;
+            verify(marked.Manual&&marked.Last==second&&marked.Revision!=manualGrant.Revision&&
+                candidateStore.Get(first)==marked&&candidateStore.MarkAddress(manualGrant,second) is null&&
+                File.ReadAllText(candidateSaved).Trim()==first,"manual local address stores distinct flag and exact revision, original untouched");
+            var verified=candidateStore.Advance(marked,third)!;
+            verify(!verified.Manual&&verified.Last==third&&candidateStore.Get(first)==verified,
+                "verified subsequent progress clears manual provenance");
+            manualGrant=candidateStore.Reset(first)!;
+            marked=candidateStore.MarkAddress(manualGrant,second)!;
+            var resetManual=candidateStore.Reset(first)!;
+            verify(!resetManual.Manual&&resetManual.Last==first&&candidateStore.Get(first)==resetManual&&
+                candidateStore.MarkAddress(marked,third) is null,"existing reset undoes manual marker and invalidates revision");
+            candidateStore.Disable(first);
+            verify(candidateStore.MarkAddress(resetManual,second) is null&&candidateStore.Get(first) is null,
+                "disabled grant cannot be manually marked");
+            const string origin="https://manhuaplus.com";
+            var normalDoc=new BrowserNormalDocument();
+            normalDoc.Begin(100,second,origin,false);
+            verify(normalDoc.Complete(100,second,origin,true,200,false)==BrowserNormalDocument.Evidence.FullHttp,
+                "seed exact normal document for cached receipt");
+            normalDoc.Begin(101,second,origin,true);
+            var known=normalDoc.Complete(101,second,origin,true,304,false);
+            var manualDocument=ManualChapterDocument.Capture(101,second,origin,true,known);
+            verify(known==BrowserNormalDocument.Evidence.KnownHistory&&manualDocument is not null&&
+                manualDocument.Current(101,second,second,origin,true,true),
+                "exact native known-history successful 304 may offer local-only address marker");
+            verify(ManualChapterDocument.Capture(102,second,origin,true,BrowserNormalDocument.Evidence.FullHttp) is not null,
+                "exact successful full normal document may offer manual address marker");
+            foreach(var evidence in new[]{BrowserNormalDocument.Evidence.None,BrowserNormalDocument.Evidence.PartialHttp})
+                verify(ManualChapterDocument.Capture(101,second,origin,true,evidence) is null,
+                    "partial/no receipt or same-document route cannot offer manual mark");
+            verify(ManualChapterDocument.Capture(101,second,origin,false,known) is null&&
+                ManualChapterDocument.Capture(101,second,origin,false,BrowserNormalDocument.Evidence.FullHttp) is null&&
+                ManualChapterDocument.Capture(101,second,origin,true,BrowserNormalDocument.Evidence.FullHttp,errorPage:true) is null&&
+                ManualChapterDocument.Capture(101,second+"?reader=1",origin,true,known) is null&&
+                ManualChapterDocument.Capture(101,second+"#reader",origin,true,known) is null&&
+                ManualChapterDocument.Capture(101,second,"https://www.manhuaplus.com",true,known) is null,
+                "failed/error page, query, fragment and wrong origin cannot nominate address");
+            verify(!manualDocument!.Current(102,second,second,origin,true,true)&&
+                !manualDocument.Current(101,"draft",second,origin,true,true)&&
+                !manualDocument.Current(101,second,third,origin,true,true)&&
+                !manualDocument.Current(101,second,second,"https://www.manhuaplus.com",true,true)&&
+                !manualDocument.Current(101,second,second,origin,false,true)&&
+                !manualDocument.Current(101,second,second,origin,true,false),
+                "manual confirmation requires same navigation, exact displayed/current address, origin, foreground and ordinary tab");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
             fail.DocumentRequest(third,"GET",true);fail.Content(11,third,false);fail.Dom(11,third);

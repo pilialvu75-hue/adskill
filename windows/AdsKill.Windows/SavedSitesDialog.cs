@@ -65,7 +65,7 @@ internal sealed class SavedSitesDialog : Form
                 remember.Enabled=true;
                 if(state is null) {readingStatus.Text="Avanzamento capitoli disattivato.";return;}
                 remember.Text="Disattiva avanzamento";resume.Enabled=reset.Enabled=originalButton.Enabled=true;
-                readingStatus.Text="Avanzamento locale: "+new Uri(state.Last).AbsolutePath.Split('/').Where(x=>x.Length!=0).Last()+
+                readingStatus.Text=(state.Manual?"Indirizzo segnato a mano: ":"Avanzamento locale: ")+new Uri(state.Last).AbsolutePath.Split('/').Where(x=>x.Length!=0).Last()+
                     ". Indirizzo originale invariato.";
             } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {
                 readingStatus.Text="Avanzamento locale non disponibile.";
