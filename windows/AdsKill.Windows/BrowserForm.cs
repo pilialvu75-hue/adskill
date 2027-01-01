@@ -6,9 +6,16 @@ namespace AdsKill.Windows;
 internal sealed class BrowserForm : Form
 {
     private const int MaxTabs = 8;
+    private readonly Panel _tabHost = new() { Dock = DockStyle.Fill };
     private readonly TabControl _tabs = new() {
-        Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
+        Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true,
+        SizeMode = TabSizeMode.Fixed, TabIndex=0
     };
+    private readonly Button _newTab = new() {
+        Text = "+", AccessibleName = "Nuova scheda", AccessibleDescription = "Apri una nuova scheda (Ctrl+T)",
+        Width = 32, Visible=false, TabIndex=1
+    };
+    private bool _layingOutTabStrip;
     private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
     private readonly Button _reopen = new() {
@@ -50,7 +57,16 @@ internal sealed class BrowserForm : Form
         // existing settings shortcut needs more room.
         actions.Controls.Add(_menuButton);
         actions.Controls.Add(_settings);
-        Controls.Add(_tabs);
+        // One real native button on the existing header. No fake tab page
+        // or owner-drawn hit testing; the WebView/content remains Dock=Fill.
+        _tabHost.Controls.Add(_tabs);
+        _tabHost.Controls.Add(_newTab);
+        _newTab.BringToFront();
+        var chrome=BrowserChromePalette.Select(BrowserAppearance.NativeDarkAtStartup,
+            BrowserAppearance.HighContrastAtStartup,BrowserChromePalette.System());
+        BrowserTab.StyleGlyph(_newTab,chrome.ButtonBack,chrome.ButtonText,chrome.ButtonHover,chrome.ButtonPressed,chrome.Border,true);
+        _newTab.Click+=(_,_)=>AddTab();
+        Controls.Add(_tabHost);
         Controls.Add(actions);
         _homeButton.Click += (_, _) => ShowHome();
         _close.Click += (_, _) => CloseTab();
@@ -90,6 +106,10 @@ internal sealed class BrowserForm : Form
         _nexus.Click += (_, _) => OpenNexus();
         FormClosed += (_, _) => { _browserMenu.Dispose(); _nexusGroup.Clear(); _nexusIds.Clear(); };
         _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
+        _tabs.HandleCreated+=(_,_)=>LayoutTabStrip();
+        _tabs.SizeChanged+=(_,_)=>LayoutTabStrip();
+        _tabs.FontChanged+=(_,_)=>LayoutTabStrip();
+        _tabs.DpiChangedAfterParent+=(_,_)=>LayoutTabStrip();
         AddTab(selectedPage,progressAnchor:progressAnchor);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
     }
@@ -100,12 +120,59 @@ internal sealed class BrowserForm : Form
         _browserMenu.Show(_menuButton, new Point(0, _menuButton.Height));
     }
 
+    // WinForms' fixed native item width lets the last tab and the separate
+    // accessible button share one real header at every supported size.
+    // Reserve room before adding a tab so the native strip need not scroll.
+    // Full titles remain in TabPage.Text/AccessibleName and its tooltip.
+    private void LayoutTabStrip(int? prospectiveCount=null)
+    {
+        if(_layingOutTabStrip||IsDisposed||Disposing||!_tabs.IsHandleCreated||
+            _tabs.TabCount==0||_tabs.ClientSize.Width<=0)return;
+        _layingOutTabStrip=true;
+        try {
+            int Scale(int value)=>Math.Max(1,(int)Math.Round(value*_tabs.DeviceDpi/96.0));
+            int width=_tabs.ClientSize.Width, count=prospectiveCount??_tabs.TabCount;
+            int buttonWidth=Scale(32), gap=Scale(4), reserve=Scale(14);
+            int desired=Scale(84);
+            foreach(TabPage page in _tabs.TabPages)
+                desired=Math.Max(desired,TextRenderer.MeasureText(page.Text,_tabs.Font,Size.Empty,
+                    TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width+Scale(20));
+            if(prospectiveCount is not null)
+                desired=Math.Max(desired,TextRenderer.MeasureText("Nuova scheda",_tabs.Font,Size.Empty,
+                    TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width+Scale(20));
+            desired=Math.Min(desired,Scale(180));
+            int itemWidth=Math.Max(1,Math.Min(desired,(width-buttonWidth-reserve)/count));
+            int height=Math.Max(Scale(24),TextRenderer.MeasureText("Hg",_tabs.Font).Height+Scale(5));
+            Rectangle last=Rectangle.Empty;
+            // Use the native rectangles, not an assumed tab-pixel sum. A
+            // selected themed tab may include a non-client edge expansion.
+            for(int pass=0;pass<3;pass++) {
+                var size=new Size(itemWidth,height);
+                if(_tabs.ItemSize!=size)_tabs.ItemSize=size;
+                last=_tabs.GetTabRect(_tabs.TabCount-1);
+                int excess=last.Right+gap+buttonWidth-width;
+                if(excess<=0)break;
+                itemWidth=Math.Max(1,itemWidth-(excess/count+1));
+            }
+            int top=Math.Max(0,last.Top),buttonHeight=last.Bottom-top;
+            // During creation/disposal or a transient zero-size layout, do
+            // not place a clickable rectangle over a tab or page. Size and
+            // handle events place it as soon as the real header is available.
+            if(last.IsEmpty||last.Left<0||last.Right+gap+buttonWidth>width||buttonHeight<=0) {
+                _newTab.Visible=false;return;
+            }
+            _newTab.Bounds=new Rectangle(_tabs.Left+last.Right+gap,_tabs.Top+top,buttonWidth,buttonHeight);
+            _newTab.Visible=true;
+        } finally {_layingOutTabStrip=false;}
+    }
+
     private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
         _nexusIds.Add(page, checked(++_nextNexusId));
         MountTab(page, savedPage, confirmedExternal, publicFile,progressAnchor);
+        LayoutTabStrip(_tabs.TabCount+1);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
         ActivateTab();
@@ -122,14 +189,12 @@ internal sealed class BrowserForm : Form
             }
             AddTab(target, confirmedExternal: true);
         };
-        browser.NewTabRequested += () => {
-            if (_tabs.SelectedTab == page && !page.IsDisposed) AddTab();
-        };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
                 page.Text = value;
                 page.ToolTipText = value;
                 page.AccessibleName = value;
+                LayoutTabStrip();
             }
         };
         page.Controls.Add(browser);
@@ -316,9 +381,8 @@ internal sealed class BrowserForm : Form
     {
         _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
         _count.AccessibleName = _count.Text;
-        foreach (var tabPage in _tabs.TabPages.Cast<TabPage>())
-            if (tabPage.Controls.Count > 0 && tabPage.Controls[0] is BrowserTab tab)
-                tab.SetNewTabAvailable(_tabs.TabCount < MaxTabs);
+        _newTab.Enabled = _newTab.TabStop = _tabs.TabCount < MaxTabs;
+        LayoutTabStrip();
         _close.Enabled = _tabs.TabCount != 0;
         _reopen.Enabled = _tabs.TabCount < MaxTabs && _recentClosedPage is not null;
         if (_ready && _tabs.SelectedTab is { Controls.Count: > 0 } page && page.Controls[0] is BrowserTab browser) browser.Activate();
@@ -366,10 +430,6 @@ internal sealed partial class BrowserTab : UserControl
         Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false,
         Width = 28, Dock = DockStyle.Fill, Margin = Padding.Empty,
         FlatStyle = FlatStyle.Flat
-    };
-    private readonly Button _newTab = new() {
-        Text = "+", AccessibleName = "Nuova scheda", AccessibleDescription = "Apri una nuova scheda (Ctrl+T)",
-        Width = 32, Dock = DockStyle.Fill
     };
     private readonly FlowLayoutPanel _home = new() {
         Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
@@ -438,10 +498,7 @@ internal sealed partial class BrowserTab : UserControl
     }
     internal event Action<string>? TitleChanged;
     internal event Action<string>? OpenConfirmedPage;
-    internal event Action? NewTabRequested;
-    internal void SetNewTabAvailable(bool available) => _newTab.Enabled = available;
-
-    private static void StyleGlyph(Button button, Color background, Color foreground,
+    internal static void StyleGlyph(Button button, Color background, Color foreground,
         Color hover, Color pressed, Color border, bool framed)
     {
         button.FlatStyle = FlatStyle.Flat;
@@ -473,12 +530,12 @@ internal sealed partial class BrowserTab : UserControl
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
             : SavedSites.Page(selectedPage);
         _selectedProgressAnchor = !confirmedExternal && publicFile is null ? progressAnchor : null;
-        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 7, RowCount = 1 };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 6, RowCount = 1 };
         // Keep the sole native row inside the visible toolbar. The default
         // implicit AutoSize row can outgrow a fixed-height TableLayoutPanel,
         // clipping centered glyphs while their HWND remains enabled.
         bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 6; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
@@ -509,13 +566,11 @@ internal sealed partial class BrowserTab : UserControl
         _address.Margin = new Padding(6, 0, 3, 0);
         StyleGlyph(_clear, chrome.FieldBack, chrome.FieldText, chrome.FieldHover, chrome.FieldPressed, chrome.Border, false);
         StyleGlyph(_favorite, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
-        StyleGlyph(_newTab, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
         addressBox.Controls.Add(_address, 0, 0);
         addressBox.Controls.Add(_clear, 1, 0);
         bar.Controls.Add(addressBox, 3, 0);
         bar.Controls.Add(_favorite, 4, 0);
         bar.Controls.Add(_open, 5, 0);
-        bar.Controls.Add(_newTab, 6, 0);
         var content = new Panel { Dock = DockStyle.Fill };
         var headline = new Label { Text = "ADS Kill", AutoSize = true, Margin = new(3, 3, 3, 4) };
         headline.Font = new Font(Font.FontFamily, 21, FontStyle.Bold);
@@ -542,7 +597,6 @@ internal sealed partial class BrowserTab : UserControl
             _readingActionTimer.Tick+=(_,_)=>RefreshReadingAction();
         }
         Disposed+=(_,_)=>_readingActionTimer.Dispose();
-        _newTab.Click += (_, _) => NewTabRequested?.Invoke();
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
