@@ -21,6 +21,13 @@ internal sealed class BookmarkNames(string labelsDirectory)
                 UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)return null;
         return title;
     }
+    internal static string CropTileLabel(string label)
+    {
+        if(label.Length<=48)return label;
+        int cut=47;
+        if(char.IsHighSurrogate(label[cut-1])&&char.IsLowSurrogate(label[cut]))cut--;
+        return label[..cut]+"…";
+    }
     private string PathFor(string original,string suffix)=>Path.Combine(labelsDirectory,
         Convert.ToHexString(SHA256.HashData(StrictUtf8.GetBytes(original)))+suffix);
     private static string? Read(string file,int limit)

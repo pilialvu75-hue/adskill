@@ -1625,15 +1625,34 @@ Add-Type -TypeDefinition $native
     $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
     $browser=Window 'ADS Kill — Navigazione HTTPS'
     $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh normal app initialized'
-    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture' -or
-       [SavedSitesSmoke]::Child($browser,'BUTTON','AT&T fixture · example.net') -eq [IntPtr]::Zero){
-        throw 'Named ordinary bookmark missing after cold restart'
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){
+        throw 'Named ordinary bookmark file content changed after cold restart'
     }
-    $namedTile=[SavedSitesSmoke]::Child($browser,'BUTTON','AT&T fixture · example.net')
+    # Apri becomes enabled before RefreshHome mounts the shortcut controls.
+    # Require the actual visible native tile and exact accessible Name; do
+    # not assume that observing the first enabled button proves Home is ready.
+    $namedCondition=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Apri preferito: AT&T fixture · example.net')
+    try {
+        $namedTile=Wait-Until {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$namedCondition)
+            if($node -and !$node.Current.IsOffscreen){[IntPtr]$node.Current.NativeWindowHandle}else{[IntPtr]::Zero}
+        } 'visible exact named Home tile after cold restart'
+    } catch {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $buttons=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        foreach($node in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$buttons)) {
+            if(!$node.Current.IsOffscreen){Mark ('NAMED_HOME_NATIVE_BUTTON '+$node.Current.Name+' | '+[SavedSitesSmoke]::Text([IntPtr]$node.Current.NativeWindowHandle))}
+        }
+        throw
+    }
     $namedNode=[Windows.Automation.AutomationElement]::FromHandle($namedTile)
     if($namedNode.Current.Name -cne 'Apri preferito: AT&T fixture · example.net' -or
+       [SavedSitesSmoke]::Text($namedTile) -cne 'AT&T fixture · example.net' -or
        ![string]::IsNullOrEmpty($namedNode.Current.AccessKey)){
-        throw 'Literal ampersand in bookmark label changed UIA name or became mnemonic'
+        throw ('Literal ampersand in bookmark label changed UIA name/caption or became mnemonic: '+
+            $namedNode.Current.Name+' | '+[SavedSitesSmoke]::Text($namedTile)+' | '+$namedNode.Current.AccessKey)
     }
     Mark 'BOOKMARK_TITLE_COLD_HOME_PRESERVED'
     Mark 'BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC'

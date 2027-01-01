@@ -1034,7 +1034,7 @@ internal sealed partial class BrowserTab : UserControl
             var uri = new Uri(page);
             var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
             if(item.Name is {} name)label=name+" · "+uri.IdnHost;
-            if (label.Length > 48) label = label[..47] + "…";
+            label=BookmarkNames.CropTileLabel(label);
             var tile = new Button {
                 Text = label, UseMnemonic=false, AccessibleName = "Apri preferito: " + label, AccessibleDescription=page,
                 AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled

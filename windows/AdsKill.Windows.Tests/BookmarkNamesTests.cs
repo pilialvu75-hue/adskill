@@ -49,6 +49,9 @@ internal static class BookmarkNamesTests
                 "title metadata does not admit sensitive or noncanonical address");
             verify(BookmarkNames.Normalize("AT&T")=="AT&T"&&BookmarkNames.Normalize("🙂")=="🙂",
                 "literal ampersand and legitimate supplementary Unicode remain accepted");
+            verify(BookmarkNames.CropTileLabel(new string('x',46)+"🙂tail")==new string('x',46)+"…"&&
+                BookmarkNames.CropTileLabel(new string('x',45)+"🙂tail")==new string('x',45)+"🙂…",
+                "Home tile truncation never splits a supplementary Unicode scalar");
         } finally {Directory.Delete(dir,true);}
     }
 }
