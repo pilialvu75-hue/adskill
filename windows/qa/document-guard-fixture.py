@@ -294,6 +294,26 @@ document.getElementById('changed').onclick=(e)=>{
                 return
             print("SPA_READING_955_WIRE",flush=True)
             html="<html><title>Synthetic full chapter 955</title><p>Fixture full SPA chapter 955</p></html>"
+        elif host=="example.net" and self.path=="/manga/spa-proof-series/chapter-14/":
+            print("SPA_SEPARATE_14_WIRE",flush=True)
+            html="""<!doctype html><title>Synthetic separate chapter 14</title>
+<style>body{font:22px sans-serif} a{display:block;height:42px}</style>
+<p>Fixture separate chapter 14</p>
+<a id="stale" href="/manga/spa-proof-series/chapter-14/?stale=1">Fixture delayed separate route</a>
+<script>
+document.getElementById('stale').onclick=e=>{
+  e.preventDefault();
+  const link=e.currentTarget;
+  setTimeout(()=>{
+    history.pushState({},'','/manga/spa-proof-series/chapter-14/?stale=1');
+    document.title='Synthetic changed separate route';
+    link.textContent='Fixture changed separate route visible';
+  },3000);
+};
+</script>"""
+        elif host=="example.net" and self.path=="/manga/spa-proof-series/chapter-25/":
+            print("SPA_SEPARATE_25_WIRE",flush=True)
+            html="<html><title>Synthetic separate chapter 25</title><p>Fixture separate chapter 25</p></html>"
         elif host=="example.net" and self.path.startswith("/manga/spa-proof-series/"):
             print("SPA_READING_UNAPPROVED_HTTP",flush=True)
             self.send_error(409)

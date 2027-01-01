@@ -195,12 +195,18 @@ try {
         'SPA_TIMER_THEN_EXPLICIT_CTA_ONE_GET_ADVANCE','SPA_PAGE_CLICK_FULL_GET_NO_WRITE','SPA_CHANGED_QUERY_CANDIDATE_FULL_GET_NO_WRITE',
         'SPA_MANUAL_MARK_DEFAULT_NO_CANCEL_NO_WRITE_NO_HTTP','SPA_MANUAL_MARK_EXPLICIT_LOCAL_NO_HTTP_ORIGINAL_UNCHANGED',
         'SPA_MANUAL_MARK_EXISTING_RESET_CLEARS_PROVENANCE',
+        'SPA_SEPARATE_FAR_ALIAS_EXACT_URL_CANCEL_NO_WRITE','SPA_SEPARATE_STALE_ROUTE_REFUSED_NO_WRITE',
+        'SPA_SEPARATE_FAR_CURRENT_EXACT_SAVE_NO_HTTP_PRIOR_UNCHANGED','SPA_SEPARATE_EXACT_14_EXPLICIT_GRANT_PRIOR_UNCHANGED',
+        'SPA_MULTIPLE_GRANTS_AMBIGUITY_NO_SILENT_SELECTION','SPA_AMBIGUOUS_25_EXACT_SAVE_AND_EXPLICIT_GRANT_PRIOR_UNCHANGED',
+        'SPA_SEPARATE_FIXTURE_CLEANUP_PRIOR_UNCHANGED',
         'SPA_READING_FAIL_ARMED','SPA_FAILED_FULL_TARGET_NO_WRITE',
         'SPA_LAB_CLEANUP_ORIGINAL_OTHER_FAVORITES_PRESERVED')) {
         if (@($lines|Where-Object {$_ -ceq $marker}).Count -ne 1) {throw 'Missing exact SPA reading proof'}
     }
     if (@($hits|Where-Object {$_ -ceq 'SPA_READING_954_WIRE'}).Count -ne 6 -or
-        @($hits|Where-Object {$_ -ceq 'SPA_READING_955_WIRE'}).Count -ne 5 -or
+        @($hits|Where-Object {$_ -ceq 'SPA_READING_955_WIRE'}).Count -ne 6 -or
+        @($hits|Where-Object {$_ -ceq 'SPA_SEPARATE_14_WIRE'}).Count -ne 3 -or
+        @($hits|Where-Object {$_ -ceq 'SPA_SEPARATE_25_WIRE'}).Count -ne 1 -or
         @($hits|Where-Object {$_ -ceq 'SPA_READING_955_ERROR'}).Count -ne 1 -or
         $hits -ccontains 'SPA_READING_UNAPPROVED_HTTP') {throw 'Unexpected SPA reading wire receipts'}
     if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 3 -or

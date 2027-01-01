@@ -1089,14 +1089,23 @@ internal sealed partial class BrowserTab : UserControl
         if (page is not null) {
             try {
                 var store = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt"));
-                bool saved = store.Read().Contains(page, StringComparer.Ordinal);
-            if(!saved&&FavoriteProgress.Supported(page)) {
-                try {saved=ProgressStore().AnchorFor(page) is not null;}
-                catch(IOException){}catch(UnauthorizedAccessException){}
-            }
-                _favorite.Text = saved ? "★" : "☆";
-                _favorite.AccessibleName = saved ? "Gestisci pagina nei preferiti" : "Salva nei preferiti";
-                _favorite.AccessibleDescription = saved ? "Pagina salvata: apri il gestore dei preferiti" : "Salva la pagina HTTPS corrente";
+                bool exactSaved = store.Read().Contains(page, StringComparer.Ordinal);
+                bool related=false,ambiguous=false;
+                if(!exactSaved&&FavoriteProgress.Supported(page)) {
+                    try {
+                        var match=ProgressStore().ResolveAnchor(page);
+                        exactSaved=match.Kind==FavoriteProgress.Store.AnchorKind.Exact;
+                        related=match.Kind==FavoriteProgress.Store.AnchorKind.UniqueRelated;
+                        ambiguous=match.Kind==FavoriteProgress.Store.AnchorKind.Ambiguous;
+                    } catch(IOException){}catch(UnauthorizedAccessException){}
+                }
+                _favorite.Text = exactSaved||related ? "★" : "☆";
+                _favorite.AccessibleName = exactSaved ? "Gestisci pagina nei preferiti" :
+                    related ? "Gestisci preferito collegato" : "Salva nei preferiti";
+                _favorite.AccessibleDescription = exactSaved ? "Pagina salvata: apri il gestore dei preferiti" :
+                    related ? "Pagina corrente non salvata separatamente: gestisci il preferito collegato o salva questa pagina" :
+                    ambiguous ? "Più avanzamenti per questa serie, nessuno selezionato: salva questa pagina o apri Altri preferiti" :
+                    "Salva la pagina HTTPS corrente";
                 available = true;
             } catch (IOException) {
                 // Storage unavailable: never imply the page is or is not saved.

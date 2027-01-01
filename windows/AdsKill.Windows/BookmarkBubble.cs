@@ -23,15 +23,28 @@ internal sealed class BookmarkBubble : Form
         var root=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new(10)};
         Controls.Add(root);
         Label Line(string text,int height=22)=>new(){Text=text,Width=395,Height=height,AutoEllipsis=true};
-        root.Controls.Add(Line("Nome"));
         var name=new TextBox{Width=390,MaxLength=BookmarkNames.MaxTitleChars,AccessibleName="Nome del preferito",PlaceholderText="Nome facoltativo"};
-        root.Controls.Add(name);
         string files=WindowsAppData.PathFor("saved-sites-v1.txt");
         var catalog=new FavoriteCatalog(files,WindowsAppData.PathFor("favorite-labels-v1"),
             WindowsAppData.PathFor("favorite-progress-v1.json"));
         var resolved=catalog.Resolve(page);
         string original=resolved.Original;
         var snapshot=resolved.Saved;
+        bool related=snapshot is not null&&original!=page;
+        // The current page and the old reading anchor must never be confused.
+        // Saving the current URL is a separate, owner-clicked local operation.
+        var currentUrl=Line("Indirizzo pagina corrente:\r\n"+page,48);
+        currentUrl.UseMnemonic=false;currentUrl.AccessibleName="Indirizzo pagina corrente: "+page;
+        currentUrl.Visible=related;root.Controls.Add(currentUrl);
+        var separate=Button("Salva questa pagina separatamente");
+        separate.AccessibleName="Salva questa pagina separatamente";
+        separate.AccessibleDescription="Salva l'indirizzo corrente come nuovo preferito, senza cambiare l'avanzamento collegato.";
+        separate.Visible=separate.Enabled=related;root.Controls.Add(separate);
+        var ambiguity=Line("Più avanzamenti per questa serie: nessuno selezionato. Salva questa pagina o scegli Altri preferiti.",46);
+        ambiguity.Visible=resolved.Ambiguous;root.Controls.Add(ambiguity);
+        root.Controls.Add(Line(related?"Nome del preferito collegato (originale)":"Nome"));
+        if(related)name.AccessibleName="Nome del preferito collegato";
+        root.Controls.Add(name);
         var url=Line(original,34);url.UseMnemonic=false;
         url.AccessibleName="Indirizzo originale del preferito: "+original;root.Controls.Add(url);
         var heading=Line("",22);root.Controls.Add(heading);
@@ -57,7 +70,7 @@ internal sealed class BookmarkBubble : Form
         {
             if(current())return true;
             status.Text="La pagina è cambiata. Riapri la stellina.";
-            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;
+            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=separate.Enabled=false;
             return false;
         }
         void Run(Action action)
@@ -69,7 +82,7 @@ internal sealed class BookmarkBubble : Form
         void Stale()
         {
             status.Text="Il preferito è cambiato. Riapri la stellina.";
-            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;
+            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=separate.Enabled=false;
         }
         bool Point(out FavoriteProgress.Entry? point)
         {
@@ -92,7 +105,7 @@ internal sealed class BookmarkBubble : Form
             diagnostic.Visible=reader;
             bool canMark=reader&&point is not null&&FavoriteProgress.NextWholeChapterRoute(point.Last,page)&&manualCurrent();
             markAddress.Visible=markAddress.Enabled=canMark;
-            ClientSize=new(420,reader?(canMark?390:352):240);Place();
+            ClientSize=new(420,(reader?(canMark?390:352):240)+(related?84:resolved.Ambiguous?52:0));Place();
         }
         bool Confirm(string message)=>MessageBox.Show(this,message,"Avanzamento lettura",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes&&StillCurrent();
@@ -113,6 +126,16 @@ internal sealed class BookmarkBubble : Form
             if(result==FavoriteCatalog.Result.Stale){Stale();return;}
             if(result!=FavoriteCatalog.Result.Saved){status.Text="Indirizzo non valido o elenco pieno.";return;}
             DialogResult=DialogResult.OK;
+        });
+        separate.Click+=(_,_)=>Run(()=>{
+            if(!related||snapshot is null)return;
+            // Do not use the linked original's name or snapshot for the new
+            // page. This will refuse an exact page concurrently saved by
+            // another process, rather than rename/overwrite it.
+            var result=catalog.SaveOrRename(page,null,"");
+            if(result==FavoriteCatalog.Result.Stale){Stale();return;}
+            if(result!=FavoriteCatalog.Result.Saved){status.Text="Indirizzo non valido o elenco pieno.";return;}
+            ActivatedCurrentProgress=null;DialogResult=DialogResult.OK;
         });
         remove.Click+=(_,_)=>Run(()=>{
             if(snapshot is null)return;
@@ -153,7 +176,7 @@ internal sealed class BookmarkBubble : Form
         resume.Click+=(_,_)=>Run(()=>Open(true));openOriginal.Click+=(_,_)=>Run(()=>Open(false));
         more.Click+=(_,_)=>{OpenManager=true;DialogResult=DialogResult.Cancel;};
         try{name.Text=snapshot?.Name??"";Refresh();}
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException){status.Text="Metadati locali non disponibili.";remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=false;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){status.Text="Metadati locali non disponibili.";remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=markAddress.Enabled=separate.Enabled=false;}
         void Place() {
             // Place below the star if possible, otherwise above; clamp to the
             // working monitor, never spill off-screen.
