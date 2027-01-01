@@ -48,7 +48,7 @@ try {
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
 
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','COSMETIC_NATIVE_CANCEL_NO_HIDE','COSMETIC_NATIVE_HIDE_UNDO','COSMETIC_NATIVE_EXACT_CHAPTER_RECALL','COSMETIC_NATIVE_RELAUNCH_RECALL','COSMETIC_NATIVE_PROTECTED_AND_FORGET','COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','COSMETIC_NATIVE_CANCEL_NO_HIDE','COSMETIC_NATIVE_HIDE_UNDO','COSMETIC_NATIVE_EXACT_CHAPTER_RECALL','COSMETIC_NATIVE_RELAUNCH_RECALL','COSMETIC_NATIVE_PROTECTED_AND_FORGET','COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY','COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO')) {
         if ($lines -cnotcontains $marker) {throw "Missing $marker"}
     }
     if (@($hits|Where-Object {$_ -clike '*_INVALID' -or $_ -ceq 'UNAPPROVED_REQUEST'}).Count -ne 0) {throw 'Protected error/media altered, unexpected ad close click or unapproved request'}

@@ -142,6 +142,7 @@ internal static class FavoriteProgress
         NotCurrent, PendingNavigation, Redirect, NotNewDocument, Hidden,
         InitialMismatch, NoUserGesture, SourceMismatch, NotNext,
         DeniedReported, DeniedBackground, NativeNavigation, SameDocumentRoute,
+        SameDocumentFragment, SameDocumentQuery, SameDocumentPath, SameDocumentOrigin, SameDocumentOther,
         RequestEventUnavailable, ChildMatches, WrongRequestSource, WrongMethod,
         DuplicateGet, NoMatchingGet, ErrorPage, MissingContent, MissingDom,
         NotFull, ActualMismatch, CompletionNotBound, AdvanceRefused
@@ -168,6 +169,7 @@ internal static class FavoriteProgress
     {
         private Entry _entry=entry;
         private string? _committed;
+        private string? _fragmentSource;
         private sealed record Pending(ulong Id,string Target,bool Initial);
         private Pending? _pending;
         private int _gets;
@@ -175,6 +177,7 @@ internal static class FavoriteProgress
         private bool _revoked;
         internal string First=>_entry.Last;
         internal string Original=>_entry.Original;
+        internal bool HasFragmentProof=>_fragmentSource is not null;
         private bool Current()
         {
             if(_revoked)return false;
@@ -185,7 +188,7 @@ internal static class FavoriteProgress
         }
         internal void Revoke(Stage reason=Stage.NativeNavigation){
             if(!_revoked)diagnostic?.Reject(reason);
-            _revoked=true;_committed=null;_pending=null;_gets=0;_content=_dom=false;
+            _revoked=true;_committed=null;_fragmentSource=null;_pending=null;_gets=0;_content=_dom=false;
         }
         private bool Refuse(Stage reason){Revoke(reason);return false;}
         internal bool AttachExplicitCurrent(string actual,bool ownerVerifiedFull)
@@ -194,6 +197,48 @@ internal static class FavoriteProgress
             if(actual!=_entry.Last||_committed is not null||_pending is not null){diagnostic?.Reject(Stage.AttachMismatch);return false;}
             if(!Current())return false;
             _committed=actual;diagnostic?.Note(Stage.Attached);return true;
+        }
+        // Only a native non-new-document SourceChanged can supply this
+        // narrow local lease continuation. The exact bare committed chapter
+        // remains the sole progress point. A hash is never a bookmark, new
+        // document receipt, external proposal or audit/consent authority.
+        private static Stage Route(string committed,string actual)
+        {
+            if(actual.Length>4096||actual.Any(c=>char.IsControl(c)||c=='\\')||
+                !Uri.TryCreate(committed,UriKind.Absolute,out var original)||
+                !Uri.TryCreate(actual,UriKind.Absolute,out var current))return Stage.SameDocumentOther;
+            if(!string.Equals(original.Scheme,current.Scheme,StringComparison.Ordinal)||
+                original.IdnHost!=current.IdnHost||original.Port!=current.Port||
+                current.UserInfo.Length!=0)return Stage.SameDocumentOrigin;
+            if(original.AbsolutePath!=current.AbsolutePath)return Stage.SameDocumentPath;
+            int hash=actual.IndexOf('#');
+            string bare=hash<0?actual:actual[..hash];
+            if(current.Query!=original.Query||bare.Contains('?'))return Stage.SameDocumentQuery;
+            if(bare!=committed||current.GetLeftPart(UriPartial.Path)!=committed)return Stage.SameDocumentOther;
+            return Stage.SameDocumentFragment;
+        }
+        internal bool ObserveSameDocument(string? fullDocument,string displayed,string actual,bool visible)
+        {
+            if(!Current())return false;
+            if(_pending is not null)return Refuse(Stage.PendingNavigation);
+            if(!visible)return Refuse(Stage.Hidden);
+            if(_committed is null||displayed!=_committed||
+                (fullDocument!=_committed&&!(fullDocument is null&&_fragmentSource is not null)))
+                return Refuse(Stage.SourceMismatch);
+            var route=Route(_committed,actual);
+            if(route!=Stage.SameDocumentFragment)return Refuse(route);
+            // Returning from a previously observed fragment to the bare URL
+            // also preserves only this local lease, never the full receipt.
+            if(actual==_committed&&_fragmentSource is null)return Refuse(Stage.SameDocumentOther);
+            _fragmentSource=actual;
+            diagnostic?.Note(Stage.SameDocumentFragment);
+            return true;
+        }
+        internal string? SourceForNext(string? fullDocument,string displayed,string actual)
+        {
+            if(fullDocument is not null&&fullDocument==displayed&&fullDocument==actual)return fullDocument;
+            return fullDocument is null&&_fragmentSource is not null&&_fragmentSource==actual&&
+                displayed==_committed?_committed:null;
         }
         internal bool Begin(ulong id,string? from,string to,bool userInitiated,bool redirected,bool newDocument,bool visible)
         {
@@ -210,6 +255,7 @@ internal static class FavoriteProgress
                 if(from!=_committed)return Refuse(Stage.SourceMismatch);
                 if(!Next(_committed!,to))return Refuse(Stage.NotNext);
             }
+            _fragmentSource=null;
             _pending=new(id,to,initial);_gets=0;_content=_dom=false;
             diagnostic?.Note(initial?Stage.InitialBegin:Stage.NextBegin);return true;
         }

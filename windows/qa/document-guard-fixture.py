@@ -98,6 +98,58 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <a href="https://gemini.google.com/?hl=it&amp;token=fixture">Fixture rejected extra locale field</a>
 <a href="https://gemini.google.com/?hl=it">Fixture public locale root</a>"""
+        elif host == "duckduckgo.com" and self.path in (
+                "/?q=Mozilla%20Firefox", "/?q=Mozilla+Firefox&ia=web"):
+            print("DDG_NORMALIZED_INITIAL" if self.path=="/?q=Mozilla%20Firefox" else "DDG_NORMALIZED_HISTORY_GET",flush=True)
+            html = """<!doctype html><title>Synthetic real search normalization</title>
+<style>body{font:22px sans-serif} a{display:block;height:43px}</style>
+<a id="normalize" href="/?q=Mozilla+Firefox&amp;ia=web">Fixture canonicalize public query</a>
+<a href="https://example.org/normalized-decline">Fixture normalized declined</a>
+<a href="https://example.org/normalized-accept">Fixture normalized approved</a>
+<a id="different" href="/?q=Different+Query&amp;ia=web">Fixture change public query</a>
+<script>
+document.getElementById('normalize').onclick=(e)=>{
+  e.preventDefault(); history.pushState({},'', '/?q=Mozilla+Firefox&ia=web');
+  if(location.search==='?q=Mozilla+Firefox&ia=web')e.currentTarget.textContent='Fixture normalized query ready';
+};
+document.getElementById('different').onclick=(e)=>{
+  e.preventDefault(); history.pushState({},'', '/?q=Different+Query&ia=web');
+  if(location.search==='?q=Different+Query&ia=web')e.currentTarget.textContent='Fixture different query ready';
+};
+</script>"""
+        elif host=="duckduckgo.com" and self.path=="/?q=Different+Query&ia=web":
+            print("DDG_DIFFERENT_UNEXPECTED_HTTP",flush=True)
+            self.send_error(409)
+            return
+        elif host=="example.org" and self.path in ("/normalized-decline","/normalized-accept"):
+            print("DDG_NORMALIZED_DECLINE_HTTP" if self.path.endswith("decline") else "DDG_NORMALIZED_APPROVE_HTTP",flush=True)
+            html="<html><title>Synthetic external result</title><p>Fixture normalized approved destination</p></html>"
+        elif host=="example.net" and self.path=="/history-normal":
+            print("NATIVE_HISTORY_DESTINATION",flush=True)
+            html="""<!doctype html><title>Fixture owner history target</title>
+<style>body{font:24px sans-serif}</style>
+<p>Fixture explicit history target</p>
+<a id="attempt" href="#">Fixture renderer history attempt</a>
+<script>
+document.getElementById('attempt').onclick=(e)=>{
+ e.preventDefault(); e.currentTarget.textContent='Fixture renderer history armed';
+ setTimeout(()=>history.back(),600);
+};
+</script>"""
+        elif host=="www.mozilla.org" and self.path=="/fr/firefox/new/":
+            print("MOZILLA_MIGRATION_SOURCE",flush=True)
+            self.send_response(302)
+            self.send_header("Location","https://www.firefox.com/fr/?redirect_source=mozilla-org")
+            self.send_header("Content-Length","0")
+            self.end_headers()
+            return
+        elif host=="www.firefox.com" and self.path=="/fr/?redirect_source=mozilla-org":
+            print("MOZILLA_MIGRATION_TARGET",flush=True)
+            html="<html><title>Synthetic Firefox landing</title><p>Fixture exact public migration</p></html>"
+        elif host in ("www.mozilla.org","www.firefox.com"):
+            print("MOZILLA_MIGRATION_UNAPPROVED",flush=True)
+            self.send_error(409)
+            return
         elif host == "gemini.google.com":
             # Closed loopback page, not an actual provider or sign-in.
             if self.path != "/?hl=it":
@@ -211,11 +263,22 @@ fourth.addEventListener('click', event => {
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-954/":
             html = """<!doctype html><title>Synthetic chapter 954</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<p id="reader">Lettura</p>
+<a href="#reader">Fixture frammento di lettura</a>
+<a href="#reader-two" onclick="event.preventDefault();history.pushState({},'', '#reader-two')">Fixture route frammento</a>
+<a href="?reader=1" onclick="event.preventDefault();history.pushState({},'', '?reader=1')">Fixture route query</a>
+<a href="/manga/demon-magic-emperor01/chapter-957/" onclick="event.preventDefault();history.pushState({},'', '/manga/demon-magic-emperor01/chapter-957/')">Fixture route path</a>
 <a href="/manga/demon-magic-emperor01/chapter-955/">Fixture capitolo successivo</a>"""
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-955/":
             html = """<!doctype html><title>Synthetic chapter 955</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <a href="/manga/demon-magic-emperor01/chapter-956/">Fixture capitolo non disponibile</a>"""
+        elif host == "example.net" and self.path in (
+            "/manga/demon-magic-emperor01/chapter-954/?reader=1",
+            "/manga/demon-magic-emperor01/chapter-957/"):
+            print("READING_ROUTE_UNEXPECTED_HTTP",flush=True)
+            self.send_error(403)
+            return
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-956/":
             print("READING_ERROR_956",flush=True)
             self.send_error(503)

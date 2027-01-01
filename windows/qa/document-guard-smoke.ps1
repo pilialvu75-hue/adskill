@@ -8,7 +8,7 @@ $account = $server = $child = $cert = $null
 New-Item $temp -ItemType Directory | Out-Null
 try {
     $certTool = 'C:\Program Files\Git\usr\bin\openssl.exe'
-    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:gemini.google.com,DNS:www.youtube.com,DNS:api.github.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
+    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:gemini.google.com,DNS:www.youtube.com,DNS:api.github.com,DNS:www.mozilla.org,DNS:www.firefox.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
     if ($LASTEXITCODE) { throw 'Fixture certificate generation failed' }
 
     & $certTool x509 -in "$temp/leaf.pem" -outform DER -out "$temp/leaf.cer"
@@ -40,7 +40,7 @@ try {
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\document-guard-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
-    $finished = $child.WaitForExit(170000)
+    $finished = $child.WaitForExit(200000)
     $lines = Get-Content "$root\result.txt"
     $lines | Write-Host
     $hits = Get-Content "$root\fixture.log"
@@ -144,6 +144,25 @@ try {
         'DDG_WEB_LOCALE_DEFAULT_NO_ZERO_BEFORE_CONSENT','DDG_WEB_LOCALE_ONE_AFTER_CONSENT')) {
         if ($lines -cnotcontains $marker) { throw 'Missing exact DDG/Gemini locale native UI receipt' }
     }
+    foreach ($marker in @('DDG_NORMALIZED_PLUS_SAME_QUERY_DEFAULT_NO_ONE_AFTER_APPROVAL',
+        'RENDERER_HISTORY_CROSS_ORIGIN_DENIED_NO_HTTP','NATIVE_HISTORY_BACK_FORWARD_ACROSS_APPROVED_ORIGINS',
+        'DDG_DIFFERENT_QUERY_NO_OFFER_NO_HTTP','MOZILLA_EXACT_PUBLIC_QUERY_REDIRECT_DEFAULT_NO_ONE_AFTER_APPROVAL',
+        'MOZILLA_CLOSE_RESTORES_EXACT_ORIGINAL_NATIVE_TAB')) {
+        if (@($lines | Where-Object {$_ -ceq $marker}).Count -ne 1) {throw 'Missing exact ordinary cross-origin native receipt'}
+    }
+    # Browser history may restore from cache or issue an exact previously
+    # authorized GET, but never a declined or unrelated document request.
+    if (@($hits|Where-Object {$_ -ceq 'DDG_NORMALIZED_INITIAL'}).Count -ne 1 -or
+        @($hits|Where-Object {$_ -ceq 'DDG_NORMALIZED_HISTORY_GET'}).Count -gt 2 -or
+        @($hits|Where-Object {$_ -ceq 'DDG_NORMALIZED_APPROVE_HTTP'}).Count -ne 1 -or
+        $hits -ccontains 'DDG_NORMALIZED_DECLINE_HTTP' -or
+        $hits -ccontains 'DDG_DIFFERENT_UNEXPECTED_HTTP' -or
+        @($hits|Where-Object {$_ -ceq 'NATIVE_HISTORY_DESTINATION'}).Count -notin @(1,2) -or
+        @($hits|Where-Object {$_ -ceq 'MOZILLA_MIGRATION_SOURCE'}).Count -ne 2 -or
+        @($hits|Where-Object {$_ -ceq 'MOZILLA_MIGRATION_TARGET'}).Count -ne 1 -or
+        $hits -ccontains 'MOZILLA_MIGRATION_UNAPPROVED'){
+        throw 'Unexpected ordinary cross-origin closed wire receipts'
+    }
     if (@($hits | Where-Object {$_ -ceq 'SEARCH_WEB /?q=fixture%20navigation&ia=web'}).Count -ne 1 -or
         @($hits | Where-Object {$_ -ceq 'GEMINI_LOCALE /?hl=it'}).Count -ne 1 -or
         $hits -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
@@ -160,17 +179,19 @@ try {
         $hits -ccontains 'DEST /partial-frame') {
         throw 'Unexpected partial document or blocked child wire receipts'
     }
-    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
+    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
         if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
     }
     if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}
     foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED','READING_DIAGNOSTIC_NATIVE_PRIVATE',
-        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954')) {
+        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954',
+        'READING_FRAGMENT_LINK_AND_PUSHSTATE_NEXT_FULL','READING_QUERY_PUSHSTATE_REVOKED','READING_PATH_PUSHSTATE_REVOKED')) {
         if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
     }
-    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 2 -or
-        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 2 -or
-        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1) {
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 3 -or
+        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 4 -or
+        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1 -or
+        $hits -ccontains 'READING_ROUTE_UNEXPECTED_HTTP') {
         throw 'Unexpected reading wire receipts'
     }
     $expectedIndexUiMarkers=@(

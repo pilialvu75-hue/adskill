@@ -103,6 +103,53 @@ internal static class FavoriteProgressTests
             for(int i=0;i<100;i++)diagnostic.Note(FavoriteProgress.Stage.CompletionNotBound);
             verify(diagnostic.Reason is null&&diagnostic.Summary().Split(" → ").Length==24,
                 "diagnostic history is bounded and reset on explicit new attempt");
+            // The browser may report only native SourceChanged for a same-
+            // document route. Exact fragment continuation never writes progress.
+            string hash=second+"#reader";
+            FavoriteProgress.Session RouteSession() {
+                diagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+                var x=new FavoriteProgress.Session(store,state,diagnostic);
+                verify(x.AttachExplicitCurrent(second,true),"route fixture attaches exact verified current chapter");
+                return x;
+            }
+            traced=RouteSession();
+            verify(traced.SourceForNext(null,second,hash) is null&&
+                traced.ObserveSameDocument(second,second,hash,true)&&traced.HasFragmentProof&&
+                traced.SourceForNext(null,second,hash)==second&&store.Get(first)==state,
+                "only actual exact same-document fragment evidence retains local lease, no advance");
+            verify(traced.ObserveSameDocument(null,second,second+"#next",true)&&
+                traced.SourceForNext(null,second,hash) is null&&
+                traced.SourceForNext(null,"unsent draft",second+"#next") is null&&
+                traced.ObserveSameDocument(null,second,second,true)&&
+                traced.SourceForNext(null,second,second)==second&&store.Get(first)==state,
+                "fragment change/removal stays same bare chapter, stale source and draft cannot bind");
+            verify(!traced.Begin(24,second,third,false,false,true,true)&&
+                diagnostic.Reason==FavoriteProgress.Stage.NoUserGesture&&store.Get(first)==state,
+                "same-chapter fragment does not authorize background or programmatic advance");
+            foreach(var pair in new[]{
+                (second+"?reader=1#reader",FavoriteProgress.Stage.SameDocumentQuery),
+                (third+"#reader",FavoriteProgress.Stage.SameDocumentPath),
+                (second.Replace("manhuaplus.com","www.manhuaplus.com")+"#reader",FavoriteProgress.Stage.SameDocumentOrigin),
+                (second.TrimEnd('/')+"#reader",FavoriteProgress.Stage.SameDocumentPath)
+            }) {
+                traced=RouteSession();
+                verify(!traced.ObserveSameDocument(second,second,pair.Item1,true)&&diagnostic.Reason==pair.Item2&&
+                    !traced.HasFragmentProof&&!traced.Begin(25,second,third,true,false,true,true)&&store.Get(first)==state,
+                    "same-document path/query/origin change revokes lease, never promotes route");
+            }
+            traced=RouteSession();
+            verify(!traced.ObserveSameDocument(second,second,hash,false)&&diagnostic.Reason==FavoriteProgress.Stage.Hidden,
+                "background same-document fragment cannot retain lease");
+            traced=RouteSession();
+            verify(!traced.ObserveSameDocument(second,"unsent draft",hash,true)&&diagnostic.Reason==FavoriteProgress.Stage.SourceMismatch,
+                "unsent address draft blocks fragment continuation");
+            traced=RouteSession();
+            verify(traced.ObserveSameDocument(second,second,hash,true)&&
+                traced.Begin(26,traced.SourceForNext(null,second,hash),third,true,false,true,true),
+                "fragment local lease binds a real deliberate next document");
+            traced.DocumentRequest(third,"GET",true);traced.Content(26,third,false);traced.Dom(26,third);
+            verify(!traced.Complete(26,third,false,true)&&store.Get(first)==state,
+                "fragment eligibility still cannot advance incomplete next document");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
             fail.DocumentRequest(third,"GET",true);fail.Content(11,third,false);fail.Dom(11,third);
@@ -116,6 +163,25 @@ internal static class FavoriteProgressTests
             verify(store.Enable(first) is not null,"explicit regrant begins new identity");
             store.Disable(first);verify(list.Remove(first)&&list.Save(first)&&store.Get(first) is null,
                 "removed and re-added bookmark cannot inherit disabled grant");
+            string readdedOriginal=File.ReadAllText(saved);
+            var newGrant=store.Enable(first)!;
+            diagnostic.Start(FavoriteProgress.Stage.ResumeRequested);
+            traced=new FavoriteProgress.Session(store,newGrant,diagnostic);
+            verify(traced.Begin(31,null,first,false,false,true,true),"explicit resume arms original chapter");
+            traced.DocumentRequest(first,"GET",true);traced.Content(31,first,false);traced.Dom(31,first);
+            verify(traced.Complete(31,first,true,true)&&traced.ObserveSameDocument(first,first,first+"#reader",true)&&
+                traced.Begin(32,traced.SourceForNext(null,first,first+"#reader"),second,true,false,true,true),
+                "explicit resume survives verified same-chapter fragment and arms exact next");
+            traced.DocumentRequest(second,"GET",true);traced.Content(32,second,false);traced.Dom(32,second);
+            verify(traced.Complete(32,second,true,true)&&store.Get(first)?.Last==second&&File.ReadAllText(saved)==readdedOriginal,
+                "full exact next after fragment advances only immutable local progress");
+            var point=store.Get(first)!;
+            traced=new FavoriteProgress.Session(store,point,diagnostic);
+            verify(traced.AttachExplicitCurrent(second,true)&&traced.ObserveSameDocument(second,second,second+"#reader",true),
+                "fragment consent-revocation fixture attaches");
+            store.Disable(first);
+            verify(!traced.Begin(33,traced.SourceForNext(null,second,second+"#reader"),third,true,false,true,true)&&
+                store.Get(first) is null,"revoked progress consent cannot be resurrected by a fragment proof");
         } finally {Directory.Delete(dir,true);}
     }
 }
