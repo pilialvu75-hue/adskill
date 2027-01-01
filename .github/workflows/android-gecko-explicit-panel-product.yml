@@ -25,6 +25,8 @@ on:
       - android/qa/tests/gecko-explicit-panel-qa.sh
       - labs/gecko-trusted-request/fixture/refresh_proxy.py
       - labs/gecko-trusted-request/fixture/refresh_qa.sh
+      - labs/gecko-trusted-request/fixture/fixture_root_transport_qa.sh
+      - labs/gecko-trusted-request/fixture/fixture_root_transport_test.sh
       - .github/workflows/android-gecko-explicit-panel-product.yml
 permissions:
   contents: read
@@ -49,6 +51,8 @@ jobs:
           gradle-version: '9.6.0'
       - name: Check the exact packaged picker source
         run: node "$(git rev-parse --show-toplevel)/android/qa/tests/explicit-cosmetic.test.cjs"
+      - name: Verify the closed emulator root transport contract
+        run: bash fixture_root_transport_test.sh
       - name: Prepare disposable trust root, fixture and emulator
         run: |
           set -euo pipefail
@@ -84,6 +88,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gecko-cosmetic-fixture-failure
-          path: ${{ runner.temp }}/cosmetic-diagnostics/
+          path: |
+            ${{ runner.temp }}/cosmetic-diagnostics/
+            ${{ runner.temp }}/gecko-probe/emulator.log
           if-no-files-found: ignore
           retention-days: 3

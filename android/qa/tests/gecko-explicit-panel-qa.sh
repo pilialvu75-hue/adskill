@@ -14,6 +14,23 @@ boundary = "# Home and the installed fixtures must never issue an unsolicited re
 assert harness.count(boundary) == 1
 checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
+# The exact startup failure in CI was "adb: unable to connect for root: closed",
+# before this fixture installed/launched any app. Reuse the repository's tested
+# disposable-emulator helper: it verifies the live PID, recognizes only that one
+# closure, allows at most one reconnect retry, and requires a real UID 0 receipt.
+# This is test-only and does not alter any browser action or trust gate.
+root_bridge = '''if [[ "${QA_SCREENSHOT_ROOT_TRANSPORT:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic ]]; then
+  source fixture_root_transport_qa.sh
+  qa_fixture_root "$serial" "$ep"
+else
+  adb -s "$serial" root
+  adb -s "$serial" wait-for-device
+  test "$(adb -s "$serial" shell id -u | tr -d '\\r')" = 0
+fi'''
+assert harness.count(root_bridge) == 1
+harness = harness.replace(root_bridge, '''source fixture_root_transport_qa.sh
+qa_fixture_root "$serial" "$ep"''')
+(dest / "fixture_root_transport_qa.sh").write_bytes(Path("fixture_root_transport_qa.sh").read_bytes())
 (dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"').replace(
     '[[ "$host" == www.mozilla.org ||', '[[ "$host" == manhuaplus.com || "$host" == www.mozilla.org ||', 1))
 proxy = Path("refresh_proxy.py").read_text()
@@ -86,7 +103,7 @@ fixture = '''
                 print('COSMETIC_FIXTURE_STATE '+path, flush=True)
             elif path in ('/cosmetic-ready','/cosmetic-hidden','/cosmetic-restored','/cosmetic-regression'):
                 print(path[1:].upper().replace('-','_'), flush=True)
-            elif line[1] == b'manhuaplus.com:443' and path in ('/cosmetic-vendor-qa', '/cosmetic-vendor-next'):
+            elif line[1] == b'manhuaplus.com:443' and path in ('/cosmetic-vendor-qa', '/cosmetic-vendor-next', '/cosmetic-vendor-final', '/cosmetic-vendor-after-undo'):
                 print('VENDOR_PAGE', flush=True)
                 body = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
                 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'none'">
@@ -139,7 +156,7 @@ fixture = '''
                   say('ready');
                 });
                 // New document must remain visible with no inherited rule.
-                if(location.pathname==='/cosmetic-vendor-next')setTimeout(()=>{
+                if(location.pathname!=='/cosmetic-vendor-qa')setTimeout(()=>{
                   if(hidden()||!safe())say('regression');else say('next-visible');
                 },2500);
                 </script>""".encode('utf-8')
@@ -378,3 +395,76 @@ test "$(count VENDOR_HIDDEN_INITIAL)" = 1
 test "$(count VENDOR_HIDDEN_REPLACEMENT)" = 2
 wait_visual vendor-ordinary vendor-new-document
 echo 'PASS: inert exact SafeFrame native preview, explicit hide, replacement re-hide, undo and no inheritance on chapter navigation; close control, consent and media untouched.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+# Opt-in memory never grants access to a new Gecko document. New native action
+# plus the exact verified slot on that origin is required for recalling it.
+# The additional choice is a block button beneath the original confirmation
+# controls. Locate its composited synthetic UI fill before a native tap; no DOM
+# injection, test-only app hooks or page-side clicks are used.
+remember_control() {
+    local point attempt
+    for attempt in {1..12}; do
+        snapshot vendor-remember-control
+        if point=$(python3 - "$RUNNER_TEMP/cosmetic-diagnostics/vendor-remember-control.png" <<'PY_REMEMBER'
+import sys
+from pathlib import Path
+from painted import read_pixels
+rgb=read_pixels(Path(sys.argv[1]).read_bytes(),600)
+bg=rgb(350,550)
+if min(bg)<215 or max(bg)-min(bg)>4: sys.exit(1)
+scale=sum(bg)/(3*255)
+def pale(p): return all(abs(a-round(b*scale))<=8 for a,b in zip(p,(243,245,250)))
+# Match the button fill near the left edge, independent of the label text.
+rows=[y for y in range(215,440) if sum(pale(rgb(x,y)) for x in range(42,112))>=35]
+runs=[]
+for y in rows:
+    if not runs or y-runs[-1][-1]>10: runs.append([y])
+    else: runs[-1].append(y)
+runs=[r for r in runs if r[-1]-r[0]>=25]
+if len(runs)!=2 or runs[1][0]<=runs[0][-1]: sys.exit(1)
+print(75,(runs[1][0]+runs[1][-1])//2)
+PY_REMEMBER
+        ); then
+            read -r x y <<< "$point"
+            adb -s "$serial" shell input tap "$x" "$y"
+            sleep 1
+            return
+        fi
+        sleep 1
+    done
+    echo "Expected composited second memory button before native touch"
+    return 1
+}
+tap 'Hide a panel'
+wait_visual picker vendor-remember-picker
+first_control
+wait_visual picker vendor-remember-preview
+test "$(count VENDOR_HIDDEN_INITIAL)" = 1
+remember_control
+wait_count VENDOR_HIDDEN_INITIAL 2
+go cosmetic-vendor-final manhuaplus.com
+wait_count VENDOR_PAGE 3
+wait_count VENDOR_READY 3
+wait_count VENDOR_NEXT_VISIBLE 2
+test "$(count VENDOR_HIDDEN_INITIAL)" = 2
+wait_visual vendor-ordinary vendor-memory-new-document
+tap 'Hide a panel'
+wait_count VENDOR_HIDDEN_INITIAL 3
+wait_visual picker vendor-memory-recalled
+test "$(count VENDOR_REGRESSION)" = 0
+before_restore="$(count VENDOR_RESTORED)"
+# Undo via the same native toolbar; this must restore and forget.
+tap 'Hide a panel'
+wait_count VENDOR_RESTORED "$((before_restore+1))"
+wait_visual vendor-ordinary vendor-memory-restored
+go cosmetic-vendor-after-undo manhuaplus.com
+wait_count VENDOR_PAGE 4
+wait_count VENDOR_READY 4
+wait_count VENDOR_NEXT_VISIBLE 3
+tap 'Hide a panel'
+wait_visual picker vendor-forgotten-picker
+test "$(count VENDOR_HIDDEN_INITIAL)" = 3
+cancel_control
+wait_visual vendor-ordinary vendor-forgotten-visible
+test "$(count VENDOR_REGRESSION)" = 0
+echo 'PASS: fresh Gecko document requires native action; explicit same-origin memory recalls exact SafeFrame only; toolbar undo forgets for the following chapter.' | tee -a "$GITHUB_STEP_SUMMARY"
