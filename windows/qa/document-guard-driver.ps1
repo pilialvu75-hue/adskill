@@ -448,6 +448,10 @@ Add-Type -TypeDefinition $native
     Mark 'DDG_WEB_LOCALE_ONE_AFTER_CONSENT'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
+    # The address is already typed before Submit-Address dispatches; the
+    # previous document may still expose Pagina HTTPS. Move on only after
+    # exactly one destination request actually reached the closed fixture.
+    $null = Wait-Until { (Outside-Count '/address-entry') -eq 1 } 'explicit address reached exactly once'
     Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
     Mark 'OUTSIDE_RESULT_DENIED_DIRECT_ADDRESS_ALLOWED'
     Open-Source
