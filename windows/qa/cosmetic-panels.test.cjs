@@ -13,8 +13,10 @@ class Node {
   constructor(tag,attrs={},css={},rect={left:0,top:500,right:300,bottom:580,width:300,height:80}){
     this.tagName=tag.toUpperCase();this.attrs=attrs;this.id=attrs.id||'';this.className=attrs.class||'';
     this.style=new Style();this.css={position:'fixed',display:'block',visibility:'visible',opacity:'1',...css};
-    this.rect=rect;this.children=[];this.parentElement=null;
+    this.rect=rect;this.children=[];this.parentElement=null;this.textContent='';
   }
+  get childNodes(){return [...this.children,...(this.textContent?[{nodeType:3,textContent:this.textContent}]:[])];}
+  contains(n){return n===this||this.children.some(c=>c.contains(n));}
   get isConnected(){return this.tagName==='BODY'||this.tagName==='HEAD'||!!this.parentElement?.isConnected;}
   append(n){n.parentElement=this;this.children.push(n);}
   remove(){if(!this.parentElement)return;this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.parentElement=null;}
@@ -37,7 +39,7 @@ class Node {
 }
 function fixture(url='https://manhuaplus.com/read/954'){
   const body=new Node('BODY'),head=new Node('HEAD');
-  const context={window:null,location:{href:url,hostname:new URL(url).hostname,protocol:'https:'},innerWidth:1000,innerHeight:700,
+  const context={URL,window:null,location:{href:url,hostname:new URL(url).hostname,protocol:'https:'},innerWidth:1000,innerHeight:700,
     getComputedStyle:n=>({...n.css,display:n.style.getPropertyValue('display')||n.css.display}),
     document:{body,head,visibilityState:'visible',createElement:t=>new Node(t),querySelectorAll:s=>{
       const all=[];const walk=n=>{for(const child of n.children){if(child.matches(s))all.push(child);walk(child);}};
@@ -200,3 +202,59 @@ for (const setup of [
 }
 console.log('PASS: local bounded vendor diagnostic, nested fixed ancestor, loader query shape, protected content, caps, no raw values and no mutation.');
 console.log('PASS: packaged cosmetic script preview/cancel/hide/undo, exact remembered slot and replacement, changed route, no iframe/consent/error/form/media, duplicate/unknown marker/geometry denial; no request or click.');
+
+const wrapRule={...rule,kind:'adskeeper-wrapper'};
+function wrapped(f,options={}){
+  f.loader();
+  const box=new Node('DIV',{}, {position:'fixed'},{left:200,top:200,right:540,bottom:390,width:340,height:190});
+  const mid=new Node('DIV',{}, {position:'relative'}),above=new Node('DIV',{}, {position:'relative'});
+  const outside=new Node('DIV'); f.body.append(outside);f.body.append(above);above.append(box);box.append(mid);
+  const marker=f.ad('868490',{}, {position:'static'},mid);
+  marker.rect={left:-1000,top:200,right:-900,bottom:300,width:100,height:100};
+  const link=new Node('A',{href:options.href||'https://clck.adskeeper.com/private-test?q=secret'}, {position:'relative'},{left:210,top:240,right:530,bottom:380,width:320,height:140});
+  const close=new Node('BUTTON',{'aria-label':'Close'}, {position:'absolute'},{left:510,top:204,right:535,bottom:229,width:25,height:25});
+  mid.append(link);mid.append(close);
+  return {box,mid,marker,link,close,outside};
+}
+{
+ const f=fixture(),w=wrapped(f);
+ assert.equal(f.act('diagnose').rows[0].wrapper,'shape_ok');
+ assert.equal(f.act('recall',rule).status,'none','old direct rule must not acquire parent target');
+ assert.deepEqual(f.act('preview'),{status:'preview',rule:wrapRule});
+ assert.equal(w.box.getClientRects().length,1);
+ assert.equal(f.act('hide',wrapRule).status,'hidden'); assert.equal(w.box.getClientRects().length,0);
+ assert.equal(w.outside.getClientRects().length,1);
+ f.act('undo');assert.equal(w.box.getClientRects().length,1);
+ assert.equal(f.act('recall',wrapRule).status,'hidden');
+ w.mid.append(new Node('FORM'));
+ f.context.tick();assert.equal(w.box.getClientRects().length,1,'restore upon newly protected descendant');
+}
+{
+ const f=fixture('https://manhuaplus.com/read/955'),w=wrapped(f);
+ assert.equal(f.act('recall',wrapRule).status,'hidden');
+ f.act('undo');assert.equal(w.box.getClientRects().length,1);
+}
+for(const alter of [
+ w=>w.link.attrs.href='https://clck.adskeeper.com.evil.example/a',
+ w=>w.link.attrs.href='https://user@clck.adskeeper.com/a',
+ w=>w.close.attrs['aria-label']='Login',
+ w=>w.mid.append(new Node('DIV',{class:'cookie-consent'})),
+ w=>w.mid.append(new Node('DIV')),
+ w=>w.mid.append(new Node('IFRAME')),
+ w=>w.mid.append(new Node('DIV',{role:'alert'})),
+ w=>w.box.rect={left:-10,top:200,right:330,bottom:390,width:340,height:190},
+ w=>w.close.rect={left:700,top:200,right:725,bottom:225,width:25,height:25},
+ w=>{w.mid.append(new Node('BUTTON',{'aria-label':'Close'}));},
+ w=>{w.marker.rect={left:250,top:250,right:350,bottom:350,width:100,height:100};}
+]){
+ const f=fixture(),w=wrapped(f);alter(w);
+ assert.equal(f.act('preview').status,'none');
+ assert.equal(w.box.getClientRects().length,1);
+}
+{
+ const f=fixture(),w=wrapped(f);
+ assert.equal(f.act('preview').status,'preview');
+ w.link.attrs.href='https://not-ads.example/';
+ assert.equal(f.act('hide',wrapRule).status,'changed');assert.equal(w.box.getClientRects().length,1);
+}
+console.log('PASS: separate fixed wrapper proof, exact vendor-host creative + close geometry, safe memory/undo, protected and unknown sibling denial, no old-rule migration.');

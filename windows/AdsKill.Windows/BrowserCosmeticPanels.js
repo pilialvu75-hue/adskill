@@ -22,7 +22,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   };
   const rawSlot = node => node.getAttribute('data-type') === '_mgwidget' ?
     ['adskeeper',node.getAttribute('data-widget-id')] : ['labeled',node.getAttribute('data-ad-slot')];
-  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===key.kind && raw[1]===key.slot;};
+  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===(key.kind==='adskeeper-wrapper'?'adskeeper':key.kind) && raw[1]===key.slot;};
   const keyOf = node => {
     if (node.tagName === 'DIV' && node.getAttribute('data-type') === '_mgwidget' && slot(node.getAttribute('data-widget-id')))
       return {kind:'adskeeper',tag:'DIV',slot:node.getAttribute('data-widget-id')};
@@ -44,14 +44,108 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const css = getComputedStyle(node);
     return ['fixed','sticky'].includes(css.position) && css.visibility === 'visible' ? key : null;
   };
+  // A separate shape identity: never migrate an old direct-widget memory
+  // to a parent. The vendor marker is offscreen on the reported reader.
+  // A fixed grandparent is eligible only with corroborated creative and
+  // close control inside that exact subtree, never by position alone.
+  const wrapperProof = node => {
+    const key=keyOf(node);
+    const inner=node.parentElement, outer=inner?.parentElement;
+    if(!key||key.kind!=='adskeeper'||!loader()||!node.isConnected||
+       node.tagName!=='DIV'||getComputedStyle(node).position!=='static'||
+       inner?.tagName!=='DIV'||outer?.tagName!=='DIV'||!neutral(inner)||!neutral(outer)||
+       getComputedStyle(inner).position!=='relative'||getComputedStyle(outer).position!=='fixed'||
+       outer.children.length!==1||inner.children.length<2||!neutral(node))return {reason:'topology'};
+    // Do not select a box inside protected or ambiguous surrounding chrome.
+    let p=outer.parentElement,depth=0;
+    for(;p&&p!==document.body&&depth<12;p=p.parentElement,depth++)
+      if(!neutral(p))return {reason:'protected'};
+    if(p!==document.body)return {reason:'topology'};
+    const nodes=[outer], creative=[], close=[];
+    let scannedChildNodes=0;
+    const isClose=n=>{
+      if(!['BUTTON','DIV','SPAN'].includes(n.tagName))return false;
+      const label=(n.getAttribute('aria-label')||n.getAttribute('title')||'').trim();
+      const text=(n.children.length===0&&n.childNodes.length<=4?(n.textContent||'').slice(0,32):'').trim();
+      return /^(?:close|chiudi|fermer|cerrar)$/i.test(label) || (!label&&/^[×✕✖xX]$/.test(text));
+    };
+    for(let i=0;i<nodes.length;i++){
+      const n=nodes[i];
+      scannedChildNodes+=n.childNodes.length;
+      if(scannedChildNodes>256)return {reason:'limit'};
+      if(n.matches(protectedElements)||protectedWords.test(marker(n)))return {reason:'protected'};
+      if(n.children.length>128-nodes.length)return {reason:'limit'};
+      for(const child of n.children)nodes.push(child);
+      if(!['DIV','SPAN','A','IMG','BUTTON'].includes(n.tagName))return {reason:'unknown'};
+      if(n===node||n===inner||n===outer)continue;
+      if(n.tagName==='A'){
+        try{
+          const u=new URL(n.getAttribute('href')||'');
+          if(u.protocol!=='https:'||u.hostname!=='clck.adskeeper.com'||u.port||u.username||u.password)
+            return {reason:'creative'};
+          creative.push(n);
+        }catch{return {reason:'creative'};}
+      }else if(isClose(n))close.push(n);
+      else if(n.tagName==='BUTTON')return {reason:'unknown'};
+    }
+    if(creative.length!==1)return {reason:'creative'};
+    if(close.length!==1)return {reason:'close'};
+    const a=creative[0],x=close[0];
+    if(a.contains(x)||x.contains(a)||node.contains(a)||node.contains(x))return {reason:'unknown'};
+    // No unrelated branch, arbitrary interactive control, or meaningful
+    // sibling text can be hidden along with the positive ad evidence.
+    for(const n of nodes){
+      const inCreative=a.contains(n),inClose=x.contains(n);
+      if(!(n.contains(node)||n.contains(a)||n.contains(x)||inCreative||inClose))return {reason:'unknown'};
+      if(n!==a&&n!==x&&!neutral(n))return {reason:'protected'};
+      if(n===a||n===x){
+        if(['role','aria-labelledby','aria-modal','aria-hidden','tabindex','contenteditable','hidden','inert'].some(name=>n.hasAttribute(name)))return {reason:'protected'};
+      }
+      if(n.tagName==='IMG'&&!inCreative)return {reason:'unknown'};
+      for(const c of n.childNodes){
+        if(c.nodeType!==3)continue;
+        if(c.textContent.length>256)return {reason:'unknown'};
+        if(protectedWords.test(c.textContent))return {reason:'protected'};
+        if(!inCreative&&!inClose&&c.textContent.trim())return {reason:'unknown'};
+      }
+    }
+    return {reason:'candidate',key:{...key,kind:'adskeeper-wrapper'},target:outer,creative:a,close:x};
+  };
+  const resolve = node => {
+    const direct=structural(node);
+    if(direct)return {key:direct,target:node};
+    const wrapped=wrapperProof(node);
+    return wrapped.key?wrapped:null;
+  };
+  const boundedRect = (node,minWidth,minHeight) => {
+    const css=getComputedStyle(node), rect=node.getBoundingClientRect();
+    if(css.display==='none'||css.visibility!=='visible'||!(Number(css.opacity)>0)||
+       rect.width<minWidth||rect.height<minHeight||rect.left<0||rect.top<0||
+       rect.right>innerWidth||rect.bottom>innerHeight)return null;
+    return rect;
+  };
+  const wrapperGeometry = (node,proof) => {
+    if(!proof.key)return proof.reason;
+    const rect=boundedRect(proof.target,100,35);
+    const ad=boundedRect(proof.creative,70,25),close=boundedRect(proof.close,8,8);
+    const inside=(a,b)=>a&&b&&b.left>=a.left&&b.top>=a.top&&b.right<=a.right&&b.bottom<=a.bottom;
+    const markerRect=node.getBoundingClientRect();
+    if(markerRect.width<100||markerRect.height<35||!(markerRect.left<0||markerRect.top<0||markerRect.right>innerWidth||markerRect.bottom>innerHeight))return 'marker_geometry';
+    if(!rect||rect.width*rect.height>innerWidth*innerHeight*0.4)return 'outer_geometry';
+    if(!inside(rect,ad))return 'creative_geometry';
+    if(!inside(rect,close)||close.width>100||close.height>100)return 'close_geometry';
+    return 'shape_ok';
+  };
   const inspect = node => {
-    const key = structural(node);
-    if (!key) return null;
-    const css = getComputedStyle(node), rect = node.getBoundingClientRect();
+    const proof=resolve(node);
+    if(!proof)return null;
+    const {key,target}=proof;
+    if(key.kind==='adskeeper-wrapper'&&wrapperGeometry(node,proof)!=='shape_ok')return null;
+    const css = getComputedStyle(target), rect = target.getBoundingClientRect();
     if (css.display === 'none' || !(Number(css.opacity) > 0) || rect.width < 100 || rect.height < 35 ||
         rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight ||
         rect.width * rect.height > innerWidth * innerHeight * 0.4) return null;
-    return {key,rect};
+    return {key,rect,target};
   };
   const select = wanted => {
     const all = document.querySelectorAll(selector);
@@ -61,7 +155,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     // A duplicated marker is ambiguous even if one of its boxes is invisible or malformed.
     if (eligible.length !== 1) return {status:eligible.length ? 'ambiguous' : 'none'};
     if ([...all].filter(node=>sameSlot(node,eligible[0].proof.key)).length !== 1) return {status:'ambiguous'};
-    return {status:'selected',...eligible[0]};
+    return {status:'selected',marker:eligible[0].node,node:eligible[0].proof.target,proof:eligible[0].proof};
   };
   // Explicit native opt-in only after a failed preview. This is observation,
   // not an expanded hide selector. Every returned value is a bounded enum or
@@ -152,7 +246,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
         if(p===document.body)break;
       }
       return {marker:kind,tag:tag(n),position:position(n),geometry:geometry(n),reject:reason(n),
-        protection:protection(n,true),numeric,duplicate,ancestors};
+        protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable'};
     });
     return {status:'diagnostic',loader:loaderState,count:all.length,truncated:all.length>rows.length,rows};
   }
@@ -165,7 +259,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   const owns = node => node.style.getPropertyValue('display') === 'none'
     && node.style.getPropertyPriority('display') === 'important';
   const makeState = selected => {
-    const state = {page:expected,node:selected.node,key:selected.proof.key,phase:'preview',
+    const state = {page:expected,node:selected.node,marker:selected.marker,key:selected.proof.key,phase:'preview',
       prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false,active:true};
     const restore = () => {
       if (state.prior && owns(state.node)) {
@@ -207,7 +301,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       const all = document.querySelectorAll(selector);
       const same = all.length <= 96 ? [...all].filter(node=>sameSlot(node,state.key)) : [];
       if (all.length > 96 || same.length > 1 ||
-          (state.node.isConnected && (!equal(structural(state.node),state.key) || !owns(state.node)))) {
+          (state.node.isConnected && (!state.marker.isConnected || resolve(state.marker)?.target!==state.node || !equal(resolve(state.marker)?.key,state.key) || !owns(state.node)))) {
         state.cleanup(); return;
       }
       if (state.node.isConnected) return;
@@ -218,6 +312,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       if (choice.status !== 'selected') return;
       restore();
       state.node = choice.node;
+      state.marker = choice.marker;
       state.replaced = true;
       if (!state.hide()) return;
       observe();
@@ -231,7 +326,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       const parent = state.node.parentElement;
       if (parent && parent !== document.body) state.observer.observe(parent,{childList:true,attributes:true});
       state.observer.observe(state.node,{subtree:true,childList:true,attributes:true,
-        attributeFilter:['id','class','style','role','aria-label','aria-labelledby','aria-modal','aria-hidden','tabindex','hidden','inert','contenteditable','title','data-type','data-widget-id','data-ad-slot','src']});
+        characterData:true,attributeFilter:['href','id','class','style','role','aria-label','aria-labelledby','aria-modal','aria-hidden','tabindex','hidden','inert','contenteditable','title','data-type','data-widget-id','data-ad-slot','src']});
     };
     state.start = () => {
       observe();
@@ -264,7 +359,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   if (command === 'hide') {
     if (!previous || previous.page !== expected || previous.phase !== 'preview' || !equal(previous.key,requested)) return unavailable('changed');
     const fresh = select(requested);
-    if (fresh.status !== 'selected' || fresh.node !== previous.node) {
+    if (fresh.status !== 'selected' || fresh.node !== previous.node || fresh.marker !== previous.marker) {
       previous.cleanup(); return unavailable('changed');
     }
     return previous.hide() ? {status:'hidden',rule:previous.key} : unavailable('changed');
