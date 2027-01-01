@@ -260,6 +260,44 @@ fourth.addEventListener('click', event => {
             html = """<!doctype html><title>Fixture chapter</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <p>Approved document visible</p><a href="/handoff">Fixture ordinary handoff</a>"""
+        elif host=="example.net" and self.path=="/manga/spa-proof-series/chapter-954/":
+            print("SPA_READING_954_WIRE",flush=True)
+            html="""<!doctype html><title>Synthetic SPA chapter 954</title>
+<style>body{font:22px sans-serif} a{display:block;height:42px}</style>
+<p id="chapter">Fixture SPA original 954</p>
+<a id="route" href="/manga/spa-proof-series/chapter-955/">Fixture SPA only next</a>
+<a id="full" href="/manga/spa-proof-series/chapter-955/">Fixture deliberate full same-target GET</a>
+<a id="timer" href="/manga/spa-proof-series/chapter-955/">Fixture SPA timer request</a>
+<a id="changed" href="/manga/spa-proof-series/chapter-955/?reader=1">Fixture SPA changed query</a>
+<script>
+const target='/manga/spa-proof-series/chapter-955/';
+function route(){
+  history.pushState({},'',target);
+  document.title='Synthetic visible SPA chapter 955';
+  document.getElementById('chapter').textContent='Fixture SPA next visible 955';
+  document.getElementById('route').textContent='Fixture SPA next visible 955';
+}
+document.getElementById('route').onclick=(e)=>{e.preventDefault();route();};
+document.getElementById('timer').onclick=(e)=>{
+  e.preventDefault();route();
+  setTimeout(()=>location.assign(target),1400);
+};
+document.getElementById('changed').onclick=(e)=>{
+  e.preventDefault();history.pushState({},'',target+'?reader=1');
+  e.currentTarget.textContent='Fixture SPA changed query visible';
+};
+</script>"""
+        elif host=="example.net" and self.path=="/manga/spa-proof-series/chapter-955/":
+            if b"SPA_READING_FAIL_ARMED" in Path(sys.argv[3]).read_bytes():
+                print("SPA_READING_955_ERROR",flush=True)
+                self.send_error(503)
+                return
+            print("SPA_READING_955_WIRE",flush=True)
+            html="<html><title>Synthetic full chapter 955</title><p>Fixture full SPA chapter 955</p></html>"
+        elif host=="example.net" and self.path.startswith("/manga/spa-proof-series/"):
+            print("SPA_READING_UNAPPROVED_HTTP",flush=True)
+            self.send_error(409)
+            return
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-954/":
             html = """<!doctype html><title>Synthetic chapter 954</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>

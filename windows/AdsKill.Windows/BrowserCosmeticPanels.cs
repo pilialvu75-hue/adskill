@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 namespace AdsKill.Windows;
 
@@ -12,6 +13,11 @@ internal static class BrowserCosmeticPanels
 {
     internal sealed record Rule(string Kind, string Tag, string Slot);
     internal sealed record Receipt(string Status, Rule? Rule);
+    internal readonly record struct PickGeometry(int X,int Y,int Width,int Height,int Dpi,double Zoom)
+    {
+        internal bool Usable=>Width>=100&&Height>=100&&Dpi>0&&double.IsFinite(Zoom)&&Zoom>0;
+        internal bool Matches(PickGeometry other)=>Usable&&other.Usable&&this==other;
+    }
     internal static readonly JsonSerializerOptions Json = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
@@ -27,8 +33,8 @@ internal static class BrowserCosmeticPanels
     }
 
     internal static bool Valid(Rule? rule) => rule is not null &&
-        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "labeled") &&
-        (rule.Kind is "adskeeper" or "adskeeper-wrapper" ? rule.Tag == "DIV" : rule.Tag is "DIV" or "SECTION" or "ASIDE") &&
+        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" or "labeled") &&
+        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" ? rule.Tag == "DIV" : rule.Tag is "DIV" or "SECTION" or "ASIDE") &&
         rule.Slot is { Length: >= 1 and <= 12 } && rule.Slot.All(char.IsAsciiDigit);
 
     internal static Receipt? Parse(string? json)
@@ -47,7 +53,7 @@ internal static class BrowserCosmeticPanels
     // Separate read-only response; never pass diagnostic strings into rules or storage.
     internal sealed record DiagnosticAncestor(string Tag,string Position,bool Neutral,string Children,string Protection);
     internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
-        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper);
+        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper);
     internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
     private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -56,6 +62,7 @@ internal static class BrowserCosmeticPanels
         or "MAIN" or "ARTICLE" or "HEADER" or "FOOTER" or "NAV" or "DIALOG" or "OTHER";
     private static bool DiagnosticPosition(string? s)=>s is "fixed" or "sticky" or "static" or "relative" or "absolute" or "other";
     private static bool DiagnosticProtection(string? s)=>s is "none" or "marker" or "frame" or "media" or "form" or "semantic" or "uninspected";
+    private static bool WrapperReason(string? s)=>s is "not_applicable" or "topology" or "protected" or "limit" or "unknown" or "creative" or "close" or "marker_geometry" or "outer_geometry" or "creative_geometry" or "close_geometry" or "shape_ok" or "tag" or "extra_button" or "branch" or "foreign_image" or "text_limit" or "close_text" or "outside_text" or "presentation";
     internal static Diagnostic? ParseDiagnostic(string? json)
     {
         if(json is null || json.Length>4096)return null;
@@ -72,7 +79,7 @@ internal static class BrowserCosmeticPanels
                    || r.Reject is not ("marker" or "loader" or "protected_self" or "protected_descendant" or "scan_limit"
                        or "protected_marker" or "protected_attr" or "parent_topology" or "position" or "visibility"
                        or "hidden" or "small" or "offscreen" or "large" or "shape_ok")
-                   || r.Wrapper is not ("not_applicable" or "topology" or "protected" or "limit" or "unknown" or "creative" or "close" or "marker_geometry" or "outer_geometry" or "creative_geometry" or "close_geometry" or "shape_ok")
+                   || !WrapperReason(r.Wrapper) || !WrapperReason(r.ManualWrapper)
                    || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
                 foreach(var n in r.Ancestors)
                     if(n is null || !DiagnosticTag(n.Tag) || !DiagnosticPosition(n.Position) ||
@@ -91,7 +98,7 @@ internal static class BrowserCosmeticPanels
             var r=d.Rows[i];
             b.Append($"\n#{i+1} {r.Marker} {r.Tag}/{r.Position} geometry={r.Geometry}\n");
             b.Append($"reject={r.Reject}; protection={r.Protection}; numeric={(r.Numeric?"si":"no")}; duplicate={(r.Duplicate?"si":"no")}\n");
-            b.Append($"wrapper={r.Wrapper}\n");
+            b.Append($"wrapper={r.Wrapper}; manual={r.ManualWrapper}\n");
             b.Append("parents: ");
             b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
             b.Append('\n');
@@ -111,7 +118,7 @@ internal static class BrowserCosmeticPanels
             foreach (var line in File.ReadLines(path)) {
                 var parts=line.Split('|');
                 if (parts.Length != 4 || EligibleOrigin(parts[0]+"/") != parts[0] ||
-                    !Valid(new(parts[1],parts[2],parts[3])) || !rules.TryAdd(parts[0],new(parts[1],parts[2],parts[3])))
+                    !Valid(new(parts[1],parts[2],parts[3])) || parts[1]=="adskeeper-manual" || !rules.TryAdd(parts[0],new(parts[1],parts[2],parts[3])))
                     return new(StringComparer.Ordinal);
             }
             return rules;
@@ -127,7 +134,7 @@ internal static class BrowserCosmeticPanels
 
         internal bool Set(string origin, Rule? rule)
         {
-            if (EligibleOrigin(origin+"/") != origin || (rule is not null && !Valid(rule))) return false;
+            if (EligibleOrigin(origin+"/") != origin || (rule is not null && (!Valid(rule)||rule.Kind=="adskeeper-manual"))) return false;
             lock(Gate) {
                 try {
                     var rules=Read();
@@ -142,6 +149,61 @@ internal static class BrowserCosmeticPanels
                     } finally { if(File.Exists(temporary)) File.Delete(temporary); }
                     return true;
                 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+            }
+        }
+    }
+
+    // Manual selection is a separate rule family. Exact canonical numbered
+    // siblings of one public reader series share a local digest; no other
+    // series or legacy origin-wide rule can acquire the manual privilege.
+    internal static string? ManualScope(string page)
+    {
+        if(EligibleOrigin(page) is not { } origin || origin is not ("https://manhuaplus.com" or "https://www.manhuaplus.com") ||
+            !Uri.TryCreate(page,UriKind.Absolute,out var uri) ||
+            !Regex.IsMatch(uri.AbsolutePath,@"^/manga/[A-Za-z0-9._~-]{1,128}/chapter[-_][0-9][0-9A-Za-z._-]{0,23}/?$",RegexOptions.CultureInvariant))return null;
+        var series=Regex.Replace(uri.AbsolutePath,@"/chapter[-_][0-9][0-9A-Za-z._-]{0,23}/?$","/chapter-*",RegexOptions.CultureInvariant);
+        return origin+"|"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(series))).ToLowerInvariant();
+    }
+
+    internal sealed class ManualStore(string path)
+    {
+        private static readonly object Gate=new();
+        private static bool ScopeValid(string scope)=>Regex.IsMatch(scope,@"^https://(?:www\.)?manhuaplus\.com\|[a-f0-9]{64}$",RegexOptions.CultureInvariant);
+        private static bool RuleValid(Rule? rule)=>Valid(rule)&&rule!.Kind=="adskeeper-manual";
+        private Dictionary<string,Rule> Read()
+        {
+            var result=new Dictionary<string,Rule>(StringComparer.Ordinal);
+            if(!File.Exists(path)||new FileInfo(path).Length>8192)return result;
+            foreach(string line in File.ReadLines(path)){
+                var parts=line.Split('|');
+                if(parts.Length!=5||!ScopeValid(parts[0]+"|"+parts[1])||
+                   !RuleValid(new(parts[2],parts[3],parts[4]))||
+                   !result.TryAdd(parts[0]+"|"+parts[1],new(parts[2],parts[3],parts[4]))||result.Count>48)
+                    return new(StringComparer.Ordinal);
+            }
+            return result;
+        }
+        internal Rule? Get(string page)
+        {
+            if(ManualScope(page) is not { } scope)return null;
+            lock(Gate){try{return Read().GetValueOrDefault(scope);}
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return null;}}
+        }
+        internal bool Set(string page,Rule? rule)
+        {
+            if(ManualScope(page) is not { } scope||(rule is not null&&!RuleValid(rule)))return false;
+            lock(Gate){
+                try{
+                    var rules=Read();
+                    if(rule is null){if(!rules.Remove(scope))return true;}
+                    else{if(!rules.ContainsKey(scope)&&rules.Count>=48)return false;rules[scope]=rule;}
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    var temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try{File.WriteAllLines(temporary,rules.Select(x=>string.Join('|',x.Key,x.Value.Kind,x.Value.Tag,x.Value.Slot)));
+                        File.Move(temporary,path,overwrite:true);}
+                    finally{if(File.Exists(temporary))File.Delete(temporary);}
+                    return true;
+                }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
             }
         }
     }

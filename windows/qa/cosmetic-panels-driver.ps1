@@ -123,6 +123,29 @@ public static class SavedSitesSmoke {
         mouse_event(4u,0,0,0,UIntPtr.Zero);
         return true;
     }
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window,IntPtr insert,int x,int y,int cx,int cy,uint flags);
+    public static bool LeftHeld() { return (GetAsyncKeyState(1)&unchecked((short)0x8000))!=0; }
+    public static bool PointerDown(IntPtr expected,int x,int y) {
+        if(GetForegroundWindow()!=expected||LeftHeld()||!SetCursorPos(x,y))return false;
+        mouse_event(2u,0,0,0,UIntPtr.Zero);return true;
+    }
+    public static void PointerUp() { mouse_event(4u,0,0,0,UIntPtr.Zero); }
+    public static bool MovePointer(int x,int y) { return SetCursorPos(x,y); }
+    public static bool Activate(IntPtr window) { return GetForegroundWindow()==window||SetForegroundWindow(window); }
+    public static bool Focused(IntPtr window) { return GetForegroundWindow()==window; }
+    public static int[] Bounds(IntPtr window) {
+        Rect r;if(!GetWindowRect(window,out r))return null;
+        return new[]{r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top};
+    }
+    public static bool MoveResize(IntPtr window,int x,int y,int width,int height) {
+        // Closed native QA only: no activation or z-order changes.
+        return SetWindowPos(window,IntPtr.Zero,x,y,width,height,0x0014);
+    }
+
     private delegate bool EnumFn(IntPtr h, IntPtr context);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumFn callback, IntPtr context);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumFn callback, IntPtr context);
@@ -378,6 +401,195 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_960_VISIBLE' ($visibleBefore+1)
     if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Wrapper memory not forgotten'}
     Mark 'COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO'
+
+    function Pick-Point([string]$caption) {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$caption)
+        for($i=0;$i -lt 100;$i++){
+            $hit=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+            if($hit -and !$hit.Current.IsOffscreen){
+                $r=$hit.Current.BoundingRectangle
+                if(!$r.IsEmpty){return @([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))}
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Missing synthetic pick target"
+    }
+    function Begin-Manual {
+        Invoke-Ui $browser 'ADS Kill'
+        $dialog=Window 'ADS Kill – Selezione manuale'
+        if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Manual pick opt-in dispatch failed'}
+        $overlay=Window 'ADS Kill – Seleziona pubblicità'
+        if(![SavedSitesSmoke]::IsProcessWindow($overlay,$p.Id)){throw 'Unexpected selection overlay'}
+        $null=Wait-Until {[SavedSitesSmoke]::Focused($overlay) -and ![SavedSitesSmoke]::Enabled($browser)} 'modal overlay foreground and disabled owner'
+        return $overlay
+    }
+    function Pick-Manual([int[]]$point) {
+        $overlay=Begin-Manual
+        if(![SavedSitesSmoke]::Pointer($overlay,$point[0],$point[1])){throw 'Native overlay pointer not dispatched'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Seleziona pubblicità') -eq [IntPtr]::Zero} 'manual selection consumed'
+    }
+    function Hold-Check([IntPtr]$overlay) {
+        if(![SavedSitesSmoke]::LeftHeld() -or ![SavedSitesSmoke]::IsProcessWindow($overlay,$p.Id) -or [SavedSitesSmoke]::Enabled($browser)){
+            throw 'Picker released the owner while a real pointer press was held'
+        }
+    }
+    function Released-StillModal([IntPtr]$overlay) {
+        $null=Wait-Until {![SavedSitesSmoke]::LeftHeld()} 'physical release observed'
+        Start-Sleep -Milliseconds 100
+        if(![SavedSitesSmoke]::IsProcessWindow($overlay,$p.Id) -or [SavedSitesSmoke]::Enabled($browser)){
+            throw 'Picker re-enabled owner before post-release settling interval'
+        }
+    }
+    function Await-CancelledPick {
+        $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'ADS Kill – Seleziona pubblicità') -eq [IntPtr]::Zero -and
+            [SavedSitesSmoke]::Enabled($browser) -and [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','ADS Kill')) } 'cancelled picker released only after pointer settle'
+        if([SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -ne [IntPtr]::Zero -or
+           (Proof-Count 'COSMETIC_proof_962_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_962_INVALID') -ne 0 -or (Test-Path $manualStore)){
+            throw 'Cancelled picker exposed a preview, changed content, forwarded input or saved memory'
+        }
+    }
+    Open-Page '/manga/reader/chapter-962/'
+    Proof 'COSMETIC_proof_962_VISIBLE'
+    $manualStore=Join-Path $data 'cosmetic-manual-v1.txt'
+    # Real double-click burst: second press held while cursor moves outside
+    # the overlay and back. The modal owner must remain disabled throughout.
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    $overlay=Begin-Manual
+    try{
+        $burst=[System.Diagnostics.Stopwatch]::StartNew()
+        if(![SavedSitesSmoke]::Pointer($overlay,$ad[0],$ad[1]) -or ![SavedSitesSmoke]::PointerDown($overlay,$ad[0],$ad[1])){
+            throw 'Double-click burst dispatch failed'
+        }
+        if($burst.ElapsedMilliseconds -ge [System.Windows.Forms.SystemInformation]::DoubleClickTime){throw 'Second press was outside the real double-click interval'}
+        $null=Wait-Until {[SavedSitesSmoke]::LeftHeld()} 'second real press held'
+        $r=[SavedSitesSmoke]::Bounds($overlay)
+        if(!$r -or ![SavedSitesSmoke]::MovePointer($r[0]+10,$r[1]+$r[3]+3)){throw 'Cannot move outside modal during second press'}
+        Start-Sleep -Milliseconds 250
+        Hold-Check $overlay
+        if(![SavedSitesSmoke]::MovePointer($ad[0],$ad[1])){throw 'Cannot return pointer to original coordinate'}
+    }finally{[SavedSitesSmoke]::PointerUp()}
+    Released-StillModal $overlay
+    Await-CancelledPick
+    Mark 'COSMETIC_NATIVE_DOUBLE_PRESS_HELD_CANCEL'
+
+    # Actual focus loss while held. The only other window is a disposable
+    # QA form with no content/account; never click another process.
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    $overlay=Begin-Manual
+    $focus=New-Object System.Windows.Forms.Form
+    $focus.Text='ADS Kill QA focus target'
+    $focus.ShowInTaskbar=$false
+    $focus.StartPosition=[Windows.Forms.FormStartPosition]::Manual
+    $focus.Size=[System.Drawing.Size]::new(200,100)
+    $focus.Location=[System.Drawing.Point]::new(10,10)
+    try{
+        try{
+            if(![SavedSitesSmoke]::PointerDown($overlay,$ad[0],$ad[1])){throw 'Focus-loss press dispatch failed'}
+            $null=Wait-Until {[SavedSitesSmoke]::LeftHeld()} 'focus-loss real press held'
+            $focus.Show();$focus.Activate();[System.Windows.Forms.Application]::DoEvents()
+            if(![SavedSitesSmoke]::IsProcessWindow($focus.Handle,[uint32]$PID)){throw 'Invalid isolated QA focus window'}
+            if(![SavedSitesSmoke]::Activate($focus.Handle)){throw 'Could not activate isolated QA focus window'}
+            $null=Wait-Until {[SavedSitesSmoke]::Focused($focus.Handle)} 'verified focus transfer while held'
+            Start-Sleep -Milliseconds 300
+            Hold-Check $overlay
+            if(![SavedSitesSmoke]::MovePointer($ad[0],$ad[1])){throw 'Cannot place release over original document coordinate'}
+        }finally{[SavedSitesSmoke]::PointerUp()}
+        Released-StillModal $overlay
+        Await-CancelledPick
+    }finally{$focus.Close();$focus.Dispose()}
+    if(![SavedSitesSmoke]::Activate($browser)){throw 'Could not return to exact synthetic browser after focus test'}
+    $null=Wait-Until {[SavedSitesSmoke]::Focused($browser)} 'synthetic browser reactivated'
+    Mark 'COSMETIC_NATIVE_FOCUS_LOSS_HELD_CANCEL'
+
+    # Owner move and resize, restored to exactly original geometry before
+    # release. Observing drift must revoke, not just compare final position.
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    $overlay=Begin-Manual
+    $original=[SavedSitesSmoke]::Bounds($browser)
+    if(!$original){throw 'Missing original synthetic host bounds'}
+    try{
+        if(![SavedSitesSmoke]::PointerDown($overlay,$ad[0],$ad[1])){throw 'Geometry-loss press dispatch failed'}
+        $null=Wait-Until {[SavedSitesSmoke]::LeftHeld()} 'geometry-loss real press held'
+        if(![SavedSitesSmoke]::MoveResize($browser,$original[0]+24,$original[1]+18,$original[2]-16,$original[3]-12)){throw 'Host move/resize failed'}
+        $null=Wait-Until { ([SavedSitesSmoke]::Bounds($browser) -join ',') -cne ($original -join ',') } 'verified actual host geometry drift'
+        Start-Sleep -Milliseconds 200
+        Hold-Check $overlay
+        if(![SavedSitesSmoke]::MoveResize($browser,$original[0],$original[1],$original[2],$original[3])){throw 'Host restore failed'}
+        $null=Wait-Until { ([SavedSitesSmoke]::Bounds($browser) -join ',') -ceq ($original -join ',') } 'exact host geometry restored before release'
+        Hold-Check $overlay
+    }finally{
+        [SavedSitesSmoke]::PointerUp()
+        if(([SavedSitesSmoke]::Bounds($browser) -join ',') -cne ($original -join ',')){
+            $null=[SavedSitesSmoke]::MoveResize($browser,$original[0],$original[1],$original[2],$original[3])
+        }
+    }
+    Released-StillModal $overlay
+    Await-CancelledPick
+    Mark 'COSMETIC_NATIVE_GEOMETRY_DRIFT_HELD_CANCEL'
+
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    $overlay=Begin-Manual
+    try{
+        if(![SavedSitesSmoke]::PointerDown($overlay,$ad[0],$ad[1])){throw 'Escape press dispatch failed'}
+        $null=Wait-Until {[SavedSitesSmoke]::LeftHeld()} 'Escape real press held'
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Start-Sleep -Milliseconds 250
+        Hold-Check $overlay
+    }finally{[SavedSitesSmoke]::PointerUp()}
+    Released-StillModal $overlay
+    Await-CancelledPick
+    Mark 'COSMETIC_NATIVE_ESCAPE_HELD_CANCEL'
+
+    # Wrong target over independent error: the native overlay must consume
+    # pointer down and up, and no document content may be hidden.
+    $wrong=Pick-Point 'Legitimate error notice'
+    Pick-Manual $wrong
+    $diag=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::Choose($diag,7)){throw 'Wrong-target diagnosis decline failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'wrong target dialog closed'
+    Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+    if((Proof-Count 'COSMETIC_proof_962_HIDDEN') -ne 0 -or (Test-Path $manualStore)){throw 'Wrong target acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,2)){throw 'Manual preview cancel failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'manual preview cancel closed'
+    if((Proof-Count 'COSMETIC_proof_962_HIDDEN') -ne 0 -or (Test-Path $manualStore)){throw 'Manual cancel acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Manual remember confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'manual remember closed'
+    Feedback 'Pubblicità nascosta e ricordata.'
+    Proof 'COSMETIC_proof_962_HIDDEN'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/reader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    $expected='https://manhuaplus.com|'+$digest+'|adskeeper-manual|DIV|868490'
+    $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate scoped manual rule'
+    Open-Page '/manga/other/chapter-965/'
+    Proof 'COSMETIC_proof_965_VISIBLE'
+    Start-Sleep -Milliseconds 1000
+    if((Proof-Count 'COSMETIC_proof_965_HIDDEN') -ne 0){throw 'Manual memory leaked to other series'}
+    Open-Page '/manga/reader/chapter-964/'
+    Proof 'COSMETIC_proof_964_VISIBLE'
+    Start-Sleep -Milliseconds 5500
+    if((Proof-Count 'COSMETIC_proof_964_HIDDEN') -ne 0){throw 'Manual recall hid protected sibling'}
+    Open-Page '/manga/reader/chapter-963/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_963_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Manual scoped memory cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/manga/reader/chapter-963/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_963_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_963_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_963_VISIBLE' ($visibleBefore+1)
+    if(!(Test-Path -LiteralPath $manualStore -PathType Leaf) -or (Get-Item -LiteralPath $manualStore).Length -ne 0){throw 'Manual memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_MANUAL_POINTER_SCOPE_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)
