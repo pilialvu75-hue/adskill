@@ -70,12 +70,49 @@ internal sealed class BrowserForm : Form
         settingsItem.Click += (_, _) => OpenSettings();
         _browserMenu.Items.Add(appearanceItem);
         _browserMenu.Items.Add(settingsItem);
+        _browserMenu.Items.Add(new ToolStripSeparator());
+        var findItem = new ToolStripMenuItem("Trova nella pagina") {
+            AccessibleName = "Trova nella pagina", ShortcutKeyDisplayString = "Ctrl+F"
+        };
+        findItem.Click += (_,_) => RunActivePageTool(BrowserPageTool.Find);
+        var zoomItem = new ToolStripMenuItem("Zoom") { AccessibleName = "Zoom" };
+        var zoomInItem = new ToolStripMenuItem("Ingrandisci") { ShortcutKeyDisplayString = "Ctrl++" };
+        var zoomOutItem = new ToolStripMenuItem("Riduci") { ShortcutKeyDisplayString = "Ctrl+-" };
+        var zoomResetItem = new ToolStripMenuItem("Ripristina 100%") { ShortcutKeyDisplayString = "Ctrl+0" };
+        zoomInItem.Click += (_,_) => RunActivePageTool(BrowserPageTool.ZoomIn);
+        zoomOutItem.Click += (_,_) => RunActivePageTool(BrowserPageTool.ZoomOut);
+        zoomResetItem.Click += (_,_) => RunActivePageTool(BrowserPageTool.ZoomReset);
+        zoomItem.DropDownItems.AddRange(new ToolStripItem[] { zoomInItem,zoomOutItem,zoomResetItem });
+        _browserMenu.Items.Add(findItem);
+        _browserMenu.Items.Add(zoomItem);
+        _browserMenu.Opening += (_,_) => {
+            var active = ActivePageTab();
+            bool available = active?.CanUsePageTools == true;
+            bool canFind = available && active!.CanUseNativeFind;
+            findItem.Enabled = canFind;
+            findItem.Text = available && !canFind ? "Trova nella pagina (non disponibile)" : "Trova nella pagina";
+            findItem.AccessibleDescription = available ? active!.PageFindCapability : "Disponibile su una pagina pubblica completata";
+            findItem.AccessibleName = available && !canFind ? findItem.Text + " — " + findItem.AccessibleDescription : findItem.Text;
+            findItem.ToolTipText = findItem.AccessibleDescription;
+            var percent = available ? active!.PageZoomPercent : null;
+            zoomItem.Enabled = percent is not null;
+            zoomItem.Text = percent is int value ? $"Zoom: {value}%" : "Zoom";
+            zoomItem.AccessibleName = zoomItem.Text;
+            zoomInItem.Enabled = percent is int upper && upper < 200;
+            zoomOutItem.Enabled = percent is int lower && lower > 50;
+            zoomResetItem.Enabled = percent is int current && current != 100;
+        };
         // .NET 10 ContextMenuStrip has no owner item on its first opening.
         // Create the accessibility objects before it opens and give the
         // first command keyboard selection instead of leaving focus silent.
         _ = _browserMenu.AccessibilityObject;
         _ = appearanceItem.AccessibilityObject;
         _ = settingsItem.AccessibilityObject;
+        _ = findItem.AccessibilityObject;
+        _ = zoomItem.AccessibilityObject;
+        _ = zoomInItem.AccessibilityObject;
+        _ = zoomOutItem.AccessibilityObject;
+        _ = zoomResetItem.AccessibilityObject;
         _browserMenu.Opened += (_, _) => {
             if (_menuKeyboardActivation) appearanceItem.Select();
             _menuKeyboardActivation = false;
@@ -93,6 +130,13 @@ internal sealed class BrowserForm : Form
         AddTab(selectedPage,progressAnchor:progressAnchor);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
     }
+
+    private BrowserTab? ActivePageTab() =>
+        _tabs.SelectedTab is { Controls.Count: > 0 } selected &&
+        selected.Controls[0] is BrowserTab browser ? browser : null;
+
+    private bool RunActivePageTool(BrowserPageTool action) =>
+        ActivePageTab()?.RunPageTool(action) == true;
 
     private void ShowMainMenu(bool keyboard)
     {
@@ -330,6 +374,8 @@ internal sealed class BrowserForm : Form
             ShowMainMenu(keyboard: true);
             return true;
         }
+        if (keyData == Keys.Escape && ActivePageTab()?.ClosePageFind() == true) return true;
+        if (BrowserTab.PageToolForShortcut(keyData) is { } pageTool && RunActivePageTool(pageTool)) return true;
         if ((keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
             && _tabs.TabCount > 1) {
             var step = (keyData & Keys.Shift) != 0 ? -1 : 1;
@@ -347,9 +393,12 @@ internal sealed class BrowserForm : Form
     }
 }
 
+internal enum BrowserPageTool { Find, ZoomIn, ZoomOut, ZoomReset }
+
 internal sealed partial class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
+    private readonly PageFindBar _pageFind;
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
     private readonly BrowserAddressDisplay _addressDisplay = new();
     private bool _applyingNavigatedAddress;
@@ -435,6 +484,7 @@ internal sealed partial class BrowserTab : UserControl
     internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         _publicFileRequest=publicFile;
+        _pageFind = new PageFindBar(CurrentPageToolsCore);
         _selectedPage = confirmedExternal
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
             : SavedSites.Page(selectedPage);
@@ -479,6 +529,7 @@ internal sealed partial class BrowserTab : UserControl
         content.Controls.Add(_view);
         content.Controls.Add(_home);
         _home.BringToFront();
+        content.Controls.Add(_pageFind);
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
         MountCosmeticControls();
         _newTab.Click += (_, _) => NewTabRequested?.Invoke();
@@ -496,6 +547,7 @@ internal sealed partial class BrowserTab : UserControl
         VisibleChanged += (_, _) => {
             if (!Visible) {
                 StopReading();
+                _pageFind.HideAndClear();
                 _externalOffer = null;
                 _redirectNavigation.Reset();
                 if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);
@@ -506,12 +558,109 @@ internal sealed partial class BrowserTab : UserControl
         _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoForward); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.Reload); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
+        _view.KeyDown += (_, e) => {
+            // WebView accelerator callbacks must return before native COM work.
+            // Revalidate the exact current document when the queued action runs.
+            if (IsPublicAuditTab || !Visible || IsDisposed || Disposing || !IsHandleCreated ||
+                _completedDocument is not { } document) return;
+            var navigation = _lastTopLevelNavigation;
+            if (e.KeyCode == Keys.Escape && _pageFind.Visible) {
+                e.SuppressKeyPress = true;
+                BeginInvoke(new Action(() => ClosePageFind()));
+                return;
+            }
+            if (PageToolForShortcut(e.KeyData) is not { } action) return;
+            // Do not swallow WebView's own Ctrl+F when the optional host
+            // interface is unavailable. No synthetic keystroke or page script.
+            if (action == BrowserPageTool.Find && !_pageFind.NativeFindAvailable) return;
+            e.SuppressKeyPress = true;
+            BeginInvoke(new Action(() => {
+                if (!IsDisposed && Visible && _lastTopLevelNavigation == navigation &&
+                    string.Equals(_completedDocument,document,StringComparison.Ordinal)) RunPageTool(action);
+            }));
+        };
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
             _favorite.Visible = false;
             _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
             Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);ReleasePublicProfile();};
         }
+    }
+
+    private CoreWebView2? CurrentPageToolsCore()
+    {
+        if (IsPublicAuditTab || _isBlank || !Visible || IsDisposed || Disposing || _completedDocument is not { } document)
+            return null;
+        try {
+            if (_view.CoreWebView2 is not { } core || !HasApprovedDocument(core) ||
+                !string.Equals(core.Source,document,StringComparison.Ordinal) ||
+                !BrowserAddress.TryAddress(document,out var uri)) return null;
+            // Do not activate native page tools on authenticated, credential-
+            // bearing, or ambiguous query pages. Preserve the existing public
+            // HTTPS locator check and its exact search/video exceptions.
+            bool ordinary = SavedSites.Page(document) is not null ||
+                BrowserAddress.IsPublicSearchPage(uri!) ||
+                ((uri!.IdnHost is "youtube.com" or "www.youtube.com") && BrowserAddress.ConfirmedDirectPage(document) is not null);
+            return ordinary && !core.Profile.IsInPrivateModeEnabled ? core : null;
+        } catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or UriFormatException or ArgumentException) {
+            return null;
+        }
+    }
+
+    internal bool CanUsePageTools => CurrentPageToolsCore() is not null;
+    internal bool CanUseNativeFind => CanUsePageTools && _pageFind.NativeFindAvailable;
+    internal string PageFindCapability => _pageFind.FindCapabilityDetail;
+
+    internal int? PageZoomPercent {
+        get {
+            if (!CanUsePageTools) return null;
+            try { return (int)Math.Round(_view.ZoomFactor*100); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { return null; }
+        }
+    }
+
+    internal static BrowserPageTool? PageToolForShortcut(Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.F)) return BrowserPageTool.Find;
+        if (keyData == (Keys.Control | Keys.Oemplus) ||
+            keyData == (Keys.Control | Keys.Shift | Keys.Oemplus) ||
+            keyData == (Keys.Control | Keys.Add)) return BrowserPageTool.ZoomIn;
+        if (keyData == (Keys.Control | Keys.OemMinus) ||
+            keyData == (Keys.Control | Keys.Subtract)) return BrowserPageTool.ZoomOut;
+        if (keyData == (Keys.Control | Keys.D0) ||
+            keyData == (Keys.Control | Keys.NumPad0)) return BrowserPageTool.ZoomReset;
+        return null;
+    }
+
+    private static readonly double[] ZoomSteps = [0.50,0.67,0.75,0.80,0.90,1.00,1.10,1.25,1.50,1.75,2.00];
+
+    internal bool RunPageTool(BrowserPageTool action)
+    {
+        if (!CanUsePageTools) return false;
+        if (action == BrowserPageTool.Find) {
+            if (!_pageFind.NativeFindAvailable) return false;
+            _pageFind.Open();
+            return true;
+        }
+        try {
+            var current = _view.ZoomFactor;
+            if (action == BrowserPageTool.ZoomReset) _view.ZoomFactor = 1.0;
+            else if (action == BrowserPageTool.ZoomIn && current < 2.0)
+                _view.ZoomFactor = ZoomSteps.FirstOrDefault(value => value > current + 0.001,2.0);
+            else if (action == BrowserPageTool.ZoomOut && current > 0.5)
+                _view.ZoomFactor = ZoomSteps.LastOrDefault(value => value < current - 0.001,0.5);
+        } catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) {
+            MessageBox.Show(this,"Zoom non disponibile per questa pagina.");
+        }
+        return true;
+    }
+
+    internal bool ClosePageFind()
+    {
+        if (!_pageFind.Visible) return false;
+        _pageFind.HideAndClear();
+        if (CanUsePageTools) _view.Focus();
+        return true;
     }
 
     internal bool FocusAddress()
@@ -566,7 +715,10 @@ internal sealed partial class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
-            if (!IsPublicAuditTab) BrowserAppearance.ApplyWebView(core);
+            if (!IsPublicAuditTab) {
+                BrowserAppearance.ApplyWebView(core);
+                _pageFind.ProbeNativeFind(core);
+            }
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
@@ -849,6 +1001,15 @@ internal sealed partial class BrowserTab : UserControl
                 UpdateNavigationButtons(core);
             };
             BindCosmeticCore(core);
+            // Follow only accepted top-level transitions, after the existing
+            // navigation handlers. A denied offer must not erase the user's
+            // current document search.
+            if (!IsPublicAuditTab) {
+                core.NavigationStarting += (_,e) => { if (!e.Cancel) _pageFind.HideAndClear(); };
+                core.SourceChanged += (_,_) => {
+                    if (!string.Equals(_completedDocument,core.Source,StringComparison.Ordinal)) _pageFind.HideAndClear();
+                };
+            }
             if(!IsPublicAuditTab) {_normalEnvironment=env;_normalInventoryCore=core;}
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = !IsPublicAuditTab;

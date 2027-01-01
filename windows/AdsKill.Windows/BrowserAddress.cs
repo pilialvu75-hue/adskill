@@ -58,7 +58,7 @@ internal static class BrowserAddress
         return target;
     }
 
-    private static bool IsPublicSearchPage(Uri page)
+    internal static bool IsPublicSearchPage(Uri page)
     {
         if (page.IdnHost != "duckduckgo.com" || page.AbsolutePath != "/" ||
             !page.Query.StartsWith("?q=", StringComparison.Ordinal)) return false;

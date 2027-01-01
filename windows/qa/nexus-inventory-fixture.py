@@ -1,4 +1,4 @@
-import http.server, json, ssl, sys, threading
+import http.server, io, json, ssl, sys, threading, time
 from pathlib import Path
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -30,6 +30,37 @@ REASON_CAP=32
 _reason_lock=threading.Lock()
 _reason_count=0
 
+# Independent bounded, failure-only trace; strict wire/sidecar remain unchanged.
+_TRACE_CODES={"TLS_BEGIN","TLS_OK","TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_NON_SSL",
+    "TLS_SSL_OTHER","TLS_SSL_UNEXPECTED_EOF_WHILE_READING","TLS_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
+    "TLS_SSL_TLSV1_ALERT_UNKNOWN_CA","TLS_SSL_TLSV1_ALERT_INTERNAL_ERROR",
+    "TLS_SSL_TLSV1_ALERT_DECODE_ERROR","TLS_SSL_WRONG_VERSION_NUMBER","TLS_SSL_HTTP_REQUEST",
+    "TLS_SSL_NO_SHARED_CIPHER","TLS_SSL_UNSUPPORTED_PROTOCOL","TLS_SSL_NO_SUITABLE_KEY_SHARE",
+    "HTTP_normal_seed","HTTP_normal_echo","HTTP_metadata","HTTP_commit","HTTP_tree",
+    "HTTP_rejected_metadata","HTTP_revoked_metadata","HTTP_EMPTY_TIMEOUT","HTTP_PARTIAL_OR_UNKNOWN_TIMEOUT"}
+_trace_file=None
+_trace_start=time.monotonic()
+_trace_count=0
+_trace_lock=threading.Lock()
+def trace(attempt,code):
+    global _trace_count
+    if _trace_file is None or code not in _TRACE_CODES:return False
+    with _trace_lock:
+        if _trace_count>=64:return False
+        _trace_count+=1
+        elapsed=min(600000, int((time.monotonic()-_trace_start)*1000))
+        try:
+            with _trace_file.open("a",encoding="ascii") as out:
+                out.write(f"NEXUS_INDEX_TLS_TRACE {elapsed} {min(attempt,64)} {code}\n")
+            return True
+        except OSError:return False # Missing proof cannot excuse a timeout.
+def tls_trace_reason(error):
+    reason=tls_reason(error)
+    if reason!="TLS_OTHER":return reason
+    if not isinstance(error,ssl.SSLError):return "TLS_NON_SSL"
+    code="TLS_SSL_"+str(error.reason)
+    return code if code in _TRACE_CODES else "TLS_SSL_OTHER"
+
 def unexpected(reason):
     global _reason_count
     with _reason_lock:
@@ -46,13 +77,45 @@ def tls_reason(error):
     if isinstance(error,TimeoutError):return "TLS_TIMEOUT"
     return "TLS_OTHER"
 
+class CountedRequestStream(io.RawIOBase):
+    """Count plaintext bytes before buffering, including partial lines."""
+    def __init__(self,raw):
+        super().__init__()
+        self.raw=raw
+        self.bytes_read=0
+    def readable(self):return True
+    def readinto(self,target):
+        count=self.raw.readinto(target)
+        if count is not None and count>0:self.bytes_read+=count
+        return count
+    def close(self):
+        if not self.closed:
+            try:self.raw.close()
+            finally:super().close()
+
 class Fixture(http.server.BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        # The default buffered reader is empty at setup. Reuse its exact
+        # socket raw stream and same default buffering; no bytes are discarded.
+        self._qa_reader=CountedRequestStream(self.rfile.detach())
+        self.rfile=io.BufferedReader(self._qa_reader)
     def log_message(self, *_):
         pass
     def log_error(self, format, *args):
         # A partial request that times out must not disappear from the receipt.
         # send_error already marks its own failures; do not duplicate them.
         if format == "Request timed out: %r":
+            reader=getattr(self,'_qa_reader',None)
+            attempt=getattr(getattr(self,'connection',None),'_qa_attempt',0)
+            # Speculative browser sockets can finish TLS and then remain idle.
+            # Zero plaintext bytes on this exact established connection are
+            # not an HTTP request. Record proof; fail closed if any bytes
+            # arrived, if instrumentation is absent, or if proof cannot persist.
+            if (isinstance(reader,CountedRequestStream) and attempt>0 and reader.bytes_read==0 and
+                    getattr(self.connection,"_qa_tls_proven",False) is True):
+                if trace(attempt,"HTTP_EMPTY_TIMEOUT"):return
+            trace(attempt,"HTTP_PARTIAL_OR_UNKNOWN_TIMEOUT")
             unexpected("HTTP_READ_TIMEOUT")
     def send_error(self, code, message=None, explain=None, *, reason=None):
         # BaseHTTPRequestHandler dispatches malformed lines and unsupported
@@ -71,6 +134,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             return
         normal=self.path in NORMAL
         phase, value = NORMAL[self.path] if normal else DOCUMENTS[self.path]
+        trace(getattr(getattr(self,'connection',None),'_qa_attempt',0),'HTTP_'+phase)
         wire=f"NEXUS_INDEX_WIRE {phase} cookie={int('Cookie' in self.headers)} authorization={int('Authorization' in self.headers)} proxy_authorization={int('Proxy-Authorization' in self.headers)}"
         if normal:
             wire+=f" sentinel={int('nexus_normal_fixture=1' in self.headers.get('Cookie','').split('; '))}"
@@ -97,13 +161,21 @@ class ClosedFixtureServer(http.server.ThreadingHTTPServer):
     timeout=0.25
     def __init__(self,address,handler,context):
         self.tls_context=context
+        self._qa_attempt=0
         super().__init__(address,handler)
     def get_request(self):
         raw,address=super().get_request()
+        self._qa_attempt+=1
+        attempt=self._qa_attempt
+        trace(attempt,"TLS_BEGIN")
         try:
             raw.settimeout(3)
-            return self.tls_context.wrap_socket(raw,server_side=True),address
+            wrapped=self.tls_context.wrap_socket(raw,server_side=True)
+            wrapped._qa_attempt=attempt
+            wrapped._qa_tls_proven=trace(attempt,"TLS_OK")
+            return wrapped,address
         except OSError as error:
+            trace(attempt,tls_trace_reason(error))
             raw.close()
             unexpected(tls_reason(error))
             raise
@@ -116,6 +188,9 @@ if __name__=="__main__":
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(sys.argv[1],sys.argv[2])
     stop=Path(sys.argv[3])
+    if len(sys.argv)==5:
+        _trace_file=Path(sys.argv[4])
+        if _trace_file.exists():raise SystemExit(2)
     if stop.exists():raise SystemExit(2)
     with ClosedFixtureServer(("127.0.0.1",443),Fixture,context) as server:
         print("NEXUS_INDEX_FIXTURE_READY",flush=True)

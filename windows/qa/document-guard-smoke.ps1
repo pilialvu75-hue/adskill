@@ -160,7 +160,16 @@ try {
         $hits -ccontains 'DEST /partial-frame') {
         throw 'Unexpected partial document or blocked child wire receipts'
     }
-    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
+    # Require the actual packaged native page-tools receipts, never inferred from compile success.
+    $actualRuntime=@($lines | Where-Object { $_ -clike 'NATIVE_FIND_EFFECTIVE_RUNTIME *' })
+    if ($actualRuntime.Count -ne 1 -or $actualRuntime[0] -cnotmatch '^NATIVE_FIND_EFFECTIVE_RUNTIME (\d+\.\d+\.\d+\.\d+)$' -or ([version]$Matches[1]).Major -lt 139) {
+        throw 'Missing supported effective native Find runtime receipt'
+    }
+    foreach ($marker in @('NATIVE_FIND_MENU_AND_INPUT_OPEN','NATIVE_FIND_FIRST_OF_THREE',
+        'NATIVE_FIND_MENU_EXACT_NEXT_PREVIOUS_NO_MATCH_KEYBOARD_CLOSE','NATIVE_PAGE_ZOOM_MENU_SHORTCUT_AND_RESET_NO_NEW_REQUEST')) {
+        if (@($lines | Where-Object { $_ -ceq $marker }).Count -ne 1) {throw 'Missing exact native page-tools receipt'}
+    }
+    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS','BOOKMARK_STALE_RENDERER_CLICK_ARMED','BOOKMARK_STALE_DIALOG_OPEN_ORIGINAL_ROUTE','BOOKMARK_STALE_COMMITTED_ROUTE_WHILE_MODAL')) {
         if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
     }
     if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}

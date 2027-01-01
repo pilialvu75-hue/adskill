@@ -9,7 +9,7 @@ permissions:
 jobs:
   packaged-browser:
     runs-on: windows-2022
-    timeout-minutes: 16
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,11 +52,6 @@ jobs:
         timeout-minutes: 4
         run: ./windows/qa/packaged-public-smoke.ps1
 
-      - name: Verify the document-only HTTPS request boundary with a closed fixture
-        shell: pwsh
-        timeout-minutes: 4
-        run: ./windows/qa/document-guard-smoke.ps1
-
       - name: Build isolated Nexus inventory QA candidate and verify offline receipts
         shell: pwsh
         timeout-minutes: 3
@@ -76,7 +71,68 @@ jobs:
           $digest = Get-InventorySha256 $exe
           [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $exe) 'SHA256SUMS.txt'),$digest + "`r`n",[Text.Encoding]::ASCII)
 
-      - name: Qualify closed native Nexus inventory receipts (not product activation)
+      - name: Qualify closed native Nexus inventory on image baseline (not product activation)
+        id: baseline_inventory
+        # The final required assertion below rejects a failed baseline.
+        # Continue only to obtain independent modern-runtime evidence.
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/nexus-inventory-native-smoke.ps1
+
+      # Preserve the image baseline for the preceding two native browser gates.
+      # CoreWebView2.Find (SDK 1.0.3405.78+) requires Evergreen Runtime >=139.
+      # Microsoft official WebView2Samples uses this fwlink and /silent /install.
+      # https://github.com/MicrosoftEdge/WebView2Samples/blob/main/SampleApps/WebView2APISample/AppWindow.cpp
+      - name: Qualify signed Evergreen runtime on disposable runner only
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable hosted runner required' }
+          $key='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $old=(Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).pv
+          Write-Host "WEBVIEW2_RUNNER_BEFORE $old"
+          if (!$old -or ([version]$old).Major -lt 139) {
+            $installer=Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            try {
+              Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+              $signature=Get-AuthenticodeSignature -LiteralPath $installer
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)' ) { throw 'Evergreen installer signature not trusted Microsoft' }
+              Write-Host "WEBVIEW2_INSTALLER_SHA256 $((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash)"
+              Write-Host "WEBVIEW2_INSTALLER_SIGNER $($signature.SignerCertificate.Subject)"
+              $installed=Start-Process -FilePath $installer -ArgumentList '/silent','/install' -PassThru -Wait
+              if ($installed.ExitCode -ne 0) {throw "Evergreen installer exit $($installed.ExitCode)"}
+            } finally {
+              Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+            }
+          }
+          $version=(Get-ItemProperty -LiteralPath $key -ErrorAction Stop).pv
+          if (!$version -or ([version]$version).Major -lt 139) { throw 'Supported Evergreen Runtime not installed on runner' }
+          Write-Host "WEBVIEW2_RUNNER_AFTER $version"
+
+      - name: Verify the document-only HTTPS request boundary with a closed fixture
+        id: document_guard
+        # Run the independent modern inventory even if a document fixture
+        # fails; the final mandatory assertion still rejects either failure.
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./windows/qa/document-guard-smoke.ps1
+
+      - name: Qualify closed native Nexus inventory on supported Evergreen (not product activation)
+        id: modern_inventory
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./windows/qa/nexus-inventory-native-smoke.ps1
+
+      - name: Require all independent exact native receipts
+        if: always()
+        shell: pwsh
+        env:
+          BASELINE_INVENTORY: ${{ steps.baseline_inventory.outcome }}
+          MODERN_INVENTORY: ${{ steps.modern_inventory.outcome }}
+          DOCUMENT_GUARD: ${{ steps.document_guard.outcome }}
+        run: |
+          if ($env:BASELINE_INVENTORY -cne 'success' -or $env:MODERN_INVENTORY -cne 'success' -or $env:DOCUMENT_GUARD -cne 'success') {
+            throw 'Both exact inventory gates and the full native document guard must pass'
+          }
