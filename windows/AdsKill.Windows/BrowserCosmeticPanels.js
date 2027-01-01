@@ -22,7 +22,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   };
   const rawSlot = node => node.getAttribute('data-type') === '_mgwidget' ?
     ['adskeeper',node.getAttribute('data-widget-id')] : ['labeled',node.getAttribute('data-ad-slot')];
-  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===(['adskeeper-wrapper','adskeeper-manual'].includes(key.kind)?'adskeeper':key.kind) && raw[1]===key.slot;};
+  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===(['adskeeper-wrapper','adskeeper-manual','adskeeper-shadow'].includes(key.kind)?'adskeeper':key.kind) && raw[1]===key.slot;};
   const keyOf = node => {
     if (node.tagName === 'DIV' && node.getAttribute('data-type') === '_mgwidget' && slot(node.getAttribute('data-widget-id')))
       return {kind:'adskeeper',tag:'DIV',slot:node.getAttribute('data-widget-id')};
@@ -48,7 +48,8 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   // to a parent. The vendor marker is offscreen on the reported reader.
   // A fixed grandparent is eligible only with corroborated creative and
   // close control inside that exact subtree, never by position alone.
-  const manualKind=key=>key?.kind==='adskeeper-manual';
+  const manualKind=key=>['adskeeper-manual','adskeeper-shadow'].includes(key?.kind);
+  const modeFor=key=>key?.kind==='adskeeper-shadow'?'shadow':key?.kind==='adskeeper-manual'?'manual':'strict';
   // This fallback does not accept unknown tags. Only inert HTML typography
   // inside the actual vendor anchor and static SVG geometry inside the
   // independent labelled close control can be considered by explicit pick.
@@ -151,10 +152,117 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     }
     return {reason:'candidate',key:{...key,kind:manual?'adskeeper-manual':'adskeeper-wrapper'},target:outer,creative,close:x};
   };
-  const resolve = (node,manual=false) => {
-    if(!manual){const direct=structural(node);if(direct)return {key:direct,target:node};}
-    const wrapped=wrapperProof(node,manual);
-    return wrapped.key?wrapped:null;
+  // Separate manual-only shape from the observed public Edge installation:
+  // two direct loader/init siblings; close's exact direct-only handler
+  // identifies its fixed grandparent, but is NEVER invoked. The creative
+  // lies in a single open author shadow root, not in the light DOM.
+  const shadowProof = node => {
+    const key=keyOf(node),inner=node.parentElement,outer=inner?.parentElement;
+    if(!key||key.kind!=='adskeeper'||!loader()||!node.isConnected||
+       node.tagName!=='DIV'||inner?.tagName!=='DIV'||outer?.tagName!=='DIV'||
+       !neutral(node)||!neutral(inner)||!neutral(outer)||outer.children.length!==1||
+       getComputedStyle(node).position!=='static'||getComputedStyle(inner).position!=='relative'||
+       getComputedStyle(outer).position!=='fixed'||inner.children.length!==4)return {reason:'shadow_topology'};
+    let p=outer.parentElement,depth=0;
+    for(;p&&p!==document.body&&depth<12;p=p.parentElement,depth++)if(!neutral(p))return {reason:'protected'};
+    if(p!==document.body)return {reason:'shadow_topology'};
+    const [close,load,mark,init]=[...inner.children];
+    const onlyAttrs=(n,names)=>[...n.attributes].every(a=>names.includes(a.name.toLowerCase()));
+    const onlyWhitespace=n=>n.childNodes.length<=32&&[...n.childNodes].every(c=>c.nodeType!==3||c.textContent.length<=256&&!c.textContent.trim());
+    const notRendered=n=>n.getClientRects().length===0&&getComputedStyle(n).display==='none';
+    if(mark!==node||!onlyWhitespace(inner)||node.children.length!==0||!onlyWhitespace(node))return {reason:'shadow_topology'};
+    // Recognize exact direct-only handler grammar; it is evidence of the box
+    // selected by the publisher's close, not permission to run page code.
+    const handler=/^\s*this\.parentNode\.parentNode\.style\.display\s*=\s*(['"])none\1\s*;?\s*$/;
+    if(close.tagName!=='BUTTON'||close.children.length!==0||close.getAttribute('type')!=='button'||
+       !/^(?:close|chiudi|fermer|cerrar)$/i.test((close.getAttribute('aria-label')||'').trim())||
+       !/^[×✕✖xX]$/.test((close.textContent||'').trim())||
+       !onlyAttrs(close,['type','class','id','aria-label','title','onclick'])||
+       protectedWords.test(marker(close))||!handler.test(close.getAttribute('onclick')||''))return {reason:'shadow_close'};
+    const boot=/^\s*\(function\s*\(w\s*,\s*q\)\s*\{\s*w\[q\]\s*=\s*w\[q\]\s*\|\|\s*\[\]\s*;\s*w\[q\]\.push\s*\(\s*\[\s*(['"])_mgc\.load\1\s*\]\s*\)\s*;?\s*\}\s*\)\s*\(\s*window\s*,\s*(['"])_mgq\2\s*\)\s*;?\s*$/;
+    if(load.tagName!=='SCRIPT'||!onlyAttrs(load,['src','async'])||!load.hasAttribute('async')||
+       !/^https:\/\/jsc\.adskeeper\.com\/site\/\d{1,12}\.js$/.test(load.getAttribute('src')||'')||
+       !onlyWhitespace(load)||!notRendered(load)||init.tagName!=='SCRIPT'||init.attributes.length!==0||
+       (init.textContent||'').length>256||!boot.test(init.textContent||'')||!notRendered(init))return {reason:'shadow_bootstrap'};
+    const root=node.shadowRoot,uid=node.getAttribute('data-uid')||'';
+    if(!root||root.mode!=='open'||root.host!==node||root.children.length!==1||!onlyWhitespace(root)||
+       !/^[a-f0-9]{4,16}$/.test(uid))return {reason:'shadow_root'};
+    const container=root.children[0];
+    if(container.tagName!=='DIV'||container.id!=='mgw'+key.slot+'_'+uid||!neutral(container)||
+       container.children.length!==5||!onlyWhitespace(container))return {reason:'shadow_topology'};
+    const [styleA,styleB,styleC,contents,vendorScript]=[...container.children];
+    const expectedStyles=['main_','ssp_doubleclick_','new-mvideo-styles_'];
+    if([styleA,styleB,styleC].some((n,i)=>n.tagName!=='STYLE'||!onlyAttrs(n,['id','class','type'])||
+        n.id!==expectedStyles[i]+uid||n.getAttribute('class')!=='Adskeeper'+key.slot||
+        n.getAttribute('type')!=='text/css'||!notRendered(n)))return {reason:'shadow_metadata'};
+    // Only the observed vendor metadata, with exact host/path and bounded
+    // single numeric cache-buster. No resource fetch or script execution.
+    if(vendorScript.tagName!=='SCRIPT'||!onlyAttrs(vendorScript,['src','type','charset','async'])||
+       vendorScript.getAttribute('type')!=='text/javascript'||vendorScript.getAttribute('charset')!=='utf-8'||
+       !vendorScript.hasAttribute('async')||!/^https:\/\/cm\.adskeeper\.com\/1\.js\?cbuster=\d{1,20}$/.test(vendorScript.getAttribute('src')||'')||
+       !onlyWhitespace(vendorScript)||!notRendered(vendorScript))return {reason:'shadow_metadata'};
+    if(contents.tagName!=='DIV'||!neutral(contents)||contents.children.length!==1)return {reason:'shadow_topology'};
+    const group=contents.children[0];
+    if(group.tagName!=='DIV'||!group.classList.contains('mgbox')||group.getAttribute('data-template-type')!=='container'||group.children.length!==2)return {reason:'shadow_topology'};
+    const [header,teaser]=[...group.children];
+    if(header.tagName!=='DIV'||!header.classList.contains('mgheader')||header.getAttribute('data-template-type')!=='header'||
+       teaser.tagName!=='DIV'||!teaser.classList.contains('mgline')||!teaser.classList.contains('teaser')||
+       teaser.getAttribute('data-widget')!==key.slot||teaser.children.length!==1)return {reason:'shadow_topology'};
+    const card=teaser.children[0];
+    if(card.tagName!=='DIV'||!card.classList.contains('image-with-text')||card.children.length!==2)return {reason:'shadow_topology'};
+    const [image,text]=[...card.children];
+    if(image.tagName!=='DIV'||!image.classList.contains('mcimg')||text.tagName!=='DIV'||!text.classList.contains('text-elements'))return {reason:'shadow_topology'};
+    const nodes=[container],anchors=[];
+    let scanned=0;
+    for(let i=0;i<nodes.length;i++){
+      const n=nodes[i];
+      if(n.shadowRoot||n.matches(protectedElements)||protectedWords.test(marker(n)))return {reason:'protected'};
+      if(n.children.length>128-nodes.length)return {reason:'limit'};
+      scanned+=n.childNodes.length;if(scanned>256)return {reason:'limit'};
+      for(const child of n.children)nodes.push(child);
+      if([styleA,styleB,styleC,vendorScript].includes(n))continue;
+      if(n.namespaceURI!=='http://www.w3.org/1999/xhtml'||!['DIV','SPAN','A','IMG','P','H1','H2','H3','H4','H5','H6','STRONG','EM','B','I','SMALL','BR'].includes(n.tagName))return {reason:'shadow_tag'};
+      if([...n.attributes].some(a=>/^on/i.test(a.name)))return {reason:'shadow_interactive'};
+      if(n.tagName==='A'){
+        if(!teaser.contains(n)||header.contains(n))return {reason:'shadow_branch'};
+        try{
+          const u=new URL(n.getAttribute('href')||'');
+          if(u.protocol!=='https:'||u.hostname!=='clck.adskeeper.com'||u.port||u.username||u.password)return {reason:'creative'};
+          anchors.push(n);if(anchors.length>6)return {reason:'creative'};
+        }catch{return {reason:'creative'};}
+      }
+      if(!neutral(n)&&n.tagName!=='A')return {reason:'protected'};
+      if(n.tagName==='A'&&['role','aria-labelledby','aria-modal','aria-hidden','tabindex','contenteditable','hidden','inert'].some(name=>n.hasAttribute(name)))return {reason:'protected'};
+    }
+    if(!anchors.length||!anchors.some(a=>image.contains(a))||!anchors.some(a=>text.contains(a))||
+       anchors.some(a=>anchors.some(other=>other!==a&&a.contains(other))))return {reason:'creative'};
+    // All visual branches must lead to the verified link group. The known
+    // empty header is allowed only as an empty/pure neutral branch, not content.
+    for(const n of nodes){
+      if([styleA,styleB,styleC,vendorScript].includes(n))continue;
+      const inAnchor=anchors.some(a=>a.contains(n)),towardsAnchor=anchors.some(a=>n.contains(a));
+      const inHeader=header.contains(n);
+      const emptyBranch=!n.children.length&&[...n.childNodes].every(c=>c.nodeType!==3||c.textContent.length<=256&&!c.textContent.trim());
+      if(!inAnchor&&!towardsAnchor&&!inHeader&&!emptyBranch)return {reason:'shadow_branch'};
+      if(inHeader&&!['DIV','SPAN'].includes(n.tagName))return {reason:'shadow_branch'};
+      if(n.tagName==='IMG'&&!inAnchor)return {reason:'foreign_image'};
+      for(const c of n.childNodes){
+        if(c.nodeType!==3)continue;
+        if(c.textContent.length>256)return {reason:'text_limit'};
+        if(protectedWords.test(c.textContent))return {reason:'protected'};
+        if(!inAnchor&&c.textContent.trim())return {reason:'outside_text'};
+      }
+    }
+    return {reason:'candidate',key:{...key,kind:'adskeeper-shadow'},target:outer,creative:anchors,close,root,marker:node,
+      visualNodes:nodes.filter(n=>![styleA,styleB,styleC,vendorScript].includes(n)),header};
+  };
+  const resolve = (node,mode='strict') => {
+    if(mode==='shadow'){const shadow=shadowProof(node);return shadow.key?shadow:null;}
+    if(mode==='strict'){const direct=structural(node);if(direct)return {key:direct,target:node};}
+    const wrapped=wrapperProof(node,mode!=='strict');
+    if(wrapped.key)return wrapped;
+    if(mode==='pick'){const shadow=shadowProof(node);if(shadow.key)return shadow;}
+    return null;
   };
   const boundedRect = (node,minWidth,minHeight) => {
     const css=getComputedStyle(node), rect=node.getBoundingClientRect();
@@ -175,11 +283,42 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     if(!inside(rect,close)||close.width>100||close.height>100)return 'close_geometry';
     return 'shape_ok';
   };
-  const inspect = (node,manual=false) => {
-    const proof=resolve(node,manual);
+  const shadowGeometry = proof => {
+    if(!proof.key)return proof.reason;
+    const rect=boundedRect(proof.target,100,35),close=boundedRect(proof.close,8,8);
+    const inside=(a,b)=>a&&b&&b.left>=a.left&&b.top>=a.top&&b.right<=a.right&&b.bottom<=a.bottom;
+    if(!rect||rect.width*rect.height>innerWidth*innerHeight*0.4)return 'outer_geometry';
+    if(!inside(rect,close)||close.width>100||close.height>100)return 'close_geometry';
+    const visibleAnchors=[];
+    for(const a of proof.creative){
+      const r=a.getBoundingClientRect(),css=getComputedStyle(a);
+      if(css.display==='none'||css.visibility!=='visible'||!(Number(css.opacity)>0)||!r.width||!r.height)continue;
+      if(!inside(rect,boundedRect(a,1,1)))return 'creative_geometry';
+      const hit=proof.root.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      if(!hit||!a.contains(hit))return 'shadow_visual';
+      visibleAnchors.push(a);
+    }
+    if(!visibleAnchors.length||visibleAnchors.length>4||!visibleAnchors.some(a=>{const r=a.getBoundingClientRect();return r.width>=70&&r.height>=25;}))return 'creative_geometry';
+    // Unaccounted visible leaves (including visible opaque closed-root hosts)
+    // cannot be hidden on the strength of the known ad alone. A hidden closed
+    // root on a known ordinary element remains unobservable by the DOM API.
+    for(const n of proof.visualNodes){
+      const r=n.getBoundingClientRect(),c=getComputedStyle(n);
+      const visible=c.display!=='none'&&c.visibility==='visible'&&Number(c.opacity)>0&&r.width>0&&r.height>0;
+      if(!visible)continue;
+      const inAnchor=proof.creative.some(a=>a!==n&&a.contains(n));
+      const opaqueLeaf=inAnchor&&['DIV','SPAN','P','H1','H2','H3','H4','H5','H6','STRONG','EM','B','I','SMALL'].includes(n.tagName)&&
+        n.children.length===0&&[...n.childNodes].every(c=>c.nodeType!==3||!c.textContent.trim());
+      if(opaqueLeaf||!proof.creative.some(a=>a.contains(n)||n.contains(a)))return 'shadow_visual';
+    }
+    return 'shape_ok';
+  };
+  const inspect = (node,mode='strict') => {
+    const proof=resolve(node,mode);
     if(!proof)return null;
     const {key,target}=proof;
     if(['adskeeper-wrapper','adskeeper-manual'].includes(key.kind)&&wrapperGeometry(node,proof)!=='shape_ok')return null;
+    if(key.kind==='adskeeper-shadow'&&shadowGeometry(proof)!=='shape_ok')return null;
     const css = getComputedStyle(target), rect = target.getBoundingClientRect();
     if (css.display === 'none' || !(Number(css.opacity) > 0) || rect.width < 100 || rect.height < 35 ||
         rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight ||
@@ -187,13 +326,13 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     return {...proof,key,rect,target};
   };
   const select = (wanted,pick=null) => {
-    const manual=manualKind(wanted)||pick!==null;
+    const manual=manualKind(wanted)||pick!==null,mode=pick!==null?'pick':modeFor(wanted);
     if(manual&&!/^\/manga\/[A-Za-z0-9._~-]{1,128}\/chapter[-_][0-9][0-9A-Za-z._-]{0,23}\/?$/.test(location.pathname))return {status:'none'};
     const all = document.querySelectorAll(selector);
     if (all.length > 96) return {status:'ambiguous'};
     const candidates=manual?[...all].filter(n=>rawSlot(n)[0]==='adskeeper'):[...all];
     if(manual&&candidates.length>1)return {status:'ambiguous'};
-    const eligible = candidates.map(node=>({node,proof:inspect(node,manual)}))
+    const eligible = candidates.map(node=>({node,proof:inspect(node,mode)}))
       .filter(x=>x.proof && (!wanted || equal(wanted,x.proof.key)));
     // A duplicated marker is ambiguous even if one of its boxes is invisible or malformed.
     if (eligible.length !== 1) return {status:eligible.length ? 'ambiguous' : 'none'};
@@ -202,7 +341,13 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     let pickedAnchor=null;
     if(pick!==null){
       if(!Number.isFinite(pick.x)||!Number.isFinite(pick.y)||pick.x<0||pick.x>=1||pick.y<0||pick.y>=1)return {status:'none'};
-      const hit=document.elementFromPoint(pick.x*innerWidth,pick.y*innerHeight);
+      const x=pick.x*innerWidth,y=pick.y*innerHeight,topHit=document.elementFromPoint(x,y);
+      let hit=topHit;
+      if(chosen.proof.root){
+        // document.elementFromPoint retargets a real shadow hit to its host.
+        if(!topHit||(topHit!==chosen.proof.marker&&!chosen.proof.root.contains(topHit)))return {status:'none'};
+        hit=chosen.proof.root.elementFromPoint(x,y);
+      }
       pickedAnchor=hit&&chosen.proof.creative?.find(a=>a.contains(hit));
       if(!pickedAnchor)return {status:'none'};
     }
@@ -297,7 +442,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
         if(p===document.body)break;
       }
       return {marker:kind,tag:tag(n),position:position(n),geometry:geometry(n),reject:reason(n),
-        protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable',manualWrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n,true)):'not_applicable'};
+        protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable',manualWrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n,true)):'not_applicable',shadowWrapper:kind==='widget'?shadowGeometry(shadowProof(n)):'not_applicable'};
     });
     return {status:'diagnostic',loader:loaderState,count:all.length,truncated:all.length>rows.length,rows};
   }
@@ -311,7 +456,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     && node.style.getPropertyPriority('display') === 'important';
   const makeState = selected => {
     const state = {page:expected,node:selected.node,marker:selected.marker,key:selected.proof.key,phase:'preview',
-      pickedAnchor:selected.pickedAnchor,previewRect:selected.proof.rect,
+      pickedAnchor:selected.pickedAnchor,previewRect:selected.proof.rect,root:selected.proof.root||null,
       prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false,active:true};
     const restore = () => {
       if (state.prior && owns(state.node)) {
@@ -353,7 +498,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       const all = document.querySelectorAll(selector);
       const same = all.length <= 96 ? [...all].filter(node=>sameSlot(node,state.key)) : [];
       if (all.length > 96 || same.length > 1 || (manualKind(state.key)&&[...all].filter(n=>rawSlot(n)[0]==='adskeeper').length>1) ||
-          (state.node.isConnected && (!state.marker.isConnected || resolve(state.marker,manualKind(state.key))?.target!==state.node || !equal(resolve(state.marker,manualKind(state.key))?.key,state.key) || !owns(state.node)))) {
+          (state.node.isConnected && (!state.marker.isConnected || resolve(state.marker,modeFor(state.key))?.target!==state.node || !equal(resolve(state.marker,modeFor(state.key))?.key,state.key) || (state.root&&state.marker.shadowRoot!==state.root) || !owns(state.node)))) {
         state.cleanup(); return;
       }
       if (state.node.isConnected) return;
@@ -365,6 +510,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       restore();
       state.node = choice.node;
       state.marker = choice.marker;
+      state.root=choice.proof.root||null;
       state.replaced = true;
       if (!state.hide()) return;
       observe();
@@ -377,6 +523,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       state.observer.observe(document.body,{childList:true});
       const parent = state.node.parentElement;
       if (parent && parent !== document.body) state.observer.observe(parent,{childList:true,attributes:true});
+      if(state.root)state.observer.observe(state.root,{subtree:true,childList:true,attributes:true,characterData:true});
       state.observer.observe(state.node,{subtree:true,childList:true,attributes:true,
         characterData:true,...(manualKind(state.key)?{}:{attributeFilter:['href','id','class','style','role','aria-label','aria-labelledby','aria-modal','aria-hidden','tabindex','hidden','inert','contenteditable','title','data-type','data-widget-id','data-ad-slot','src']})});
     };
@@ -412,7 +559,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   if (command === 'hide') {
     if (!previous || previous.page !== expected || previous.phase !== 'preview' || !equal(previous.key,requested)) return unavailable('changed');
     const fresh = select(requested);
-    if (fresh.status !== 'selected' || fresh.node !== previous.node || fresh.marker !== previous.marker || (manualKind(previous.key)&&(!previous.pickedAnchor?.isConnected||!fresh.proof.creative?.includes(previous.pickedAnchor)||
+    if (fresh.status !== 'selected' || fresh.node !== previous.node || fresh.marker !== previous.marker || (previous.root&&fresh.proof.root!==previous.root) || (manualKind(previous.key)&&(!previous.pickedAnchor?.isConnected||!fresh.proof.creative?.includes(previous.pickedAnchor)||
         ['left','top','width','height'].some(k=>Math.abs(fresh.proof.rect[k]-previous.previewRect[k])>2)))) {
       previous.cleanup(); return unavailable('changed');
     }

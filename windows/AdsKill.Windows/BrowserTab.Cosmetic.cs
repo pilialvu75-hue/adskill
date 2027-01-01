@@ -151,7 +151,7 @@ internal sealed partial class BrowserTab
         try {
             var result=await CosmeticCommand(d,"preview");
             if(!CurrentCosmetic(d))return;
-            if(result?.Status!="preview" || result.Rule is not { } rule || rule.Kind=="adskeeper-manual") {
+            if(result?.Status!="preview" || result.Rule is not { } rule || BrowserCosmeticPanels.IsManualKind(rule.Kind)) {
                 _cosmeticFeedback.Text=result?.Status=="ambiguous"?"Più riquadri: nessuno nascosto.":"Nessun riquadro pubblicitario idoneo.";
                 if((result?.Status is "none" or "ambiguous") && BrowserCosmeticPanels.ManualScope(d.Page) is not null) {
                     var manual=MessageBox.Show(FindForm(),
@@ -199,7 +199,7 @@ internal sealed partial class BrowserTab
         if(point is null||!CurrentGeometry())return;
         var result=await CosmeticCommand(d,"pick",point);
         if(!CurrentCosmetic(d))return;
-        if(result?.Status!="preview"||result.Rule is not {Kind:"adskeeper-manual"} rule){
+        if(result?.Status!="preview"||result.Rule is not { } rule||!BrowserCosmeticPanels.IsManualKind(rule.Kind)){
             _cosmeticFeedback.Text="Selezione non idonea: nessun riquadro nascosto.";
             await CosmeticDiagnostic(d);return;
         }
@@ -208,7 +208,7 @@ internal sealed partial class BrowserTab
 
     private async Task CosmeticConfirm(CosmeticDocument d,BrowserCosmeticPanels.Rule rule)
     {
-            bool manual=rule.Kind=="adskeeper-manual";
+            bool manual=BrowserCosmeticPanels.IsManualKind(rule.Kind);
             if(!CurrentCosmetic(d)||manual&&BrowserCosmeticPanels.ManualScope(d.Page) is null)return;
             var choice=MessageBox.Show(FindForm(),
                 manual?"Il riquadro pubblicitario selezionato è evidenziato.\nSì: nascondi e ricorda solo per questa serie.\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.":
@@ -242,7 +242,7 @@ internal sealed partial class BrowserTab
         try {
             bool forgotten=false;
             try {
-                bool manual=_cosmeticActiveRule?.Kind=="adskeeper-manual" || (_cosmeticActiveRule is null&&ManualCosmeticStore().Get(d.Page) is not null);
+                bool manual=BrowserCosmeticPanels.IsManualKind(_cosmeticActiveRule?.Kind) || (_cosmeticActiveRule is null&&ManualCosmeticStore().Get(d.Page) is not null);
                 forgotten=manual?ManualCosmeticStore().Set(d.Page,null):CosmeticStore().Set(d.Origin,null);
             } catch {}
             var result=await CosmeticCommand(d,"undo");
