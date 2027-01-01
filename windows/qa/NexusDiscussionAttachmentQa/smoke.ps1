@@ -35,7 +35,7 @@ try {
     $lines=@(Get-Content -LiteralPath $out)
     if ($child.ExitCode -ne 0) {
         $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
-        if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {
+        if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|ProfileInit|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {
             Write-Host $driverReceipt
         } else {
             $stderr=((Get-Content -LiteralPath $driverErr -TotalCount 20) -join "\n")
