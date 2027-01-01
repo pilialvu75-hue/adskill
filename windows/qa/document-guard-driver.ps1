@@ -284,8 +284,13 @@ Add-Type -TypeDefinition $native
     $favoritesFile = Join-Path $data 'saved-sites-v1.txt'
     $labelsDirectory=Join-Path $data 'favorite-labels-v1'
     if(Test-Path $favoritesFile){throw 'Opening compact editor may not save implicitly'}
+    $urlLabel=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'STATIC','https://example.net/landing')} 'compact exact original URL label'
+    if([Windows.Automation.AutomationElement]::FromHandle($urlLabel).Current.Name -cne
+        'Indirizzo originale del preferito: https://example.net/landing') {
+        throw 'Accessible compact editor did not expose the original URL'
+    }
     $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'native compact name'
-    if(![SavedSitesSmoke]::SetText($nameBox,'Lettura fixture')){throw 'Name draft was not entered'}
+    if(![SavedSitesSmoke]::SetText($nameBox,'AT&T fixture')){throw 'Name draft was not entered'}
     Invoke-Ui $favoriteDialog 'Fine'
     $null=Wait-Until {
         (Test-Path $favoritesFile) -and (Get-Content $favoritesFile) -ceq 'https://example.net/landing' -and
@@ -293,16 +298,16 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
     } 'exact favorite and explicit name saved after Fine'
     $labelFile=(Get-ChildItem $labelsDirectory -Filter '*.txt').FullName
-    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture'){throw 'Exact explicit name not saved'}
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){throw 'Exact explicit name not saved'}
     $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'favorite now appears filled'
     Invoke-Ui $browser '★'
     $favoriteDialog = Window 'Preferito'
     $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'compact editor reopens existing name'
-    if([SavedSitesSmoke]::Text($nameBox) -cne 'Lettura fixture' -or
+    if([SavedSitesSmoke]::Text($nameBox) -cne 'AT&T fixture' -or
        ![SavedSitesSmoke]::SetText($nameBox,'draft no save')){throw 'Existing exact name missing'}
     Invoke-Ui $favoriteDialog 'Annulla'
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'cancel compact editor'
-    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture'){throw 'Canceled title draft changed saved name'}
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){throw 'Canceled title draft changed saved name'}
     Invoke-Ui $browser '★'
     $favoriteDialog=Window 'Preferito'
     Invoke-Ui $favoriteDialog 'Fine'
@@ -1620,11 +1625,37 @@ Add-Type -TypeDefinition $native
     $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
     $browser=Window 'ADS Kill — Navigazione HTTPS'
     $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh normal app initialized'
-    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture' -or
-       [SavedSitesSmoke]::Child($browser,'BUTTON','Lettura fixture · example.net') -eq [IntPtr]::Zero){
-        throw 'Named ordinary bookmark missing after cold restart'
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){
+        throw 'Named ordinary bookmark file content changed after cold restart'
+    }
+    # Apri becomes enabled before RefreshHome mounts the shortcut controls.
+    # Require the actual visible native tile and exact accessible Name; do
+    # not assume that observing the first enabled button proves Home is ready.
+    $namedCondition=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Apri preferito: AT&T fixture · example.net')
+    try {
+        $namedTile=Wait-Until {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$namedCondition)
+            if($node -and !$node.Current.IsOffscreen){[IntPtr]$node.Current.NativeWindowHandle}else{[IntPtr]::Zero}
+        } 'visible exact named Home tile after cold restart'
+    } catch {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $buttons=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        foreach($node in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$buttons)) {
+            if(!$node.Current.IsOffscreen){Mark ('NAMED_HOME_NATIVE_BUTTON '+$node.Current.Name+' | '+[SavedSitesSmoke]::Text([IntPtr]$node.Current.NativeWindowHandle))}
+        }
+        throw
+    }
+    $namedNode=[Windows.Automation.AutomationElement]::FromHandle($namedTile)
+    if($namedNode.Current.Name -cne 'Apri preferito: AT&T fixture · example.net' -or
+       [SavedSitesSmoke]::Text($namedTile) -cne 'AT&T fixture · example.net' -or
+       ![string]::IsNullOrEmpty($namedNode.Current.AccessKey)){
+        throw ('Literal ampersand in bookmark label changed UIA name/caption or became mnemonic: '+
+            $namedNode.Current.Name+' | '+[SavedSitesSmoke]::Text($namedTile)+' | '+$namedNode.Current.AccessKey)
     }
     Mark 'BOOKMARK_TITLE_COLD_HOME_PRESERVED'
+    Mark 'BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC'
     $uri=[Uri]$ch954
     $label=$uri.IdnHost+$uri.AbsolutePath
     if($label.Length -gt 48){$label=$label.Substring(0,47)+'…'}
@@ -1681,7 +1712,12 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/bookmark-stale-route'
     } 'actual native source changed while compact editor open'
     Invoke-Ui $fav 'Fine'
-    $null=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','La pagina è cambiata. Riapri la stellina.') -ne [IntPtr]::Zero} 'stale editor refused'
+    $staleLabel=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','La pagina è cambiata. Riapri la stellina.')} 'stale editor refused'
+    if([Windows.Automation.AutomationElement]::FromHandle($staleLabel).Current.Name -cne
+        'La pagina è cambiata. Riapri la stellina.'){
+        throw 'Accessible compact status hid stale refusal text'
+    }
+    Mark 'BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS'
     if((Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale' -or
        (Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale-route' -or
        @(Get-ChildItem $labelsDirectory -Filter '*.txt' -ErrorAction SilentlyContinue).Count -ne 0){

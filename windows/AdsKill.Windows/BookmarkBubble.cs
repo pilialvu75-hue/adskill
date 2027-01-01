@@ -9,7 +9,8 @@ internal sealed class BookmarkBubble : Form
 {
     internal string? SelectedPage {get;private set;}
     internal string? SelectedProgressAnchor {get;private set;}
-    internal string? ActivatedCurrentAnchor {get;private set;}
+    internal FavoriteProgress.Entry? ActivatedCurrentProgress {get;private set;}
+    internal FavoriteProgress.Entry? SelectedProgressEntry {get;private set;}
     internal bool OpenManager {get;private set;}
 
     internal BookmarkBubble(string page, Rectangle anchor, Func<bool> current)
@@ -25,16 +26,17 @@ internal sealed class BookmarkBubble : Form
         var name=new TextBox{Width=390,MaxLength=BookmarkNames.MaxTitleChars,AccessibleName="Nome del preferito",PlaceholderText="Nome facoltativo"};
         root.Controls.Add(name);
         string files=WindowsAppData.PathFor("saved-sites-v1.txt");
-        var favorites=new SavedSites(files);
-        var progress=new FavoriteProgress.Store(files,WindowsAppData.PathFor("favorite-progress-v1.json"));
-        var labels=new BookmarkNames(files,WindowsAppData.PathFor("favorite-labels-v1"));
-        string original=page;
-        try {original=progress.AnchorFor(page)??page;}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
-        var url=Line(original,34);url.AccessibleName="Indirizzo originale del preferito";root.Controls.Add(url);
+        var catalog=new FavoriteCatalog(files,WindowsAppData.PathFor("favorite-labels-v1"),
+            WindowsAppData.PathFor("favorite-progress-v1.json"));
+        var resolved=catalog.Resolve(page);
+        string original=resolved.Original;
+        var snapshot=resolved.Saved;
+        var url=Line(original,34);url.UseMnemonic=false;
+        url.AccessibleName="Indirizzo originale del preferito: "+original;root.Controls.Add(url);
         var heading=Line("",22);root.Controls.Add(heading);
         var buttons=new FlowLayoutPanel{Width=395,Height=34,WrapContents=false};
         var readingButtons=new FlowLayoutPanel{Width=395,Height=72,WrapContents=true};
-        var status=Line("",34);status.AccessibleName="Stato preferito";
+        var status=Line("",34);status.UseMnemonic=false;
         root.Controls.Add(buttons);root.Controls.Add(readingButtons);root.Controls.Add(status);
         Button Button(string text)=>new(){Text=text,AutoSize=true};
         var done=Button("Fine");var remove=Button("Rimuovi");var cancel=Button("Annulla");var more=Button("Altri preferiti");
@@ -56,11 +58,22 @@ internal sealed class BookmarkBubble : Form
             try {action();}
             catch(Exception e) when (e is IOException or UnauthorizedAccessException) {status.Text="Operazione locale non riuscita.";}
         }
-        bool Exists()=>favorites.Read().Contains(original,StringComparer.Ordinal);
+        void Stale()
+        {
+            status.Text="Il preferito è cambiato. Riapri la stellina.";
+            done.Enabled=remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=false;
+        }
+        bool Point(out FavoriteProgress.Entry? point)
+        {
+            point=null;
+            if(snapshot is null){if(catalog.IsAbsent(original))return true;Stale();return false;}
+            if(catalog.TryProgress(snapshot,out point))return true;
+            Stale();return false;
+        }
         void Refresh()
         {
-            bool exists=Exists();
-            var point=exists?progress.Get(original):null;
+            if(!Point(out var point))return;
+            bool exists=snapshot is not null;
             heading.Text=!exists?"Nuovo preferito":point is null?"Preferito salvato":
                 "Capitolo ricordato: "+new Uri(point.Last).AbsolutePath.TrimEnd('/').Split('/').Last();
             remove.Enabled=exists;remember.Enabled=exists&&FavoriteProgress.Supported(original);
@@ -74,57 +87,51 @@ internal sealed class BookmarkBubble : Form
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes&&StillCurrent();
         void Open(bool usePoint)
         {
-            if(!Exists())return;
-            var point=usePoint?progress.Get(original):null;
-            if(usePoint&&point is null)return;
-            SelectedProgressAnchor=point?.Original;SelectedPage=point?.Last??original;
+            if(snapshot is null||!Point(out var point)||usePoint&&point is null)return;
+            SelectedProgressEntry=usePoint?point:null;
+            SelectedProgressAnchor=SelectedProgressEntry?.Original;SelectedPage=SelectedProgressEntry?.Last??original;
             DialogResult=DialogResult.OK;
         }
         done.Click+=(_,_)=>Run(()=>{
             var desired=BookmarkNames.Normalize(name.Text);
             if(desired is null){status.Text="Nome non valido (massimo 120 caratteri).";return;}
-            if(!Exists()) {
-                // A stale resolved anchor cannot become a new bookmark from
-                // another chapter. Only the exact visible page may be saved.
-                if(original!=page){status.Text="Preferito cambiato. Riapri la stellina.";return;}
-                labels.Clear(original);
-                progress.Disable(original);
-                if(!favorites.Save(original)){status.Text="Indirizzo non valido o elenco pieno.";return;}
-            }
-            if(!labels.Set(original,desired)){status.Text="Nome non conservato.";return;}
+            // A stale resolved anchor cannot become a new bookmark from
+            // another chapter. Only the exact visible page may be saved.
+            if(snapshot is null&&original!=page){Stale();return;}
+            var result=catalog.SaveOrRename(original,snapshot,desired);
+            if(result==FavoriteCatalog.Result.Stale){Stale();return;}
+            if(result!=FavoriteCatalog.Result.Saved){status.Text="Indirizzo non valido o elenco pieno.";return;}
             DialogResult=DialogResult.OK;
         });
         remove.Click+=(_,_)=>Run(()=>{
-            if(!Exists())return;
-            progress.Disable(original);
-            if(!favorites.Remove(original))return;
-            ActivatedCurrentAnchor=null;
-            // Delete only the label for this exact immutable address.
-            try {labels.Clear(original);}catch(Exception e)when(e is IOException or UnauthorizedAccessException) {
-                status.Text="Preferito rimosso; nome locale non eliminabile.";Refresh();return;
-            }
-            DialogResult=DialogResult.OK;
+            if(snapshot is null)return;
+            var result=catalog.Remove(snapshot);
+            if(result==FavoriteCatalog.Result.Stale){Stale();return;}
+            if(result!=FavoriteCatalog.Result.Removed)return;
+            ActivatedCurrentProgress=null;DialogResult=DialogResult.OK;
         });
         remember.Click+=(_,_)=>Run(()=>{
-            if(!Exists()||!FavoriteProgress.Supported(original))return;
-            var point=progress.Get(original);
+            if(snapshot is null||!FavoriteProgress.Supported(original)||!Point(out var point))return;
             if(point is null) {
-                if(!Confirm("Ricordare localmente l'avanzamento solo per questa serie? L'indirizzo originale resta invariato.")||!Exists()||progress.Get(original)is not null)return;
-                if(progress.Enable(original) is {} enabled&&enabled.Last==page)ActivatedCurrentAnchor=enabled.Original;
+                if(!Confirm("Ricordare localmente l'avanzamento solo per questa serie? L'indirizzo originale resta invariato."))return;
+                if(!catalog.ChangeProgress(snapshot,null,FavoriteCatalog.ProgressAction.Enable,out var enabled)){Stale();return;}
+                if(enabled is not null&&enabled.Last==page)ActivatedCurrentProgress=enabled;
             } else {
-                if(!Confirm("Disattivare il ricordo del capitolo? L'indirizzo originale resta salvato.")||progress.Get(original)!=point)return;
-                progress.Disable(original);ActivatedCurrentAnchor=null;
+                if(!Confirm("Disattivare il ricordo del capitolo? L'indirizzo originale resta salvato."))return;
+                if(!catalog.ChangeProgress(snapshot,point,FavoriteCatalog.ProgressAction.Disable,out _)){Stale();return;}
+                ActivatedCurrentProgress=null;
             }
             Refresh();
         });
         reset.Click+=(_,_)=>Run(()=>{
-            var point=progress.Get(original);
-            if(point is null||!Confirm("Azzera l'avanzamento e torna al capitolo originale? Il ricordo rimane attivo.")||progress.Get(original)!=point)return;
-            progress.Reset(original);ActivatedCurrentAnchor=null;Refresh();
+            if(snapshot is null||!Point(out var point)||point is null||
+                !Confirm("Azzera l'avanzamento e torna al capitolo originale? Il ricordo rimane attivo."))return;
+            if(!catalog.ChangeProgress(snapshot,point,FavoriteCatalog.ProgressAction.Reset,out _)){Stale();return;}
+            ActivatedCurrentProgress=null;Refresh();
         });
         resume.Click+=(_,_)=>Run(()=>Open(true));openOriginal.Click+=(_,_)=>Run(()=>Open(false));
         more.Click+=(_,_)=>{OpenManager=true;DialogResult=DialogResult.Cancel;};
-        try{name.Text=labels.Get(original)??"";Refresh();}
+        try{name.Text=snapshot?.Name??"";Refresh();}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){status.Text="Metadati locali non disponibili.";remove.Enabled=remember.Enabled=resume.Enabled=reset.Enabled=openOriginal.Enabled=false;}
         void Place() {
             // Place below the star if possible, otherwise above; clamp to the

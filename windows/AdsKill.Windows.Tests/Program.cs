@@ -7,6 +7,8 @@ static void Verify(bool ok, string reason)
     Console.WriteLine("PASS: " + reason);
 }
 
+if(args.Length>0) {FavoriteCatalogRaceTests.Worker(args);return;}
+
 string original = "# original entry\r\n127.0.0.1 localhost\r\n";
 string protectedHosts = HostsSections.Enable(original);
 Verify(HostsSections.IsEnabled(protectedHosts), "enable protection");
@@ -441,6 +443,7 @@ Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
 // transport, renderer route, or unverified cache hit to an audit receipt.
 FavoriteProgressTests.Run(Verify);
 BookmarkNamesTests.Run(Verify);
+FavoriteCatalogRaceTests.Run(Verify);
 var normalDoc = new BrowserNormalDocument();
 const string normalOrigin = "https://example.net";
 const string normalPage = "https://example.net/chapter/954";
