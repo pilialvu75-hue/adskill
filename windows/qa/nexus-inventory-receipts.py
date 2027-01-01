@@ -77,7 +77,34 @@ def diagnose_reasons(server,sidecar):
     return (f"NEXUS_INDEX_REASONS state={side_state} first={first} "
             f"expected={':'.join(map(str,counts))} reasons={':'.join(map(str,reason_counts))}")
 
+TIMEOUT_STAGES=("REQUEST_LINE_ZERO","REQUEST_LINE_SOME","HEADERS_SOME","RESPONSE","FLUSH","UNKNOWN")
+
+def diagnose_timeouts(server,sidecar,trace):
+    # Independent finite failure context; verify() is untouched and never
+    # consults this diagnostic. Zero means no delivered decrypted bytes.
+    wire_state,wire=server
+    reason_state,reasons=sidecar
+    trace_state,observations=trace
+    codes=reasons.splitlines() if reason_state=="Observed" else []
+    stages=observations.splitlines() if trace_state=="Observed" else []
+    valid=["NEXUS_INDEX_TIMEOUT "+stage for stage in TIMEOUT_STAGES]
+    markers=wire.splitlines().count("NEXUS_INDEX_UNEXPECTED")
+    count=codes.count("NEXUS_INDEX_REASON HTTP_READ_TIMEOUT")
+    if (wire_state!="Observed" or reason_state=="Invalid" or trace_state=="Invalid" or
+            markers>REASON_CAP or len(codes)!=markers or
+            any(code not in ["NEXUS_INDEX_REASON "+reason for reason in REASONS] for code in codes) or
+            len(stages)!=count or any(stage not in valid for stage in stages)):
+        trace_state="Invalid"
+        counts=[0]*len(TIMEOUT_STAGES)
+    else:
+        counts=[stages.count(stage) for stage in valid]
+    stage_counts=":".join(map(str,counts))
+    return f"NEXUS_INDEX_TIMEOUTS state={trace_state} stages={stage_counts}"
+
 if __name__=="__main__":
+    if len(sys.argv)==5 and sys.argv[1]=="--diagnose-timeouts":
+        print(diagnose_timeouts(*(read_diagnostic(path) for path in sys.argv[2:])))
+        raise SystemExit(0)
     if len(sys.argv)==4 and sys.argv[1]=="--diagnose-reasons":
         print(diagnose_reasons(*(read_diagnostic(path) for path in sys.argv[2:])))
         raise SystemExit(0)

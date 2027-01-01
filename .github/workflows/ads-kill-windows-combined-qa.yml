@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify offline Nexus timeout and receipt diagnostics
+        shell: pwsh
+        run: python -B windows/qa/test-nexus-inventory-receipts.py -v
       - name: Verify native model and existing unit contracts
         shell: pwsh
         run: dotnet run --project windows/AdsKill.Windows.Tests/AdsKill.Windows.Tests.csproj -c Release

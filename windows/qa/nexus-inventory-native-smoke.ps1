@@ -62,7 +62,8 @@ try {
     $stagedDigest=Assert-InventoryDigest (Join-Path $root 'NexusInventoryNativeQa.exe') (Join-Path $root 'SHA256SUMS.txt')
     if ($stagedDigest -cne $sourceDigest) { throw 'Staged native QA executable differs from build receipt' }
     $stop=Join-Path $temp 'server.stop'
-    $server=Start-Process python -ArgumentList '-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
+    $timeoutTrace=Join-Path $temp "fixture.timeout"
+    $server=Start-Process python -ArgumentList '-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop,$timeoutTrace -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
     for ($i=0;$i -lt 20;$i++) {
         if ($server.HasExited) { throw 'Closed TLS fixture exited' }
         if ((Test-Path "$temp/fixture.log") -and (Select-String -Quiet -SimpleMatch 'NEXUS_INDEX_FIXTURE_READY' "$temp/fixture.log")) { break }
@@ -112,6 +113,14 @@ try {
                 Write-Host $reason[0]
             } else { Write-Host 'NEXUS_INDEX_REASONS_UNAVAILABLE' }
         } catch { Write-Host 'NEXUS_INDEX_REASONS_UNAVAILABLE' }
+        try {
+            $timing=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose-timeouts "$temp/fixture.log" "$temp/fixture.err" "$temp/fixture.timeout" 2>$null)
+            $count='([0-9]|[12][0-9]|3[0-2])'
+            $grammar='^NEXUS_INDEX_TIMEOUTS state=(Observed|Missing|Invalid) stages=('+ $count+':){5}'+$count+'$'
+            if ($LASTEXITCODE -eq 0 -and $timing.Count -eq 1 -and $timing[0] -cmatch $grammar) {
+                Write-Host $timing[0]
+            } else { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
+        } catch { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
     }
     try {
         if ($cert) {
