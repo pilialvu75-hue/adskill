@@ -27,6 +27,41 @@ REASONS=("TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_OTHER","HTTP_READ_TIMEOUT",
          "HTTP_BAD_REQUEST","HTTP_METHOD_UNSUPPORTED","HTTP_WRONG_HOST",
          "HTTP_WRONG_PATH","HTTP_OTHER")
 REASON_CAP=32
+TIMEOUT_STAGES=("REQUEST_LINE_ZERO","REQUEST_LINE_SOME","HEADERS_SOME","RESPONSE","FLUSH","UNKNOWN")
+_timeout_path=None
+_timeout_count=0
+
+class ObservedSSLSocket(ssl.SSLSocket):
+    # SocketIO.readinto delegates to recv_into. Observe only its successful
+    # byte count, before BufferedReader.readline can discard a partial line
+    # on timeout. No bytes are copied, inspected, stored or logged.
+    application_seen=False
+    def recv_into(self, *args, **kwargs):
+        received=super().recv_into(*args, **kwargs)
+        if received>0:self.application_seen=True
+        return received
+
+def timeout_stage(handler):
+    phase=getattr(handler,"_timeout_phase",None)
+    if phase in ("RESPONSE","FLUSH"):return phase
+    request=getattr(handler,"request",None)
+    # Read-ahead could cross request boundaries. Never assert zero bytes on
+    # a subsequent request or an uninstrumented socket.
+    if getattr(handler,"_timeout_request_number",0)!=1 or not isinstance(request,ObservedSSLSocket):
+        return "UNKNOWN"
+    if phase=="REQUEST_LINE":return "REQUEST_LINE_SOME" if request.application_seen else "REQUEST_LINE_ZERO"
+    if phase=="HEADERS" and request.application_seen:return "HEADERS_SOME"
+    return "UNKNOWN"
+
+def record_timeout(stage):
+    global _timeout_count
+    with _reason_lock:
+        if _timeout_path is None or _timeout_count>=REASON_CAP:return
+        _timeout_count+=1
+        try:
+            with _timeout_path.open("a",encoding="ascii") as stream:
+                stream.write("NEXUS_INDEX_TIMEOUT "+(stage if stage in TIMEOUT_STAGES else "UNKNOWN")+"\n")
+        except OSError:pass # Missing telemetry never changes the strict verdict.
 _reason_lock=threading.Lock()
 _reason_count=0
 
@@ -47,14 +82,28 @@ def tls_reason(error):
     return "TLS_OTHER"
 
 class Fixture(http.server.BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        self._timeout_request_number=getattr(self,"_timeout_request_number",0)+1
+        self._timeout_phase="REQUEST_LINE"
+        return super().handle_one_request()
+    def parse_request(self):
+        self._timeout_phase="HEADERS"
+        return super().parse_request()
+    def handle_expect_100(self):
+        self._timeout_phase="RESPONSE"
+        result=super().handle_expect_100()
+        self._timeout_phase="HEADERS"
+        return result
     def log_message(self, *_):
         pass
     def log_error(self, format, *args):
-        # A partial request that times out must not disappear from the receipt.
+        # Every timeout (including response writes) retains the legacy marker.
         # send_error already marks its own failures; do not duplicate them.
         if format == "Request timed out: %r":
             unexpected("HTTP_READ_TIMEOUT")
+            record_timeout(timeout_stage(self))
     def send_error(self, code, message=None, explain=None, *, reason=None):
+        self._timeout_phase="RESPONSE"
         # BaseHTTPRequestHandler dispatches malformed lines and unsupported
         # methods here, before do_GET can observe them. One fixed marker only;
         # never print an arbitrary method, target or header.
@@ -63,6 +112,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         unexpected(reason)
         super().send_error(code,"Unexpected closed fixture request")
     def do_GET(self):
+        self._timeout_phase="RESPONSE"
         if self.headers.get("Host")!="api.github.com":
             self.send_error(404,reason="HTTP_WRONG_HOST")
             return
@@ -87,6 +137,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_header("Set-Cookie","nexus_index_fixture=1; Path=/; Secure; HttpOnly; SameSite=Lax")
         self.end_headers()
         self.wfile.write(body)
+        self._timeout_phase="FLUSH"
 
 class ClosedFixtureServer(http.server.ThreadingHTTPServer):
     # On a normal stop, close the listener and join every accepted handler.
@@ -114,8 +165,11 @@ def serve_until(server,stop):
 
 if __name__=="__main__":
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.sslsocket_class=ObservedSSLSocket
     context.load_cert_chain(sys.argv[1],sys.argv[2])
     stop=Path(sys.argv[3])
+    if len(sys.argv)==5:_timeout_path=Path(sys.argv[4])
+    elif len(sys.argv)!=4:raise SystemExit(2)
     if stop.exists():raise SystemExit(2)
     with ClosedFixtureServer(("127.0.0.1",443),Fixture,context) as server:
         print("NEXUS_INDEX_FIXTURE_READY",flush=True)
