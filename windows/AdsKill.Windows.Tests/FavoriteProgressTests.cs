@@ -245,6 +245,44 @@ internal static class FavoriteProgressTests
             verify(candidate.Complete(40,second,true,true,1200)&&candidateStore.Get(first)?.Last==second&&
                 File.ReadAllText(candidateSaved).Trim()==first&&!candidate.HasRouteVerification,
                 "only explicit owner CTA plus full exact reload writes progress and preserves original");
+            // Exact Windows storage transaction under a held QA-like
+            // reader. File.Move overwrite can refuse even delete-sharing
+            // destination handles; do not assume read sharing alone fixes
+            // overlapping UI/file polling. The product never retries here.
+            if(OperatingSystem.IsWindows()) {
+                foreach(var share in new[]{FileShare.ReadWrite,FileShare.Read|FileShare.Delete}) {
+                    string lockDir=Path.Combine(dir,"move-proof-"+(int)share);
+                    Directory.CreateDirectory(lockDir);
+                    string proofSaved=Path.Combine(lockDir,"saved.txt"),proofPoint=Path.Combine(lockDir,"points.json");
+                    var proofList=new SavedSites(proofSaved);
+                    verify(proofList.Save(first)&&proofList.Save(other),"atomic move proof exact independent originals");
+                    var proofStore=new FavoriteProgress.Store(proofSaved,proofPoint);
+                    var prior=proofStore.Enable(first)!;
+                    int error=0;FavoriteProgress.Entry? result=null;
+                    using(var held=new FileStream(proofPoint,FileMode.Open,FileAccess.Read,share)) {
+                        try {result=proofStore.Enable(other);}
+                        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {error=ex.HResult&0xffff;}
+                    }
+                    Console.WriteLine("READING_ATOMIC_MOVE_PROBE share="+(int)share+" code="+error+" wrote="+(result is not null));
+                    verify(proofStore.Get(first)==prior,"held-reader transaction never changes prior grant");
+                    if(share==FileShare.ReadWrite)
+                        verify(result is null&&(error==5||error==32)&&proofStore.Get(other) is null,
+                            "Windows no-delete reader deterministically refuses actual Store.Enable atomic overwrite");
+                    if(result is null) {
+                        verify((error==5||error==32)&&proofStore.Get(other) is null,
+                            "held reader refusal leaves exact prior file and no new grant");
+                        var afterClose=proofStore.Enable(other);
+                        verify(afterClose is not null&&proofStore.Get(other)==afterClose&&proofStore.Get(first)==prior,
+                            "after reader closes actual atomic Store.Enable succeeds with exact independent revisions");
+                    } else {
+                        verify(error==0&&proofStore.Get(other)==result&&result.Original==other&&result.Last==other,
+                            "delete-sharing atomic replacement success retains exact new grant");
+                        var afterClose=proofStore.Reset(other);
+                        verify(afterClose is not null&&afterClose.Revision!=result.Revision&&proofStore.Get(first)==prior,
+                            "reader closed before exact subsequent atomic reset");
+                    }
+                }
+            }
             // Manual address marking is local-only, strict adjacent bare
             // chapter grammar; no session or native GET is inferred.
             var manualGrant=candidateStore.Reset(first)!;
