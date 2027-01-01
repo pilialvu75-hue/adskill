@@ -429,3 +429,49 @@ for(const alter of [
  assert.equal(f.act('hide',shadowRule).status,'changed');assert.equal(w.outer.getClientRects().length,1);
 }
 console.log('PASS: observed open author shadow vendor bootstrap/metadata and direct-only Close proof; exact manual hit/cancel/recall/Undo; reject closed/nested/frame/opaque/active mismatch, protected change and geometry drift.');
+
+// Explicit diagnostic only: every metadata failure is a finite first-failing
+// label. The same malformed candidates still refuse pick/recall. No DOM
+// mutation, observer, preview state, raw source value or page content.
+for(const [expected,alter] of [
+ ['style0_tag',w=>w.styles[0].tagName='DIV'],
+ ['style1_attrs',w=>w.styles[1].attrs.secret='PRIVATE_TOKEN'],
+ ['style2_id',w=>w.styles[2].id='PRIVATE_ID'],
+ ['style0_class',w=>w.styles[0].attrs.class='PRIVATE_CLASS'],
+ ['style1_type',w=>w.styles[1].attrs.type='PRIVATE_TYPE'],
+ ['style2_rect',w=>w.styles[2].style.removeProperty('display')],
+ ['style2_display',w=>{w.styles[2].style.removeProperty('display');w.styles[2].css.display='block';w.styles[2].getClientRects=()=>[];}],
+ ['script_tag',w=>w.remote.tagName='DIV'],
+ ['script_attrs',w=>w.remote.attrs.onerror='PRIVATE_TEXT'],
+ ['script_type',w=>w.remote.attrs.type='PRIVATE_TYPE'],
+ ['script_charset',w=>w.remote.attrs.charset='PRIVATE_CHARSET'],
+ ['script_async',w=>delete w.remote.attrs.async],
+ ['script_source_scheme',w=>w.remote.attrs.src='http://cm.adskeeper.com/i.js?cbuster=123'],
+ ['script_source_host',w=>w.remote.attrs.src='https://private.example/i.js?cbuster=123'],
+ ['script_source_path',w=>w.remote.attrs.src='https://cm.adskeeper.com/PRIVATE_PATH?cbuster=123'],
+ ['script_source_length',w=>w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster='+('7'.repeat(200))],
+ ['script_source_query',w=>w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster=PRIVATE_PARAM'],
+ ['script_source_digits_over',w=>w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster='+('9'.repeat(23))],
+ ['script_text',w=>w.remote.textContent='PRIVATE_TEXT'],
+ ['script_rect',w=>w.remote.style.removeProperty('display')],
+ ['script_display',w=>{w.remote.style.removeProperty('display');w.remote.css.display='block';w.remote.getClientRects=()=>[];}],
+ ['style0_class',w=>{w.styles[0].attrs.class='PRIVATE_CLASS';w.styles[1].attrs.type='PRIVATE_TYPE';w.remote.attrs.src='PRIVATE_SOURCE';}]
+]){
+ const f=manualFixture(),w=shadowShape(f);alter(w);
+ const nodes=[w.outer,w.inner,w.markerNode,w.close,w.container,...w.styles,w.remote,...w.anchors];
+ const snapshot=()=>JSON.stringify(nodes.map(n=>[n.tagName,n.id,n.attrs,n.style.values,n.style.prior,n.children.length,n.textContent]));
+ const before=snapshot(),d=f.act('diagnose');
+ assert.equal(d.rows[0].shadowWrapper,'shadow_metadata');assert.equal(d.rows[0].shadowMetadata,expected);
+ assert.ok(!/PRIVATE|https:\/\/|ab123|868490|99999999999999999999999/.test(JSON.stringify(d)));
+ assert.equal(snapshot(),before);assert.equal(f.context[f.stateKey],undefined);assert.equal(f.context.mutation,undefined);
+ assert.ok(['none','ambiguous'].includes(f.act('pick',shadowPoint).status));
+ assert.ok(['none','ambiguous'].includes(f.act('recall',shadowRule).status));
+ assert.equal(w.outer.getClientRects().length,1);assert.equal(snapshot(),before);
+}
+{
+ const f=manualFixture(),w=shadowShape(f);
+ assert.equal(f.act('diagnose').rows[0].shadowMetadata,'not_applicable');
+ assert.equal(f.context[f.stateKey],undefined);assert.equal(w.outer.getClientRects().length,1);
+ w.markerNode.shadowRoot=null;assert.equal(f.act('diagnose').rows[0].shadowMetadata,'not_applicable');
+}
+console.log('PASS: finite first-failing shadow metadata diagnostics; private values omitted, no mutation or learning, original refusals preserved.');

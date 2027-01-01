@@ -20,7 +20,7 @@ Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmetic
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
-const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology"}]}""";
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
 Verify(report is not null,"typed read-only diagnostic");
 var detail=BrowserCosmeticPanels.DiagnosticText(report!);
@@ -32,6 +32,16 @@ foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private
     Verify(BrowserCosmeticPanels.ParseDiagnostic(malicious) is null,"malformed diagnostic rejected without rendering raw data");
 Verify(BrowserCosmeticPanels.ParseDiagnostic("""{"status":"diagnostic","loader":"multiple","count":96,"truncated":true,"rows":[]}""") is not null,"bounded diagnostic overflow receipt");
 Verify(BrowserCosmeticPanels.Parse(diagnostic) is null,"diagnosis cannot become hide or memory rule");
+
+const string metaPrivate="PRIVATE_TOKEN_ABC";
+var metaDiagnostic=diagnostic.Replace("\"shadowWrapper\":\"shadow_topology\",\"shadowMetadata\":\"not_applicable\"","\"shadowWrapper\":\"shadow_metadata\",\"shadowMetadata\":\"style2_class\"");
+Verify(BrowserCosmeticPanels.ParseDiagnostic(metaDiagnostic) is { } md && BrowserCosmeticPanels.DiagnosticText(md).Contains("metadata=style2_class"),"bounded metadata subpredicate in local dialog");
+foreach(var label in new[]{"style0_tag","style1_attrs","style2_class","script_source_query","script_source_digits_over","script_display","changed"})
+    Verify(BrowserCosmeticPanels.ParseDiagnostic(metaDiagnostic.Replace("style2_class",label)) is not null,"finite metadata enum accepted");
+foreach(var invalid in new[]{metaDiagnostic.Replace("style2_class",metaPrivate),metaDiagnostic.Replace("style2_class","style3_class"),metaDiagnostic.Replace("style2_class","style2_class\\n"),metaDiagnostic.Replace("style2_class","not_applicable"),diagnostic.Replace("not_applicable","script_text"),metaDiagnostic.Replace("\"shadowMetadata\":\"style2_class\"","\"shadowMetadata\":\"https://private.example/\"")})
+    Verify(BrowserCosmeticPanels.ParseDiagnostic(invalid) is null,"metadata raw values, malformed labels and inconsistent reason rejected");
+Verify(BrowserCosmeticPanels.Parse(metaDiagnostic) is null,"metadata diagnosis cannot be hide or memory rule");
+
 var root=Path.Combine(Path.GetTempPath(),"adskill-cosmetic-"+Guid.NewGuid().ToString("N"));
 try {
     var file=Path.Combine(root,"memory.txt");

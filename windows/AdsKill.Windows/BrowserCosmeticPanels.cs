@@ -54,7 +54,7 @@ internal static class BrowserCosmeticPanels
     // Separate read-only response; never pass diagnostic strings into rules or storage.
     internal sealed record DiagnosticAncestor(string Tag,string Position,bool Neutral,string Children,string Protection);
     internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
-        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper);
+        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata);
     internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
     private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -64,6 +64,7 @@ internal static class BrowserCosmeticPanels
     private static bool DiagnosticPosition(string? s)=>s is "fixed" or "sticky" or "static" or "relative" or "absolute" or "other";
     private static bool DiagnosticProtection(string? s)=>s is "none" or "marker" or "frame" or "media" or "form" or "semantic" or "uninspected";
     private static bool WrapperReason(string? s)=>s is "not_applicable" or "topology" or "protected" or "limit" or "unknown" or "creative" or "close" or "marker_geometry" or "outer_geometry" or "creative_geometry" or "close_geometry" or "shape_ok" or "tag" or "extra_button" or "branch" or "foreign_image" or "text_limit" or "close_text" or "outside_text" or "presentation" or "shadow_topology" or "shadow_close" or "shadow_bootstrap" or "shadow_root" or "shadow_metadata" or "shadow_tag" or "shadow_interactive" or "shadow_branch" or "shadow_visual";
+    private static bool MetadataReason(string? s)=>s is "not_applicable" or "changed" or "style0_tag" or "style0_attrs" or "style0_id" or "style0_class" or "style0_type" or "style0_rect" or "style0_display" or "style1_tag" or "style1_attrs" or "style1_id" or "style1_class" or "style1_type" or "style1_rect" or "style1_display" or "style2_tag" or "style2_attrs" or "style2_id" or "style2_class" or "style2_type" or "style2_rect" or "style2_display" or "script_tag" or "script_attrs" or "script_type" or "script_charset" or "script_async" or "script_source_scheme" or "script_source_host" or "script_source_path" or "script_source_length" or "script_source_query" or "script_source_digits_over" or "script_text" or "script_rect" or "script_display";
     internal static Diagnostic? ParseDiagnostic(string? json)
     {
         if(json is null || json.Length>4096)return null;
@@ -81,6 +82,7 @@ internal static class BrowserCosmeticPanels
                        or "protected_marker" or "protected_attr" or "parent_topology" or "position" or "visibility"
                        or "hidden" or "small" or "offscreen" or "large" or "shape_ok")
                    || !WrapperReason(r.Wrapper) || !WrapperReason(r.ManualWrapper) || !WrapperReason(r.ShadowWrapper)
+                   || !MetadataReason(r.ShadowMetadata) || (r.ShadowWrapper=="shadow_metadata")!=(r.ShadowMetadata!="not_applicable")
                    || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
                 foreach(var n in r.Ancestors)
                     if(n is null || !DiagnosticTag(n.Tag) || !DiagnosticPosition(n.Position) ||
@@ -100,6 +102,7 @@ internal static class BrowserCosmeticPanels
             b.Append($"\n#{i+1} {r.Marker} {r.Tag}/{r.Position} geometry={r.Geometry}\n");
             b.Append($"reject={r.Reject}; protection={r.Protection}; numeric={(r.Numeric?"si":"no")}; duplicate={(r.Duplicate?"si":"no")}\n");
             b.Append($"wrapper={r.Wrapper}; manual={r.ManualWrapper}; shadow={r.ShadowWrapper}\n");
+            if(r.ShadowWrapper=="shadow_metadata")b.Append($"metadata={r.ShadowMetadata}\n");
             b.Append("parents: ");
             b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
             b.Append('\n');

@@ -626,7 +626,28 @@ Add-Type -TypeDefinition $native
         Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
         Start-Sleep -Milliseconds 5500
         if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw "Shadow negative page changed: $page"}
+        if($page -in @(978,981)){
+            Invoke-Ui $browser 'ADS Kill'
+            $prompt=Window 'ADS Kill – Selezione manuale'
+            if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Metadata diagnostic-only path failed'}
+            $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+            if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Metadata diagnostic explicit opt-in failed'}
+            $diag=Window 'ADS Kill – Diagnosi locale'
+            $wanted=if($page -eq 978){'metadata=style0_class'}else{'metadata=script_source_digits_over'}
+            foreach($caption in @('shadow=shadow_metadata',$wanted)){
+                if(![SavedSitesSmoke]::ContainsCaption($diag,$caption)){throw 'Missing bounded metadata diagnostic label'}
+            }
+            foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','AdskeeperC','12345678901234567890123')){
+                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw metadata reached native diagnostic'}
+            }
+            if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact metadata diagnostic'}
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'metadata diagnosis dismissed'
+            Feedback 'Nessun riquadro pubblicitario idoneo.'
+            if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw 'Metadata diagnosis changed content or input'}
+            if((Get-Content $manualStore -Raw).Trim() -cne $expected -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Metadata diagnosis changed learned memory'}
+        }
     }
+    Mark 'COSMETIC_NATIVE_METADATA_DIAGNOSTIC_READ_ONLY'
     Open-Page '/manga/shadowreader/chapter-967/'
     Feedback 'Pubblicità ricordata e nascosta.'
     Proof 'COSMETIC_proof_967_HIDDEN'
