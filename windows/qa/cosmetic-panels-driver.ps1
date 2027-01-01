@@ -353,6 +353,31 @@ Add-Type -TypeDefinition $native
     if((Proof-Count 'COSMETIC_proof_958_HIDDEN') -ne 0){throw 'Read-only diagnosis hid content'}
     if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Read-only diagnosis saved memory'}
     Mark 'COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY'
+    Open-Page '/read/959'
+    Proof 'COSMETIC_proof_959_VISIBLE'
+    Confirm-Cosmetic 6
+    Feedback 'Pubblicità nascosta e ricordata.'
+    Proof 'COSMETIC_proof_959_HIDDEN'
+    $null=Wait-Until {[bool]((Test-Path $store) -and (Get-Content $store -Raw).Trim() -ceq 'https://manhuaplus.com|adskeeper-wrapper|DIV|868490')} 'exact scoped wrapper rule'
+    Open-Page '/read/961'
+    Proof 'COSMETIC_proof_961_VISIBLE'
+    Start-Sleep -Milliseconds 5500
+    if((Proof-Count 'COSMETIC_proof_961_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_961_INVALID') -ne 0){throw 'Protected sibling hidden'}
+    Open-Page '/read/960'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_960_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Wrapper memory cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/read/960'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_960_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_960_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_960_VISIBLE' ($visibleBefore+1)
+    if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Wrapper memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

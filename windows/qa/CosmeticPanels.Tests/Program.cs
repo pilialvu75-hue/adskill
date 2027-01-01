@@ -10,16 +10,18 @@ Verify(BrowserCosmeticPanels.EligibleOrigin(origin+"/read/954")==origin,"public 
 foreach(var address in new[]{origin+"/login",origin+"/account",origin+"/checkout",origin+"/privacy",origin+"/read/954?token=private",origin+"/read/954#x",origin+"/read/../read/954","https://example.net/read/954","http://manhuaplus.com/read/954","https://user@manhuaplus.com/read/954"})
     Verify(BrowserCosmeticPanels.EligibleOrigin(address) is null,"no protected/unrelated/noncanonical address");
 Verify(BrowserCosmeticPanels.Valid(rule),"exact public vendor marker");
+var wrapper=rule with{Kind="adskeeper-wrapper"};
+Verify(BrowserCosmeticPanels.Valid(wrapper)&&wrapper!=rule&&!BrowserCosmeticPanels.Valid(wrapper with{Tag="SECTION"}),"separate typed wrapper identity");
 Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmeticPanels.Valid(rule with{Tag="IFRAME"})&&!BrowserCosmeticPanels.Valid(rule with{Kind="unknown"}),"reject malformed slot/frame/kind");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
-const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}]}]}""";
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
 Verify(report is not null,"typed read-only diagnostic");
 var detail=BrowserCosmeticPanels.DiagnosticText(report!);
 Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&!detail.Contains("https://"),"enum-only native presentation");
-foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private.example/query\""),diagnostic.Replace("\"frame\"","\"private iframe content\""),
+foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private.example/query\""),diagnostic.Replace("\"frame\"","\"private iframe content\""), diagnostic.Replace("\"wrapper\":\"topology\"","\"wrapper\":\"PRIVATE_TEXT\""),
     diagnostic.Replace("\"numeric\":true","\"numeric\":true,\"raw\":\"PRIVATE_TEXT\""),diagnostic.Replace("\"count\":1","\"count\":97"),
     diagnostic.Replace("\"count\":1","\"count\":2"),diagnostic.Replace("\"position\":\"fixed\"","\"position\":\"evil\""),
     new string('x',4097)})
@@ -36,6 +38,7 @@ try {
     Verify(File.ReadAllLines(file).SequenceEqual(new[]{origin+"|adskeeper|DIV|868490"}),"only exact origin and numeric public widget identity stored");
     Verify(new BrowserCosmeticPanels.Store(file).Get(origin)==rule,"fresh store recalls persisted rule");
     Verify(store.Get("https://www.manhuaplus.com") is null,"distinct origin does not inherit");
+    Verify(store.Set(origin,wrapper)&&new BrowserCosmeticPanels.Store(file).Get(origin)==wrapper,"wrapper identity persists separately");
     Verify(store.Set("https://www.manhuaplus.com",rule with{Slot="7"}),"second exact site origin");
     Verify(store.Set(origin,null)&&store.Get(origin) is null,"forget removes exact origin");
     Verify(store.Get("https://www.manhuaplus.com")?.Slot=="7","forget does not erase another origin");

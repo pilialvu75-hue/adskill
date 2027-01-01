@@ -19,3 +19,27 @@ Physical ASUS reported the native ADS Kill button on ManhuaPlus 954/955 returned
 After an unsuccessful explicit native preview the operator may opt into **local diagnosis** (default No). It is separately guarded by same committed exact origin/page/navigation epoch; no automatic reads after recall, no hide/undo/memory changes, no persistence, clipboard, host bridge, DevTools or network. A bounded enumerated receipt shows known marker type/tag, numeric boolean (no ID/slot), loader status (including strict URL shape mismatch but no URL/path/query), coarse geometry, refusal reason, protected category and up to four ancestor tags/positions/neutral status/child-count buckets. At most four rows, capped candidate count and up to 128 descendant references per inspection. Unknown/exceeded inspections never infer safety. No raw HTML/text/id/class, URL, source or frame content; no numeric geometry; unknown fields/enums rejected by native parser. Vendor frame marker is observation only, never eligible. No broad ancestor/click, no false success.
 
 Closed fixture 958 deliberately combines nested static marked child in fixed wrapper, strict loader query shape, protected iframe/error, and positive original panels still tested. Native default-No decline then opt-in shows only permitted topology categories; visible widget/notice/media and empty remembered store unchanged. Physical ManhuaPlus diagnostic still needs owner opt-in before a narrowly justified actual hide fix.
+
+
+### Narrow fixed wrapper shape (ManhuaPlus reader only)
+
+Physical Windows beta28 diagnosis found a unique offscreen static vendor marker
+inside a relative DIV with multiple children, then a fixed DIV with one child.
+The user's visible creative exposed the exact HTTPS host
+`clck.adskeeper.com` (no path/query retained). The vendor's documented loader
+and body marker are described at
+https://help.adskeeper.com/direct-installation-of-adskeeper-simple-js-widget-code .
+This does **not** by itself prove the actual live overlay ancestry.
+
+The wrapper candidate requires the same exact loader and unique numeric marker,
+a fixed bounded grandparent, the marker's specific offscreen geometry, one
+to four visible exact HTTPS vendor-host creative links within a single branch
+(the physical AX exposed image/headline/attribution), one visible close control, and
+all three inside the same bounded subtree. Unknown branches, text outside the
+ad/control, protected elements/markers and ambiguous or out-of-box geometry
+refuse. No link is followed or resource fetched. The wrapper has a separate
+typed remembered identity; older direct-widget memory cannot acquire a parent.
+Live revalidation and Undo remain mandatory. The optional local diagnostic
+reports one additional bounded wrapper-reason enum, never a URL, text, slot,
+selector or DOM fragment. The closed native fixture models this exact observed
+topology; physical success still requires the live page to satisfy it.
