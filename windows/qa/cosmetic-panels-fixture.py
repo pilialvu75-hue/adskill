@@ -1,4 +1,4 @@
-import http.server, ssl, sys, re
+import http.server, ssl, sys, re, json
 
 # Closed TLS fixture: no actual AdKeeper or manga content. Only the exact
 # published loader marker is emulated; the script itself is inert.
@@ -11,10 +11,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path)):
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977)/",self.path)):
             page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -84,6 +84,65 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 if page in ("961","964"):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
+
+            if page in tuple(str(n) for n in range(966,978)):
+                # Shadow-specific observed topology. Official loader is mapped
+                # to the local INERT comment fixture. The inner shadow script
+                # is created by innerHTML (inert, no execution or request);
+                # no real vendor resource is fetched.
+                html=html.replace('<script src="https://jsc.adskeeper.com/site/123456.js"></script>','')
+                html=html.replace('</style>', '''
+                #widget{position:fixed;left:40px;bottom:40px;width:340px;height:270px}
+                #inner{position:relative;width:100%;height:100%}
+                #offscreen{position:static;display:block;margin-left:10px;width:320px;height:230px;padding-top:30px}
+                #close{position:absolute;right:5px;top:3px;width:25px;height:25px}
+                </style>''')
+                start=html.index('<div id="widget"')
+                end=html.index('<div id="notice"',start)
+                bootstrap='(function(w,q){w[q]=w[q]||[];w[q].push(["_mgc.load"])})(window,"_mgq");' if page!="972" else 'void 0;'
+                close_handler="this.parentNode.parentNode.style.display='none'" if page!="976" else "this.parentNode.parentNode.style.display='none';void 0;"
+                html=html[:start]+'''<div><div style="position:relative">
+                <div id="widget"><div id="inner">
+                  <button id="close" type="button" aria-label="Close" onclick="'''+close_handler+'''">×</button>
+                  <script src="https://jsc.adskeeper.com/site/123456.js" async></script>
+                  <div id="offscreen" data-type="_mgwidget" data-widget-id="868490" data-uid="ab123"></div>
+                  <script>'''+bootstrap+'''</script>
+                </div></div></div></div>'''+html[end:]
+                extra=''
+                if page=="968":extra='<div role="alert" id="innernotice">Legitimate error</div>'
+                if page=="973":extra='<a href="https://ordinary.example/">Other link</a>'
+                if page=="977":extra=''.join('<a href="https://clck.adskeeper.com/extra">Extra</a>' for _ in range(4))
+                if page=="974":extra='<iframe title="Protected frame"></iframe>'
+                opaque='<div id="opaque" style="position:absolute;left:2px;top:2px;width:20px;height:20px"></div>' if page=="971" else ''
+                shadow_markup='''<div id="mgw868490_ab123">
+                <style id="main_ab123" class="Adskeeper868490" type="text/css">
+                :host{display:block} .mgheader{display:none} .mcimg a{display:block;width:320px;height:140px;background:#fc9}
+                .text-elements a{display:block;width:300px;height:25px} #credit{width:100px;height:20px}
+                </style>
+                <style id="ssp_doubleclick_ab123" class="Adskeeper868490" type="text/css"></style>
+                <style id="new-mvideo-styles_ab123" class="Adskeeper868490" type="text/css"></style>
+                <div><div class="mgbox" data-template-type="container">
+                  <div class="mgheader" data-template-type="header"></div>
+                  <div class="mgline teaser" data-widget="868490"><div class="image-with-text">
+                    <div class="mcimg"><a id="child" href="https://clck.adskeeper.com/synthetic?q=PRIVATE_VENDOR_QUERY" rel="sponsored nofollow noopener" target="_blank">Synthetic shadow advertisement'''+opaque+'''</a></div>
+                    <div class="text-elements"><a id="headline" href="https://clck.adskeeper.com/headline">Headline</a><a id="credit" href="https://clck.adskeeper.com/credit">Credit</a>'''+extra+'''</div>
+                  </div></div>
+                </div></div>
+                <script src="https://cm.adskeeper.com/1.js?cbuster=123" type="text/javascript" charset="utf-8" async></script>
+                </div>'''
+                # JSON escaping the script closing token prevents it ending the
+                # fixture's outer script; browser innerHTML-created scripts are inert.
+                payload=json.dumps(shadow_markup).replace("</script>","<\\/script>")
+                mode="closed" if page=="969" else "open"
+                setup="const marker=document.getElementById('offscreen'), root=marker.attachShadow({mode:"+json.dumps(mode)+"}); root.innerHTML="+payload+";"
+                if page=="971":setup+="root.getElementById('opaque').attachShadow({mode:'closed'}).innerHTML='<span>opaque</span>';"
+                if page=="975":setup+="document.getElementById('widget').style.left='-30px';"
+                html=html.replace("let old='',clicks=0;",setup+"let old='',clicks=0; document.addEventListener('pointerdown',()=>clicks++,true); document.addEventListener('pointerup',()=>clicks++,true);")
+                html=html.replace("child=document.getElementById('child')","child=root.getElementById('child')")
+                html=html.replace("widget.querySelector('button').addEventListener('click',()=>clicks++);","widget.querySelector('button').addEventListener('click',()=>clicks++); root.querySelectorAll('a').forEach(n=>n.addEventListener('click',()=>clicks++));")
+                html=html.replace("const state=valid && w>0 && c>0?'VISIBLE':valid && w===0 && c===0?'HIDDEN':'INVALID';","const h=root.getElementById('headline').getClientRects().length, k=root.getElementById('credit').getClientRects().length; const state=valid && w>0 && c>0 && h>0 && k>0?'VISIBLE':valid && w===0 && c===0 && h===0 && k===0?'HIDDEN':'INVALID';")
+                html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://cm.adskeeper.com/'))")
+                if page=="968":html=html.replace('&& clicks===0','&& clicks===0 && root.getElementById("innernotice").getClientRects().length>0')
             content=html.encode("utf-8");typ="text/html; charset=utf-8"
         else:
             print("UNAPPROVED_REQUEST",flush=True);self.send_error(404);return

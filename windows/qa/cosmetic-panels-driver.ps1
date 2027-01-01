@@ -590,6 +590,57 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_963_VISIBLE' ($visibleBefore+1)
     if(!(Test-Path -LiteralPath $manualStore -PathType Leaf) -or (Get-Item -LiteralPath $manualStore).Length -ne 0){throw 'Manual memory not forgotten'}
     Mark 'COSMETIC_NATIVE_MANUAL_POINTER_SCOPE_UNDO'
+
+    Open-Page '/manga/shadowreader/chapter-966/'
+    Proof 'COSMETIC_proof_966_VISIBLE'
+    $wrong=Pick-Point 'Legitimate error notice'
+    Pick-Manual $wrong
+    $diag=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::Choose($diag,7)){throw 'Shadow wrong-target diagnosis decline failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'shadow wrong target dialog closed'
+    Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+    if((Proof-Count 'COSMETIC_proof_966_HIDDEN') -ne 0 -or (Get-Item $manualStore).Length -ne 0){throw 'Shadow wrong target acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic shadow advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,2)){throw 'Shadow preview cancel failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'shadow preview cancel closed'
+    if((Proof-Count 'COSMETIC_proof_966_HIDDEN') -ne 0 -or (Get-Item $manualStore).Length -ne 0){throw 'Shadow cancel acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic shadow advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Shadow remember confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'shadow remember closed'
+    Feedback 'Pubblicità nascosta e ricordata.'
+    Proof 'COSMETIC_proof_966_HIDDEN'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/shadowreader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    $expected='https://manhuaplus.com|'+$digest+'|adskeeper-shadow|DIV|868490'
+    $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate scoped shadow rule'
+    # All actual native negative pages use the same remembered slot; none
+    # may hide through a different origin/series or unproven shadow shape.
+    foreach($page in @(968,969,970,971,972,973,974,975,976,977)){
+        $series=if($page -eq 970){'shadowother'}else{'shadowreader'}
+        Open-Page ('/manga/'+$series+'/chapter-'+$page+'/')
+        Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
+        Start-Sleep -Milliseconds 5500
+        if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw "Shadow negative page changed: $page"}
+    }
+    Open-Page '/manga/shadowreader/chapter-967/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_967_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Shadow memory cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/manga/shadowreader/chapter-967/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_967_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_967_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_967_VISIBLE' ($visibleBefore+1)
+    if((Get-Item $manualStore).Length -ne 0){throw 'Shadow memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_OPEN_SHADOW_POINTER_SCOPE_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)
