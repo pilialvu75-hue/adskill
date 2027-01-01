@@ -29,7 +29,7 @@ jobs:
           cp ../brave-full-list-qa/audit.rs src/bin/full_list_audit.rs
           trap 'rm -f src/bin/full_list_audit.rs' EXIT
           cargo +1.100.1 build --locked --offline --release --bin full_list_audit
-          target/release/full_list_audit --fixture-only
+          (ulimit -v 262144; timeout 30s target/release/full_list_audit --fixture-only)
           git diff --exit-code -- Cargo.lock
       - name: Check reviewed MPL notice and perform ONE immutable public GET
         env:
@@ -38,7 +38,8 @@ jobs:
           set -euo pipefail
           cd prototypes/brave-list-source-qa
           printf '%s  brave-adblock-lists-MPL-2.0.txt\n' 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5 | sha256sum -c
-          python3 -B - <<'PY'
+          ulimit -v 262144
+          timeout 30s python3 -B - <<'PY'
           import os,pathlib,time
           from source_probe import fetch,LIVE_PIN
           c,status=fetch(LIVE_PIN,int(time.time()))
@@ -53,5 +54,7 @@ jobs:
           set -euo pipefail
           cd prototypes/brave-filter-core
           trap 'rm -f "$RUNNER_TEMP/brave-reviewed-list.txt"' EXIT
-          /usr/bin/time -v target/release/full_list_audit "$RUNNER_TEMP/brave-reviewed-list.txt"
+          (ulimit -v 262144; timeout 30s /usr/bin/time -v target/release/full_list_audit --reviewed-brave-pin "$RUNNER_TEMP/brave-reviewed-list.txt") | tee "$RUNNER_TEMP/full-source-receipt.log"
+          grep -q '^FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED$' "$RUNNER_TEMP/full-source-receipt.log"
+          grep -Eq '^FULL_SOURCE_(LAB_MATCH_ONLY_ADMITTED|BLOCKED_UNACCOUNTED_OR_UNSUPPORTED|TYPED_REFUSAL .+)$' "$RUNNER_TEMP/full-source-receipt.log"
           git diff --exit-code -- Cargo.lock
