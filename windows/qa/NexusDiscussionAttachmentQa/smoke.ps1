@@ -30,9 +30,12 @@ try {
     Copy-Item -LiteralPath windows/qa/NexusDiscussionAttachmentQa/driver.ps1 -Destination $root
     $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child=Start-Process -FilePath $powershell -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru -RedirectStandardOutput $driverOut -RedirectStandardError $driverErr
+    $null=$child.Handle
     $childStarted=$child.StartTime.ToUniversalTime()
     if (!$child.WaitForExit(115000)) { throw 'Synthetic attachment QA driver watchdog' }
     $lines=@(Get-Content -LiteralPath $out)
+    $diagnostics=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_DIAG case-[12] [a-z0-9-]+ [A-Za-z0-9-]+$' } | Select-Object -First 120)
+    foreach($line in $diagnostics){Write-Host $line}
     $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
     if ($null -eq $child.ExitCode -or $child.ExitCode -ne 0 -or $driverReceipt -cne 'NEXUS_ATTACHMENT_DRIVER NativeExit ExitZero') {
         if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|ProfileInit|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {

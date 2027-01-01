@@ -57,7 +57,24 @@ internal static class NativeDiscussionAttachmentQa {
             && !value.Contains('\r') && !value.Contains('\n'),"receipt-format");
         File.AppendAllText(ReceiptPath,value+Environment.NewLine,Encoding.ASCII);
     }
-    private static readonly Queue<(string Text,int Id)> Confirmations=new();
+    private enum PromptKind { ExportConfirm, ExportAcknowledgement, AttachmentChoice, StartDiscussion, OpenReceipt, DeclareReceipt, CopyTurn, TransferTurn, ImportReply }
+    private sealed class ExpectedPrompt(PromptKind kind,string stage,string text,int id) {
+        internal PromptKind Kind {get;}=kind;
+        internal string Stage {get;}=stage;
+        internal string Text {get;}=text;
+        internal int Id {get;}=id;
+        internal bool Attempted,Posted;
+        internal nint Window;
+    }
+    private static readonly Queue<ExpectedPrompt> Confirmations=new();
+    private static bool HandlingPrompt;
+    private static int CaseNumber;
+    private static readonly HashSet<string> Diagnostics=new(StringComparer.Ordinal);
+    private static void Trace(string category) {
+        // Only fixed stage/enum/category tokens; no window handles, display text, paths or source.
+        string line=$"NEXUS_ATTACHMENT_UI_DIAG case-{CaseNumber} {Stage} {category}";
+        if(Diagnostics.Count<120&&Diagnostics.Add(line))Receipt(line);
+    }
     private const uint WmPaste=0x0302,BmClick=0x00F5,WmClose=0x0010;
     private delegate bool EnumProc(nint hwnd,nint param);
     [DllImport("kernel32.dll")]private static extern uint GetCurrentThreadId();
@@ -67,6 +84,8 @@ internal static class NativeDiscussionAttachmentQa {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]private static extern int GetClassName(nint hwnd,StringBuilder text,int max);
     [DllImport("user32.dll")]private static extern nint GetDlgItem(nint hwnd,int id);
     [DllImport("user32.dll")]private static extern nint SetActiveWindow(nint hwnd);
+    [DllImport("user32.dll")]private static extern nint GetActiveWindow();
+    [DllImport("user32.dll")]private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll",EntryPoint="SendMessageW")]private static extern nint SendMessage(nint hwnd,uint msg,nint wp,nint lp);
     [DllImport("user32.dll",EntryPoint="PostMessageW")]private static extern bool PostMessage(nint hwnd,uint msg,nint wp,nint lp);
     private static string Read(nint hwnd,bool cls=false) {
@@ -82,19 +101,68 @@ internal static class NativeDiscussionAttachmentQa {
         },0);
         return result;
     }
-    private static void Expect(string fragment,int id=6)=>Confirmations.Enqueue((fragment,id));
-    private static void HandlePrompt() {
-        nint hwnd=OwnedPrompt();
-        if(hwnd==0)return;
-        if(!Confirmations.TryPeek(out var expected))return;
-        var body=new StringBuilder();
-        EnumChildWindows(hwnd,(child,_)=>{body.Append(Read(child));return true;},0);
-        if(!body.ToString().Contains(expected.Text,StringComparison.Ordinal))return;
-        var button=GetDlgItem(hwnd,expected.Id);
-        if(button==0)return;
+    private static void Expect(PromptKind kind) {
+        var (fragment,id)=kind switch {
+            PromptKind.ExportConfirm=>("Creare i TXT completi",6),
+            PromptKind.ExportAcknowledgement=>("Cartella preparata e verificata",1),
+            PromptKind.AttachmentChoice=>("Confermare tutti i TXT",6),
+            PromptKind.StartDiscussion=>("Avviare una sola discussione",6),
+            PromptKind.OpenReceipt=>("Aprire cartella TXT verificata",6),
+            PromptKind.DeclareReceipt=>("Dichiari che indice e tutte",6),
+            PromptKind.CopyTurn=>("Copiare esattamente il turno",6),
+            PromptKind.TransferTurn=>("Dichiari di aver trasferito",6),
+            PromptKind.ImportReply=>("Attribuire questa risposta",6),
+            _=>throw new InvalidOperationException("prompt-kind")
+        };
+        Confirmations.Enqueue(new(kind,Stage,fragment,id));
+    }
+    private static bool ObserveClosedPrompt() {
+        if(!Confirmations.TryPeek(out var expected)||!expected.Attempted)return true;
+        // A posted click is not an acknowledgement; consume only after the actual
+        // native MessageBox window is destroyed. No post/retry against another window.
+        if(!expected.Posted||IsWindow(expected.Window))return false;
+        Trace(expected.Kind+"-closed");
         Confirmations.Dequeue();
-        SetActiveWindow(hwnd);
-        PostMessage(button,BmClick,0,0);
+        return true;
+    }
+    private static void HandlePrompt() {
+        if(HandlingPrompt){Trace("prompt-reentrant");return;}
+        HandlingPrompt=true;
+        try {
+            if(!ObserveClosedPrompt())return;
+            if(!Confirmations.TryPeek(out var expected))return;
+            if(expected.Stage!=Stage){Trace(expected.Kind+"-stage-mismatch");return;}
+            nint hwnd=OwnedPrompt();
+            if(hwnd==0){Trace(expected.Kind+"-no-dialog");return;}
+            var body=new StringBuilder();
+            EnumChildWindows(hwnd,(child,_)=>{body.Append(Read(child));return true;},0);
+            if(!body.ToString().Contains(expected.Text,StringComparison.Ordinal)){Trace(expected.Kind+"-text-mismatch");return;}
+            Trace(expected.Kind+"-matched");
+            var button=GetDlgItem(hwnd,expected.Id);
+            if(button==0){Trace(expected.Kind+"-no-button");return;}
+            Trace(expected.Kind+"-button-found");
+            // Exactly one attempt for this expected native prompt.
+            expected.Attempted=true;expected.Window=hwnd;
+            SetActiveWindow(hwnd);
+            if(GetActiveWindow()!=hwnd){Trace(expected.Kind+"-inactive");return;}
+            Trace(expected.Kind+"-active");
+            expected.Posted=PostMessage(button,BmClick,0,0);
+            Trace(expected.Kind+(expected.Posted?"-posted":"-post-failed"));
+        } finally {HandlingPrompt=false;}
+    }
+    private static void ObserveExportStatus() {
+        if(Stage!="modal-export")return;
+        var f=Application.OpenForms.Cast<Form>().SingleOrDefault(x=>x.Text=="Nexus · contesto repository offline");
+        if(f is null){Trace("status-no-dialog");return;}
+        var value=Label(f,"Esito verifica contesto offline").Text;
+        string category=value.StartsWith("Esportazione locale in corso",StringComparison.Ordinal)?"exporting":
+            value.StartsWith("Esportazione rifiutata",StringComparison.Ordinal)?"rejected":
+            value.StartsWith("Esportazione locale terminata per una revisione non più attuale",StringComparison.Ordinal)||
+            value.StartsWith("Anteprima, selezione o inventario non più valido",StringComparison.Ordinal)?"stale":
+            value.StartsWith("Cartella locale pronta",StringComparison.Ordinal)?"exported":
+            value.StartsWith("Esportazione non completata",StringComparison.Ordinal)||
+            value.StartsWith("Esportazione annullata",StringComparison.Ordinal)?"error":"other";
+        Trace("status-"+category);
     }
     private static IEnumerable<Control> All(Control c) {
         foreach(Control child in c.Controls){yield return child;foreach(var n in All(child))yield return n;}
@@ -165,12 +233,12 @@ internal static class NativeDiscussionAttachmentQa {
                     if(!reviewed.Enabled)return;
                     Stage="modal-export";stage=2;
                     reviewed.Checked=true;
-                    Expect("Creare i TXT completi");Expect("Cartella preparata e verificata",1);
+                    Expect(PromptKind.ExportConfirm);Expect(PromptKind.ExportAcknowledgement);
                     Click(f,"Esporta TXT completi (archivio locale)");
                 } else if(stage==2) {
                     var box=Find<CheckBox>(f,x=>x.Text.StartsWith("Discussione con tutti i TXT",StringComparison.Ordinal));
                     if(!box.Enabled||Confirmations.Count!=0)return;
-                    Stage="modal-attach-choice";stage=3;box.Checked=true;Expect("Confermare tutti i TXT");
+                    Stage="modal-attach-choice";stage=3;box.Checked=true;Expect(PromptKind.AttachmentChoice);
                     Click(f,"Usa ZIP per discussione di gruppo");
                 }
             } catch(Exception ex){failure=ex;driver.Stop();Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="Nexus · contesto repository offline")?.Close();}
@@ -178,12 +246,14 @@ internal static class NativeDiscussionAttachmentQa {
         driver.Start();
         var session=NexusLocalContextDialog.Open(host,()=>id,id.Repository,forDiscussion:true);
         driver.Stop();
+        ObserveClosedPrompt();
         Need(failure is null&&stage==3&&Confirmations.Count==0&&session?.Attachments is not null,"modal-full-receipt");
         Need(session!.Attachments!.Receipt.Files.Count==3,"multipart");
         Receipt("NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only");
         return session;
     }
     private static async Task Exercise(Form host,NexusLocalContextArchive.Identity id,bool mutate) {
+        CaseNumber++;
         var session=OpenModal(host,id);
         int[] live=[1,2];var group=new NexusGroup();
         Need(group.Select(live,live)&&live.All(x=>group.ReplaceIntents(x,id.Repository,[NexusGroup.Scope.AuditRead],live)),"simulated-intent");
@@ -206,16 +276,16 @@ internal static class NativeDiscussionAttachmentQa {
         var declare=Button(discussion,"Dichiaro tutti gli allegati nel turno corrente");
         Stage="modeless-start";Paste(question,"Synthetic audit question");
         Find<ComboBox>(discussion,x=>x.AccessibleName=="Revisore per la sintesi").SelectedIndex=0;
-        Expect("Avviare una sola discussione");Click(discussion,"Avvia discussione");
+        Expect(PromptKind.StartDiscussion);Click(discussion,"Avvia discussione");
         await Wait(()=>open.Enabled,"start-not-ready");
         Need(!declare.Enabled&&!prepare.Enabled&&progress.Text.Contains("0/5"),"start-declaration-gate");
         int pathsBefore=NexusLocalContextShell.Paths.Count;
         var receipt=session.Attachments!.Receipt;
         Stage="first-attachment";
-        Expect("Aprire cartella TXT verificata");open.PerformClick();
+        Expect(PromptKind.OpenReceipt);open.PerformClick();
         await Wait(()=>declare.Enabled,"folder-not-ready");
         Need(NexusLocalContextShell.Paths.Count==pathsBefore+1&&NexusLocalContextShell.Paths.Last()==receipt.DirectoryPath&&opened.SequenceEqual(new[]{1})&&!prepare.Enabled,"exact-first-folder-tab");
-        Expect("Dichiari che indice e tutte");declare.PerformClick();
+        Expect(PromptKind.DeclareReceipt);declare.PerformClick();
         await Wait(()=>prepare.Enabled,"declaration-not-ready");
         Stage="first-preview";prepare.PerformClick();
         var copy=Button(discussion,"Conferma copia e apri scheda");
@@ -223,21 +293,21 @@ internal static class NativeDiscussionAttachmentQa {
         string packet=preview.Text;
         Need(receipt.Files.All(x=>packet.Contains(x.Name)&&packet.Contains(x.Sha256))&&!packet.Contains(receipt.DirectoryPath)&&
             !packet.Contains(new string('a',100))&&packet.Contains("not externally verified")&&packet.Contains("Turn 1/5"),"first-manifest");
-        Stage="first-copy";Expect("Copiare esattamente il turno");copy.PerformClick();
+        Stage="first-copy";Expect(PromptKind.CopyTurn);copy.PerformClick();
         var transfer=Button(discussion,"Dichiaro lotto trasferito");
         await Wait(()=>transfer.Enabled,"copy-not-ready");
         Need(Clipboard.GetText(TextDataFormat.UnicodeText)==packet&&opened.SequenceEqual(new[]{1,1}),"copy-exact-tab");
-        Stage="first-transfer";Expect("Dichiari di aver trasferito");transfer.PerformClick();
+        Stage="first-transfer";Expect(PromptKind.TransferTurn);transfer.PerformClick();
         var import=Button(discussion,"Importa risposta attribuita");
         await Wait(()=>import.Enabled,"transfer-not-ready");
         Stage="first-import";Paste(reply,"Synthetic reply, evidence not verified.");
-        Expect("Attribuire questa risposta");import.PerformClick();
+        Expect(PromptKind.ImportReply);import.PerformClick();
         await Wait(()=>open.Enabled&&progress.Text.Contains("1/5"),"import-not-ready");
         Need(history.Text.Contains("Synthetic reply")&&!prepare.Enabled&&!declare.Enabled,"next-recipient-fresh-required");
-        Stage="second-attachment";Expect("Aprire cartella TXT verificata");open.PerformClick();
+        Stage="second-attachment";Expect(PromptKind.OpenReceipt);open.PerformClick();
         await Wait(()=>declare.Enabled,"second-folder-not-ready");
         Need(opened.SequenceEqual(new[]{1,1,2})&&NexusLocalContextShell.Paths.Count==pathsBefore+2&&!prepare.Enabled,"exact-second-folder-tab");
-        Expect("Dichiari che indice e tutte");declare.PerformClick();
+        Expect(PromptKind.DeclareReceipt);declare.PerformClick();
         await Wait(()=>prepare.Enabled,"second-declaration-not-ready");
         prepare.PerformClick();await Wait(()=>copy.Enabled,"second-preview-not-ready");
         Need(preview.Text.Contains("Turn 2/5")&&preview.Text.Contains(session.Attachments.Manifest)&&!preview.Text.Contains("Synthetic reply"),"second-independent-manifest");
@@ -248,7 +318,7 @@ internal static class NativeDiscussionAttachmentQa {
         if(mutate) {
             string part=Path.Combine(receipt.DirectoryPath,receipt.Files[2].Name);
             byte[] data=File.ReadAllBytes(part);data[^1]^=1;File.WriteAllBytes(part,data);
-            Expect("Copiare esattamente il turno");copy.PerformClick();
+            Expect(PromptKind.CopyTurn);copy.PerformClick();
         } else group.RevokeIntents(2,id.Repository,live);
         await Wait(()=>status.Text.Contains("revocata",StringComparison.OrdinalIgnoreCase),"revocation-not-observed");
         Need(history.Text==""&&preview.Text==""&&!copy.Enabled&&!open.Enabled&&!prepare.Enabled&&
@@ -288,6 +358,7 @@ internal static class NativeDiscussionAttachmentQa {
         using var native=new System.Windows.Forms.Timer{Interval=60};
         var watchdog=Stopwatch.StartNew();
         native.Tick+=(_,_)=>{
+            ObserveExportStatus();
             HandlePrompt();
             if(watchdog.Elapsed>TimeSpan.FromSeconds(80)) {
                 Receipt("NEXUS_ATTACHMENT_UI_FAILURE watchdog-"+Stage);
@@ -298,6 +369,7 @@ internal static class NativeDiscussionAttachmentQa {
             native.Start();
             try {
                 await Exercise(host,id,true);await Exercise(host,id,false);
+                ObserveClosedPrompt();
                 Need(FixturePicker.ZipChoices==2&&FixturePicker.FolderChoices==2&&Confirmations.Count==0,"fixture-picker-or-confirmation");
                 Receipt("NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider");
                 result=0;
