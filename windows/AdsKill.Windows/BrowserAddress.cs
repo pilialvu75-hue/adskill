@@ -50,7 +50,7 @@ internal static class BrowserAddress
         // A completed DDG web-search page may append exactly ia=web to the
         // canonical resolver URL. Do not accept arbitrary query-bearing sources
         // (which may be authentication/session pages) or alternate search modes.
-        if (from.Query.Length != 0 && !IsPublicSearchPage(from)) return null;
+        if (from.Query.Length != 0 && PublicSearchKey(from.AbsoluteUri) is null) return null;
         var target = ConfirmedDirectPage(candidate);
         if (target is null || !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
         // A redirect-like URL is an ambiguous destination, even without a query.
@@ -58,19 +58,34 @@ internal static class BrowserAddress
         return target;
     }
 
-    private static bool IsPublicSearchPage(Uri page)
+    // Only the two exact encodings the native resolver and DDG uses:
+    // escaped spaces (%20), or form-encoding spaces (+), optionally followed
+    // by precisely ia=web. Re-resolve the decoded ordinary search text.
+    internal static string? PublicSearchKey(string? address)
     {
-        if (page.IdnHost != "duckduckgo.com" || page.AbsolutePath != "/" ||
-            !page.Query.StartsWith("?q=", StringComparison.Ordinal)) return false;
+        if (!TryAddress(address, out var page) || page!.AbsoluteUri != address ||
+            page.IdnHost != "duckduckgo.com" || page.AbsolutePath != "/" ||
+            !page.Query.StartsWith("?q=", StringComparison.Ordinal)) return null;
         const string webMode = "&ia=web";
         bool web = page.Query.EndsWith(webMode, StringComparison.Ordinal);
         string encoded = web ? page.Query[3..^webMode.Length] : page.Query[3..];
-        // Re-run the existing native resolver rather than interpreting any
-        // additional query, duplicate keys, alternate encoding or URL syntax.
-        if (!TrySubmit(Uri.UnescapeDataString(encoded), out var search)) return false;
-        return search!.IdnHost == "duckduckgo.com" && search.AbsolutePath == "/" &&
-            search.AbsoluteUri + (web ? webMode : "") == page.AbsoluteUri;
+        if (!TrySubmit(Uri.UnescapeDataString(encoded.Replace("+", "%20")), out var search)) return null;
+        if (search!.IdnHost != "duckduckgo.com" || search.AbsolutePath != "/") return null;
+        string canonical=search.AbsoluteUri;
+        string expected=canonical+(web?webMode:"");
+        string form=canonical.Replace("%20","+")+(web?webMode:"");
+        return address==expected||address==form?canonical:null;
     }
+
+    internal static bool EquivalentPublicSearch(string? previous,string? next) =>
+        PublicSearchKey(previous) is {} key && key==PublicSearchKey(next);
+
+    // In-memory owner history and ordinary link authority only. Do not
+    // relax SavedSites, reopen, pinned audit, authentication or redirect policy.
+    internal static string? CommittedPublicHistoryPage(string? address) =>
+        PublicSearchKey(address) is not null || IsPublicMozillaLanding(address) ||
+            (address is not null && SavedSites.Page(address)==address) ? address :
+        ConfirmedDirectPage(address)==address ? address : null;
 
     // Popup requests never receive a renderer window. Only the exact loaded
     // main frame with a user gesture can offer the existing direct-link UI.
@@ -129,9 +144,29 @@ internal static class BrowserAddress
         candidate is { Length: <= 256 } && SavedSites.Page(candidate) == candidate &&
         ConfirmedDirectPage(candidate) == candidate ? candidate : null;
 
+    // Verified Mozilla migration: the official /<locale>/firefox/new/ page
+    // currently sends a fixed, public source marker to firefox.com. Keep it
+    // exact and paired to the same locale; never accept arbitrary queries.
+    private static bool IsPublicMozillaLanding(string? candidate) =>
+        candidate is not null && Regex.IsMatch(candidate,
+            @"\Ahttps://www\.firefox\.com/[a-z]{2}(?:-[A-Z]{2})?/\?redirect_source=mozilla-org\z",
+            RegexOptions.CultureInvariant);
+
+    private static string? MozillaMigrationTarget(string? source,string? candidate)
+    {
+        if(source is null||!IsPublicMozillaLanding(candidate))return null;
+        var match=Regex.Match(source,
+            @"\Ahttps://www\.mozilla\.org/(?<locale>[a-z]{2}(?:-[A-Z]{2})?)/firefox/new/\z",
+            RegexOptions.CultureInvariant);
+        if(!match.Success)return null;
+        return candidate=="https://www.firefox.com/"+match.Groups["locale"].Value+
+            "/?redirect_source=mozilla-org"?candidate:null;
+    }
+
     internal static string? RedirectProposal(string? source, string? candidate, string? approvedOrigin)
     {
-        if (PublicRedirectPage(source) is null || PublicRedirectPage(candidate) is not { } target ||
+        if (PublicRedirectPage(source) is null ||
+            (PublicRedirectPage(candidate) ?? MozillaMigrationTarget(source,candidate)) is not { } target ||
             !TryAddress(source, out var from) || Origin(from!) != approvedOrigin ||
             !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
         // Ambiguous redirect-like target paths are not final destinations.
@@ -232,11 +267,11 @@ internal sealed class BrowserNormalDocument
     private readonly Queue<string> _order = new();
     private ulong? _navigationId;
     private string? _candidate;
-    private bool _historyOrReload, _content, _dom;
+    private bool _historyOrReload, _content, _dom, _exactOwnerHistory;
 
     internal void Reset(bool forgetKnown = false)
     {
-        _navigationId = null; _candidate = null; _historyOrReload = _content = _dom = false;
+        _navigationId = null; _candidate = null; _historyOrReload = _content = _dom = _exactOwnerHistory = false;
         if (forgetKnown) { _known.Clear(); _order.Clear(); }
     }
 
@@ -244,11 +279,12 @@ internal sealed class BrowserNormalDocument
         approvedOrigin is not null && BrowserAddress.TryAddress(source, out var u) &&
         u!.AbsoluteUri == source && BrowserAddress.Origin(u) == approvedOrigin;
 
-    internal void Begin(ulong id, string? candidate, string? approvedOrigin, bool historyOrReload)
+    internal void Begin(ulong id, string? candidate, string? approvedOrigin, bool historyOrReload, bool exactOwnerHistory=false)
     {
         Reset();
         if (!ExactApproved(candidate, approvedOrigin)) return;
         _navigationId = id; _candidate = candidate; _historyOrReload = historyOrReload;
+        _exactOwnerHistory=historyOrReload&&exactOwnerHistory&&BrowserAddress.CommittedPublicHistoryPage(candidate)==candidate;
     }
 
     private bool Current(ulong id, string? actual, string? approvedOrigin) =>
@@ -281,7 +317,7 @@ internal sealed class BrowserNormalDocument
                     if (_order.Count > MaxKnownPages) _known.Remove(_order.Dequeue());
                 }
             } else if (succeeded && _historyOrReload && httpStatus is 0 or 304 &&
-                _known.Contains(actual!)) {
+                (_known.Contains(actual!) || _exactOwnerHistory)) {
                 evidence = Evidence.KnownHistory;
             } else if (!succeeded && connectionAborted && httpStatus is >= 200 and < 300 &&
                 _content && _dom) {
@@ -293,6 +329,53 @@ internal sealed class BrowserNormalDocument
         Reset();
         return evidence;
     }
+}
+
+// Ordinary tab session memory, never persisted. A native Back/Forward click
+// creates a short, single-use lease. Only the exact WebView BackOrForward
+// event for a previously committed eligible address can switch origin.
+// An arbitrary renderer history call, redirect, first-seen route or stale
+// lease remains subject to the existing origin guard.
+internal sealed class BrowserOwnerHistory
+{
+    private const int MaxKnown=48;
+    private const long LeaseMs=2000;
+    private readonly HashSet<string> _known=new(StringComparer.Ordinal);
+    private readonly Queue<string> _order=new();
+    private sealed record Lease(string Source,string Origin,long Deadline);
+    private Lease? _pending;
+
+    internal void Remember(string? address)
+    {
+        if (BrowserAddress.CommittedPublicHistoryPage(address)!=address || address is null || !_known.Add(address)) return;
+        _order.Enqueue(address);
+        if (_order.Count>MaxKnown) _known.Remove(_order.Dequeue());
+    }
+
+    internal void RememberEquivalentSearch(string? previous,string? next)
+    {
+        if(previous is not null&&_known.Contains(previous)&&BrowserAddress.EquivalentPublicSearch(previous,next))
+            Remember(next);
+    }
+
+    internal void Arm(string? current,string? approvedOrigin,long now)
+    {
+        Cancel();
+        if(current is null||approvedOrigin is null||!_known.Contains(current)||
+           !BrowserAddress.TryAddress(current,out var source)||BrowserAddress.Origin(source!)!=approvedOrigin)return;
+        _pending=new(current,approvedOrigin,now+LeaseMs);
+    }
+
+    internal bool Consume(string? current,string? target,string? approvedOrigin,bool backOrForward,
+        bool redirected,bool visible,long now)
+    {
+        var lease=_pending;Cancel();
+        return lease is not null && visible && backOrForward && !redirected && now<=lease.Deadline &&
+            current==lease.Source && approvedOrigin==lease.Origin && target is not null &&
+            target!=lease.Source && _known.Contains(target) && BrowserAddress.CommittedPublicHistoryPage(target)==target;
+    }
+
+    internal void Cancel()=>_pending=null;
 }
 
 // One offer per explicitly submitted top-level navigation. This tracker has
