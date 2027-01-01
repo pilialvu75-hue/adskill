@@ -1,0 +1,16 @@
+[package]
+name = "aivexus-brave-filter-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline AIVEXUS network-filter qualification; not connected to ADS Kill runtime"
+
+[dependencies]
+adblock = { git = "https://github.com/brave/adblock-rust.git", rev = "e164df59a751c48e598aad5dd55f31dc5235c144", default-features = false, features = ["embedded-domain-resolver", "debug-info"] }
+url = "=2.5.9"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+panic = "unwind"

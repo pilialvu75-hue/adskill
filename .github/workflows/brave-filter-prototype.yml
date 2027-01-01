@@ -1,0 +1,66 @@
+name: Brave network matcher offline prototype
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-filter-core/**'
+      - '.github/workflows/brave-filter-prototype.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/brave-filter-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upstream pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 --version
+      - name: Require exact checked-in lock; fetch dependencies only
+        run: |
+          set -euo pipefail
+          test -s Cargo.lock
+          echo "CHECKED_IN_LOCK"
+          sha256sum Cargo.lock
+          cargo +1.100.1 fetch --locked
+      - name: Compile and exercise closed synthetic network matcher (offline)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked --offline --release
+          cargo +1.100.1 build --locked --offline --release --bin measure
+          /usr/bin/time -v target/release/measure 2>&1 | tee synthetic-metrics.txt
+          grep -q '^SYNTHETIC_METRIC rules=1000 queries=20000 matched=10000 ' synthetic-metrics.txt
+          cargo +1.100.1 metadata --locked --offline --format-version 1 > cargo-metadata.tmp
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("cargo-metadata.tmp")
+          data=json.loads(p.read_text())
+          metadata=[{k:x.get(k) for k in ("name","version","license","source")} for x in data["packages"]]
+          pathlib.Path("dependency-license-metadata.json").write_text(json.dumps(metadata,indent=2)+"\n")
+          p.unlink()
+          print("DEPENDENCY_METADATA_COUNT",len(metadata))
+          for package in metadata:
+              print("DEPENDENCY_LICENSE",json.dumps(package,separators=(",",":")))
+
+          PY
+          git diff --exit-code -- Cargo.lock
+      - name: Retain review-only dependency lock and synthetic measurements (no binaries)
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-offline-prototype-evidence
+          path: |
+            prototypes/brave-filter-core/Cargo.lock
+            prototypes/brave-filter-core/dependency-license-metadata.json
+            prototypes/brave-filter-core/synthetic-metrics.txt
+          retention-days: 7
+          if-no-files-found: error
