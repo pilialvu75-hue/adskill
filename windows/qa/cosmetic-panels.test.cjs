@@ -363,13 +363,13 @@ function shadowShape(f){
    elementFromPoint(x,y){return anchors.find(a=>x>=a.rect.left&&x<=a.rect.right&&y>=a.rect.top&&y<=a.rect.bottom)||null;}};
  markerNode.shadowRoot=root;
  const container=new Node('DIV',{id:'mgw868490_ab123'}, {},mockRect(210,230,320,230));container._shadowHost=markerNode;root.children.push(container);
- const styles=['main_','ssp_doubleclick_','new-mvideo-styles_'].map(prefix=>meta('STYLE',{id:prefix+'ab123',class:'Adskeeper868490',type:'text/css'}));
+ const styles=['main_','ssp_doubleclick_','new-mvideo-styles_'].map(prefix=>meta('STYLE',{id:prefix+'ab123',class:'AdskeeperC868490',type:'text/css'}));
  for(const st of styles)container.append(st);
  const contents=new Node('DIV'),group=new Node('DIV',{class:'mgbox','data-template-type':'container'}),header=new Node('DIV',{class:'mgheader','data-template-type':'header'}, {},mockRect(210,230,320,0)),teaser=new Node('DIV',{class:'mgline teaser','data-widget':'868490'}),card=new Node('DIV',{class:'image-with-text'}),image=new Node('DIV',{class:'mcimg'}),text=new Node('DIV',{class:'text-elements'});
  container.append(contents);contents.append(group);group.append(header);group.append(teaser);teaser.append(card);card.append(image);card.append(text);
  const anchors=[new Node('A',{href:'https://clck.adskeeper.com/ad?PRIVATE'}, {},mockRect(210,230,320,150)),new Node('A',{href:'https://clck.adskeeper.com/title'}, {},mockRect(210,380,320,30)),new Node('A',{href:'https://clck.adskeeper.com/credit'}, {},mockRect(210,410,80,20))];
  image.append(anchors[0]);text.append(anchors[1]);text.append(anchors[2]);anchors[1].textContent='Synthetic title';anchors[2].textContent='Synthetic credit';
- const remote=meta('SCRIPT',{src:'https://cm.adskeeper.com/1.js?cbuster=123',type:'text/javascript',charset:'utf-8',async:''});container.append(remote);
+ const remote=meta('SCRIPT',{src:'https://cm.adskeeper.com/i.js?cbuster=1234567890123456789012',type:'text/javascript',charset:'utf-8',async:''});container.append(remote);
  f.context.pickHit=markerNode;
  return {above,outer,inner,close,loader,markerNode,init,root,container,styles,contents,group,header,teaser,card,image,text,anchors,remote};
 }
@@ -397,6 +397,18 @@ for(const alter of [
  (f,w)=>{w.close.attrs.onclick="this.parentNode.style.display='none'";},
  (f,w)=>{w.init.textContent='bad()';},
  (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/other.js?cbuster=123';},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/1.js?cbuster=123';},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster='+('1'.repeat(23));},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster='+('1'.repeat(33));},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster=123&extra=1';},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/i.js?cbuster=12a';},
+ (f,w)=>{w.remote.attrs.src='http://cm.adskeeper.com/i.js?cbuster=123';},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com.example/i.js?cbuster=123';},
+ (f,w)=>{w.remote.attrs.onerror='bad';},
+ (f,w)=>{w.styles[0].attrs.class='Adskeeper868490';},
+ (f,w)=>{w.styles[1].attrs.class='AdskeeperC868490 extra';},
+ (f,w)=>{w.styles[2].attrs.class='AdskeeperC999999';},
+ (f,w)=>{w.styles[0].attrs.style='display:none';},
  (f,w)=>{w.styles[0].attrs.type='application/javascript';},
  (f,w)=>{w.inner.append(new Node('SCRIPT'));},
  (f,w)=>{w.text.append(new Node('A',{href:'https://ordinary.example/'}));},

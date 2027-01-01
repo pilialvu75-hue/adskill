@@ -620,7 +620,7 @@ Add-Type -TypeDefinition $native
     if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Shadow confirmation touched strict origin store'}
     # All actual native negative pages use the same remembered slot; none
     # may hide through a different origin/series or unproven shadow shape.
-    foreach($page in @(968,969,970,971,972,973,974,975,976,977)){
+    foreach($page in @(968,969,970,971,972,973,974,975,976,977,978,979,980,981)){
         $series=if($page -eq 970){'shadowother'}else{'shadowreader'}
         Open-Page ('/manga/'+$series+'/chapter-'+$page+'/')
         Proof ('COSMETIC_proof_'+$page+'_VISIBLE')

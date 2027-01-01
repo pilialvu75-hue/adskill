@@ -193,13 +193,13 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const [styleA,styleB,styleC,contents,vendorScript]=[...container.children];
     const expectedStyles=['main_','ssp_doubleclick_','new-mvideo-styles_'];
     if([styleA,styleB,styleC].some((n,i)=>n.tagName!=='STYLE'||!onlyAttrs(n,['id','class','type'])||
-        n.id!==expectedStyles[i]+uid||n.getAttribute('class')!=='Adskeeper'+key.slot||
+        n.id!==expectedStyles[i]+uid||n.getAttribute('class')!=='AdskeeperC'+key.slot||
         n.getAttribute('type')!=='text/css'||!notRendered(n)))return {reason:'shadow_metadata'};
     // Only the observed vendor metadata, with exact host/path and bounded
     // single numeric cache-buster. No resource fetch or script execution.
     if(vendorScript.tagName!=='SCRIPT'||!onlyAttrs(vendorScript,['src','type','charset','async'])||
        vendorScript.getAttribute('type')!=='text/javascript'||vendorScript.getAttribute('charset')!=='utf-8'||
-       !vendorScript.hasAttribute('async')||!/^https:\/\/cm\.adskeeper\.com\/1\.js\?cbuster=\d{1,20}$/.test(vendorScript.getAttribute('src')||'')||
+       !vendorScript.hasAttribute('async')||!/^https:\/\/cm\.adskeeper\.com\/i\.js\?cbuster=[0-9]{1,22}$/.test(vendorScript.getAttribute('src')||'')||
        !onlyWhitespace(vendorScript)||!notRendered(vendorScript))return {reason:'shadow_metadata'};
     if(contents.tagName!=='DIV'||!neutral(contents)||contents.children.length!==1)return {reason:'shadow_topology'};
     const group=contents.children[0];
