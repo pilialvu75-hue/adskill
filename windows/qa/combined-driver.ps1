@@ -332,6 +332,79 @@ Add-Type -TypeDefinition $native
     [System.Windows.Forms.Clipboard]::Clear()
     Mark 'NATIVE_NEXUS_COPY_SELECTED_EXISTING_TAB'
     Mark 'NATIVE_NEXUS_ENTRY_NO_ACCOUNT_LINK'
+    # Actual packaged modeless discussion entry using the existing synthetic
+    # standard account and ordinary blank tabs. No provider/auth/network calls.
+    function Confirm-DiscussionYes {
+        $confirm=Window 'AIVEXUS Nexus'
+        $yes=Wait-Until {
+            $candidate=[SavedSitesSmoke]::Child($confirm,'BUTTON','&Yes')
+            if ($candidate -eq [IntPtr]::Zero) { $candidate=[SavedSitesSmoke]::Child($confirm,'BUTTON','Yes') }
+            if ([SavedSitesSmoke]::Enabled($candidate)) { $candidate }
+        } 'explicit owner confirmation on synthetic discussion'
+        if (![SavedSitesSmoke]::Click($yes)) { throw 'Synthetic confirmation failed' }
+        $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero } 'confirmation closed'
+    }
+    Invoke-Ui $browser 'Nexus'
+    $nexus=Window 'AIVEXUS Nexus'
+    Invoke-Ui $nexus 'Discussione di gruppo · domanda unica'
+    $choose=Window 'Scegli revisori per la discussione'
+    $reviewers=Named-Control $choose 'Revisori scelti per la discussione'
+    foreach ($index in @(0,1)) {
+        if (![SavedSitesSmoke]::ClickCheckedItem($reviewers,$index)) { throw 'Synthetic reviewer selection failed' }
+        Start-Sleep -Milliseconds 250
+    }
+    Invoke-Ui $choose 'Conferma revisori'
+    $discussion=Window 'Nexus · discussione di gruppo'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero -and
+        [SavedSitesSmoke]::Enabled($browser)
+    } 'modeless discussion with enabled ordinary browser'
+    $common='Chi e nato prima, l uovo o la gallina?'
+    $question=Named-Control $discussion 'Domanda unica del gruppo'
+    if (![SavedSitesSmoke]::SetText($question,$common)) { throw 'Synthetic discussion question could not be entered' }
+    $null=Pick-Combo $discussion 'Revisore per la sintesi' 1
+    Invoke-Ui $discussion 'Avvia discussione'
+    Confirm-DiscussionYes
+    Invoke-Ui $discussion 'Prepara prossimo turno'
+    $discussionPreview=Named-Control $discussion 'Anteprima esatta del turno'
+    $null=Wait-Until {
+        $text=[SavedSitesSmoke]::Text($discussionPreview)
+        $text.StartsWith('AIVEXUS-NEXUS DISCUSSION v1') -and $text.Contains('gallina')
+    } 'common ordinary-question preview'
+    Mark 'DISCUSSION_GENERAL_QUESTION_PREVIEW'
+    Invoke-Ui $browser 'Nuova scheda'
+    $null=Wait-Until { [SavedSitesSmoke]::TabIndex($tabsNative) -eq 2 } 'new ordinary tab with discussion open'
+    Invoke-Ui $browser 'Nexus'
+    $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Nexus · discussione di gruppo') -eq $discussion } 'same discussion reactivated'
+    if (-not ([SavedSitesSmoke]::Text($discussionPreview)).Contains('gallina')) { throw 'Modeless case lost exact question preview' }
+    Mark 'DISCUSSION_MODELESS_SAME_CASE'
+    Invoke-Ui $discussion 'Conferma copia e apri scheda'
+    Confirm-DiscussionYes
+    $null=Wait-Until { [SavedSitesSmoke]::TabIndex($tabsNative) -eq 0 } 'exact first reviewer tab'
+    if (-not ([System.Windows.Forms.Clipboard]::GetText()).StartsWith('AIVEXUS-NEXUS DISCUSSION v1')) { throw 'Synthetic local clipboard receipt absent' }
+    # Declare a synthetic transfer, never actually paste/send to an external site.
+    Invoke-Ui $discussion 'Dichiaro lotto trasferito'
+    Confirm-DiscussionYes
+    $response=Named-Control $discussion 'Incolla risposta attribuita (max 1536 byte UTF-8)'
+    if (![SavedSitesSmoke]::SetText($response,'Synthetic owner-attributed first reviewer answer')) { throw 'Synthetic response entry failed' }
+    Invoke-Ui $discussion 'Importa risposta attribuita'
+    Confirm-DiscussionYes
+    $history=Named-Control $discussion 'Cronologia attribuita e sintesi (non verificata)'
+    $null=Wait-Until { [SavedSitesSmoke]::Text($history).Contains('Synthetic owner-attributed first reviewer answer') } 'first attributed reply recorded'
+    Mark 'DISCUSSION_LOCAL_COPY_ATTRIBUTED_REPLY'
+    Invoke-Ui $discussion 'Prepara prossimo turno'
+    $null=Wait-Until { ([SavedSitesSmoke]::Text($discussionPreview)).Contains('Turn 2/5') } 'second independent turn'
+    # Close the exact native reviewer while the modeless case is live. A
+    # new tab cannot inherit the recipient slot or stale preview.
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::ChildStartsWith($discussion,'STATIC','Partecipante, origine, intenzione o contesto cambiato.') -ne [IntPtr]::Zero -and
+        [SavedSitesSmoke]::Text($discussionPreview) -ceq '' -and [SavedSitesSmoke]::Text($history) -ceq ''
+    } 'live recipient revocation clears discussion'
+    Mark 'DISCUSSION_LIVE_RECIPIENT_REVOKED'
+    Invoke-Ui $discussion 'Chiudi'
+    $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Nexus · discussione di gruppo') -eq [IntPtr]::Zero } 'revoked discussion closed'
+    [System.Windows.Forms.Clipboard]::Clear()
     $dialog = Open-Saved
     Set-Url $dialog $first
     Invoke-Ui $dialog 'Salva sito'

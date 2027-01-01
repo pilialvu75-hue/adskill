@@ -11,6 +11,17 @@ internal static class NexusDiscussionCaseTests
             NexusDiscussionCase.Create(question,[1,2],1,false,()=>true) is null&&
             NexusDiscussionCase.Create(question,[1,2],1,true,()=>false) is null,
             "Discussion requires distinct reviewers, explicit consent and authority");
+        int selectedTab=0;
+        var request=new NexusDiscussionRequest([new(1,"A"),new(2,"B")],null,()=>authorized,
+            id=>{selectedTab=id;return true;});
+        verify(request.TryOpen()&&!request.TryOpen()&&!request.OpenRecipient(3)&&selectedTab==0&&
+            request.OpenRecipient(2)&&selectedTab==2,
+            "Discussion browser request opens once and activates only an exact selected recipient");
+        authorized=false;
+        verify(!request.Current()&&!request.OpenRecipient(1)&&selectedTab==2,
+            "Discussion request live revocation refuses recipient activation");
+        authorized=true;
+        verify(!request.Current(),"Discussion request cannot revive");
         var discussion=NexusDiscussionCase.Create(question,[1,2,3,4],3,true,()=>authorized)!;
         verify(discussion.Status().TotalTurns==9&&discussion.Status().Phase==NexusDiscussionCase.Phase.Independent,
             "Discussion without repository starts four independent turns then four critiques and one synthesis");
@@ -75,7 +86,11 @@ internal static class NexusDiscussionCaseTests
         verify(NexusDiscussionCase.Create("Inspect source",[1,2],1,true,()=>true,archive) is null&&
             NexusDiscussionCase.Create("Inspect source",[1,2],1,true,()=>true,null,true) is null,
             "Discussion optional repository requires its separate explicit confirmation");
-        var repo=NexusDiscussionCase.Create("Inspect source",[1,2],1,true,()=>authorized,archive,true)!;
+        var wrongLedger=archive.OpenRepositoryAudit("Wrong question",true);
+        verify(NexusDiscussionCase.FromPreparedLedger("Inspect source",[1,2],1,true,()=>authorized,archive,wrongLedger,true) is null&&
+            wrongLedger.Status() is null,"Discussion host rejects an off-thread ledger for a different question");
+        var preparedLedger=archive.OpenRepositoryAudit("Inspect source",true);
+        var repo=NexusDiscussionCase.FromPreparedLedger("Inspect source",[1,2],1,true,()=>authorized,archive,preparedLedger,true)!;
         var source=repo.BrowseEvidence("README.md").Single();
         verify(repo.Prepare(true) is null&&!repo.SelectCommonEvidence([source.Id],false)&&
             repo.SelectCommonEvidence([source.Id],true),"Discussion requires explicit common verified source ranges");

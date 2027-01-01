@@ -46,17 +46,35 @@ internal sealed class NexusDiscussionCase
     private static bool Authorized(Func<bool> authority) {
         try{return authority();}catch{return false;}
     }
-    internal static NexusDiscussionCase? Create(string question,IReadOnlyCollection<int> reviewers,
-        int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusLocalContextArchive? archive=null,
-        bool ownerConfirmedRepository=false,CancellationToken cancel=default) {
+    private static int[]? ValidateSelection(string question,IReadOnlyCollection<int> reviewers,
+        int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusLocalContextArchive? archive,
+        bool ownerConfirmedRepository) {
         if(!ownerConfirmed||authority is null||!Authorized(authority)||reviewers is null||
             !SafeText(question,MaxQuestionBytes,MaxQuestionJsonBytes)||reviewers.Count is <MinReviewers or >MaxReviewers||
             (archive is not null)!=ownerConfirmedRepository)return null;
         var selected=reviewers.ToArray();
-        if(selected.Length is <MinReviewers or >MaxReviewers||selected.Any(id=>id<=0)||
-            selected.Distinct().Count()!=selected.Length||!selected.Contains(synthesizer))return null;
+        return selected.Length is <MinReviewers or >MaxReviewers||selected.Any(id=>id<=0)||
+            selected.Distinct().Count()!=selected.Length||!selected.Contains(synthesizer)?null:selected;
+    }
+    internal static NexusDiscussionCase? Create(string question,IReadOnlyCollection<int> reviewers,
+        int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusLocalContextArchive? archive=null,
+        bool ownerConfirmedRepository=false,CancellationToken cancel=default) {
+        if(ValidateSelection(question,reviewers,synthesizer,ownerConfirmed,authority,archive,
+            ownerConfirmedRepository) is not {} selected)return null;
         var ledger=archive?.OpenRepositoryAudit(question,ownerConfirmedRepository,cancel);
         if(!Authorized(authority)||cancel.IsCancellationRequested){ledger?.Revoke();return null;}
+        return new(question,selected,synthesizer,authority,ledger);
+    }
+    // A real UI may build the immutable ledger off the UI thread, but the
+    // live browser/group authority callback is evaluated on the owning thread.
+    internal static NexusDiscussionCase? FromPreparedLedger(string question,IReadOnlyCollection<int> reviewers,
+        int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusLocalContextArchive archive,
+        NexusRepositoryAuditLedger ledger,bool ownerConfirmedRepository) {
+        if(ValidateSelection(question,reviewers,synthesizer,ownerConfirmed,authority,archive,
+            ownerConfirmedRepository) is not {} selected||ledger is null||!ledger.IsCurrent(archive,question)) {
+            ledger?.Revoke();return null;
+        }
+        if(!Authorized(authority)){ledger.Revoke();return null;}
         return new(question,selected,synthesizer,authority,ledger);
     }
     private bool Current() {
@@ -141,4 +159,44 @@ internal sealed class NexusDiscussionCase
         _replies.Add(new(packet.Turn,packet.Phase,packet.Recipient,packet.Sha256,response!));
         _localHandoff=null;_transferred=false;return true;
     }
+}
+
+// Browser-owned one-window lifetime. The host captures exact live tab
+// containers/origins/labels and, for repository context, all local read
+// intents. It never gives this object a provider send or account capability.
+internal sealed class NexusDiscussionRequest
+{
+    internal sealed record Member(int Serial,string Caption) {
+        public override string ToString()=>Caption;
+    }
+    internal IReadOnlyList<Member> Members {get;}
+    internal NexusSharedAuditSession? Context {get;}
+    private readonly Func<bool> _scope;
+    private readonly Func<int,bool> _activate;
+    private bool _revoked,_opened;
+
+    internal NexusDiscussionRequest(Member[] members,NexusSharedAuditSession? context,
+        Func<bool> scope,Func<int,bool> activate) {
+        Members=Array.AsReadOnly(members.ToArray());Context=context;
+        _scope=scope;_activate=activate;
+    }
+    internal bool Current() {
+        if(_revoked)return false;
+        try {
+            if(Members.Count is >=NexusDiscussionCase.MinReviewers and <=NexusDiscussionCase.MaxReviewers&&
+                Members.All(m=>m.Serial>0)&&Members.Select(x=>x.Serial).Distinct().Count()==Members.Count&&
+                _scope()&&(Context is null||Context.Current())&&!_revoked)return true;
+        } catch { }
+        Revoke();return false;
+    }
+    internal bool TryOpen() {
+        if(_opened||!Current())return false;
+        if(Context is not null&&!Context.TryOpen()){Revoke();return false;}
+        _opened=true;return true;
+    }
+    internal bool OpenRecipient(int serial) {
+        if(!_opened||!Current()||!Members.Any(m=>m.Serial==serial))return false;
+        try{return _activate(serial)&&Current();}catch{return false;}
+    }
+    internal void Revoke(){_revoked=true;Context?.Revoke();}
 }

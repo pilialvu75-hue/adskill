@@ -191,12 +191,9 @@ workflows are preserved. Windows native UI and Gemini/Gru physical exchange
 still require a real test; the current candidate only proves local contracts
 and Windows cross-compilation.
 
-## Discussion orchestration contract (local foundation, not a connected group)
+## Discussion orchestration (Windows local manual relay)
 
-This candidate adds a bounded in-memory discussion engine; no new native
-button, automatic browser transfer, provider API or authenticated account is
-connected by the engine itself. A future modeless host must supply exact
-live-recipient authority and revoke when any selected recipient changes.
+In Nexus, open the saved audit group, choose `Discussione di gruppo · domanda unica` for a general question or `Discussione con repository · ZIP` for a code audit. Explicitly select 2–4 reviewers (no provider is selected by default); choose the synthesizer and enter the common question. For the ZIP path the selected members must all have existing local AuditRead scope, the reviewed indexed archive and same approved source ranges. A general question requires no repository. The modeless case keeps ordinary browser tabs usable, is reactivated by Nexus, and revokes if any selected tab container, origin, local label, scope or approved context changes. `Prepara prossimo turno` shows the exact packet; `Conferma copia e apri scheda` copies locally and activates the exact chosen tab, never pasting or submitting it. The owner transfers manually, declares transfer and imports the attributed reply. Stop/revocation clears visible sensitive data. This case is in-memory only, with no persisted discussion history. No authenticated provider connection is created.
 
 The owner chooses 2–4 distinct local participants, one common question and one
 synthesizer. A repository is optional: selecting a separately verified ZIP and
@@ -217,5 +214,4 @@ than omitted. Input limits are explicit (question 2,000 raw/3,000 JSON bytes;
 reply 1,536 raw/2,304 JSON bytes; whole packet 32,768 bytes). Stop or loss of
 live authority clears the case, invalidates the packet and cannot revive it.
 No background relay, automatic submission, account identity or verdict is
-claimed. Integrating this contract into the browser workflow and verifying
-official provider transport are separate subsequent gates.
+claimed. The packaged UI qualification exercises an ordinary question, exact preview and copy, manual-declared synthetic reply, ordinary tab navigation and live recipient revocation without contacting providers. A real authenticated Gemini/Gru exchange, Android parity and any automatic officially supported transport remain separate gates.
