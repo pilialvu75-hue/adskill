@@ -345,7 +345,9 @@ Add-Type -TypeDefinition $native
     foreach($forbidden in @('PRIVATE_FIXTURE_SECRET','PRIVATE_FRAME','https://','868490','123456')){
         if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw data reached native diagnostic'}
     }
-    if(![SavedSitesSmoke]::Choose($diag,1)){throw 'Cannot close local diagnostic'}
+    # Read-only informational dialog: close its exact verified native window (X/WM_CLOSE).
+    # Unlike a consent choice this needs no button focus; its dismissal cannot grant anything.
+    if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact local diagnostic'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'diagnostic dismissed'
     Start-Sleep -Milliseconds 500
     if((Proof-Count 'COSMETIC_proof_958_HIDDEN') -ne 0){throw 'Read-only diagnosis hid content'}
