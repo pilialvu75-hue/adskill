@@ -177,6 +177,20 @@ fn main(){
     let file=std::env::args().nth(1).expect("verified pin path or --fixture-only");
     if file=="--fixture-only"{return;}
     let text=std::fs::read_to_string(file).unwrap();
+    // Keep an independent already-qualified synthetic engine alive throughout source audit.
+    let (_,last_good)=audit(FIX).unwrap();let last_good=last_good.expect("synthetic last good");
+    check(&last_good,SRC,"https://ads.example.net/banner.png","image",Decision::BlockAd);
+    let mut classified=[0u32;3];
+    for line in text.lines(){
+      use adblock::lists::FilterParseError;
+      match parse_filter(line,false,ParseOptions::default()){
+        Err(FilterParseError::Network(_))=>classified[0]+=1,
+        Err(FilterParseError::Cosmetic(_))=>classified[1]+=1,
+        Err(FilterParseError::Unsupported)=>classified[2]+=1,
+        _=>{}
+      }
+    }
+    println!("FULL_SOURCE_ERROR_CLASSES network={} cosmetic={} unsupported={}",classified[0],classified[1],classified[2]);
     let start=Instant::now();
     let (c,full)=audit(&text).unwrap();
     let micros=start.elapsed().as_micros();
@@ -191,6 +205,11 @@ fn main(){
         check(&full,SRC,"https://assetscdn-wchat.freshchat.com/static/assets/movie.mp4","media",Allow);
         check(&full,SRC,"https://content.example.org/chapter.jpg","image",Allow);
         check(&full,SRC,"https://secure.statcounter.com/counter/script.js","script",Allow);
+        {
+          let e=full.engine.lock().unwrap();
+          let req=Request::new("https://secure.statcounter.com/counter/script.js",SRC,"script","GET").unwrap();
+          assert!(e.check_network_request_subset(&req,false,true).exception.is_some(),"actual source exception recognized");
+        }
         let mut times=Vec::with_capacity(20_000);
         let mut count=0;
         for i in 0..20_000{
@@ -206,4 +225,8 @@ fn main(){
     } else {
         println!("FULL_SOURCE_BLOCKED_UNACCOUNTED_OR_UNSUPPORTED");
     }
+    check(&last_good,SRC,"https://ads.example.net/banner.png","image",Decision::BlockAd);
+    check(&last_good,SRC,"https://ads.example.net/essential.png","image",Decision::Allow);
+    assert_eq!(last_good.decide(SRC,"https://ads.example.net/banner.png","image",true,false,true),Decision::DenyProtection);
+    println!("FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED");
 }
