@@ -211,11 +211,22 @@ fourth.addEventListener('click', event => {
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-954/":
             html = """<!doctype html><title>Synthetic chapter 954</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<p id="reader">Lettura</p>
+<a href="#reader">Fixture frammento di lettura</a>
+<a href="#reader-two" onclick="event.preventDefault();history.pushState({},'', '#reader-two')">Fixture route frammento</a>
+<a href="?reader=1" onclick="event.preventDefault();history.pushState({},'', '?reader=1')">Fixture route query</a>
+<a href="/manga/demon-magic-emperor01/chapter-957/" onclick="event.preventDefault();history.pushState({},'', '/manga/demon-magic-emperor01/chapter-957/')">Fixture route path</a>
 <a href="/manga/demon-magic-emperor01/chapter-955/">Fixture capitolo successivo</a>"""
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-955/":
             html = """<!doctype html><title>Synthetic chapter 955</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <a href="/manga/demon-magic-emperor01/chapter-956/">Fixture capitolo non disponibile</a>"""
+        elif host == "example.net" and self.path in (
+            "/manga/demon-magic-emperor01/chapter-954/?reader=1",
+            "/manga/demon-magic-emperor01/chapter-957/"):
+            print("READING_ROUTE_UNEXPECTED_HTTP",flush=True)
+            self.send_error(403)
+            return
         elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-956/":
             print("READING_ERROR_956",flush=True)
             self.send_error(503)
