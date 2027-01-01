@@ -146,6 +146,43 @@ internal static class NexusLocalContextArchiveTests
         verify(!ledger.RecordPrepared(packets[0],packets[0].Sha256,true)&&
             !ledger.RecordPrepared(same.GetBatch(ledger.BatchCount),packets[^1].Sha256,true),
             "Nexus incremental rejects stale and foreign preview tickets");
+        // Claude P0-1: the ordinary 20 KiB range is too large for the
+        // 8 KB discussion envelope. Use near-max raw and escaped question.
+        string question=new string('q',1801)+new string('"',199);
+        var ordinary=big.OpenRepositoryAudit(question,true);
+        var discussionPlan=big.OpenDiscussionAudit(question,true);
+        var discussionSame=big.OpenDiscussionAudit(question,true);
+        var discussionRanges=discussionPlan.BrowseSegments("").ToArray();
+        verify(ordinary.SegmentsForPath("README.md")[0].Bytes==19999&&
+            ordinary.BuildTargetedEvidence([ordinary.SegmentsForPath("README.md")[0].Id],true) is {} tooLarge&&
+            Encoding.UTF8.GetByteCount(tooLarge)>NexusDiscussionCase.MaxEvidenceBytes,
+            "Discussion regression baseline ordinary range exceeds the common-evidence envelope");
+        verify(discussionPlan.IsDiscussionPlan&&!ordinary.IsDiscussionPlan&&
+            discussionPlan.PlanSha256==discussionSame.PlanSha256&&discussionPlan.PlanSha256!=ordinary.PlanSha256&&
+            discussionRanges.Select(s=>s.Id).SequenceEqual(Enumerable.Range(1,discussionRanges.Length)),
+            "Discussion exact independently deterministic range plan, distinct normal audit identity");
+        verify(discussionRanges.All(s=>discussionPlan.BuildTargetedEvidence([s.Id],true) is {} evidence&&
+            Encoding.UTF8.GetByteCount(evidence)<=NexusDiscussionCase.MaxEvidenceBytes&&
+            s.Sha256==Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(discussionPlan.ReadSegment(s.Id)!))).ToLowerInvariant())&&
+            string.Concat(discussionRanges.Where(s=>s.Path=="README.md").Select(s=>discussionPlan.ReadSegment(s.Id)))==large&&
+            discussionRanges.Single(s=>s.Path=="docs/note.txt").Bytes==0&&
+            discussionRanges.Sum(s=>(long)s.Bytes)==big.SelectedBytes,
+            "Discussion variable ranges fit actual envelope, preserve exact UTF-8 CRLF and empty files");
+        var discussion=NexusDiscussionCase.FromPreparedLedger(question,[1,2,3,4],1,true,()=>true,big,discussionPlan,true)!;
+        var firstRange=discussionRanges.First(s=>s.Path=="README.md");
+        verify(discussion is not null&&discussion.SelectCommonEvidence([firstRange.Id],true)&&discussion.Prepare(true) is {} actual&&
+            actual.Text.Contains(firstRange.Sha256)&&actual.Bytes<=NexusDiscussionCase.MaxPacketBytes,
+            "Discussion real prepared packet accepts a byte-budgeted large-file range");
+        string boundedReply=new string('r',1384)+new string('"',152);
+        for(int turn=1;turn<=9;turn++) {
+            var nextPacket=discussion!.Prepare(true);
+            verify(nextPacket is not null&&nextPacket.Bytes<=NexusDiscussionCase.MaxPacketBytes&&
+                nextPacket.Text.Contains(firstRange.Sha256)&&discussion.RecordClipboard(nextPacket,nextPacket.Text,true)&&
+                discussion.DeclareTransfer(nextPacket,true)&&discussion.ImportReply(nextPacket,boundedReply,true),
+                "Discussion budgeted evidence remains intact through bounded turn "+turn);
+        }
+        verify(discussion!.Status().Phase==NexusDiscussionCase.Phase.Completed&&discussion.History.Count==9&&
+            !discussion.ExternalReadVerified,"Discussion large-file range never implies external complete reading");
         var auditFirst=ledger.GetBatch(1)!;
         verify(!ledger.RecordPrepared(auditFirst,new string('0',64),true)&&!ledger.RecordPrepared(auditFirst,auditFirst.Sha256,false)&&
             !ledger.RecordOwnerSubmitted(auditFirst,true)&&ledger.MatchCitation(auditFirst,auditFirst.Segments[0].Id,0,"x",true) is null,

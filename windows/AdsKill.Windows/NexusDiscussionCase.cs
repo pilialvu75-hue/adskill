@@ -61,7 +61,7 @@ internal sealed class NexusDiscussionCase
         bool ownerConfirmedRepository=false,CancellationToken cancel=default) {
         if(ValidateSelection(question,reviewers,synthesizer,ownerConfirmed,authority,archive,
             ownerConfirmedRepository) is not {} selected)return null;
-        var ledger=archive?.OpenRepositoryAudit(question,ownerConfirmedRepository,cancel);
+        var ledger=archive?.OpenDiscussionAudit(question,ownerConfirmedRepository,cancel);
         if(!Authorized(authority)||cancel.IsCancellationRequested){ledger?.Revoke();return null;}
         return new(question,selected,synthesizer,authority,ledger);
     }
@@ -71,7 +71,7 @@ internal sealed class NexusDiscussionCase
         int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusLocalContextArchive archive,
         NexusRepositoryAuditLedger ledger,bool ownerConfirmedRepository) {
         if(ValidateSelection(question,reviewers,synthesizer,ownerConfirmed,authority,archive,
-            ownerConfirmedRepository) is not {} selected||ledger is null||!ledger.IsCurrent(archive,question)) {
+            ownerConfirmedRepository) is not {} selected||ledger is null||!ledger.IsDiscussionPlan||!ledger.IsCurrent(archive,question)) {
             ledger?.Revoke();return null;
         }
         if(!Authorized(authority)){ledger.Revoke();return null;}

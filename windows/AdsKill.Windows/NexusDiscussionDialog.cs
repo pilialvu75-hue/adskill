@@ -141,7 +141,7 @@ internal static class NexusDiscussionDialog
                 else {
                     // The archive index worker touches only ZIP data; every
                     // group/recipient/UI check stays on the owning thread.
-                    var worker=Task.Run(()=>archive.OpenRepositoryAudit(brief,true,token),token);
+                    var worker=Task.Run(()=>archive.OpenDiscussionAudit(brief,true,token),token);
                     openWorker=worker;var ledger=await worker;
                     if(!Current()){ledger.Revoke();return;}
                     discussion=NexusDiscussionCase.FromPreparedLedger(brief,ids,moderator.Serial,true,Authority,archive,ledger,true);
