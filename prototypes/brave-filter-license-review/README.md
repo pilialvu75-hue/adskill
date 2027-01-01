@@ -1,0 +1,18 @@
+# Supplementary upstream notice evidence (review only)
+
+The exact #348 locked ABI run 53141035322 inspected the packaged source graph: 61 external dependencies, 59 with packaged license/notice files, 2 gaps. This directory records the follow-up for those gaps only. It is not a complete source or legal review, not a declaration that all dependencies are cleared, not a distribution bundle, and does not change crate versions or introduce new licenses for the AIVEXUS wrapper.
+
+## flatbuffers 25.12.19 — exact source license located
+
+- Locked registry package declares Apache-2.0. Its packaged `.cargo_vcs_info.json` records clean Git revision `7e163021e59cca4f8e1e35a7c828b5c6b7915953`, path `rust/flatbuffers`.
+- At that precise revision the upstream official [Rust Cargo.toml](https://github.com/google/flatbuffers/blob/7e163021e59cca4f8e1e35a7c828b5c6b7915953/rust/flatbuffers/Cargo.toml) confirms 25.12.19 and Apache-2.0. The official [root LICENSE](https://github.com/google/flatbuffers/blob/7e163021e59cca4f8e1e35a7c828b5c6b7915953/LICENSE) is retained byte-for-byte as `flatbuffers-25.12.19-Apache-2.0.txt`.
+- 11,358 bytes, Git blob `d645695673349e3947e8e5ae42332d0ac3164cd7`, SHA256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`; both hashes independently checked. No separate root or rust/flatbuffers NOTICE found in that exact recursive tree. The missing crate copy can be explained by its license living at upstream root; any other source-specific notices still need review.
+
+## seahash 4.1.0 — exact release declaration, later missing-text correction
+
+- Locked package declares MIT and clean Git revision `94b632aeac099031c373599313d5b5f0acbbaec0`. Registry package lists the official repository as https://gitlab.redox-os.org/redox-os/seahash.
+- Direct official repository retrieval remained at a security verification page; no challenge was solved or bypassed. The exact Git commit is independently present in the public **unofficial** mirror. Its [Cargo.toml](https://github.com/redox-unofficial-mirrors/seahash/blob/94b632aeac099031c373599313d5b5f0acbbaec0/Cargo.toml) confirms release 4.1.0, license MIT and authors ticki, Tom Almeida. The exact tree contains no LICENSE, NOTICE, COPYING or COPYRIGHT file.
+- The immediate child `3088c5c912b70b586d27bf553fbe964e025a2c89` ([compare exact parent to child](https://github.com/redox-unofficial-mirrors/seahash/compare/94b632aeac099031c373599313d5b5f0acbbaec0...3088c5c912b70b586d27bf553fbe964e025a2c89)) is one commit ahead, zero behind, message “fix: add missing MIT license text”, only path added LICENSE. No code change. The child [LICENSE](https://github.com/redox-unofficial-mirrors/seahash/blob/3088c5c912b70b586d27bf553fbe964e025a2c89/LICENSE) is retained as **later correction, not a file shipped with 4.1.0** in `seahash-later-missing-MIT-text-correction.txt`.
+- 1,023 bytes, Git blob `31aa79387f27e730e33d871925e152e35e428031`, SHA256 `23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3`; both hashes independently checked. The correction contains MIT permission text but no specific copyright line. Do not invent a copyright or treat mirror access as direct official GitLab verification.
+
+**Status:** source evidence resolved the FlatBuffers missing text; Seahash has explicit version declaration and exact Git ancestry evidence for the missing-text correction, but direct official-source access and distribution attribution review remain pending. No license was granted on original AIVEXUS code and no binary/list/scriptlet was distributed. Keep production distribution blocked until the complete dependency notice/source obligations and the final inclusion list are reviewed.
