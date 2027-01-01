@@ -69,6 +69,40 @@ internal static class FavoriteProgressTests
             fail.DocumentRequest(third,"GET",true);fail.DocumentRequest(third,"GET",true);
             fail.Content(10,third,false);fail.Dom(10,third);
             verify(!fail.Complete(10,third,true,true)&&store.Get(first)?.Last==second,"ambiguous duplicate GET refused");
+            // Observed physical class: 955 visibly loads after a denied renderer
+            // attempt. The existing conservative lease is still revoked; retain
+            // exact reason even if every later 955 event is successful. This is
+            // diagnostic evidence, not proof this event happened on the ASUS.
+            var diagnostic=new FavoriteProgress.Diagnostic();
+            var state=store.Get(first)!;
+            diagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+            var traced=new FavoriteProgress.Session(store,state,diagnostic);
+            verify(traced.AttachExplicitCurrent(second,true),"diagnostic fixture attaches existing verified chapter");
+            traced.Revoke(FavoriteProgress.Stage.DeniedBackground);
+            traced.Revoke(FavoriteProgress.Stage.NativeNavigation);
+            traced.Begin(21,second,third,true,false,true,true);
+            traced.DocumentRequest(third,"GET",true);traced.Content(21,third,false);traced.Dom(21,third);
+            verify(!traced.Complete(21,third,true,true)&&store.Get(first)==state&&
+                diagnostic.Reason==FavoriteProgress.Stage.DeniedBackground&&
+                diagnostic.Summary().Contains("Attached")&&!diagnostic.Summary().Contains("https")&&
+                !diagnostic.Summary().Contains("chapter-")&&!diagnostic.Summary().Contains("GET "),
+                "denied background attempt records first finite cause and later full chapter cannot advance revoked lease");
+            diagnostic.Start(FavoriteProgress.Stage.ResumeRequested);
+            traced=new FavoriteProgress.Session(store,state,diagnostic);
+            verify(traced.Begin(22,null,second,false,false,true,true),"diagnostic resume fixture binds initial");
+            traced.Content(22,second,false);traced.Dom(22,second);
+            verify(!traced.Complete(22,second,true,true)&&diagnostic.Reason==FavoriteProgress.Stage.NoMatchingGet,
+                "full document with absent exact request reports NoMatchingGet, no progress promotion");
+            diagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+            traced=new FavoriteProgress.Session(store,state,diagnostic);
+            verify(traced.AttachExplicitCurrent(second,true)&&traced.Begin(23,second,third,true,false,true,true),"diagnostic duplicate fixture arms");
+            traced.DocumentRequest(third,"GET",true);traced.DocumentRequest(third,"GET",true);
+            verify(!traced.Complete(23,third,true,true)&&diagnostic.Reason==FavoriteProgress.Stage.DuplicateGet,
+                "duplicate exact document GET retains finite rejection reason");
+            diagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+            for(int i=0;i<100;i++)diagnostic.Note(FavoriteProgress.Stage.CompletionNotBound);
+            verify(diagnostic.Reason is null&&diagnostic.Summary().Split(" → ").Length==24,
+                "diagnostic history is bounded and reset on explicit new attempt");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
             fail.DocumentRequest(third,"GET",true);fail.Content(11,third,false);fail.Dom(11,third);

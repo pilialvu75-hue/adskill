@@ -387,6 +387,7 @@ internal sealed partial class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _selectedProgressAnchor;
     private FavoriteProgress.Session? _reading;
+    private readonly FavoriteProgress.Diagnostic _readingDiagnostic=new();
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
@@ -684,7 +685,7 @@ internal sealed partial class BrowserTab : UserControl
                     if (report) _status.Text = denial;
                 }
                 if (e.Cancel) {
-                    StopReading();
+                    StopReading(report?FavoriteProgress.Stage.DeniedReported:FavoriteProgress.Stage.DeniedBackground);
                     if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
                         _completedDocument is { } page && HasApprovedDocument(core) &&
@@ -749,7 +750,7 @@ internal sealed partial class BrowserTab : UserControl
                             reading.DocumentRequest(e.Request.Uri,e.Request.Method,
                                 e.RequestedSourceKind==CoreWebView2WebResourceRequestSourceKinds.Document);
                         } catch(Exception ex) when(ex is System.Runtime.InteropServices.COMException or NotImplementedException or InvalidOperationException) {
-                            StopReading();
+                            StopReading(FavoriteProgress.Stage.RequestEventUnavailable);
                         }
                     }
                     return;
@@ -790,7 +791,7 @@ internal sealed partial class BrowserTab : UserControl
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
-                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading();
+                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading(FavoriteProgress.Stage.SameDocumentRoute);
                     _completedDocument = null;
                     _gitHubFileDocument = null;
                     _externalOffer = null;
@@ -1030,7 +1031,7 @@ internal sealed partial class BrowserTab : UserControl
         bool Current()=>!IsDisposed&&!Disposing&&Visible&&ReferenceEquals(core,_view.CoreWebView2)&&
             _lastTopLevelNavigation==document&&FavoriteCandidate()==page;
         try {
-            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current);
+            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current,_readingDiagnostic.Summary);
             var choice=dialog.ShowDialog(this);
             if(!Current()){RefreshFavorite();return;}
             if(dialog.OpenManager) {
@@ -1046,14 +1047,16 @@ internal sealed partial class BrowserTab : UserControl
             }
             if(Current()&&dialog.ActivatedCurrentProgress is {} grant) {
                 StopReading();
+                _readingDiagnostic.Start(FavoriteProgress.Stage.AttachRequested);
                 try {
                     var store=ProgressStore();
                     if(store.Get(grant.Original)==grant) {
-                        var reading=new FavoriteProgress.Session(store,grant);
+                        var reading=new FavoriteProgress.Session(store,grant,_readingDiagnostic);
                         if(reading.AttachExplicitCurrent(page,
                             string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
-                    }
-                }catch(IOException){}catch(UnauthorizedAccessException){}
+                    } else _readingDiagnostic.Reject(FavoriteProgress.Stage.ConsentChanged);
+                }catch(IOException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+                 catch(UnauthorizedAccessException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
             }
         }catch(IOException){_status.Text="Preferiti locali non disponibili.";}
          catch(UnauthorizedAccessException){_status.Text="Preferiti locali non disponibili.";}
@@ -1105,14 +1108,20 @@ internal sealed partial class BrowserTab : UserControl
 
     private static FavoriteProgress.Store ProgressStore()=>new(
         WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-progress-v1.json"));
-    private void StopReading(){_reading?.Revoke();_reading=null;}
+    private void StopReading(FavoriteProgress.Stage reason=FavoriteProgress.Stage.NativeNavigation){_reading?.Revoke(reason);_reading=null;}
     private void OpenReadingBookmark(string page,string? anchor,FavoriteProgress.Entry? expected=null)
     {
         StopReading();
-        if(anchor is not null&&!IsPublicAuditTab)try {
-            var store=ProgressStore();
-            if(store.Get(anchor) is {} state&&state.Last==page&&(expected is null||state==expected))_reading=new(store,state);
-        }catch(IOException){}catch(UnauthorizedAccessException){}
+        if(anchor is not null&&!IsPublicAuditTab) {
+            _readingDiagnostic.Start(FavoriteProgress.Stage.ResumeRequested);
+            try {
+                var store=ProgressStore();
+                if(store.Get(anchor) is {} state&&state.Last==page&&(expected is null||state==expected))
+                    _reading=new(store,state,_readingDiagnostic);
+                else _readingDiagnostic.Reject(FavoriteProgress.Stage.ConsentChanged);
+            }catch(IOException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+             catch(UnauthorizedAccessException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+        }
         // A stale resume never obtains either a reading lease or a silent
         // fallback navigation. The owner can choose the original explicitly.
         if(anchor is not null&&_reading is null){_status.Text="Avanzamento cambiato. Riapri i siti salvati.";return;}
