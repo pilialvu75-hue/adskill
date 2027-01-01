@@ -983,23 +983,38 @@ internal sealed partial class BrowserTab : UserControl
     private void OpenFavorite()
     {
         if (!Visible || !_favorite.Enabled || FavoriteCandidate() is not { } page) return;
-        using var dialog = new SavedSitesDialog(page);
-        var choice=dialog.ShowDialog(this);
-        if(choice==DialogResult.OK&&dialog.SelectedPage is {} destination) {
-            OpenReadingBookmark(destination,dialog.SelectedProgressAnchor);
-            return;
-        }
-        if(dialog.ActivatedCurrentAnchor is {} anchor) {
-            StopReading();
-            try {
-                var store=ProgressStore();
-                if(store.Get(anchor) is {} state) {
-                    var reading=new FavoriteProgress.Session(store,state);
-                    if(reading.AttachExplicitCurrent(page,
-                        string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
+        var core=_view.CoreWebView2;
+        var document=_lastTopLevelNavigation;
+        bool Current()=>!IsDisposed&&!Disposing&&Visible&&ReferenceEquals(core,_view.CoreWebView2)&&
+            _lastTopLevelNavigation==document&&FavoriteCandidate()==page;
+        try {
+            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current);
+            var choice=dialog.ShowDialog(this);
+            if(!Current()){RefreshFavorite();return;}
+            if(dialog.OpenManager) {
+                using var manager=new SavedSitesDialog();
+                if(manager.ShowDialog(this)==DialogResult.OK&&manager.SelectedPage is {} selected&&Visible&&!IsDisposed&&!Disposing) {
+                    OpenReadingBookmark(selected,manager.SelectedProgressAnchor);
+                    return;
                 }
-            }catch(IOException){}catch(UnauthorizedAccessException){}
-        }
+            }
+            if(choice==DialogResult.OK&&dialog.SelectedPage is {} destination) {
+                OpenReadingBookmark(destination,dialog.SelectedProgressAnchor);
+                return;
+            }
+            if(Current()&&dialog.ActivatedCurrentAnchor is {} anchor) {
+                StopReading();
+                try {
+                    var store=ProgressStore();
+                    if(store.Get(anchor) is {} state) {
+                        var reading=new FavoriteProgress.Session(store,state);
+                        if(reading.AttachExplicitCurrent(page,
+                            string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
+                    }
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }catch(IOException){_status.Text="Preferiti locali non disponibili.";}
+         catch(UnauthorizedAccessException){_status.Text="Preferiti locali non disponibili.";}
         RefreshFavorite();
     }
 
@@ -1017,9 +1032,13 @@ internal sealed partial class BrowserTab : UserControl
         foreach (string page in pages) {
             var uri = new Uri(page);
             var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
+            try {
+                var names=new BookmarkNames(WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-labels-v1"));
+                if(names.Get(page) is {} name)label=name+" · "+uri.IdnHost;
+            }catch(IOException){}catch(UnauthorizedAccessException){}
             if (label.Length > 48) label = label[..47] + "…";
             var tile = new Button {
-                Text = label, AccessibleName = "Apri preferito: " + label,
+                Text = label, AccessibleName = "Apri preferito: " + label, AccessibleDescription=page,
                 AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled
             };
             tile.Click += (_, _) => {

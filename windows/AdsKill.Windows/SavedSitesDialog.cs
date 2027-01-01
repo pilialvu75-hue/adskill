@@ -19,10 +19,12 @@ internal sealed class SavedSitesDialog : Form
         var current = SavedSites.Page(currentPage);
         SavedSites sites;
         FavoriteProgress.Store progress;
+        BookmarkNames labels;
         try {
             string favorites=WindowsAppData.PathFor("saved-sites-v1.txt");
             sites=new SavedSites(favorites);
             progress=new FavoriteProgress.Store(favorites,WindowsAppData.PathFor("favorite-progress-v1.json"));
+            labels=new BookmarkNames(favorites,WindowsAppData.PathFor("favorite-labels-v1"));
         } catch(IOException) {
             root.Controls.Add(new Label {Text="Profilo Windows non disponibile.",AutoSize=true});return;
         }
@@ -34,7 +36,13 @@ internal sealed class SavedSitesDialog : Form
             Width = 515, PlaceholderText = "https://esempio.it/articolo",
             AccessibleName = "Indirizzo del preferito", Text = candidate ?? "", ReadOnly = candidate is not null
         };
-        var list = new ListBox { Width = 515, Height = 225 };
+        var list = new ListBox { Width = 515, Height = 225, HorizontalScrollbar=true };
+        List<string> pages=[];
+        string? SelectedOriginal(){int index=list.SelectedIndex;return index>=0&&index<pages.Count?pages[index]:null;}
+        string Display(string page) {
+            try {if(labels.Get(page) is {} name)return name+" — "+page;}catch(IOException){}catch(UnauthorizedAccessException){}
+            return page;
+        }
         var status = new Label { Width = 520, Height=36 };
         root.Controls.Add(input); root.Controls.Add(list);
         var bar = new FlowLayoutPanel { Width = 515, Height = 40 };
@@ -57,7 +65,7 @@ internal sealed class SavedSitesDialog : Form
         void RefreshReading() {
             remember.Enabled=resume.Enabled=reset.Enabled=originalButton.Enabled=false;remember.Text="Ricorda avanzamento";
             readingStatus.Text="I preferiti normali non memorizzano avanzamento.";
-            if(list.SelectedItem is not string original||!FavoriteProgress.Supported(original))return;
+            if(SelectedOriginal() is not string original||!FavoriteProgress.Supported(original))return;
             try {
                 var state=progress.Get(original);
                 remember.Enabled=true;
@@ -71,9 +79,10 @@ internal sealed class SavedSitesDialog : Form
         }
         void Reload(string? select=null) {
             list.Items.Clear();
-            list.Items.AddRange(sites.Read().Cast<object>().ToArray());
+            pages=sites.Read();
+            list.Items.AddRange(pages.Select(page=>(object)Display(page)).ToArray());
             var target=select??candidate;
-            if (target is not null) list.SelectedIndex = list.Items.IndexOf(target);
+            if (target is not null) list.SelectedIndex = pages.IndexOf(target);
             RefreshReading();
         }
         list.SelectedIndexChanged+=(_,_)=>RefreshReading();
@@ -94,29 +103,32 @@ internal sealed class SavedSitesDialog : Form
         Add("Salva sito", () => {
             var page=SavedSites.Page(input.Text);
             // A re-added original may never inherit an old progress grant.
-            if(page is not null&&FavoriteProgress.Supported(page)&&!sites.Read().Contains(page,StringComparer.Ordinal))
-                progress.Disable(page);
+            if(page is not null&&!sites.Read().Contains(page,StringComparer.Ordinal)){
+                labels.Clear(page);progress.Disable(page);
+            }
             bool saved=sites.Save(input.Text);
             status.Text=saved?"Pagina salvata.":"Indirizzo non valido, già salvato o elenco pieno.";
             Reload(saved?page:null);
         });
         if (current is null) Add("Apri pagina", () => {
-            if (list.SelectedItem is string page) OpenSelected(page,true);
+            if (SelectedOriginal() is string page) OpenSelected(page,true);
         });
         originalButton.Click+=(_,_)=>Run(()=>{
-            if(list.SelectedItem is string page)OpenSelected(page,false);
+            if(SelectedOriginal() is string page)OpenSelected(page,false);
         });
-        Add("Copia indirizzo", () => { if (list.SelectedItem is string page) { Clipboard.SetText(page); status.Text = "Indirizzo copiato."; } });
+        Add("Copia indirizzo", () => { if (SelectedOriginal() is string page) { Clipboard.SetText(page); status.Text = "Indirizzo copiato."; } });
         Add("Rimuovi sito", () => {
-            if(list.SelectedItem is string page) {
+            if(SelectedOriginal() is string page) {
                 // Invalidate consent first; removal must not leave a reusable
                 // reading identity behind if the exact URL is later re-added.
                 progress.Disable(page);
-                if(sites.Remove(page)){Reload();status.Text="Sito rimosso.";}
+                if(sites.Remove(page)){
+                    Reload();labels.Clear(page);status.Text="Sito rimosso.";
+                }
             }
         });
         remember.Click+=(_,_)=>Run(()=>{
-            if(list.SelectedItem is not string original||!FavoriteProgress.Supported(original))return;
+            if(SelectedOriginal() is not string original||!FavoriteProgress.Supported(original))return;
             if(progress.Get(original) is not null) {
                 if(!Confirm("Disattivare il ricordo del capitolo per questo preferito? Il suo indirizzo originale resta salvato."))return;
                 progress.Disable(original);ActivatedCurrentAnchor=null;
@@ -128,10 +140,10 @@ internal sealed class SavedSitesDialog : Form
             RefreshReading();
         });
         resume.Click+=(_,_)=>Run(()=>{
-            if(list.SelectedItem is string page&&progress.Get(page) is not null)OpenSelected(page,true);
+            if(SelectedOriginal() is string page&&progress.Get(page) is not null)OpenSelected(page,true);
         });
         reset.Click+=(_,_)=>Run(()=>{
-            if(list.SelectedItem is not string page||progress.Get(page) is null)return;
+            if(SelectedOriginal() is not string page||progress.Get(page) is null)return;
             if(!Confirm("Azzera il punto di lettura e torna al capitolo originale? Il ricordo rimane attivo."))return;
             progress.Reset(page);ActivatedCurrentAnchor=null;RefreshReading();
         });

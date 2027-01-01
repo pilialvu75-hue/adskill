@@ -131,6 +131,18 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
                     return
                 time.sleep(0.05)
             html = "<!doctype html><title>Slow address fixture</title><p>First document complete</p>"
+        elif host == "example.net" and self.path == "/bookmark-stale":
+            html = """<!doctype html><title>Fixture stale bookmark</title>
+<style>body{font:24px sans-serif}</style>
+<a id="route" href="/bookmark-stale-route">Fixture delayed route</a>
+<script>document.getElementById('route').onclick=(event)=>{
+  event.preventDefault();
+  setTimeout(()=>history.pushState({},'', '/bookmark-stale-route'),3000);
+};</script>"""
+        elif host == "example.net" and self.path == "/bookmark-stale-route":
+            print("BOOKMARK_STALE_UNEXPECTED_HTTP",flush=True)
+            self.send_error(404)
+            return
         elif host == "example.net" and self.path == "/spa-start":
             # Ordinary same-origin links use browser-owned history routes.
             # Visible link captions change only after verifying the new URL.

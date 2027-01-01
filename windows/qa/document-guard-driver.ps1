@@ -280,18 +280,35 @@ Add-Type -TypeDefinition $native
     No-Star 'address typed before loading'
     Open-Source
     Invoke-Ui $browser '☆'
-    $favoriteDialog = Window 'Siti salvati'
-    Invoke-Ui $favoriteDialog 'Salva sito'
+    $favoriteDialog = Window 'Preferito'
     $favoritesFile = Join-Path $data 'saved-sites-v1.txt'
-    $null = Wait-Until { [bool]((Test-Path $favoritesFile) -and
-        (Get-Content $favoritesFile) -ceq 'https://example.net/landing') } 'exact favorite saved'
-    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing save dialog failed' }
+    $labelsDirectory=Join-Path $data 'favorite-labels-v1'
+    if(Test-Path $favoritesFile){throw 'Opening compact editor may not save implicitly'}
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'native compact name'
+    if(![SavedSitesSmoke]::SetText($nameBox,'Lettura fixture')){throw 'Name draft was not entered'}
+    Invoke-Ui $favoriteDialog 'Fine'
+    $null=Wait-Until {
+        (Test-Path $favoritesFile) -and (Get-Content $favoritesFile) -ceq 'https://example.net/landing' -and
+        @(Get-ChildItem $labelsDirectory -Filter '*.txt' -ErrorAction SilentlyContinue).Count -eq 1 -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'exact favorite and explicit name saved after Fine'
+    $labelFile=(Get-ChildItem $labelsDirectory -Filter '*.txt').FullName
+    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture'){throw 'Exact explicit name not saved'}
     $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'favorite now appears filled'
     Invoke-Ui $browser '★'
-    $favoriteDialog = Window 'Siti salvati'
-    Invoke-Ui $favoriteDialog 'Salva sito'
-    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing management dialog failed' }
+    $favoriteDialog = Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'compact editor reopens existing name'
+    if([SavedSitesSmoke]::Text($nameBox) -cne 'Lettura fixture' -or
+       ![SavedSitesSmoke]::SetText($nameBox,'draft no save')){throw 'Existing exact name missing'}
+    Invoke-Ui $favoriteDialog 'Annulla'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'cancel compact editor'
+    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture'){throw 'Canceled title draft changed saved name'}
+    Invoke-Ui $browser '★'
+    $favoriteDialog=Window 'Preferito'
+    Invoke-Ui $favoriteDialog 'Fine'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'same favorite Fine'
     if (@(Get-Content $favoritesFile).Count -ne 1) { throw 'Favorite was duplicated' }
+    Mark 'BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE'
     Invoke-Ui $browser '+'
     $null = Wait-Until {
         [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
@@ -1559,10 +1576,13 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser 'Apri'
     Expect-Document $ch954 'reader original fully committed'
     Invoke-Ui $browser '☆'
-    $fav=Window 'Siti salvati'
-    Invoke-Ui $fav 'Salva sito'
-    $null=Wait-Until { (Get-Content $favoritesFile) -ccontains $ch954 } 'exact original bookmark saved'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Fine'
+    $null=Wait-Until { (Get-Content $favoritesFile) -ccontains $ch954 -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero } 'exact original bookmark saved'
     if(Test-Path $points){throw 'Ordinary save did not need a progress grant'}
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
     Invoke-Ui $fav 'Ricorda avanzamento'
     $consent=Window 'Avanzamento lettura'
     if(![SavedSitesSmoke]::DefaultsNo($consent) -or ![SavedSitesSmoke]::Choose($consent,6)){
@@ -1577,7 +1597,7 @@ Add-Type -TypeDefinition $native
     }
     $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
     if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
-    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Siti salvati') -eq [IntPtr]::Zero} 'retained current reader lease'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'retained current reader lease'
     Hit-Link 'Fixture capitolo successivo'
     Expect-Document $ch955 'actual deliberate next chapter fully committed'
     $null=Wait-Until {
@@ -1600,6 +1620,11 @@ Add-Type -TypeDefinition $native
     $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
     $browser=Window 'ADS Kill — Navigazione HTTPS'
     $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh normal app initialized'
+    if((Get-Content $labelFile -Raw) -cne 'Lettura fixture' -or
+       [SavedSitesSmoke]::Child($browser,'BUTTON','Lettura fixture · example.net') -eq [IntPtr]::Zero){
+        throw 'Named ordinary bookmark missing after cold restart'
+    }
+    Mark 'BOOKMARK_TITLE_COLD_HOME_PRESERVED'
     $uri=[Uri]$ch954
     $label=$uri.IdnHost+$uri.AbsolutePath
     if($label.Length -gt 48){$label=$label.Substring(0,47)+'…'}
@@ -1607,7 +1632,7 @@ Add-Type -TypeDefinition $native
     Expect-Document $ch955 'cold home bookmark resumes 955 rather than original 954'
     Mark 'READING_COLD_HOME_RESUME_955'
     Invoke-Ui $browser '★'
-    $fav=Window 'Siti salvati'
+    $fav=Window 'Preferito'
     Invoke-Ui $fav 'Azzera avanzamento'
     $resetConfirm=Window 'Avanzamento lettura'
     if(![SavedSitesSmoke]::DefaultsNo($resetConfirm) -or ![SavedSitesSmoke]::Choose($resetConfirm,6)){
@@ -1619,6 +1644,51 @@ Add-Type -TypeDefinition $native
     if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
        (Get-Content $favoritesFile) -ccontains $ch955){throw 'Reset rewrote original bookmark'}
     Mark 'READING_RESET_RESUME_ORIGINAL_954'
+    # Actual native removal and re-add may not revive the old local name.
+    Set-Url $browser 'https://example.net/landing'
+    Invoke-Ui $browser 'Apri'
+    Expect-Document 'https://example.net/landing' 'named saved fixture'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Rimuovi'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
+        !(Test-Path $labelFile) -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'compact remove clears original and title'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))} 'star becomes empty after remove'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'new empty name box'
+    if([SavedSitesSmoke]::Text($nameBox) -ne ''){throw 'Old name revived after removal'}
+    Invoke-Ui $fav 'Fine'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -ccontains 'https://example.net/landing' -and
+        !(Test-Path $labelFile) -and [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'explicit re-add does not revive name'
+    Mark 'BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME'
+    # A delayed browser-owned same-origin route invalidates the compact
+    # dialog's exact native document, even though its owner remains open.
+    Set-Url $browser 'https://example.net/bookmark-stale'
+    Invoke-Ui $browser 'Apri'
+    Expect-Document 'https://example.net/bookmark-stale' 'stale editor original committed'
+    Hit-Link 'Fixture delayed route'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'stale editor draft input'
+    if(![SavedSitesSmoke]::SetText($nameBox,'Non salvare')){throw 'Stale editor draft not entered'}
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/bookmark-stale-route'
+    } 'actual native source changed while compact editor open'
+    Invoke-Ui $fav 'Fine'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','La pagina è cambiata. Riapri la stellina.') -ne [IntPtr]::Zero} 'stale editor refused'
+    if((Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale' -or
+       (Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale-route' -or
+       @(Get-ChildItem $labelsDirectory -Filter '*.txt' -ErrorAction SilentlyContinue).Count -ne 0){
+        throw 'Stale compact dialog changed bookmark or title'
+    }
+    Invoke-Ui $fav 'Annulla'
+    Mark 'BOOKMARK_COMPACT_STALE_ROUTE_REFUSED'
 
 
 } catch {
