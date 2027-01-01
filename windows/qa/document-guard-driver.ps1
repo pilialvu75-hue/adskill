@@ -36,7 +36,7 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
 
     # Process-only synthetic routing; there are no external browser endpoints.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP www.mozilla.org 127.0.0.1, MAP www.firefox.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'
     $env:HTTP_PROXY = $env:HTTPS_PROXY
     $env:ALL_PROXY = $env:HTTPS_PROXY
@@ -492,6 +492,102 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser 'Chiudi scheda'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'source retained after locale tab close'
     Mark 'DDG_WEB_LOCALE_ONE_AFTER_CONSENT'
+    # Physical regression: DDG canonicalizes percent-space search to a
+    # form-encoded + variant via same-document history. The full-document
+    # ordinary source receipt may survive only the exact same public query.
+    function Exact-Wire([string]$marker) {
+        return @((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq $marker}).Count
+    }
+    function Visible-RouteMarker([string]$caption) {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $condition=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,$caption)
+        try {
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+            return [bool]($node -and !$node.Current.IsOffscreen)
+        }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+    }
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq ''
+    } 'fresh ordinary normalized-query tab'
+    $normalizedOriginal='https://duckduckgo.com/?q=Mozilla%20Firefox'
+    $normalized='https://duckduckgo.com/?q=Mozilla+Firefox&ia=web'
+    Set-Url $browser 'Mozilla Firefox'
+    Submit-Address
+    $null=Wait-Until {(Exact-Wire 'DDG_NORMALIZED_INITIAL') -eq 1} 'exact initial ordinary query wire'
+    Expect-Document $normalizedOriginal 'full public search original document'
+    Hit-Link 'Fixture canonicalize public query'
+    $null=Wait-Until {Visible-RouteMarker 'Fixture normalized query ready'} 'actual same-document canonical route marker'
+    Expect-Document $normalized 'canonical form-encoded same-query address'
+    No-Star 'normalized public search never favorite'
+    $dialog=Click-ProposedLink 'Fixture normalized declined' 'https://example.org/normalized-decline'
+    if(![SavedSitesSmoke]::DefaultsNo($dialog) -or (Exact-Wire 'DDG_NORMALIZED_DECLINE_HTTP') -ne 0){
+        throw 'Normalized search link before consent or wrong default'
+    }
+    if(![SavedSitesSmoke]::Choose($dialog,7)){throw 'Normalized link decline not delivered'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero} 'normalized link declined'
+    Expect-Document $normalized 'normalized source retained on decline'
+    if((Exact-Wire 'DDG_NORMALIZED_DECLINE_HTTP') -ne 0){throw 'Declined normalized link transported'}
+    Start-Sleep -Milliseconds 1000
+    $dialog=Click-ProposedLink 'Fixture normalized approved' 'https://example.org/normalized-accept'
+    if(![SavedSitesSmoke]::DefaultsNo($dialog) -or (Exact-Wire 'DDG_NORMALIZED_APPROVE_HTTP') -ne 0){
+        throw 'Normalized accepted link transported before approval'
+    }
+    if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Normalized link approval not delivered'}
+    $null=Wait-Until {(Exact-Wire 'DDG_NORMALIZED_APPROVE_HTTP') -eq 1} 'one approved normalized link wire'
+    Expect-Document 'https://example.org/normalized-accept' 'actual normalized external result committed'
+    if([SavedSitesSmoke]::Child($browser,'STATIC','Schede: 3/8') -eq [IntPtr]::Zero){throw 'Approved link did not open independent tab'}
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document $normalized 'normalized source retained after link tab close'
+    Mark 'DDG_NORMALIZED_PLUS_SAME_QUERY_DEFAULT_NO_ONE_AFTER_APPROVAL'
+    $historyTarget='https://example.net/history-normal'
+    Set-Url $browser $historyTarget
+    Submit-Address
+    $null=Wait-Until {(Exact-Wire 'NATIVE_HISTORY_DESTINATION') -eq 1} 'explicit other origin history target wire'
+    Expect-Document $historyTarget 'explicit committed other-origin history target'
+    $beforeNativeHistory=(Exact-Wire 'DDG_NORMALIZED_INITIAL')+(Exact-Wire 'DDG_NORMALIZED_HISTORY_GET')
+    Hit-Link 'Fixture renderer history attempt'
+    $null=Wait-Until {Visible-RouteMarker 'Fixture renderer history armed'} 'renderer history callback armed'
+    Start-Sleep -Milliseconds 1800
+    if([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne $historyTarget -or
+       (Exact-Wire 'DDG_NORMALIZED_INITIAL')+(Exact-Wire 'DDG_NORMALIZED_HISTORY_GET') -ne $beforeNativeHistory -or
+       [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero){
+        throw 'Renderer history crossed origin or offered approval without native chrome choice'
+    }
+    Mark 'RENDERER_HISTORY_CROSS_ORIGIN_DENIED_NO_HTTP'
+    Invoke-Ui $browser '‹'
+    Expect-Document $normalized 'native Back restored exact previously committed normalized search'
+    No-Star 'restored normalized history still not favorite'
+    Invoke-Ui $browser '›'
+    Expect-Document $historyTarget 'native Forward restored exact committed other-origin page'
+    Invoke-Ui $browser '‹'
+    Expect-Document $normalized 'native Back again restores same known public target'
+    if([SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero){
+        throw 'Owner native history should not depend on renderer link prompt'
+    }
+    Mark 'NATIVE_HISTORY_BACK_FORWARD_ACROSS_APPROVED_ORIGINS'
+    # A different same-document query is never a full receipt. It may show
+    # its address, but cannot propose a new origin from stale search authority.
+    Hit-Link 'Fixture change public query'
+    $null=Wait-Until {Visible-RouteMarker 'Fixture different query ready'} 'genuine different query route'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq
+           'https://duckduckgo.com/?q=Different+Query&ia=web'
+    } 'changed query visible'
+    Hit-Link 'Fixture normalized declined'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
+    } 'different public route cannot reuse old ordinary link receipt'
+    if([SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero -or
+       (Exact-Wire 'DDG_NORMALIZED_DECLINE_HTTP') -ne 0 -or (Exact-Wire 'DDG_DIFFERENT_UNEXPECTED_HTTP') -ne 0){
+        throw 'Different same-document query reused stale source authority'
+    }
+    Mark 'DDG_DIFFERENT_QUERY_NO_OFFER_NO_HTTP'
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'original web-mode source survives isolated new scenario'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
     # The address is already typed before Submit-Address dispatches; the
@@ -614,6 +710,34 @@ Add-Type -TypeDefinition $native
         throw 'Private redirect was offered or fetched'
     }
     Mark 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP'
+    # Official public Mozilla migration, closed loopback only. Its exact
+    # static source marker may be offered, never fetched before default-No.
+    $mozillaTabs=[SavedSitesSmoke]::TabCount($nativeTabs)
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($nativeTabs) -eq ($mozillaTabs+1) -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'fresh ordinary migration tab'
+    $mozillaSource='https://www.mozilla.org/fr/firefox/new/'
+    $mozillaFinal='https://www.firefox.com/fr/?redirect_source=mozilla-org'
+    Start-Sleep -Milliseconds 1000
+    $redirect=Open-RedirectOffer $mozillaSource $mozillaFinal
+    if((Exact-Wire 'MOZILLA_MIGRATION_TARGET') -ne 0){throw 'Mozilla migration contacted destination before consent'}
+    if(![SavedSitesSmoke]::Choose($redirect,7)){throw 'Mozilla migration decline not delivered'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Apri destinazione del reindirizzamento') -eq [IntPtr]::Zero} 'Mozilla migration declined'
+    if((Exact-Wire 'MOZILLA_MIGRATION_TARGET') -ne 0){throw 'Declined Mozilla migration transported'}
+    Start-Sleep -Milliseconds 1000
+    $redirect=Open-RedirectOffer $mozillaSource $mozillaFinal
+    if((Exact-Wire 'MOZILLA_MIGRATION_TARGET') -ne 0){throw 'Mozilla migration contacted destination before approval'}
+    if(![SavedSitesSmoke]::Choose($redirect,6)){throw 'Mozilla migration approval not delivered'}
+    $null=Wait-Until {(Exact-Wire 'MOZILLA_MIGRATION_TARGET') -eq 1} 'exact one public migration target wire'
+    Expect-Document $mozillaFinal 'separately approved exact public migration target'
+    No-Star 'query-bearing migration target never favorite'
+    if([SavedSitesSmoke]::TabCount($nativeTabs) -ne ($mozillaTabs+1) -or
+       (Exact-Wire 'MOZILLA_MIGRATION_UNAPPROVED') -ne 0){throw 'Unexpected Mozilla migration navigation'}
+    Mark 'MOZILLA_EXACT_PUBLIC_QUERY_REDIRECT_DEFAULT_NO_ONE_AFTER_APPROVAL'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($nativeTabs) -eq $mozillaTabs} 'original private redirect tab retained'
     # A true 2xx document can intentionally stop further loading after
     # its actual DOM is available. If WebView2 reports ConnectionAborted,
     # keep exact visible public page chrome, label partial, never full success.
