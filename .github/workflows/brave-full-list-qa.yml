@@ -28,7 +28,11 @@ jobs:
           set -euo pipefail
           cd prototypes/brave-filter-core
           cp ../brave-full-list-qa/audit.rs src/bin/full_list_audit.rs
-          trap 'rm -f src/bin/full_list_audit.rs' EXIT
+          trap 'rm -f src/bin/full_list_audit.rs "$RUNNER_TEMP/synthetic-over-limit-cosmetic.txt"' EXIT
           cargo +1.100.1 build --locked --offline --release --bin full_list_audit
-          target/release/full_list_audit --fixture-only
+          (ulimit -v 262144; timeout 30s /usr/bin/time -v target/release/full_list_audit --fixture-only)
+          python3 -c 'import pathlib,os; pathlib.Path(os.environ["RUNNER_TEMP"],"synthetic-over-limit-cosmetic.txt").write_text("x"*8193+"\n")'
+          (ulimit -v 262144; timeout 30s target/release/full_list_audit --reviewed-brave-pin "$RUNNER_TEMP/synthetic-over-limit-cosmetic.txt") | tee "$RUNNER_TEMP/typed-refusal.log"
+          grep -q '^FULL_SOURCE_TYPED_REFUSAL LineLimit$' "$RUNNER_TEMP/typed-refusal.log"
+          grep -q '^FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED$' "$RUNNER_TEMP/typed-refusal.log"
           git diff --exit-code -- Cargo.lock

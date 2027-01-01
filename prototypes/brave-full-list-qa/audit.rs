@@ -3,6 +3,15 @@ use adblock::{Engine,FilterSet,lists::{ParseOptions,ParsedLine,parse_filter},req
 use std::{sync::{Arc,Mutex,atomic::{AtomicUsize,AtomicBool,Ordering}},panic::{catch_unwind,AssertUnwindSafe},time::Instant};
 use url::Url;
 
+const MAX_TOTAL:usize=512*1024;
+const MAX_LINES:usize=10_000;
+const DEFAULT_LINE:usize=4096;
+const REVIEWED_COSMETIC_LINE:usize=8192;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum Profile { Generic, ReviewedBravePin }
+#[derive(Debug,PartialEq,Eq)]
+enum InputRefusal { TotalSize,LineCount,Nul,LineLimit,LongNonCosmetic,SourceCount,Read,Utf8 }
+
 const SRC:&str="https://reader.example.com/chapter";
 const FIX:&str=r#"||ads.example.net^$third-party,image
 @@||ads.example.net/essential.png$image
@@ -41,9 +50,30 @@ impl ResourceStorageBackend for NoResources {
     }
 }
 struct Full {engine:Mutex<Engine>,lookups:Arc<AtomicUsize>,invalidated:AtomicBool}
-fn audit(text:&str)->Result<(Counts,Option<Full>),&'static str>{
-    if text.is_empty() || text.len()>512*1024 || text.lines().count()>10_000 ||
-       text.lines().any(|s|s.len()>4096 || s.contains('\0')) {return Err("bounded input");}
+fn preflight(text:&str,profile:Profile)->Result<(),InputRefusal>{
+    if text.is_empty() || text.len()>MAX_TOTAL{return Err(InputRefusal::TotalSize);}
+    if text.lines().count()>MAX_LINES{return Err(InputRefusal::LineCount);}
+    let hard=if profile==Profile::ReviewedBravePin {REVIEWED_COSMETIC_LINE}else{DEFAULT_LINE};
+    // Bound the ENTIRE input before any upstream parse, including the diagnostic classifier.
+    for raw in text.lines(){
+        if raw.contains('\0'){return Err(InputRefusal::Nul);}
+        if raw.len()>hard{return Err(InputRefusal::LineLimit);}
+    }
+    for raw in text.lines().filter(|x|x.len()>DEFAULT_LINE){
+        // Only a reviewed source's ASCII cosmetic line may exceed the original 4KiB.
+        // Network, unknown/directive, control/Unicode and parse failures never get this allowance.
+        if !raw.is_ascii() || raw.bytes().any(|b|b.is_ascii_control()) ||
+           !matches!(parse_filter(raw.trim(),false,ParseOptions::default()),Ok(ParsedLine::Cosmetic(_))) {
+            return Err(InputRefusal::LongNonCosmetic);
+        }
+    }
+    Ok(())
+}
+fn audit(text:&str)->Result<(Counts,Option<Full>),InputRefusal>{
+    audit_profile(text,Profile::Generic)
+}
+fn audit_profile(text:&str,profile:Profile)->Result<(Counts,Option<Full>),InputRefusal>{
+    preflight(text,profile)?;
     let mut set=FilterSet::new(false);
     let options=ParseOptions::default(); // RuleTypes::All; permission mask zero
     let mut c=Counts::default();
@@ -63,7 +93,7 @@ fn audit(text:&str)->Result<(Counts,Option<Full>),&'static str>{
     set.add_filter_list(text.to_owned(),options);
     let mut engine=Engine::new_with_filter_set(set);
     let info=engine.get_debug_info();
-    if info.source_info.len()!=1{return Err("source count");}
+    if info.source_info.len()!=1{return Err(InputRefusal::SourceCount);}
     let src=&info.source_info[0];c.network=src.network_filter_count;c.cosmetic=src.cosmetic_filter_count;c.errors=src.parse_error;
     c.unaccounted=expected.abs_diff(c.network+c.cosmetic+c.errors);
     if c.errors!=0 || c.directives!=0 || c.builder_risk!=0 || c.unaccounted!=0 || c.network==0 {
@@ -172,14 +202,98 @@ fn fixture(){
     }
     println!("FULL_FIXTURE_PASS {:?}",c);
 }
+fn verify_last_good(last:&Full){
+    check(last,SRC,"https://ads.example.net/banner.png","image",Decision::BlockAd);
+    check(last,SRC,"https://ads.example.net/essential.png","image",Decision::Allow);
+    assert_eq!(last.decide(SRC,"https://ads.example.net/banner.png","image",true,false,true),Decision::DenyProtection);
+}
+fn long_cosmetic(len:usize)->String{
+    let suffix="##+js(noop)";
+    let tail=".example.com";
+    let mut out=String::new();let mut i=0;
+    while len-suffix.len()-out.len()>45 {
+        out.push_str(&format!("d{i:04}.example.com,"));i+=1;
+    }
+    let label_len=len-suffix.len()-out.len()-tail.len();
+    assert!((1..=63).contains(&label_len));
+    out.push_str(&"x".repeat(label_len));out.push_str(tail);out.push_str(suffix);
+    assert_eq!(out.len(),len);out
+}
+fn boundary_fixture(){
+    let (_,last)=audit(FIX).unwrap();let last=last.unwrap();verify_last_good(&last);
+    let start=Instant::now();
+    for len in [4363,8192]{
+        let text=format!("{FIX}{}\n",long_cosmetic(len));
+        assert!(matches!(audit(&text),Err(InputRefusal::LineLimit)));
+        let tick=Instant::now();
+        let(c,e)=audit_profile(&text,Profile::ReviewedBravePin).unwrap();
+        assert_eq!((c.network,c.cosmetic,c.errors,c.directives,c.builder_risk,c.unaccounted),(21,4,0,0,0,0));
+        let e=e.expect("bounded long cosmetic candidate");
+        verify_last_good(&e);
+        println!("LONG_COSMETIC_FIXTURE bytes={len} network={} cosmetic={} compile_us={} serialized_bytes={}",c.network,c.cosmetic,tick.elapsed().as_micros(),e.engine.lock().unwrap().serialize().len());
+    }
+    let text=format!("{FIX}{}\n",long_cosmetic(8193));
+    assert!(matches!(audit_profile(&text,Profile::ReviewedBravePin),Err(InputRefusal::LineLimit)));
+    let network=format!("{FIX}||ads.example.net/{}$script\n","a".repeat(4100));
+    assert!(matches!(audit_profile(&network,Profile::ReviewedBravePin),Err(InputRefusal::LongNonCosmetic)));
+    let directive=format!("{FIX}!#include {}\n","a".repeat(4100));
+    assert!(matches!(audit_profile(&directive,Profile::ReviewedBravePin),Err(InputRefusal::LongNonCosmetic)));
+    let nul=format!("{FIX}\0");
+    assert!(matches!(audit_profile(&nul,Profile::ReviewedBravePin),Err(InputRefusal::Nul)));
+    let count_over="!\n".repeat(MAX_LINES+1);
+    assert!(matches!(audit_profile(&count_over,Profile::ReviewedBravePin),Err(InputRefusal::LineCount)));
+    let count_exact=format!("{FIX}{}","!\n".repeat(MAX_LINES-FIX.lines().count()));
+    let(c,e)=audit_profile(&count_exact,Profile::ReviewedBravePin).unwrap();assert_eq!(c.network,21);verify_last_good(&e.unwrap());
+    let mut total=FIX.to_owned();
+    while total.len()<MAX_TOTAL{
+        let remaining=MAX_TOTAL-total.len();
+        if remaining==1{total.push('\n');break;}
+        let size=remaining.min(DEFAULT_LINE);
+        total.push('!');total.push_str(&"x".repeat(size-2));total.push('\n');
+    }
+    assert_eq!(total.len(),MAX_TOTAL);
+    let(c,e)=audit_profile(&total,Profile::ReviewedBravePin).unwrap();assert_eq!(c.network,21);verify_last_good(&e.unwrap());
+    total.push('\n');
+    assert!(matches!(audit_profile(&total,Profile::ReviewedBravePin),Err(InputRefusal::TotalSize)));
+    // A long cosmetic line does not excuse a separate unsupported class or directive.
+    for bad in ["||ads.example.net^$notrecognized","!#include source.txt","$to=com","@@$to=~com"]{
+        let text=format!("{FIX}{}\n{bad}\n",long_cosmetic(4363));
+        let(c,e)=audit_profile(&text,Profile::ReviewedBravePin).unwrap();
+        assert!(e.is_none()&&(c.errors+c.directives+c.builder_risk+c.unaccounted)>0);
+    }
+    verify_last_good(&last);
+    println!("LONG_COSMETIC_BOUNDARY_PASS generic4096 reviewed8192 reject8193 exact_total={MAX_TOTAL} exact_lines={MAX_LINES} typed_refusal_no_activation last_good_unchanged elapsed_us={}",start.elapsed().as_micros());
+}
+fn read_pin_file(path:&str)->Result<String,InputRefusal>{
+    use std::io::Read;
+    let f=std::fs::File::open(path).map_err(|_|InputRefusal::Read)?;
+    if f.metadata().map_err(|_|InputRefusal::Read)?.len()>MAX_TOTAL as u64{return Err(InputRefusal::TotalSize);}
+    let mut bytes=Vec::new();
+    f.take((MAX_TOTAL+1) as u64).read_to_end(&mut bytes).map_err(|_|InputRefusal::Read)?;
+    if bytes.len()>MAX_TOTAL{return Err(InputRefusal::TotalSize);}
+    String::from_utf8(bytes).map_err(|_|InputRefusal::Utf8)
+}
 fn main(){
     fixture();
-    let file=std::env::args().nth(1).expect("verified pin path or --fixture-only");
-    if file=="--fixture-only"{return;}
-    let text=std::fs::read_to_string(file).unwrap();
-    // Keep an independent already-qualified synthetic engine alive throughout source audit.
+    boundary_fixture();
+    let mut args=std::env::args().skip(1);
+    let mode=args.next().expect("--fixture-only or --reviewed-brave-pin PATH");
+    if mode=="--fixture-only"{return;}
+    assert_eq!(mode,"--reviewed-brave-pin","explicit reviewed-source policy required");
+    let file=args.next().expect("verified pin path");
+    assert!(args.next().is_none(),"unexpected arguments");
+    // This profile is a lab-only explicit caller authority, not a production trust root.
+    // The future one-shot runner must independently verify the exact source pin before invocation.
     let (_,last_good)=audit(FIX).unwrap();let last_good=last_good.expect("synthetic last good");
-    check(&last_good,SRC,"https://ads.example.net/banner.png","image",Decision::BlockAd);
+    verify_last_good(&last_good);
+    let text=match read_pin_file(&file){
+      Ok(t)=>t,Err(reason)=>{println!("FULL_SOURCE_TYPED_REFUSAL {reason:?}");verify_last_good(&last_good);println!("FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED");return;}
+    };
+    let start=Instant::now();
+    let (c,full)=match audit_profile(&text,Profile::ReviewedBravePin){
+      Ok(a)=>a,Err(reason)=>{println!("FULL_SOURCE_TYPED_REFUSAL {reason:?}");verify_last_good(&last_good);println!("FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED");return;}
+    };
+    let micros=start.elapsed().as_micros();
     let mut classified=[0u32;3];
     for line in text.lines(){
       use adblock::lists::FilterParseError;
@@ -191,9 +305,6 @@ fn main(){
       }
     }
     println!("FULL_SOURCE_ERROR_CLASSES network={} cosmetic={} unsupported={}",classified[0],classified[1],classified[2]);
-    let start=Instant::now();
-    let (c,full)=audit(&text).unwrap();
-    let micros=start.elapsed().as_micros();
     println!("FULL_SOURCE_PARSE network={} cosmetic={} errors={} directives={} builder_risk={} unaccounted={} compile_us={micros}",c.network,c.cosmetic,c.errors,c.directives,c.builder_risk,c.unaccounted);
     // The particular pinned source is a reviewed lab input, not a production list.
     // If any source class is opaque/unaccounted, never offer its decisions.
@@ -225,8 +336,6 @@ fn main(){
     } else {
         println!("FULL_SOURCE_BLOCKED_UNACCOUNTED_OR_UNSUPPORTED");
     }
-    check(&last_good,SRC,"https://ads.example.net/banner.png","image",Decision::BlockAd);
-    check(&last_good,SRC,"https://ads.example.net/essential.png","image",Decision::Allow);
-    assert_eq!(last_good.decide(SRC,"https://ads.example.net/banner.png","image",true,false,true),Decision::DenyProtection);
+    verify_last_good(&last_good);
     println!("FULL_SOURCE_INDEPENDENT_SYNTHETIC_LAST_GOOD_UNCHANGED");
 }
