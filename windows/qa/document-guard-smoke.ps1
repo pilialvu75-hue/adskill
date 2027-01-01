@@ -149,6 +149,17 @@ try {
         $hits -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
         throw 'Unexpected DDG/Gemini locale loopback transport receipts'
     }
+    foreach ($marker in @('NATIVE_HISTORY_AND_RELOAD_RESTORE_ADDRESS_AND_STAR',
+        'VISIBLE_PARTIAL_HTTP_HAS_ADDRESS_STAR_AND_FRAME_STATUS_ISOLATED','VISIBLE_PARTIAL_HTTP_REOPEN_EXACT',
+        'FAILED_NEW_DOCUMENT_HAS_NO_FAVORITE_OR_REOPEN')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing native address/favorite/partial-page receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /partial-main'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'PARTIAL_SLOW_IMAGE'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'PARTIAL_ERROR_503'}).Count -ne 1 -or
+        $hits -ccontains 'DEST /partial-frame') {
+        throw 'Unexpected partial document or blocked child wire receipts'
+    }
     $expectedIndexUiMarkers=@(
         'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET',
         'NEXUS_UI_INDEX_FALSE_CONSENT_NO_GET',

@@ -221,6 +221,80 @@ internal sealed class BrowserNavigationStatus
     }
 }
 
+// Ordinary native chrome only. The audit/Nexus completed-document receipt
+// still requires its original exact successful HTTP gate. Never infer that
+// a renderer route, error page, frame response, or failed transport loaded.
+internal sealed class BrowserNormalDocument
+{
+    internal enum Evidence { None, FullHttp, KnownHistory, PartialHttp }
+    private const int MaxKnownPages = 48;
+    private readonly HashSet<string> _known = new(StringComparer.Ordinal);
+    private readonly Queue<string> _order = new();
+    private ulong? _navigationId;
+    private string? _candidate;
+    private bool _historyOrReload, _content, _dom;
+
+    internal void Reset(bool forgetKnown = false)
+    {
+        _navigationId = null; _candidate = null; _historyOrReload = _content = _dom = false;
+        if (forgetKnown) { _known.Clear(); _order.Clear(); }
+    }
+
+    private static bool ExactApproved(string? source, string? approvedOrigin) =>
+        approvedOrigin is not null && BrowserAddress.TryAddress(source, out var u) &&
+        u!.AbsoluteUri == source && BrowserAddress.Origin(u) == approvedOrigin;
+
+    internal void Begin(ulong id, string? candidate, string? approvedOrigin, bool historyOrReload)
+    {
+        Reset();
+        if (!ExactApproved(candidate, approvedOrigin)) return;
+        _navigationId = id; _candidate = candidate; _historyOrReload = historyOrReload;
+    }
+
+    private bool Current(ulong id, string? actual, string? approvedOrigin) =>
+        _navigationId == id && string.Equals(actual, _candidate, StringComparison.Ordinal) &&
+        ExactApproved(actual, approvedOrigin);
+
+    internal void ContentLoading(ulong id, string? actual, string? approvedOrigin, bool errorPage)
+    {
+        if (!Current(id, actual, approvedOrigin)) return;
+        _content = !errorPage; _dom = false;
+    }
+
+    internal void DomLoaded(ulong id, string? actual, string? approvedOrigin)
+    {
+        if (Current(id, actual, approvedOrigin) && _content) _dom = true;
+    }
+
+    internal Evidence Complete(ulong id, string? actual, string? approvedOrigin,
+        bool succeeded, int httpStatus, bool connectionAborted)
+    {
+        if (_navigationId != id) return Evidence.None;
+        var evidence = Evidence.None;
+        if (Current(id, actual, approvedOrigin)) {
+            if (succeeded && httpStatus is >= 200 and < 300) {
+                evidence = Evidence.FullHttp;
+                // Only known successful *bookmark-safe* exact public URLs
+                // can restore local chrome on a no-response history/reload.
+                if (SavedSites.Page(actual) is not null && _known.Add(actual!)) {
+                    _order.Enqueue(actual!);
+                    if (_order.Count > MaxKnownPages) _known.Remove(_order.Dequeue());
+                }
+            } else if (succeeded && _historyOrReload && httpStatus is 0 or 304 &&
+                _known.Contains(actual!)) {
+                evidence = Evidence.KnownHistory;
+            } else if (!succeeded && connectionAborted && httpStatus is >= 200 and < 300 &&
+                _content && _dom) {
+                // A page may stop further image/script loads after its main
+                // DOM loaded. This is explicitly partial, not audit success.
+                evidence = Evidence.PartialHttp;
+            }
+        }
+        Reset();
+        return evidence;
+    }
+}
+
 // One offer per explicitly submitted top-level navigation. This tracker has
 // no transport access; a blocked redirect remains canceled until the owner
 // chooses a separate address action. No offer is made after that fresh hop.

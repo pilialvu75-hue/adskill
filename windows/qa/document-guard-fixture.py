@@ -196,6 +196,41 @@ fourth.addEventListener('click', event => {
             html = """<!doctype html><title>Fixture chapter</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <p>Approved document visible</p><a href="/handoff">Fixture ordinary handoff</a>"""
+        elif host == "example.net" and self.path == "/partial-main":
+            # Genuine successful main response and parsed DOM, then stop
+            # while a slow image is pending; a late cross-origin child is
+            # still canceled and cannot overwrite the main page status.
+            html = """<!doctype html><title>Fixture partial main</title>
+<style>body{font:24px sans-serif}</style>
+<p>Approved partial page visible</p><img src="/partial-slow-image" alt="Slow synthetic resource">
+<p id="late">Waiting for late frame</p>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  setTimeout(()=>window.stop(),800);
+  setTimeout(()=>{
+    let frame=document.createElement('iframe');
+    frame.src='https://example.org/partial-frame';
+    document.body.append(frame);
+    document.getElementById('late').textContent='Fixture late frame attempted';
+  },1300);
+});
+</script>"""
+        elif host == "example.net" and self.path == "/partial-error":
+            print("PARTIAL_ERROR_503",flush=True)
+            self.send_error(503)
+            return
+        elif host == "example.net" and self.path == "/partial-slow-image":
+            print("PARTIAL_SLOW_IMAGE",flush=True)
+            time.sleep(8)
+            # The document should stop this transfer before the delay ends.
+            # Do not let a broken connection fail the server.
+            try:
+                self.send_response(204)
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+            except (BrokenPipeError,ConnectionResetError):
+                pass
+            return
         elif host == "example.net" and self.path == "/handoff":
             print("APPROVED " + self.path, flush=True)
             self.send_response(302)
