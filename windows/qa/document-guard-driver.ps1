@@ -1867,14 +1867,45 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://example.net/bookmark-stale'
     Invoke-Ui $browser 'Apri'
     Expect-Document 'https://example.net/bookmark-stale' 'stale editor original committed'
+    # A pointer injection alone does not establish that the renderer received
+    # the click. Require the synchronous native accessibility arm marker.
+    $staleRoot=[Windows.Automation.AutomationElement]::FromHandle($browser)
+    function Delayed-RouteMarker([string]$name) {
+        try {
+            $condition=[Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::NameProperty,$name)
+            $node=$staleRoot.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+            return [bool]($node -and !$node.Current.IsOffscreen)
+        } catch [Windows.Automation.ElementNotAvailableException] {return $false}
+    }
+    $staleAddress=Wait-Until {[SavedSitesSmoke]::Child($browser,'EDIT','')} 'exact stale fixture address field'
     Hit-Link 'Fixture delayed route'
+    $null=Wait-Until {Delayed-RouteMarker 'Fixture delayed route armed'} 'renderer acknowledged delayed route click'
+    Mark 'BOOKMARK_STALE_RENDERER_CLICK_ARMED'
     Invoke-Ui $browser '☆'
     $fav=Window 'Preferito'
     $nameBox=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'stale editor draft input'
     if(![SavedSitesSmoke]::SetText($nameBox,'Non salvare')){throw 'Stale editor draft not entered'}
-    $null=Wait-Until {
-        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/bookmark-stale-route'
-    } 'actual native source changed while compact editor open'
+    if ([SavedSitesSmoke]::Text($staleAddress) -cne 'https://example.net/bookmark-stale' -or
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -ne $fav) {
+        throw 'Stale bookmark editor did not open on the original route before the delayed transition'
+    }
+    Mark 'BOOKMARK_STALE_DIALOG_OPEN_ORIGINAL_ROUTE'
+    try {
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Text($staleAddress) -ceq 'https://example.net/bookmark-stale-route' -and
+            [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq $fav
+        } 'actual native source changed while compact editor open'
+    } catch {
+        $route=[SavedSitesSmoke]::Text($staleAddress)
+        $kind=if($route -ceq 'https://example.net/bookmark-stale'){'original'}elseif($route -ceq 'https://example.net/bookmark-stale-route'){'changed'}else{'other'}
+        Mark ('BOOKMARK_STALE_DIAG address='+$kind+' armed='+
+            (Delayed-RouteMarker 'Fixture delayed route armed')+' committed='+
+            (Delayed-RouteMarker 'Fixture delayed route committed')+' modal='+
+            ([SavedSitesSmoke]::Window($p.Id,'Preferito') -eq $fav))
+        throw
+    }
+    Mark 'BOOKMARK_STALE_COMMITTED_ROUTE_WHILE_MODAL'
     Invoke-Ui $fav 'Fine'
     $staleLabel=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','La pagina è cambiata. Riapri la stellina.')} 'stale editor refused'
     if([Windows.Automation.AutomationElement]::FromHandle($staleLabel).Current.Name -cne

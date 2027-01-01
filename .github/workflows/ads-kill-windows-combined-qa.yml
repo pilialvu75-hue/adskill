@@ -111,6 +111,10 @@ jobs:
           Write-Host "WEBVIEW2_RUNNER_AFTER $version"
 
       - name: Verify the document-only HTTPS request boundary with a closed fixture
+        id: document_guard
+        # Run the independent modern inventory even if a document fixture
+        # fails; the final mandatory assertion still rejects either failure.
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/document-guard-smoke.ps1
@@ -121,13 +125,14 @@ jobs:
         timeout-minutes: 4
         run: ./windows/qa/nexus-inventory-native-smoke.ps1
 
-      - name: Require both strict inventory receipts
+      - name: Require all independent exact native receipts
         if: always()
         shell: pwsh
         env:
           BASELINE_INVENTORY: ${{ steps.baseline_inventory.outcome }}
           MODERN_INVENTORY: ${{ steps.modern_inventory.outcome }}
+          DOCUMENT_GUARD: ${{ steps.document_guard.outcome }}
         run: |
-          if ($env:BASELINE_INVENTORY -cne 'success' -or $env:MODERN_INVENTORY -cne 'success') {
-            throw 'Both independent exact native inventory gates must pass'
+          if ($env:BASELINE_INVENTORY -cne 'success' -or $env:MODERN_INVENTORY -cne 'success' -or $env:DOCUMENT_GUARD -cne 'success') {
+            throw 'Both exact inventory gates and the full native document guard must pass'
           }

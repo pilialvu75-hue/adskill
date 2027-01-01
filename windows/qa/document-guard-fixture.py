@@ -137,7 +137,12 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
 <a id="route" href="/bookmark-stale-route">Fixture delayed route</a>
 <script>document.getElementById('route').onclick=(event)=>{
   event.preventDefault();
-  setTimeout(()=>history.pushState({},'', '/bookmark-stale-route'),3000);
+  const link=event.currentTarget;
+  link.textContent='Fixture delayed route armed';
+  setTimeout(()=>{
+    history.pushState({},'', '/bookmark-stale-route');
+    if(location.pathname==='/bookmark-stale-route')link.textContent='Fixture delayed route committed';
+  },6000);
 };</script>"""
         elif host == "example.net" and self.path == "/bookmark-stale-route":
             print("BOOKMARK_STALE_UNEXPECTED_HTTP",flush=True)
