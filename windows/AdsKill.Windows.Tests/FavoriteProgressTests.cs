@@ -150,6 +150,101 @@ internal static class FavoriteProgressTests
             traced.DocumentRequest(third,"GET",true);traced.Content(26,third,false);traced.Dom(26,third);
             verify(!traced.Complete(26,third,false,true)&&store.Get(first)==state,
                 "fragment eligibility still cannot advance incomplete next document");
+            // A renderer path is inert. Even a subsequent complete GET
+            // with IsUserInitiated may come from a timer; only the native
+            // owner CTA can authorize the exact reload receipt.
+            string candidateSaved=Path.Combine(dir,"candidate-saved.txt"),candidatePoint=Path.Combine(dir,"candidate-progress.json");
+            var candidateList=new SavedSites(candidateSaved);
+            verify(candidateList.Save(first),"candidate fixture separate original");
+            var candidateStore=new FavoriteProgress.Store(candidateSaved,candidatePoint);
+            var candidateGrant=candidateStore.Enable(first)!;
+            var candidateDiagnostic=new FavoriteProgress.Diagnostic();
+            FavoriteProgress.Session Candidate() {
+                candidateDiagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+                var x=new FavoriteProgress.Session(candidateStore,candidateGrant,candidateDiagnostic);
+                verify(x.AttachExplicitCurrent(first,true)&&
+                    x.ObserveSameDocument(first,first,second,true,1000)&&x.HasRouteCandidate&&
+                    x.CanVerifyRoute(second,second,true,1100)&&candidateStore.Get(first)==candidateGrant,
+                    "exact adjacent SPA route offers explicit CTA but writes nothing");
+                return x;
+            }
+            void Receipt(FavoriteProgress.Session x,ulong id) {
+                x.DocumentRequest(second,"GET",true);x.Content(id,second,false);x.Dom(id,second);
+            }
+            foreach(bool gesture in new[]{false,true}) {
+                var x=Candidate();
+                verify(x.Begin(31,x.SourceForNext(null,second,second,1100),second,gesture,false,true,true,nowMs:1100),
+                    "page navigation can obtain proof-only receipt but not CTA authorization");
+                Receipt(x,31);
+                verify(x.Complete(31,second,true,true,1200)&&candidateStore.Get(first)==candidateGrant&&
+                    x.CanVerifyRoute(second,second,true,1200),
+                    "complete same-target page GET, including inherited gesture, never writes");
+            }
+            foreach(var badRoute in new[]{third,other,second+"#reader",second+"?reader=1",
+                second.Replace("manhuaplus.com","www.manhuaplus.com")}) {
+                var x=new FavoriteProgress.Session(candidateStore,candidateGrant);
+                verify(x.AttachExplicitCurrent(first,true)&&!x.ObserveSameDocument(first,first,badRoute,true,1000)&&
+                    !x.HasRouteCandidate&&candidateStore.Get(first)==candidateGrant,
+                    "candidate refuses skip, wrong series, fragment, query and origin");
+            }
+            foreach(var changed in new[]{third,second+"?reader=1",second+"#reader",first}) {
+                var x=Candidate();
+                verify(!x.ObserveSameDocument(null,second,changed,true,1100)&&!x.HasRouteCandidate&&
+                    candidateStore.Get(first)==candidateGrant,"second route change revokes inert candidate");
+            }
+            var candidate=Candidate();
+            verify(!candidate.AuthorizeRouteVerification("draft",second,true,1100)&&
+                candidateStore.Get(first)==candidateGrant,"draft cannot authorize owner CTA");
+            candidate=Candidate();
+            verify(!candidate.AuthorizeRouteVerification(second,second,false,1100)&&
+                candidateStore.Get(first)==candidateGrant,"hidden tab cannot authorize owner CTA");
+            candidate=Candidate();
+            verify(!candidate.AuthorizeRouteVerification(second,second,true,61001)&&
+                candidateDiagnostic.Reason==FavoriteProgress.Stage.SameDocumentPathExpired&&candidateStore.Get(first)==candidateGrant,
+                "expired candidate cannot authorize owner CTA");
+            candidate=Candidate();
+            verify(candidate.AuthorizeRouteVerification(second,second,true,1100)&&
+                !candidate.Begin(32,candidate.SourceForNext(null,second,second,6200),second,true,false,false,true,nativeReload:true,nowMs:6200)&&
+                candidateDiagnostic.Reason==FavoriteProgress.Stage.OwnerVerificationExpired,
+                "expired owner token cannot authorize even exact reload");
+            candidate=Candidate();
+            verify(candidate.AuthorizeRouteVerification(second,second,true,1100)&&
+                !candidate.Begin(33,first,second,true,false,true,true,nowMs:1150)&&
+                candidateStore.Get(first)==candidateGrant,"renderer new document cannot consume explicit reload authorization");
+            candidate=Candidate();
+            verify(candidate.AuthorizeRouteVerification(second,second,true,1100)&&
+                !candidate.Begin(34,first,second,true,true,false,true,nativeReload:true,nowMs:1150)&&
+                candidateStore.Get(first)==candidateGrant,"redirect cannot consume owner authorization");
+            candidate=Candidate();
+            verify(candidate.AuthorizeRouteVerification(second,second,true,1100)&&
+                !candidate.Begin(35,first,third,true,false,false,true,nativeReload:true,nowMs:1150)&&
+                candidateStore.Get(first)==candidateGrant,"owner token exact target only");
+            FavoriteProgress.Session Authorized(ulong id) {
+                var x=Candidate();
+                verify(x.AuthorizeRouteVerification(second,second,true,1100)&&
+                    x.Begin(id,x.SourceForNext(null,second,second,1150),second,false,false,false,true,nativeReload:true,nowMs:1150),
+                    "native owner CTA arms one exact reload without trusting WebView gesture flag");
+                return x;
+            }
+            candidate=Authorized(36);
+            candidate.Content(36,second,false);candidate.Dom(36,second);
+            verify(!candidate.Complete(36,second,true,true,1200)&&candidateStore.Get(first)==candidateGrant,
+                "owner reload without actual GET cannot advance");
+            candidate=Authorized(37);Receipt(candidate,37);
+            verify(!candidate.Complete(37,second,false,true,1200)&&candidateStore.Get(first)==candidateGrant,
+                "owner reload incomplete/error cannot advance");
+            candidate=Authorized(38);Receipt(candidate,38);
+            candidate.Revoke(FavoriteProgress.Stage.SourceMismatch);
+            verify(!candidate.Complete(38,second,true,true,1200)&&candidateStore.Get(first)==candidateGrant,
+                "draft edited during owner reload revokes pending lease");
+            candidate=Authorized(39);Receipt(candidate,39);
+            candidateGrant=candidateStore.Reset(first)!;
+            verify(!candidate.Complete(39,second,true,true,1200)&&candidateStore.Get(first)==candidateGrant,
+                "revision revoked before owner reload commit cannot write");
+            candidate=Authorized(40);Receipt(candidate,40);
+            verify(candidate.Complete(40,second,true,true,1200)&&candidateStore.Get(first)?.Last==second&&
+                File.ReadAllText(candidateSaved).Trim()==first&&!candidate.HasRouteVerification,
+                "only explicit owner CTA plus full exact reload writes progress and preserves original");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
             fail.DocumentRequest(third,"GET",true);fail.Content(11,third,false);fail.Dom(11,third);

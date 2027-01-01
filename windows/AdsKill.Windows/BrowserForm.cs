@@ -387,6 +387,9 @@ internal sealed partial class BrowserTab : UserControl
     private string? _selectedPage;
     private string? _selectedProgressAnchor;
     private FavoriteProgress.Session? _reading;
+    private readonly Panel _readingAction=new(){Dock=DockStyle.Bottom,Height=34,Visible=false};
+    private readonly Button _rememberChapter=new(){Dock=DockStyle.Right,AutoSize=true,Text="Ricorda questo capitolo",AccessibleName="Ricorda questo capitolo",AccessibleDescription="Ricarica la pagina HTTPS corrente e ricorda il capitolo solo dopo la verifica completa."};
+    private readonly System.Windows.Forms.Timer _readingActionTimer=new(){Interval=1000};
     private readonly FavoriteProgress.Diagnostic _readingDiagnostic=new();
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
@@ -527,6 +530,16 @@ internal sealed partial class BrowserTab : UserControl
         _home.BringToFront();
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
         MountCosmeticControls();
+        if(!IsPublicAuditTab) {
+            _readingAction.BackColor=chrome.ButtonBack;
+            StyleGlyph(_rememberChapter,chrome.ButtonBack,chrome.ButtonText,chrome.ButtonHover,chrome.ButtonPressed,chrome.Border,true);
+            _readingAction.Controls.Add(_rememberChapter);
+            Controls.Add(_readingAction);
+            Controls.SetChildIndex(_readingAction,Controls.GetChildIndex(_status));
+            _rememberChapter.Click+=(_,_)=>VerifyReadingChapter();
+            _readingActionTimer.Tick+=(_,_)=>RefreshReadingAction();
+        }
+        Disposed+=(_,_)=>_readingActionTimer.Dispose();
         _newTab.Click += (_, _) => NewTabRequested?.Invoke();
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
@@ -534,6 +547,7 @@ internal sealed partial class BrowserTab : UserControl
             if (!_applyingNavigatedAddress) {
                 _addressDisplay.AddressEdited(_address.Text);
                 _ownerHistory.Cancel();
+                if(_reading?.HasRouteVerification==true)StopReading(FavoriteProgress.Stage.SourceMismatch);
             }
             _clear.Enabled = !IsPublicAuditTab && _address.TextLength != 0;
             _redirectNavigation.InvalidateAddress(_address.Text);
@@ -727,8 +741,10 @@ internal sealed partial class BrowserTab : UserControl
                     !reading.Begin(e.NavigationId,
                         reading.SourceForNext(_completedDocument,_address.Text,core.Source),
                         e.Uri,e.IsUserInitiated,e.IsRedirected,
-                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
+                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible,
+                        nativeReload:e.NavigationKind==CoreWebView2NavigationKind.Reload))
                     StopReading();
+                RefreshReadingAction();
                 // An actual permitted navigation invalidates the source, not a
                 // denied attempt that leaves the previous document visible.
                 _addressDisplay.BeginDocument();
@@ -831,10 +847,10 @@ internal sealed partial class BrowserTab : UserControl
                 // can itself supply a chapter commit or a new origin approval.
                 if (!IsPublicAuditTab && _reading is {} reading) {
                     if(!e.IsNewDocument &&
-                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof)) {
+                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof||reading.HasRouteCandidate)) {
                         if(!reading.ObserveSameDocument(_completedDocument,_address.Text,core.Source,Visible))
                             StopReading();
-                    } else if(e.IsNewDocument&&reading.HasFragmentProof)
+                    } else if(e.IsNewDocument&&(reading.HasFragmentProof||reading.HasRouteCandidate))
                         StopReading(FavoriteProgress.Stage.SameDocumentOther);
                 }
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
@@ -853,6 +869,7 @@ internal sealed partial class BrowserTab : UserControl
                     _approvedOrigin, e.IsNewDocument, _isBlank);
                 ApplyDisplayedAddress(shown);
                 RefreshFavorite();
+                RefreshReadingAction();
             };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
@@ -947,6 +964,7 @@ internal sealed partial class BrowserTab : UserControl
                         string.Equals(_completedDocument,core.Source,StringComparison.Ordinal),Visible);
                 }
                 RefreshFavorite();
+                RefreshReadingAction();
                 UpdateNavigationButtons(core);
             };
             BindCosmeticCore(core);
@@ -1166,7 +1184,33 @@ internal sealed partial class BrowserTab : UserControl
 
     private static FavoriteProgress.Store ProgressStore()=>new(
         WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-progress-v1.json"));
-    private void StopReading(FavoriteProgress.Stage reason=FavoriteProgress.Stage.NativeNavigation){_reading?.Revoke(reason);_reading=null;}
+    private void StopReading(FavoriteProgress.Stage reason=FavoriteProgress.Stage.NativeNavigation)
+    {
+        _reading?.Revoke(reason);_reading=null;
+        if(!IsDisposed&&!Disposing){_readingAction.Visible=false;_readingActionTimer.Stop();}
+    }
+    private void RefreshReadingAction()
+    {
+        if(IsDisposed||Disposing||IsPublicAuditTab)return;
+        bool available=_reading is {} reading&&_view.CoreWebView2 is {} core&&
+            HasApprovedDocument(core)&&reading.CanVerifyRoute(_address.Text,core.Source,Visible);
+        _readingAction.Visible=available;
+        if(available)_readingActionTimer.Start();else _readingActionTimer.Stop();
+    }
+    private void VerifyReadingChapter()
+    {
+        if(IsDisposed||Disposing||IsPublicAuditTab||!Visible||!_readingAction.Visible||
+            _reading is not {} reading||_view.CoreWebView2 is not {} core||!HasApprovedDocument(core)||
+            !reading.AuthorizeRouteVerification(_address.Text,core.Source,Visible)) {
+            StopReading(FavoriteProgress.Stage.SourceMismatch);return;
+        }
+        // Exactly one native reload of the already displayed adjacent chapter.
+        // No address navigation, origin consent, renderer input or network
+        // request is authorized by the route or by rendering the button.
+        _readingAction.Visible=false;_readingActionTimer.Stop();
+        try {core.Reload();}
+        catch {StopReading();_status.Text="Impossibile verificare il capitolo.";}
+    }
     private void OpenReadingBookmark(string page,string? anchor,FavoriteProgress.Entry? expected=null)
     {
         StopReading();
