@@ -13,7 +13,7 @@ internal sealed class BookmarkBubble : Form
     internal FavoriteProgress.Entry? SelectedProgressEntry {get;private set;}
     internal bool OpenManager {get;private set;}
 
-    internal BookmarkBubble(string page, Rectangle anchor, Func<bool> current)
+    internal BookmarkBubble(string page, Rectangle anchor, Func<bool> current,Func<string> readingDiagnostic)
     {
         Text="Preferito";
         FormBorderStyle=FormBorderStyle.FixedToolWindow;
@@ -44,6 +44,10 @@ internal sealed class BookmarkBubble : Form
         var remember=Button("Ricorda avanzamento");var resume=Button("Riprendi lettura");
         var reset=Button("Azzera avanzamento");var openOriginal=Button("Apri originale");
         readingButtons.Controls.AddRange([remember,resume,reset,openOriginal]);
+        var diagnostic=Button("Diagnostica lettura");
+        diagnostic.Click+=(_,_)=>MessageBox.Show(this,readingDiagnostic(),"Diagnostica lettura",
+            MessageBoxButtons.OK,MessageBoxIcon.Information);
+        root.Controls.Add(diagnostic);
         AcceptButton=done;CancelButton=cancel;cancel.DialogResult=DialogResult.Cancel;
         bool StillCurrent()
         {
@@ -81,7 +85,8 @@ internal sealed class BookmarkBubble : Form
             resume.Enabled=reset.Enabled=openOriginal.Enabled=point is not null;
             bool reader=FavoriteProgress.Supported(original)&&exists;
             readingButtons.Visible=reader;
-            ClientSize=new(420,reader?320:240);Place();
+            diagnostic.Visible=reader;
+            ClientSize=new(420,reader?352:240);Place();
         }
         bool Confirm(string message)=>MessageBox.Show(this,message,"Avanzamento lettura",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes&&StillCurrent();

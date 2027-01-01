@@ -164,7 +164,7 @@ try {
         if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
     }
     if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}
-    foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED',
+    foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED','READING_DIAGNOSTIC_NATIVE_PRIVATE',
         'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954')) {
         if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
     }

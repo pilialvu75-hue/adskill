@@ -1612,6 +1612,27 @@ Add-Type -TypeDefinition $native
     if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
        (Get-Content $favoritesFile) -ccontains $ch955) {throw 'Original bookmark was rewritten'}
     Mark 'READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Diagnostica lettura'
+    $diag=Window 'Diagnostica lettura'
+    $diagLabel=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($diag,'STATIC','Motivo: ')} 'native reading diagnostic receipt'
+    $diagText=[SavedSitesSmoke]::Text($diagLabel)
+    foreach($stage in @('Attached','NextBegin','MatchingGet','Content','Dom','Advanced')){
+        if($diagText -cnotmatch ('\b'+$stage+'\b')){throw ('Missing finite reading diagnostic stage: '+$stage)}
+    }
+    if($diagText -cnotmatch 'Motivo: nessun rifiuto' -or $diagText -match 'https|example\.net|chapter-|/manga/'){
+        throw 'Diagnostic did not preserve the expected privacy-safe successful result'
+    }
+    # This is a read-only receipt, not a consent prompt. Use the same native
+    # window-close path as the bookmark editor, without assuming that focus has
+    # already transferred to the MessageBox after its STATIC label appeared.
+    if(![SavedSitesSmoke]::Close($diag)){throw 'Closing diagnostic receipt failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Diagnostica lettura') -eq [IntPtr]::Zero} 'diagnostic closed'
+    if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite diagnostic editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'closed diagnostic editor'
+    if((Reading-Last $ch954) -cne $ch955){throw 'Reading diagnostic altered saved chapter'}
+    Mark 'READING_DIAGNOSTIC_NATIVE_PRIVATE'
     Hit-Link 'Fixture capitolo non disponibile'
     $null=Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'READING_ERROR_956' -and

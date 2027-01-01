@@ -132,11 +132,39 @@ internal static class FavoriteProgress
         }
     }
 
+    // Per-tab, volatile diagnostic evidence. Only fixed enum values and bounded
+    // counters are retained; no address, method string, content, identifiers,
+    // timestamp, account, log file, network telemetry or clipboard transfer.
+    internal enum Stage {
+        AttachRequested, ResumeRequested, Attached, InitialBegin, NextBegin,
+        MatchingGet, Content, Dom, InitialComplete, Advanced,
+        ConsentChanged, StorageUnavailable, AttachNotFull, AttachMismatch,
+        NotCurrent, PendingNavigation, Redirect, NotNewDocument, Hidden,
+        InitialMismatch, NoUserGesture, SourceMismatch, NotNext,
+        DeniedReported, DeniedBackground, NativeNavigation, SameDocumentRoute,
+        RequestEventUnavailable, ChildMatches, WrongRequestSource, WrongMethod,
+        DuplicateGet, NoMatchingGet, ErrorPage, MissingContent, MissingDom,
+        NotFull, ActualMismatch, CompletionNotBound, AdvanceRefused
+    }
+    internal sealed class Diagnostic {
+        private readonly Queue<Stage> _events=new();
+        private const int Limit=24;
+        internal Stage? Reason {get;private set;}
+        internal void Start(Stage stage){_events.Clear();Reason=null;Note(stage);}
+        internal void Note(Stage stage){
+            if(_events.Count==Limit)_events.Dequeue();
+            _events.Enqueue(stage);
+        }
+        internal void Reject(Stage stage){if(Reason is null){Reason=stage;Note(stage);}}
+        internal string Summary()=>_events.Count==0?"Nessun tentativo in questa scheda.":
+            "Motivo: "+(Reason?.ToString()??"nessun rifiuto")+"\r\nEventi (ultimi 24): "+string.Join(" → ",_events);
+    }
+
     // One foreground, owner-chosen reading lease. Main-frame NavigationStarting,
     // a matching single document GET request, and exact full commit are required.
     // A same-target child navigation or second/mismatched method is ambiguous and
     // permanently revokes this lease. No page content, cookies, or body access.
-    internal sealed class Session(Store store,Entry entry)
+    internal sealed class Session(Store store,Entry entry,Diagnostic? diagnostic=null)
     {
         private Entry _entry=entry;
         private string? _committed;
@@ -150,55 +178,84 @@ internal static class FavoriteProgress
         private bool Current()
         {
             if(_revoked)return false;
-            try {if(store.Get(_entry.Original)==_entry)return true;}catch(IOException){}catch(UnauthorizedAccessException){}
-            Revoke();return false;
+            try {if(store.Get(_entry.Original)==_entry)return true;}
+            catch(IOException){Revoke(Stage.StorageUnavailable);return false;}
+            catch(UnauthorizedAccessException){Revoke(Stage.StorageUnavailable);return false;}
+            Revoke(Stage.ConsentChanged);return false;
         }
-        internal void Revoke(){_revoked=true;_committed=null;_pending=null;_gets=0;_content=_dom=false;}
+        internal void Revoke(Stage reason=Stage.NativeNavigation){
+            if(!_revoked)diagnostic?.Reject(reason);
+            _revoked=true;_committed=null;_pending=null;_gets=0;_content=_dom=false;
+        }
+        private bool Refuse(Stage reason){Revoke(reason);return false;}
         internal bool AttachExplicitCurrent(string actual,bool ownerVerifiedFull)
         {
-            if(!ownerVerifiedFull||actual!=_entry.Last||!Current()||_committed is not null||_pending is not null)return false;
-            _committed=actual;return true;
+            if(!ownerVerifiedFull){diagnostic?.Reject(Stage.AttachNotFull);return false;}
+            if(actual!=_entry.Last||_committed is not null||_pending is not null){diagnostic?.Reject(Stage.AttachMismatch);return false;}
+            if(!Current())return false;
+            _committed=actual;diagnostic?.Note(Stage.Attached);return true;
         }
         internal bool Begin(ulong id,string? from,string to,bool userInitiated,bool redirected,bool newDocument,bool visible)
         {
-            if(!Current()||_pending is not null||redirected||!newDocument||!visible){Revoke();return false;}
+            if(!Current())return false;
+            if(redirected)return Refuse(Stage.Redirect);
+            if(_pending is not null)return Refuse(Stage.PendingNavigation);
+            if(!newDocument)return Refuse(Stage.NotNewDocument);
+            if(!visible)return Refuse(Stage.Hidden);
             bool initial=_committed is null;
-            if(initial?to!=_entry.Last:
-                !userInitiated||from!=_committed||!Next(_committed!,to)){Revoke();return false;}
-            _pending=new(id,to,initial);_gets=0;_content=_dom=false;return true;
+            if(initial) {
+                if(to!=_entry.Last)return Refuse(Stage.InitialMismatch);
+            } else {
+                if(!userInitiated)return Refuse(Stage.NoUserGesture);
+                if(from!=_committed)return Refuse(Stage.SourceMismatch);
+                if(!Next(_committed!,to))return Refuse(Stage.NotNext);
+            }
+            _pending=new(id,to,initial);_gets=0;_content=_dom=false;
+            diagnostic?.Note(initial?Stage.InitialBegin:Stage.NextBegin);return true;
         }
         internal void Child(string uri)
         {
-            if(_pending is {} p&&p.Target==uri)Revoke();
+            if(_pending is {} p&&p.Target==uri)Revoke(Stage.ChildMatches);
         }
         internal void DocumentRequest(string uri,string method,bool documentSource)
         {
             if(_pending is not {} p||p.Target!=uri)return;
-            if(!documentSource||method!="GET"||++_gets!=1)Revoke();
+            if(!documentSource){Revoke(Stage.WrongRequestSource);return;}
+            if(method!="GET"){Revoke(Stage.WrongMethod);return;}
+            if(++_gets!=1){Revoke(Stage.DuplicateGet);return;}
+            diagnostic?.Note(Stage.MatchingGet);
         }
         internal void Content(ulong id,string actual,bool errorPage)
         {
             if(_pending is {} p&&p.Id==id&&p.Target==actual) {
                 _content=!errorPage;_dom=false;
-                if(errorPage)Revoke();
+                if(errorPage)Revoke(Stage.ErrorPage);else diagnostic?.Note(Stage.Content);
             }
         }
         internal void Dom(ulong id,string actual)
         {
-            if(_pending is {} p&&p.Id==id&&p.Target==actual&&_content)_dom=true;
+            if(_pending is {} p&&p.Id==id&&p.Target==actual&&_content){_dom=true;diagnostic?.Note(Stage.Dom);}
         }
         internal bool Complete(ulong id,string actual,bool fullVerified,bool visible)
         {
-            if(_pending is not {} p||p.Id!=id)return false;
-            if(!Current()||!visible||!fullVerified||actual!=p.Target||_gets!=1||!_content||!_dom){Revoke();return false;}
+            if(_pending is not {} p||p.Id!=id){if(!_revoked)diagnostic?.Note(Stage.CompletionNotBound);return false;}
+            if(!Current())return false;
+            if(!visible)return Refuse(Stage.Hidden);
+            if(!fullVerified)return Refuse(Stage.NotFull);
+            if(actual!=p.Target)return Refuse(Stage.ActualMismatch);
+            if(_gets!=1)return Refuse(Stage.NoMatchingGet);
+            if(!_content)return Refuse(Stage.MissingContent);
+            if(!_dom)return Refuse(Stage.MissingDom);
             _pending=null;_gets=0;_content=_dom=false;
             if(!p.Initial) {
                 try {
-                    if(store.Advance(_entry,actual) is not {} next){Revoke();return false;}
+                    if(store.Advance(_entry,actual) is not {} next)return Refuse(Stage.AdvanceRefused);
                     _entry=next;
-                }catch(IOException){Revoke();return false;}catch(UnauthorizedAccessException){Revoke();return false;}
+                }catch(IOException){return Refuse(Stage.StorageUnavailable);}
+                catch(UnauthorizedAccessException){return Refuse(Stage.StorageUnavailable);}
             }
             _committed=actual;
+            diagnostic?.Note(p.Initial?Stage.InitialComplete:Stage.Advanced);
             return true;
         }
     }
