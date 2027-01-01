@@ -96,6 +96,21 @@ internal static class FavoriteCatalogRaceTests
             verify(pages.Count==3&&pages.Contains(Original)&&pages.Contains(AddC)&&pages.Contains(AddD)&&
                 catalog.ReadName(AddC)=="add-C"&&catalog.ReadName(AddD)=="add-D"&&catalog.ReadName(Original)is null,
                 "two simultaneous distinct adds persist both exact URLs and names in legacy TXT");
+            var fresh=catalog.Observe(Original)!;
+            verify(catalog.ChangeProgress(fresh,null,FavoriteCatalog.ProgressAction.Enable,out var freshGrant)&&freshGrant is not null,
+                "manual marker fresh original grant");
+            string next=Original.Replace("chapter-954","chapter-955");
+            verify(!catalog.MarkAddress(old,grant!,next,out _),"manual marker rejects old bookmark generation");
+            verify(catalog.MarkAddress(fresh,freshGrant!,next,out var manual)&&manual is {Manual:true}&&manual.Last==next&&
+                catalog.TryProgress(fresh,out var actual)&&actual==manual&&
+                !catalog.MarkAddress(fresh,freshGrant!,next,out _)&&
+                new SavedSites(Path.Combine(dir,"saved.txt")).Read().Contains(Original)&&
+                !new SavedSites(Path.Combine(dir,"saved.txt")).Read().Contains(next),
+                "manual marker atomically checks snapshot, revision and original, no separate bookmark");
+            verify(catalog.ChangeProgress(fresh,manual,FavoriteCatalog.ProgressAction.Reset,out var reset)&&reset is {Manual:false}&&reset.Last==Original,
+                "manual point reset reuses existing grant lifecycle");
+            verify(catalog.SaveOrRename(next,null,"separate chapter")==FavoriteCatalog.Result.Saved&&
+                !catalog.MarkAddress(fresh,reset!,next,out _),"manual marker refuses changed resolved anchor");
         } finally {
             foreach(var child in children) {
                 try {if(!child.HasExited){child.Kill(entireProcessTree:true);child.WaitForExit(3000);}}

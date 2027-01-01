@@ -2096,7 +2096,53 @@ Add-Type -TypeDefinition $native
     No-Remember
     Spa-Diagnostic 'SameDocumentPath' @('SameDocumentPathCandidate')
     Mark 'SPA_CHANGED_QUERY_CANDIDATE_FULL_GET_NO_WRITE'
+    # Previous reading lease is revoked and the old CTA absent. A successful
+    # native ordinary document can still offer an explicit local address mark
+    # through the existing star; opening or declining must not write or reload.
+    $beforeManual=Reading-Entry $spa954
+    $beforeManualWire=Exact-Wire 'SPA_READING_955_WIRE'
+    Invoke-Ui $browser '★'
+    $manualEditor=Window 'Preferito'
+    $manualButton=Wait-Until {[SavedSitesSmoke]::Child($manualEditor,'BUTTON','Ricorda questo indirizzo capitolo')} 'manual address mark action'
+    if(![SavedSitesSmoke]::Enabled($manualButton)){throw 'Manual mark action not enabled on exact current adjacent address'}
+    Invoke-Ui $manualEditor 'Ricorda questo indirizzo capitolo'
+    $manualConfirm=Window 'Avanzamento lettura'
+    $prompt=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($manualConfirm,'STATIC','Ricordare questo indirizzo capitolo come segnalibro locale?')} 'explicit manual address confirmation'
+    $promptText=[SavedSitesSmoke]::Text($prompt)
+    if(!$promptText.Contains($spa955) -or !$promptText.Contains('Non verifica il contenuto o la lettura') -or
+       ![SavedSitesSmoke]::DefaultsNo($manualConfirm) -or ![SavedSitesSmoke]::Choose($manualConfirm,7)){
+        throw 'Manual mark confirmation must name exact target, local-only meaning and default No'
+    }
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Avanzamento lettura') -eq [IntPtr]::Zero} 'manual mark canceled'
+    $afterManualCancel=Reading-Entry $spa954
+    if($afterManualCancel.Last -cne $beforeManual.Last -or $afterManualCancel.Revision -cne $beforeManual.Revision -or
+       (Exact-Wire 'SPA_READING_955_WIRE') -ne $beforeManualWire){throw 'Declining manual mark wrote or reloaded'}
+    Mark 'SPA_MANUAL_MARK_DEFAULT_NO_CANCEL_NO_WRITE_NO_HTTP'
+    Invoke-Ui $manualEditor 'Ricorda questo indirizzo capitolo'
+    $manualConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($manualConfirm) -or ![SavedSitesSmoke]::Choose($manualConfirm,6)){
+        throw 'Explicit manual mark acceptance failed'
+    }
+    $null=Wait-Until {
+        $entry=Reading-Entry $spa954
+        $entry.Last -ceq $spa955 -and $entry.Manual -eq $true -and $entry.Revision -cne $beforeManual.Revision -and
+        [SavedSitesSmoke]::Child($manualEditor,'STATIC','Indirizzo segnato a mano: chapter-955') -ne [IntPtr]::Zero
+    } 'manual marker persisted with separate provenance and revision'
+    if((Get-Content $favoritesFile) -cnotcontains $spa954 -or
+       (Get-Content $favoritesFile) -ccontains $spa955 -or
+       (Exact-Wire 'SPA_READING_955_WIRE') -ne $beforeManualWire){
+        throw 'Manual mark altered original favorite or performed HTTP'
+    }
+    if(![SavedSitesSmoke]::Close($manualEditor)){throw 'Manual marker editor close failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'manual marker editor closed'
+    No-Remember
+    Mark 'SPA_MANUAL_MARK_EXPLICIT_LOCAL_NO_HTTP_ORIGINAL_UNCHANGED'
     Reset-SpaReader
+    $manualReset=Reading-Entry $spa954
+    if($manualReset.Last -cne $spa954 -or $manualReset.Manual -eq $true){
+        throw 'Existing reset failed to undo manual mark and clear provenance'
+    }
+    Mark 'SPA_MANUAL_MARK_EXISTING_RESET_CLEARS_PROVENANCE'
     Spa-RouteOnly
     Mark 'SPA_READING_FAIL_ARMED'
     Click-Remember
