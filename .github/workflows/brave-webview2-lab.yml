@@ -1,0 +1,87 @@
+name: Brave WebView2 closed attribution native lab
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-webview2-qa/**'
+      - '.github/workflows/brave-webview2-lab.yml'
+permissions:
+  contents: read
+jobs:
+  native-webview:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Pinned Rust dependency evidence and offline x64 DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $core=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-filter-core'
+          Set-Location $core
+          $blob=(git rev-parse HEAD:prototypes/brave-filter-core/Cargo.lock).Trim()
+          if ($LASTEXITCODE -or $blob -cne '68973b5e977bb16183ad446b5904553b3f299b0f') {throw 'Exact reviewed Git blob mismatch'}
+          $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "LOCK_WORKTREE_SHA $sha"
+          if ($sha -ceq '2a3a554d40521fd97b70bb4ef7b2190800827ec74c3e49ec614dc204452c294c') {
+            # Git Windows checkout converted the exact reviewed ASCII lock from LF to CRLF.
+            # Only this independently calculated alternate byte digest is admissible.
+            $path=(Resolve-Path Cargo.lock).Path
+            $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+            [IO.File]::WriteAllBytes($path,[Text.Encoding]::ASCII.GetBytes($text.Replace("`r`n","`n")))
+            $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "LOCK_CRLF_NORMALIZED $sha"
+          }
+          if ($sha -cne 'b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d') {throw 'Exact reviewed lock mismatch'}
+          cargo +1.100.1 fetch --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CARGO_NET_OFFLINE='true'
+          cargo +1.100.1 tree --locked --offline -i seahash | Tee-Object -FilePath "$env:RUNNER_TEMP\seahash-tree.txt"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Quiet -SimpleMatch 'seahash v4.1.0' "$env:RUNNER_TEMP\seahash-tree.txt") -or !(Select-String -Quiet -SimpleMatch 'adblock v0.14.0' "$env:RUNNER_TEMP\seahash-tree.txt")) { throw 'Unexpected seahash dependency chain' }
+          cargo +1.100.1 build --locked --offline --release --lib
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dll=Join-Path $core 'target/release/aivexus_brave_filter_prototype.dll'
+          if (!(Test-Path -LiteralPath $dll -PathType Leaf)) {throw 'Missing native prototype DLL'}
+          Get-FileHash -LiteralPath $dll -Algorithm SHA256
+      - name: Build isolated WinForms test app with existing pinned NuGet version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dotnet build prototypes/brave-webview2-qa/Brave.WebView2.Qa.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Actual WebView2 native closed fixture (preinstalled runtime only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable hosted runner only' }
+          foreach ($key in @('WEBVIEW2_BROWSER_EXECUTABLE_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','HTTPS_PROXY','HTTP_PROXY','ALL_PROXY','NO_PROXY')) { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+          $app=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-webview2-qa/bin/Release/net10.0-windows/Brave.WebView2.Qa.dll'
+          $dll=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-filter-core/target/release/aivexus_brave_filter_prototype.dll'
+          $profile=Join-Path $env:RUNNER_TEMP ('brave-wvqa-'+[guid]::NewGuid().ToString('N'))
+          $out=Join-Path $env:RUNNER_TEMP 'brave-wvqa.out'
+          $err=Join-Path $env:RUNNER_TEMP 'brave-wvqa.err'
+          $proc=$null
+          try {
+            $arguments='"'+$app+'" "'+$dll+'" "'+$profile+'"'
+            $proc=Start-Process dotnet -ArgumentList $arguments -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            if (!$proc.WaitForExit(160000)) { Stop-Process -Id $proc.Id -Force; throw 'Native fixture timeout' }
+            Get-Content $out
+            Get-Content $err
+            if ($proc.ExitCode -ne 0) { throw ('Native fixture failed '+$proc.ExitCode) }
+            $lines=Get-Content $out
+            if (!($lines -match '^WEBVIEW_FIXTURE_PASS calls=6 negative=3 ') -or !($lines -match '^WEBVIEW_GENERIC_SITE_ATTRIBUTION_NO_GO')) { throw 'Missing actual native receipt' }
+            if (@($lines -match '^WEBVIEW_NATIVE_DECISION ').Count -ne 6 -or @($lines -match '^WEBVIEW_UNATTRIBUTED ').Count -ne 3) { throw 'Unexpected native decision receipt counts' }
+          } finally {
+            if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction Continue }
+            if (Test-Path $profile) { Remove-Item $profile -Recurse -Force -ErrorAction Continue }
+          }
+          Set-Location prototypes/brave-filter-core
+          git diff --exit-code -- Cargo.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
