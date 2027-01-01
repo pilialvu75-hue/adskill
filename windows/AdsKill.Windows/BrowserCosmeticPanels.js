@@ -156,7 +156,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   // two direct loader/init siblings; close's exact direct-only handler
   // identifies its fixed grandparent, but is NEVER invoked. The creative
   // lies in a single open author shadow root, not in the light DOM.
-  const shadowProof = node => {
+  const shadowProof = (node,diagnostic=false) => {
     const key=keyOf(node),inner=node.parentElement,outer=inner?.parentElement;
     if(!key||key.kind!=='adskeeper'||!loader()||!node.isConnected||
        node.tagName!=='DIV'||inner?.tagName!=='DIV'||outer?.tagName!=='DIV'||
@@ -194,13 +194,46 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const expectedStyles=['main_','ssp_doubleclick_','new-mvideo-styles_'];
     if([styleA,styleB,styleC].some((n,i)=>n.tagName!=='STYLE'||!onlyAttrs(n,['id','class','type'])||
         n.id!==expectedStyles[i]+uid||n.getAttribute('class')!=='AdskeeperC'+key.slot||
-        n.getAttribute('type')!=='text/css'||!notRendered(n)))return {reason:'shadow_metadata'};
+        n.getAttribute('type')!=='text/css'||!notRendered(n))){
+      // This second evaluation is available only in the explicit local
+      // diagnostic. It cannot change the matching refusal above.
+      if(diagnostic)for(const [i,n] of [styleA,styleB,styleC].entries()){
+        const issue=n.tagName!=='STYLE'?'tag':!onlyAttrs(n,['id','class','type'])?'attrs':
+          n.id!==expectedStyles[i]+uid?'id':n.getAttribute('class')!=='AdskeeperC'+key.slot?'class':
+          n.getAttribute('type')!=='text/css'?'type':n.getClientRects().length!==0?'rect':
+          getComputedStyle(n).display!=='none'?'display':null;
+        if(issue)return {reason:'shadow_metadata',metadataDetail:'style'+i+'_'+issue};
+      }
+      return {reason:'shadow_metadata',...(diagnostic?{metadataDetail:'changed'}:{})};
+    }
     // Only the observed vendor metadata, with exact host/path and bounded
     // single numeric cache-buster. No resource fetch or script execution.
     if(vendorScript.tagName!=='SCRIPT'||!onlyAttrs(vendorScript,['src','type','charset','async'])||
        vendorScript.getAttribute('type')!=='text/javascript'||vendorScript.getAttribute('charset')!=='utf-8'||
        !vendorScript.hasAttribute('async')||!/^https:\/\/cm\.adskeeper\.com\/i\.js\?cbuster=[0-9]{1,22}$/.test(vendorScript.getAttribute('src')||'')||
-       !onlyWhitespace(vendorScript)||!notRendered(vendorScript))return {reason:'shadow_metadata'};
+       !onlyWhitespace(vendorScript)||!notRendered(vendorScript)){
+      if(diagnostic){
+        const n=vendorScript,src=n.getAttribute('src')||'',prefix='https://cm.adskeeper.com/',route=prefix+'i.js?';
+        const sourceIssue=()=>{
+          if(!src.startsWith('https://'))return 'script_source_scheme';
+          if(!src.startsWith(prefix))return 'script_source_host';
+          if(!src.startsWith(route))return 'script_source_path';
+          // Only a finite label crosses to the native diagnostic. Bound
+          // this diagnostic inspection, never disclose a token or exact length.
+          if(src.length>route.length+128)return 'script_source_length';
+          const query=src.slice(route.length);
+          if(!/^cbuster=[0-9]+$/.test(query))return 'script_source_query';
+          if(query.length>8+22)return 'script_source_digits_over';
+          return null;
+        };
+        const issue=n.tagName!=='SCRIPT'?'script_tag':!onlyAttrs(n,['src','type','charset','async'])?'script_attrs':
+          n.getAttribute('type')!=='text/javascript'?'script_type':n.getAttribute('charset')!=='utf-8'?'script_charset':
+          !n.hasAttribute('async')?'script_async':sourceIssue()||
+          (!onlyWhitespace(n)?'script_text':n.getClientRects().length!==0?'script_rect':getComputedStyle(n).display!=='none'?'script_display':null);
+        return {reason:'shadow_metadata',metadataDetail:issue||'changed'};
+      }
+      return {reason:'shadow_metadata'};
+    }
     if(contents.tagName!=='DIV'||!neutral(contents)||contents.children.length!==1)return {reason:'shadow_topology'};
     const group=contents.children[0];
     if(group.tagName!=='DIV'||!group.classList.contains('mgbox')||group.getAttribute('data-template-type')!=='container'||group.children.length!==2)return {reason:'shadow_topology'};
@@ -441,8 +474,10 @@ function cosmeticPanel(expected, stateKey, command, requested) {
           protection:protection(p,p!==document.body&&['fixed','sticky'].includes(pos))});
         if(p===document.body)break;
       }
+      const shadow=kind==='widget'?shadowProof(n,true):null;
       return {marker:kind,tag:tag(n),position:position(n),geometry:geometry(n),reject:reason(n),
-        protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable',manualWrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n,true)):'not_applicable',shadowWrapper:kind==='widget'?shadowGeometry(shadowProof(n)):'not_applicable'};
+        protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable',manualWrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n,true)):'not_applicable',
+        shadowWrapper:shadow?shadowGeometry(shadow):'not_applicable',shadowMetadata:shadow?.metadataDetail||'not_applicable'};
     });
     return {status:'diagnostic',loader:loaderState,count:all.length,truncated:all.length>rows.length,rows};
   }
