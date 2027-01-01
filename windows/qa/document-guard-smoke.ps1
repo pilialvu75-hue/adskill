@@ -160,6 +160,15 @@ try {
         $hits -ccontains 'DEST /partial-frame') {
         throw 'Unexpected partial document or blocked child wire receipts'
     }
+    foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED',
+        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1) {
+        throw 'Unexpected reading wire receipts'
+    }
     $expectedIndexUiMarkers=@(
         'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET',
         'NEXUS_UI_INDEX_FALSE_CONSENT_NO_GET',

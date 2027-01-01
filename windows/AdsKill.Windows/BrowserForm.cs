@@ -32,7 +32,7 @@ internal sealed class BrowserForm : Form
     private bool _ready;
     private string? _recentClosedPage;
 
-    internal BrowserForm(string? selectedPage = null)
+    internal BrowserForm(string? selectedPage = null,string? progressAnchor=null)
     {
         if (HostsElevation.IsElevated())
             throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
@@ -90,7 +90,7 @@ internal sealed class BrowserForm : Form
         _nexus.Click += (_, _) => OpenNexus();
         FormClosed += (_, _) => { _browserMenu.Dispose(); _nexusGroup.Clear(); _nexusIds.Clear(); };
         _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
-        AddTab(selectedPage);
+        AddTab(selectedPage,progressAnchor:progressAnchor);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
     }
 
@@ -100,20 +100,20 @@ internal sealed class BrowserForm : Form
         _browserMenu.Show(_menuButton, new Point(0, _menuButton.Height));
     }
 
-    private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
+    private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
         _nexusIds.Add(page, checked(++_nextNexusId));
-        MountTab(page, savedPage, confirmedExternal, publicFile);
+        MountTab(page, savedPage, confirmedExternal, publicFile,progressAnchor);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
         ActivateTab();
     }
 
-    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
+    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
-        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile) { Dock = DockStyle.Fill };
+        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile,progressAnchor) { Dock = DockStyle.Fill };
         browser.OpenConfirmedPage += target => {
             if (_tabs.SelectedTab != page || page.IsDisposed || IsDisposed || Disposing) return;
             if (_tabs.TabCount >= MaxTabs) {
@@ -288,7 +288,7 @@ internal sealed class BrowserForm : Form
             MessageBox.Show(this, "Chiudi una scheda per aprire il preferito.");
             return;
         }
-        AddTab(page);
+        AddTab(page,progressAnchor:settings.PendingSavedProgressAnchor);
     }
 
     private void CloseTab()
@@ -385,6 +385,8 @@ internal sealed partial class BrowserTab : UserControl
     private object _nexusRecipientOriginEpoch=new();
     internal object NexusRecipientOriginEpoch=>_nexusRecipientOriginEpoch;
     private string? _selectedPage;
+    private string? _selectedProgressAnchor;
+    private FavoriteProgress.Session? _reading;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
@@ -430,12 +432,13 @@ internal sealed partial class BrowserTab : UserControl
     internal event Action? NewTabRequested;
     internal void SetNewTabAvailable(bool available) => _newTab.Enabled = available;
 
-    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null)
+    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         _publicFileRequest=publicFile;
         _selectedPage = confirmedExternal
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
             : SavedSites.Page(selectedPage);
+        _selectedProgressAnchor = !confirmedExternal && publicFile is null ? progressAnchor : null;
         var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 7, RowCount = 1 };
         for (int i = 0; i < 7; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
@@ -492,6 +495,7 @@ internal sealed partial class BrowserTab : UserControl
         };
         VisibleChanged += (_, _) => {
             if (!Visible) {
+                StopReading();
                 _externalOffer = null;
                 _redirectNavigation.Reset();
                 if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);
@@ -638,6 +642,7 @@ internal sealed partial class BrowserTab : UserControl
                     if (report) _status.Text = denial;
                 }
                 if (e.Cancel) {
+                    StopReading();
                     if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
                         _completedDocument is { } page && HasApprovedDocument(core) &&
@@ -650,6 +655,16 @@ internal sealed partial class BrowserTab : UserControl
                     }
                     return;
                 }
+                // Bind opted-in local reading progress before clearing the
+                // old exact native full-document receipt. No arbitrary search,
+                // renderer route, redirect or background target is tracked.
+                if (!IsPublicAuditTab && _reading is {} reading &&
+                    !reading.Begin(e.NavigationId,
+                        string.Equals(_completedDocument,_address.Text,StringComparison.Ordinal)&&
+                            string.Equals(_completedDocument,core.Source,StringComparison.Ordinal)?_completedDocument:null,
+                        e.Uri,e.IsUserInitiated,e.IsRedirected,
+                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
+                    StopReading();
                 // An actual permitted navigation invalidates the source, not a
                 // denied attempt that leaves the previous document visible.
                 _addressDisplay.BeginDocument();
@@ -687,6 +702,14 @@ internal sealed partial class BrowserTab : UserControl
                 if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
                     BrowserAddress.Origin(document!) == _approvedOrigin) {
                     if (IsPublicAuditTab) _publicResponse.NoteAllowed(_gitHubFileCandidate);
+                    else if (_reading is {} reading && e.ResourceContext==CoreWebView2WebResourceContext.Document) {
+                        try {
+                            reading.DocumentRequest(e.Request.Uri,e.Request.Method,
+                                e.RequestedSourceKind==CoreWebView2WebResourceRequestSourceKinds.Document);
+                        } catch(Exception ex) when(ex is System.Runtime.InteropServices.COMException or NotImplementedException or InvalidOperationException) {
+                            StopReading();
+                        }
+                    }
                     return;
                 }
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
@@ -725,6 +748,7 @@ internal sealed partial class BrowserTab : UserControl
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
+                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading();
                     _completedDocument = null;
                     _gitHubFileDocument = null;
                     _externalOffer = null;
@@ -747,8 +771,14 @@ internal sealed partial class BrowserTab : UserControl
             // result can restore local chrome only when both events matched
             // the same allowed top-level navigation, not a loaded frame.
             if (!IsPublicAuditTab) {
-                core.ContentLoading += (_, e) => _normalDocument.ContentLoading(e.NavigationId,core.Source,_approvedOrigin,e.IsErrorPage);
-                core.DOMContentLoaded += (_, e) => _normalDocument.DomLoaded(e.NavigationId,core.Source,_approvedOrigin);
+                core.ContentLoading += (_, e) => {
+                    _normalDocument.ContentLoading(e.NavigationId,core.Source,_approvedOrigin,e.IsErrorPage);
+                    _reading?.Content(e.NavigationId,core.Source,e.IsErrorPage);
+                };
+                core.DOMContentLoaded += (_, e) => {
+                    _normalDocument.DomLoaded(e.NavigationId,core.Source,_approvedOrigin);
+                    _reading?.Dom(e.NavigationId,core.Source);
+                };
             }
             core.NavigationCompleted += (_, e) => {
                 var message = _navigationStatus.Complete(e.NavigationId, e.IsSuccess, e.WebErrorStatus.ToString());
@@ -809,6 +839,11 @@ internal sealed partial class BrowserTab : UserControl
                     var exact=_gitHubFileDocument is { } completed && completed.Request==pinned &&
                         completed.NavigationId==e.NavigationId && IsCurrentGitHubFile(completed);
                     if (!capture.NavigationCompleted(pinned,exact)) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.CompletionIdentity);
+                }
+                if (!IsPublicAuditTab && _reading is {} activeReading) {
+                    activeReading.Complete(e.NavigationId,core.Source,
+                        normalEvidence==BrowserNormalDocument.Evidence.FullHttp &&
+                        string.Equals(_completedDocument,core.Source,StringComparison.Ordinal),Visible);
                 }
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
@@ -924,6 +959,10 @@ internal sealed partial class BrowserTab : UserControl
             try {
                 var store = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt"));
                 bool saved = store.Read().Contains(page, StringComparer.Ordinal);
+            if(!saved&&FavoriteProgress.Supported(page)) {
+                try {saved=ProgressStore().AnchorFor(page) is not null;}
+                catch(IOException){}catch(UnauthorizedAccessException){}
+            }
                 _favorite.Text = saved ? "★" : "☆";
                 _favorite.AccessibleName = saved ? "Gestisci pagina nei preferiti" : "Salva nei preferiti";
                 _favorite.AccessibleDescription = saved ? "Pagina salvata: apri il gestore dei preferiti" : "Salva la pagina HTTPS corrente";
@@ -945,7 +984,22 @@ internal sealed partial class BrowserTab : UserControl
     {
         if (!Visible || !_favorite.Enabled || FavoriteCandidate() is not { } page) return;
         using var dialog = new SavedSitesDialog(page);
-        dialog.ShowDialog(this);
+        var choice=dialog.ShowDialog(this);
+        if(choice==DialogResult.OK&&dialog.SelectedPage is {} destination) {
+            OpenReadingBookmark(destination,dialog.SelectedProgressAnchor);
+            return;
+        }
+        if(dialog.ActivatedCurrentAnchor is {} anchor) {
+            StopReading();
+            try {
+                var store=ProgressStore();
+                if(store.Get(anchor) is {} state) {
+                    var reading=new FavoriteProgress.Session(store,state);
+                    if(reading.AttachExplicitCurrent(page,
+                        string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
         RefreshFavorite();
     }
 
@@ -970,8 +1024,11 @@ internal sealed partial class BrowserTab : UserControl
             };
             tile.Click += (_, _) => {
                 if (!_isBlank || !_open.Enabled || !Visible) return;
-                _address.Text = page;
-                OpenAddress();
+                string destination=page;string? anchor=null;
+                try {
+                    if(ProgressStore().Get(page) is {} state){destination=state.Last;anchor=state.Original;}
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+                OpenReadingBookmark(destination,anchor);
             };
             _shortcuts.Controls.Add(tile);
         }
@@ -983,8 +1040,25 @@ internal sealed partial class BrowserTab : UserControl
     {
         if (IsPublicAuditTab || !Visible || !_open.Enabled || _selectedPage is not { } page) return;
         _selectedPage = null;
-        _address.Text = page;
-        OpenAddress();
+        var anchor=_selectedProgressAnchor;_selectedProgressAnchor=null;
+        OpenReadingBookmark(page,anchor);
+    }
+
+    private static FavoriteProgress.Store ProgressStore()=>new(
+        WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-progress-v1.json"));
+    private void StopReading(){_reading?.Revoke();_reading=null;}
+    private void OpenReadingBookmark(string page,string? anchor)
+    {
+        StopReading();
+        if(anchor is not null&&!IsPublicAuditTab)try {
+            var store=ProgressStore();
+            if(store.Get(anchor) is {} state&&state.Last==page)_reading=new(store,state);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        // A stale resume never obtains either a reading lease or a silent
+        // fallback navigation. The owner can choose the original explicitly.
+        if(anchor is not null&&_reading is null){_status.Text="Avanzamento cambiato. Riapri i siti salvati.";return;}
+        _address.Text=page;
+        OpenAddress(readingStart:_reading is not null);
     }
 
     private void UpdatePageTitle(CoreWebView2 core)
@@ -1019,8 +1093,10 @@ internal sealed partial class BrowserTab : UserControl
 
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        // This is a child-frame event only. Keep the existing network guard
-        // but do not report the frame's rejection as a main-page failure.
+        // A same-target child request is ambiguous for the opt-in GET receipt.
+        _reading?.Child(e.Uri);
+        // Keep the existing network guard but do not report the frame's
+        // rejection as a main-page failure.
         if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is not null)
             e.Cancel = true;
     }
@@ -1132,13 +1208,14 @@ internal sealed partial class BrowserTab : UserControl
         TitleChanged?.Invoke("Audit pubblico da confermare");
     }
 
-    private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false)
+    private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false,bool readingStart=false)
     {
         if (IsPublicAuditTab && (!publicAuditStart || _publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicNavigationSent ||
             _publicFileRequest?.ApiUrl!=_address.Text)) return;
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
+        if(!readingStart)StopReading();
         _completedDocument = null;
         _externalOffer = null;
         _reopenCandidate = null;

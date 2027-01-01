@@ -196,6 +196,18 @@ fourth.addEventListener('click', event => {
             html = """<!doctype html><title>Fixture chapter</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <p>Approved document visible</p><a href="/handoff">Fixture ordinary handoff</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-954/":
+            html = """<!doctype html><title>Synthetic chapter 954</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="/manga/demon-magic-emperor01/chapter-955/">Fixture capitolo successivo</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-955/":
+            html = """<!doctype html><title>Synthetic chapter 955</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="/manga/demon-magic-emperor01/chapter-956/">Fixture capitolo non disponibile</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-956/":
+            print("READING_ERROR_956",flush=True)
+            self.send_error(503)
+            return
         elif host == "example.net" and self.path == "/partial-main":
             # Genuine successful main response and parsed DOM, then stop
             # while a slow image is pending; a late cross-origin child is
