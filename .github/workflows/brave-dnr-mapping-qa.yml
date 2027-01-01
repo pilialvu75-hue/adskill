@@ -1,0 +1,63 @@
+name: Brave DNR scoped mapping one-shot offline audit
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-dnr-mapping-qa/**'
+      - '.github/workflows/brave-dnr-mapping-qa.yml'
+permissions:
+  contents: read
+jobs:
+  mapping-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pinned dependency prefetch
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          rustup toolchain install 1.100.1 --profile minimal
+          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
+          cargo +1.100.1 fetch --locked
+      - name: Original synthetic oracle proof before public pin request
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          cp ../brave-dnr-mapping-qa/audit.rs src/bin/dnr_mapping_audit.rs
+          trap 'rm -f src/bin/dnr_mapping_audit.rs' EXIT
+          cargo +1.100.1 build --locked --offline --release --bin dnr_mapping_audit
+          (ulimit -v 262144; timeout 30s target/release/dnr_mapping_audit --fixture-only)
+          git diff --exit-code -- Cargo.lock
+      - name: One exact pinned public GET after synthetic success
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-list-source-qa
+          printf '%s  brave-adblock-lists-MPL-2.0.txt\n' 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5 | sha256sum -c
+          ulimit -v 262144
+          timeout 30s python3 -B - <<'PY'
+          import os,pathlib,time
+          from source_probe import fetch,LIVE_PIN
+          c,status=fetch(LIVE_PIN,int(time.time()))
+          assert status=="fresh_200"
+          pathlib.Path(os.environ["RUNNER_TEMP"],"brave-dnr-mapping-pin.txt").write_bytes(c.body)
+          print("DNR_MAPPING_VERIFIED_PIN",len(c.body),c.receipt.digest)
+          PY
+      - name: Exact pin scoped offline audit with full upstream oracle
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          trap 'rm -f "$RUNNER_TEMP/brave-dnr-mapping-pin.txt"' EXIT
+          printf '%s  %s\n' 23319535d351cfa85493cbd9a14b92864f12b593dc41bebfc092f072f169d661 "$RUNNER_TEMP/brave-dnr-mapping-pin.txt" | sha256sum -c
+          (ulimit -v 262144; timeout 30s target/release/dnr_mapping_audit --reviewed-pin "$RUNNER_TEMP/brave-dnr-mapping-pin.txt")
+          git diff --exit-code -- Cargo.lock
+      - name: Always remove raw public input (no artifacts)
+        if: always()
+        run: rm -f "$RUNNER_TEMP/brave-dnr-mapping-pin.txt"
