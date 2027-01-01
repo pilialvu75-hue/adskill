@@ -26,7 +26,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $core=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-filter-core'
           Set-Location $core
+          $blob=(git rev-parse HEAD:prototypes/brave-filter-core/Cargo.lock).Trim()
+          if ($LASTEXITCODE -or $blob -cne '68973b5e977bb16183ad446b5904553b3f299b0f') {throw 'Exact reviewed Git blob mismatch'}
           $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "LOCK_WORKTREE_SHA $sha"
+          if ($sha -ceq '2a3a554d40521fd97b70bb4ef7b2190800827ec74c3e49ec614dc204452c294c') {
+            # Git Windows checkout converted the exact reviewed ASCII lock from LF to CRLF.
+            # Only this independently calculated alternate byte digest is admissible.
+            $path=(Resolve-Path Cargo.lock).Path
+            $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+            [IO.File]::WriteAllBytes($path,[Text.Encoding]::ASCII.GetBytes($text.Replace("`r`n","`n")))
+            $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "LOCK_CRLF_NORMALIZED $sha"
+          }
           if ($sha -cne 'b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d') {throw 'Exact reviewed lock mismatch'}
           cargo +1.100.1 fetch --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -94,12 +106,14 @@ jobs:
           set -euo pipefail
           core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
           lab="$GITHUB_WORKSPACE/prototypes/brave-filter-abi-qa"
-          ndk="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/28.2.13676358"
+          ndk="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           if [[ ! -x "$bin/aarch64-linux-android29-clang" ]]; then
-            echo "ANDROID_ARM64_BLOCKED: pinned preinstalled NDK 28.2.13676358 unavailable; no large download."
+            echo "ANDROID_ARM64_BLOCKED: pinned preinstalled NDK 27.3.13750724 unavailable; no large download."
             exit 1
           fi
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*27\.3\.13750724[[:space:]]*$' "$ndk/source.properties"
+          echo 'ANDROID_ARM64_LAB_NDK 27.3.13750724 (not application NDK 28.2.13676358)'
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android29-clang"
           cd "$core"
           cargo +1.100.1 build --locked --offline --release --lib --target aarch64-linux-android

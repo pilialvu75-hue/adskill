@@ -1,7 +1,7 @@
 """Review-only file receipts for the exact Cargo dependency graph.
 No binary distribution, no license inference from filenames; record declaration
 and actual packaged notice/license texts, flag missing material."""
-import hashlib,json,pathlib,re,shutil,sys
+import hashlib,json,pathlib,re,sys
 
 metadata=pathlib.Path(sys.argv[1])
 output=pathlib.Path(sys.argv[2])
@@ -45,7 +45,14 @@ for p in sorted(packages,key=lambda x:(x["name"],x["version"])):
         dest.parent.mkdir(parents=True,exist_ok=True)
         dest.write_bytes(text)
         reviewed.append({"file":rel,"bytes":size,"sha256":hashlib.sha256(text).hexdigest()})
-    receipt={"name":p["name"],"version":p["version"],"source":p["source"],
+    vcs={}
+    vcs_file=root/".cargo_vcs_info.json"
+    if vcs_file.is_file() and vcs_file.stat().st_size<=4096:
+        raw=json.loads(vcs_file.read_text(encoding="utf-8"))
+        sha=raw.get("git",{}).get("sha1","")
+        if re.fullmatch(r"[a-f0-9]{40}",sha):
+            vcs={"commit":sha,"path_in_vcs":raw.get("path_in_vcs",""),"dirty":raw.get("git",{}).get("dirty",False)}
+    receipt={"name":p["name"],"version":p["version"],"source":p["source"],"repository":p.get("repository"),"vcs":vcs,
              "declared":p["license"],"declared_file":declared_file,"files":reviewed}
     receipts.append(receipt)
     print("LICENSE_RECEIPT",json.dumps(receipt,separators=(",",":")))
