@@ -293,7 +293,7 @@ Add-Type -TypeDefinition $native
     }
     Expect-Count 'Schede: 1/8'
     $null = Tab-Item 'Example Domain'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     Expect-Count 'Schede: 2/8'
     Expect-Blank
     Select-Tab 'Example Domain'

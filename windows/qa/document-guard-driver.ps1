@@ -246,9 +246,10 @@ Add-Type -TypeDefinition $native
         $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') } 'closed trusted TLS navigation'
     }
     function No-Star([string]$stage) {
-        if ([SavedSitesSmoke]::Child($browser,'BUTTON','☆') -ne [IntPtr]::Zero -or
+        $star = [SavedSitesSmoke]::Child($browser,'BUTTON','☆')
+        if ($star -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Enabled($star) -or
             [SavedSitesSmoke]::Child($browser,'BUTTON','★') -ne [IntPtr]::Zero) {
-            throw ('Unexpected favorite control: ' + $stage)
+            throw ('Ineligible favorite must be visible but empty and disabled: ' + $stage)
         }
     }
     No-Star 'initial home'
@@ -262,20 +263,20 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [bool]((Test-Path $favoritesFile) -and
         (Get-Content $favoritesFile) -ceq 'https://example.net/landing') } 'exact favorite saved'
     if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing save dialog failed' }
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'favorite now appears filled'
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'favorite now appears filled'
     Invoke-Ui $browser '★'
     $favoriteDialog = Window 'Siti salvati'
     Invoke-Ui $favoriteDialog 'Salva sito'
     if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing management dialog failed' }
     if (@(Get-Content $favoritesFile).Count -ne 1) { throw 'Favorite was duplicated' }
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
         [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') -ne [IntPtr]::Zero
     } 'new tab home is foreground'
     No-Star 'new blank tab'
     Invoke-Ui $browser 'Chiudi scheda'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'saved page remains marked when reselected'
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'saved page remains marked when reselected'
     Set-Url $browser 'fixture navigation'
     No-Star 'unsent address on an existing favorite'
     Mark 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK'
@@ -295,7 +296,7 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '‹'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'Back restored the synthetic results'
     Mark 'ENTER_SEARCH_RESULT_AND_BACK'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
         [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
@@ -554,7 +555,7 @@ Add-Type -TypeDefinition $native
     # Native address editing must survive a genuinely late NavigationCompleted.
     # A fresh tab has never yet reached "Pagina HTTPS"; its status proves
     # completion rather than simply seeing a buffered or partially loaded page.
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
         $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
@@ -590,7 +591,7 @@ Add-Type -TypeDefinition $native
         @((Get-Content (Join-Path $Root 'fixture.log')) |
           Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -eq 1
     } 'one explicitly submitted next document'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'exact next document eligible after successful navigation'
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'exact next document eligible after successful navigation'
     Mark 'PRESERVED_DRAFT_EXPLICIT_SUBMIT'
     # Real packaged WebView2 same-document history changes: a normal pointer
     # click, browser-owned URL, visible DOM marker, no document fetch.
@@ -607,7 +608,7 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://example.net/spa-start'
     Submit-Address
     Expect-Document 'https://example.net/spa-start' 'SPA initial TLS document committed'
-    $null=Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'SPA initial document eligible'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'SPA initial document eligible'
     $spaTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'SPA native tab control'
     $spaTabCount=[SavedSitesSmoke]::TabCount($spaTabs)
     if ($spaTabCount -lt 1) { throw 'SPA tab count unavailable' }
@@ -701,7 +702,7 @@ Add-Type -TypeDefinition $native
         @((Get-Content (Join-Path $Root 'fixture.log')) |
           Where-Object { $_ -ceq 'APPROVED /spa-draft' }).Count -eq 1
     } 'one explicitly submitted SPA draft'
-    $null=Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'SPA draft eligible only after full completion'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'SPA draft eligible only after full completion'
     Mark 'SPA_DRAFT_EXPLICIT_SUBMIT'
     # Closed TLS fixture: prove the ordinary persistent profile sends its
     # synthetic cookie, whereas the explicitly isolated public-file tab cannot.
@@ -1349,7 +1350,7 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'Nexus close before replacing test tab'
     Invoke-Ui $browser 'Chiudi scheda'
     $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 1} 'isolated source closed before inventory'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 2 -and
         [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero} 'new normal source initialized'
     Invoke-Ui $browser 'Nexus'

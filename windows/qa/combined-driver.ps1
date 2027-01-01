@@ -50,6 +50,21 @@ public static class SavedSitesSmoke {
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    public static bool Resize(IntPtr h,int width,int height) { return SetWindowPos(h,IntPtr.Zero,0,0,width,height,0x0016); }
+    public static bool AddressLayout(IntPtr edit,IntPtr clear,IntPtr star,IntPtr plus) {
+        if(edit==IntPtr.Zero||clear==IntPtr.Zero||star==IntPtr.Zero||plus==IntPtr.Zero) return false;
+        var field=GetParent(edit);
+        var bar=GetParent(field);
+        if(field!=GetParent(clear)||bar!=GetParent(star)||bar!=GetParent(plus)) return false;
+        Rect e,c,f,b,s,p;
+        if(!GetWindowRect(edit,out e)||!GetWindowRect(clear,out c)||!GetWindowRect(field,out f)||
+            !GetWindowRect(bar,out b)||!GetWindowRect(star,out s)||!GetWindowRect(plus,out p)) return false;
+        return e.Left>=f.Left && c.Right<=f.Right && e.Right<=c.Left &&
+            e.Right-e.Left>=75 && s.Left>=f.Right && p.Left>s.Left && p.Right<=b.Right &&
+            p.Right-p.Left<=50 && s.Top>=b.Top && c.Top>=f.Top && c.Bottom<=f.Bottom;
+    }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")] private static extern IntPtr GetRect(IntPtr h,uint msg,UIntPtr w,ref Rect rect,uint flags,uint ms,out UIntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")] private static extern IntPtr ItemText(IntPtr h,uint msg,UIntPtr w,StringBuilder text,uint flags,uint ms,out UIntPtr result);
@@ -239,7 +254,25 @@ Add-Type -TypeDefinition $native
     $p = Start-Process -FilePath $exe -PassThru
     # Full native Nexus interaction, with blank synthetic tabs only.
     $browser = Window 'ADS Kill — Navigazione HTTPS'
-    Invoke-Ui $browser 'Nuova scheda'
+    # Exercise the actual compact toolbar at the supported minimum width.
+    if (![SavedSitesSmoke]::Resize($browser,560,420)) { throw 'Cannot resize test browser' }
+    $edit = Wait-Until { [SavedSitesSmoke]::Child($browser,'EDIT','') } 'native address field'
+    $clear = Named-Control $browser 'Cancella indirizzo'
+    $star = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'visible empty favorite'
+    $plus = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','+') } 'compact new tab'
+    $plusNode=[System.Windows.Automation.AutomationElement]::FromHandle($plus)
+    if ($plusNode.Current.Name -cne 'Nuova scheda') { throw 'New tab button lost its accessible name' }
+    if (!$plusNode.Current.IsKeyboardFocusable) { throw 'New tab button is not keyboard focusable' }
+    if ([SavedSitesSmoke]::Enabled($star)) { throw 'Empty home must not be a favorite candidate' }
+    if ([SavedSitesSmoke]::Child($browser,'BUTTON','Nuova scheda') -ne [IntPtr]::Zero) { throw 'Old textual new tab button remains' }
+    $null=Wait-Until { [SavedSitesSmoke]::AddressLayout($edit,$clear,$star,$plus) } 'compact address chrome remains in bounds'
+    if (![SavedSitesSmoke]::SetText($edit,'https://example.net/read/1')) { throw 'Cannot enter synthetic address' }
+    if ([SavedSitesSmoke]::Enabled($star)) { throw 'Typed but unvisited URL became favorite eligible' }
+    Invoke-Ui $browser '×'
+    $null=Wait-Until { [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star) } 'in-field clear empties draft without favoriting it'
+    Mark 'NATIVE_COMPACT_ADDRESS_CHROME'
+    if (![SavedSitesSmoke]::Resize($browser,1050,750)) { throw 'Cannot restore test browser' }
+    Invoke-Ui $browser '+'
     $tabsNative = Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native browser tab control'
     $null = Wait-Until { [SavedSitesSmoke]::TabIndex($tabsNative) -eq 1 } 'second blank native tab'
     Invoke-Ui $browser 'Nexus'
@@ -372,7 +405,7 @@ Add-Type -TypeDefinition $native
         $text.StartsWith('AIVEXUS-NEXUS DISCUSSION v1') -and $text.Contains('gallina')
     } 'common ordinary-question preview'
     Mark 'DISCUSSION_GENERAL_QUESTION_PREVIEW'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null=Wait-Until { [SavedSitesSmoke]::TabIndex($tabsNative) -eq 2 } 'new ordinary tab with discussion open'
     Invoke-Ui $browser 'Nexus'
     $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Nexus · discussione di gruppo') -eq $discussion } 'same discussion reactivated'

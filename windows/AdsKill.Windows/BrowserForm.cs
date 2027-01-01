@@ -10,7 +10,6 @@ internal sealed class BrowserForm : Form
         Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
     };
     private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
-    private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
     private readonly Button _reopen = new() {
         Text = "↶", AccessibleName = "Riapri ultima scheda",
@@ -38,7 +37,6 @@ internal sealed class BrowserForm : Form
         MinimumSize = new(560, 340);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
         actions.Controls.Add(_homeButton);
-        actions.Controls.Add(_new);
         actions.Controls.Add(_close);
         actions.Controls.Add(_reopen);
         actions.Controls.Add(_nexus);
@@ -47,7 +45,6 @@ internal sealed class BrowserForm : Form
         Controls.Add(_tabs);
         Controls.Add(actions);
         _homeButton.Click += (_, _) => ShowHome();
-        _new.Click += (_, _) => AddTab();
         _close.Click += (_, _) => CloseTab();
         _reopen.Click += (_, _) => ReopenTab();
         _settings.Click += (_, _) => OpenSettings();
@@ -79,6 +76,9 @@ internal sealed class BrowserForm : Form
                 return;
             }
             AddTab(target, confirmedExternal: true);
+        };
+        browser.NewTabRequested += () => {
+            if (_tabs.SelectedTab == page && !page.IsDisposed) AddTab();
         };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
@@ -271,7 +271,9 @@ internal sealed class BrowserForm : Form
     {
         _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
         _count.AccessibleName = _count.Text;
-        _new.Enabled = _tabs.TabCount < MaxTabs;
+        foreach (var tabPage in _tabs.TabPages.Cast<TabPage>())
+            if (tabPage.Controls.Count > 0 && tabPage.Controls[0] is BrowserTab tab)
+                tab.SetNewTabAvailable(_tabs.TabCount < MaxTabs);
         _close.Enabled = _tabs.TabCount != 0;
         _reopen.Enabled = _tabs.TabCount < MaxTabs && _recentClosedPage is not null;
         if (_ready && _tabs.SelectedTab is { Controls.Count: > 0 } page && page.Controls[0] is BrowserTab browser) browser.Activate();
@@ -304,12 +306,19 @@ internal sealed class BrowserTab : UserControl
     private bool _applyingNavigatedAddress;
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _favorite = new() {
-        Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
-        AutoSize = true, MinimumSize = new(32, 0)
+        Text = "☆", AccessibleName = "Salva nei preferiti", Enabled = false, TabStop = false,
+        AccessibleDescription = "Disponibile dopo il caricamento di una pagina HTTPS salvabile",
+        Width = 32, Dock = DockStyle.Fill
     };
     private string? _favoriteDocument;
     private readonly Button _clear = new() {
-        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
+        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false,
+        Width = 28, Dock = DockStyle.Fill, Margin = Padding.Empty,
+        FlatStyle = FlatStyle.Flat
+    };
+    private readonly Button _newTab = new() {
+        Text = "+", AccessibleName = "Nuova scheda", AccessibleDescription = "Apri una nuova scheda (Ctrl+T)",
+        Width = 32, Dock = DockStyle.Fill
     };
     private readonly FlowLayoutPanel _home = new() {
         Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
@@ -368,6 +377,8 @@ internal sealed class BrowserTab : UserControl
     }
     internal event Action<string>? TitleChanged;
     internal event Action<string>? OpenConfirmedPage;
+    internal event Action? NewTabRequested;
+    internal void SetNewTabAvailable(bool available) => _newTab.Enabled = available;
 
     internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null)
     {
@@ -381,10 +392,26 @@ internal sealed class BrowserTab : UserControl
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
         bar.Controls.Add(_reload, 2, 0);
-        bar.Controls.Add(_address, 3, 0);
-        bar.Controls.Add(_clear, 4, 0);
-        bar.Controls.Add(_favorite, 5, 0);
-        bar.Controls.Add(_open, 6, 0);
+        // One bordered field: the text and clear affordance share a native container.
+        var addressBox = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(3), Padding = Padding.Empty
+        };
+        addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+        addressBox.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _address.BorderStyle = BorderStyle.None;
+        _address.Dock = DockStyle.None;
+        _address.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _address.Margin = new Padding(6, 0, 3, 0);
+        _clear.FlatAppearance.BorderSize = 0;
+        addressBox.Controls.Add(_address, 0, 0);
+        addressBox.Controls.Add(_clear, 1, 0);
+        bar.Controls.Add(addressBox, 3, 0);
+        bar.Controls.Add(_favorite, 4, 0);
+        bar.Controls.Add(_open, 5, 0);
+        bar.Controls.Add(_newTab, 6, 0);
         var content = new Panel { Dock = DockStyle.Fill };
         var headline = new Label { Text = "ADS Kill", AutoSize = true, Margin = new(3, 3, 3, 4) };
         headline.Font = new Font(Font.FontFamily, 21, FontStyle.Bold);
@@ -400,6 +427,7 @@ internal sealed class BrowserTab : UserControl
         content.Controls.Add(_home);
         _home.BringToFront();
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
+        _newTab.Click += (_, _) => NewTabRequested?.Invoke();
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
@@ -425,6 +453,7 @@ internal sealed class BrowserTab : UserControl
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
+            _favorite.Visible = false;
             _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
             Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);ReleasePublicProfile();};
         }
@@ -813,17 +842,24 @@ internal sealed class BrowserTab : UserControl
                 bool saved = store.Read().Contains(page, StringComparer.Ordinal);
                 _favorite.Text = saved ? "★" : "☆";
                 _favorite.AccessibleName = saved ? "Gestisci pagina nei preferiti" : "Salva nei preferiti";
+                _favorite.AccessibleDescription = saved ? "Pagina salvata: apri il gestore dei preferiti" : "Salva la pagina HTTPS corrente";
                 available = true;
             } catch (IOException) {
                 // Storage unavailable: never imply the page is or is not saved.
             } catch (UnauthorizedAccessException) { }
         }
-        _favorite.TabStop = _favorite.Visible = available;
+        if (!available) {
+            _favorite.Text = "☆";
+            _favorite.AccessibleName = "Salva nei preferiti";
+            _favorite.AccessibleDescription = "Disponibile dopo il caricamento di una pagina HTTPS salvabile";
+        }
+        _favorite.Visible = !IsPublicAuditTab;
+        _favorite.Enabled = _favorite.TabStop = available;
     }
 
     private void OpenFavorite()
     {
-        if (!Visible || !_favorite.Visible || FavoriteCandidate() is not { } page) return;
+        if (!Visible || !_favorite.Enabled || FavoriteCandidate() is not { } page) return;
         using var dialog = new SavedSitesDialog(page);
         dialog.ShowDialog(this);
         RefreshFavorite();
