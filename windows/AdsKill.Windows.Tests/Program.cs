@@ -7,6 +7,10 @@ static void Verify(bool ok, string reason)
     Console.WriteLine("PASS: " + reason);
 }
 
+if(args.Length>0) {FavoriteCatalogRaceTests.Worker(args);return;}
+
+BrowserChromePaletteTests.Run(Verify);
+
 string original = "# original entry\r\n127.0.0.1 localhost\r\n";
 string protectedHosts = HostsSections.Enable(original);
 Verify(HostsSections.IsEnabled(protectedHosts), "enable protection");
@@ -127,7 +131,11 @@ Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta24+next") == "0.2.3 beta 2
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta25+next") == "0.2.3 beta 25",
     "installed beta25 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta26+next") == "0.2.3 beta 26",
-    "candidate beta26 visible version matches assembly");
+    "installed beta26 visible version matches assembly");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta27+next") == "0.2.3 beta 27",
+    "installed beta27 visible version matches assembly");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta28+next") == "0.2.3 beta 28",
+    "candidate beta28 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3") == "0.2.3",
     "stable product label does not claim a beta");
 Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
@@ -136,7 +144,11 @@ Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta26"), "ignore current beta26");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta28"), "ignore current beta28");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta27"), "never downgrade to beta27");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta28", "adskill-windows-v0.2.3-beta27"), "installed beta27 discovers candidate beta28");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta26"), "never downgrade to beta26");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta27", "adskill-windows-v0.2.3-beta26"), "installed beta26 discovers candidate beta27");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta25"), "never downgrade to beta25");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta26", "adskill-windows-v0.2.3-beta25"), "installed beta25 discovers candidate beta26");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta24"), "never downgrade to beta24");
@@ -189,17 +201,17 @@ Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
 Verify(GithubReleaseUpdater.GetSetupReleasePage()?.AbsoluteUri ==
-    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta26",
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta28",
     "Setup opens the official release for the installed version even without an update");
-Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta27")?.AbsoluteUri ==
-    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta27",
+Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta29")?.AbsoluteUri ==
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta29",
     "Setup uses the official release page for a detected update");
 foreach (var invalidSetupTag in new[] { "https://example.net", "adskill-windows-v0.2.3-beta6/../x",
     "adskill-windows-v0.2.3-beta4\n", "adskill-windows-v0.2.3-beta6?x=y", "adskill-windows-v0.2.3-beta0" })
     Verify(GithubReleaseUpdater.GetSetupReleasePage(invalidSetupTag) is null, "reject malformed Setup tag");
 
-const string setupTag = "adskill-windows-v0.2.3-beta27";
-const string setupFilename = "AdsKill-Windows-v0.2.3-beta27-win-x64-Setup.exe";
+const string setupTag = "adskill-windows-v0.2.3-beta29";
+const string setupFilename = "AdsKill-Windows-v0.2.3-beta29-win-x64-Setup.exe";
 const string setupUrl = "https://github.com/pilialvu75-hue/adskill/releases/download/" + setupTag + "/" + setupFilename;
 byte[] setupBytes = [10, 20, 30, 40];
 string setupDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setupBytes)).ToLowerInvariant();
@@ -432,6 +444,95 @@ navigationStatus.Begin(11, redirectDenial);
 navigationStatus.Reset();
 Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
     "new explicit address resets old cancellation state");
+
+// Ordinary local bookmark/reopen presentation never converts a failed
+// transport, renderer route, or unverified cache hit to an audit receipt.
+FavoriteProgressTests.Run(Verify);
+BookmarkNamesTests.Run(Verify);
+FavoriteCatalogRaceTests.Run(Verify);
+var normalDoc = new BrowserNormalDocument();
+const string normalOrigin = "https://example.net";
+const string normalPage = "https://example.net/chapter/954";
+const string nextChapter = "https://example.net/chapter/955";
+normalDoc.Begin(200,normalPage,normalOrigin,false);
+Verify(normalDoc.Complete(200,normalPage,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.FullHttp,
+    "normal current exact 2xx document verified");
+normalDoc.Begin(201,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(201,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.KnownHistory,
+    "exact previously verified native history may restore bookmark after successful zero HTTP");
+normalDoc.Begin(202,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(202,normalPage,normalOrigin,true,304,false)==BrowserNormalDocument.Evidence.KnownHistory,
+    "same exact verified history may restore revalidated cache");
+normalDoc.Begin(203,nextChapter,normalOrigin,true);
+Verify(normalDoc.Complete(203,nextChapter,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "unknown zero HTTP history cannot admit bookmark");
+normalDoc.Begin(204,normalPage,normalOrigin,false);
+Verify(normalDoc.Complete(204,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "non-history no-response cannot restore prior bookmark");
+normalDoc.Begin(205,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(205,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(205,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(205,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.PartialHttp,
+    "ConnectionAborted after exact non-error DOM and 2xx is visible partial page, not full success");
+normalDoc.Begin(206,nextChapter,normalOrigin,true);
+Verify(normalDoc.Complete(206,nextChapter,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "partial page never becomes previously fully verified history authority");
+normalDoc.Begin(207,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(207,nextChapter,normalOrigin,true);
+normalDoc.DomLoaded(207,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(207,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "native error page never admitted despite 2xx and DOM event");
+normalDoc.Begin(208,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(208,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(207,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(208,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "stale DOM event cannot prove partial current document");
+normalDoc.Begin(209,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(209,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(209,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(209,nextChapter,normalOrigin,false,404,true)==BrowserNormalDocument.Evidence.None,
+    "HTTP error never admitted as partial visible result");
+normalDoc.Begin(210,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(210,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(210,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(210,nextChapter,normalOrigin,false,200,false)==BrowserNormalDocument.Evidence.None,
+    "unrelated transport error never treated as visible partial page");
+normalDoc.Begin(211,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(211,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(211,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(212,nextChapter,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.None &&
+    normalDoc.Complete(211,normalPage,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.None,
+    "wrong navigation ID or actual source cannot adopt bookmark or consume unrelated receipt");
+normalDoc.Begin(213,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(213,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(213,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(213,nextChapter,"https://other.example.net",false,200,true)==BrowserNormalDocument.Evidence.None,
+    "origin change revokes exact partial page proof");
+normalDoc.Begin(215,normalPage,normalOrigin,false);
+normalDoc.ContentLoading(215,normalPage,normalOrigin,false);
+normalDoc.DomLoaded(215,normalPage,normalOrigin);
+normalDoc.Begin(216,nextChapter,normalOrigin,false);
+Verify(normalDoc.Complete(215,normalPage,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None &&
+    normalDoc.Complete(216,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "new admitted top-level document invalidates all stale partial proofs");
+normalDoc.Begin(217,nextChapter,normalOrigin,false);
+Verify(normalDoc.Complete(217,nextChapter,normalOrigin,false,0,false)==BrowserNormalDocument.Evidence.None,
+    "failed network without a response never admits local bookmark/reopen");
+normalDoc.Reset(forgetKnown:true);
+normalDoc.Begin(214,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(214,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "explicit origin reset forgets previously known pages");
+// A native navigation action intentionally abandons the current draft;
+// later newly typed text still belongs to the owner.
+var nativeHistoryDisplay = new BrowserAddressDisplay();
+nativeHistoryDisplay.SetNavigatedAddress("",normalPage);
+nativeHistoryDisplay.AddressEdited("");
+Verify(nativeHistoryDisplay.SetNavigatedAddress("",normalPage)==normalPage,
+    "native history selection abandons a previously cleared field");
+nativeHistoryDisplay.BeginDocument();
+nativeHistoryDisplay.AddressEdited("new unsent draft");
+Verify(nativeHistoryDisplay.SetNavigatedAddress("new unsent draft",nextChapter,preserveDraft:true)=="new unsent draft",
+    "after native history selection a newly typed draft still survives completion");
 
 // Explicit redirect offers do not authorize any network request. They only
 // bind a single native address action and a denied top-level redirect.
@@ -808,6 +909,63 @@ foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://acc
     Verify(BrowserAddress.DirectLinkProposal(unavailable, proposalTarget,
         new Uri(unavailable).GetLeftPart(UriPartial.Authority), true, false, true) is null,
         "authentication-like or non-resolver query pages cannot propose links");
+// Real observed public search shape: DDG appends a single web-mode
+// parameter. The destination remains canceled until explicit native approval.
+const string ddgWebSearch = "https://duckduckgo.com/?q=gemini&ia=web";
+const string geminiLocaleRoot = "https://gemini.google.com/?hl=it";
+Verify(BrowserAddress.DirectLinkProposal(ddgWebSearch, proposalTarget, proposalOrigin, true, false, true) == proposalTarget &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, false, true) == geminiLocaleRoot &&
+    BrowserAddress.DirectLinkProposal(proposalSource, geminiLocaleRoot, proposalOrigin, true, false, true) == geminiLocaleRoot,
+    "DDG web-mode source and bounded Gemini locale destination preserve exact proposal");
+Verify(BrowserAddress.ConfirmedDirectPage("https://gemini.google.com/?hl=en-US") == "https://gemini.google.com/?hl=en-US" &&
+    SavedSites.Page(geminiLocaleRoot) is null && BrowserAddress.PublicRedirectPage(geminiLocaleRoot) is null &&
+    BrowserAddress.RedirectProposal(proposalTarget, geminiLocaleRoot, "https://example.net") is null &&
+    BrowserAddress.NavigationDenial(geminiLocaleRoot, proposalOrigin, false) is not null,
+    "locale root is not a bookmark, redirect permit, or existing navigation grant");
+Verify(BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, ddgWebSearch,12,12) == geminiLocaleRoot &&
+    BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, proposalSource,12,12) is null &&
+    BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, ddgWebSearch,12,13) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, false, false, true) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, true, true) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, false, false) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, "https://example.org", true, false, true) is null,
+    "Gemini locale exception does not bypass gesture, frame, new-document or origin guards");
+foreach (var badSearch in new[]{
+    "https://duckduckgo.com/?q=gemini&ia=web&token=x",
+    "https://duckduckgo.com/?q=gemini&q=other&ia=web",
+    "https://duckduckgo.com/?q=gemini&ia=web&ia=web",
+    "https://duckduckgo.com/?q=gemini&ia=images",
+    "https://duckduckgo.com/?ia=web&q=gemini",
+    "https://duckduckgo.com/?q=gemini%26ia%3Dweb",
+    "https://duckduckgo.com/?q=https%3A%2F%2Fexample.org&ia=web",
+    "https://duckduckgo.com/signin?q=gemini&ia=web",
+    "https://duckduckgo.com.evil.example.net/?q=gemini&ia=web",
+    "https://example.net/?q=gemini&ia=web"})
+    Verify(BrowserAddress.DirectLinkProposal(badSearch,geminiLocaleRoot,
+        new Uri(badSearch).GetLeftPart(UriPartial.Authority), true,false,true) is null,
+        "DDG search-mode exception rejects other query, origin, mode, encoding and path");
+foreach (var badDestination in new[]{
+    "https://gemini.google.com/?hl=it&hl=en",
+    "https://gemini.google.com/?hl=it&token=x",
+    "https://gemini.google.com/?hl=it&continue=https%3A%2F%2Fexample.net",
+    "https://gemini.google.com/?hl=it&",
+    "https://gemini.google.com/?hl=%69t",
+    "https://gemini.google.com/?hl=it#fragment",
+    "https://gemini.google.com/?hl=italian",
+    "https://gemini.google.com/?hl=IT",
+    "https://gemini.google.com:443/?hl=it",
+    "https://name@gemini.google.com/?hl=it",
+    "https://gemini.google.com/out?hl=it",
+    "https://gemini.google.com/login?hl=it",
+    "https://gemini.google.com.evil.example.net/?hl=it",
+    "https://example.net/?hl=it",
+    "https://accounts.google.com/?hl=it",
+    "https://accounts.google.com/signin"})
+    Verify(BrowserAddress.DirectLinkProposal(ddgWebSearch,badDestination,proposalOrigin,true,false,true) is null,
+        "locale exception refuses nonroot/non-Gemini, mixed query, credential, noncanonical and login destinations");
+Verify(BrowserAddress.NavigationDenial("https://accounts.google.com/signin",geminiOriginFixture,true)==googleLoginDenial,
+    "Google embedded sign-in still blocked; the system-browser diagnostic stays unchanged");
+
 const string publicVideo = "https://www.youtube.com/watch?v=QwErTyUiOp1";
 Verify(BrowserAddress.DirectLinkProposal(proposalSource, publicVideo, proposalOrigin, true, false, true) == publicVideo,
     "only the exact public YouTube watch ID can be proposed");

@@ -47,18 +47,29 @@ internal static class BrowserAddress
         if (!userInitiated || redirected || !newDocument || approvedOrigin is null ||
             !TryAddress(page, out var from) || Origin(from!) != approvedOrigin ||
             SavedSites.Page(from!.GetLeftPart(UriPartial.Path)) is null) return null;
-        // The resolver emits precisely this search URL. Do not accept arbitrary
-        // query-bearing sources (which may be authentication/session pages).
-        if (from.Query.Length != 0 &&
-            !(from.IdnHost == "duckduckgo.com" && from.AbsolutePath == "/" &&
-              from.Query.StartsWith("?q=", StringComparison.Ordinal) &&
-              TrySubmit(Uri.UnescapeDataString(from.Query[3..]), out var search) &&
-              search!.AbsoluteUri == from.AbsoluteUri)) return null;
+        // A completed DDG web-search page may append exactly ia=web to the
+        // canonical resolver URL. Do not accept arbitrary query-bearing sources
+        // (which may be authentication/session pages) or alternate search modes.
+        if (from.Query.Length != 0 && !IsPublicSearchPage(from)) return null;
         var target = ConfirmedDirectPage(candidate);
         if (target is null || !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
         // A redirect-like URL is an ambiguous destination, even without a query.
         if (IsRedirectLikePath(to!)) return null;
         return target;
+    }
+
+    private static bool IsPublicSearchPage(Uri page)
+    {
+        if (page.IdnHost != "duckduckgo.com" || page.AbsolutePath != "/" ||
+            !page.Query.StartsWith("?q=", StringComparison.Ordinal)) return false;
+        const string webMode = "&ia=web";
+        bool web = page.Query.EndsWith(webMode, StringComparison.Ordinal);
+        string encoded = web ? page.Query[3..^webMode.Length] : page.Query[3..];
+        // Re-run the existing native resolver rather than interpreting any
+        // additional query, duplicate keys, alternate encoding or URL syntax.
+        if (!TrySubmit(Uri.UnescapeDataString(encoded), out var search)) return false;
+        return search!.IdnHost == "duckduckgo.com" && search.AbsolutePath == "/" &&
+            search.AbsoluteUri + (web ? webMode : "") == page.AbsoluteUri;
     }
 
     // Popup requests never receive a renderer window. Only the exact loaded
@@ -73,16 +84,21 @@ internal static class BrowserAddress
 
     // This is a one-shot explicit native navigation, not a saved/reopenable
     // locator. Preserve the existing restrictive SavedSites contract. The only
-    // query exception is the public, fixed-shape YouTube watch identifier.
+    // query exceptions are the public, fixed-shape YouTube watch identifier
+    // and Gemini's public root with a single bounded language parameter.
     internal static string? ConfirmedDirectPage(string? candidate)
     {
         if (candidate is null || candidate.Length > 256) return null;
         if (SavedSites.Page(candidate) is { } publicPage) return publicPage;
-        if (!TryAddress(candidate, out var video) ||
-            !Regex.IsMatch(candidate, @"\Ahttps://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}\z",
-                RegexOptions.CultureInvariant) ||
-            video!.AbsoluteUri != candidate) return null;
-        return video!.AbsoluteUri;
+        if (!TryAddress(candidate, out var page) || page!.AbsoluteUri != candidate) return null;
+        if (Regex.IsMatch(candidate, @"\Ahttps://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}\z",
+                RegexOptions.CultureInvariant)) return page.AbsoluteUri;
+        // Exact public Gemini root, no query forwarding or normalization. The
+        // locale is only a two-letter lowercase language or optional uppercase
+        // region (e.g. it, en-US). Authentication paths/hosts remain forbidden.
+        if (Regex.IsMatch(candidate, @"\Ahttps://gemini\.google\.com/\?hl=[a-z]{2}(?:-[A-Z]{2})?\z",
+                RegexOptions.CultureInvariant)) return page.AbsoluteUri;
+        return null;
     }
 
     // Keep the existing guard strict. The distinction is diagnostic only;
@@ -202,6 +218,80 @@ internal sealed class BrowserNavigationStatus
             $"Navigazione non completata ({webErrorStatus}). Riprova l'indirizzo HTTPS.");
         Reset();
         return message;
+    }
+}
+
+// Ordinary native chrome only. The audit/Nexus completed-document receipt
+// still requires its original exact successful HTTP gate. Never infer that
+// a renderer route, error page, frame response, or failed transport loaded.
+internal sealed class BrowserNormalDocument
+{
+    internal enum Evidence { None, FullHttp, KnownHistory, PartialHttp }
+    private const int MaxKnownPages = 48;
+    private readonly HashSet<string> _known = new(StringComparer.Ordinal);
+    private readonly Queue<string> _order = new();
+    private ulong? _navigationId;
+    private string? _candidate;
+    private bool _historyOrReload, _content, _dom;
+
+    internal void Reset(bool forgetKnown = false)
+    {
+        _navigationId = null; _candidate = null; _historyOrReload = _content = _dom = false;
+        if (forgetKnown) { _known.Clear(); _order.Clear(); }
+    }
+
+    private static bool ExactApproved(string? source, string? approvedOrigin) =>
+        approvedOrigin is not null && BrowserAddress.TryAddress(source, out var u) &&
+        u!.AbsoluteUri == source && BrowserAddress.Origin(u) == approvedOrigin;
+
+    internal void Begin(ulong id, string? candidate, string? approvedOrigin, bool historyOrReload)
+    {
+        Reset();
+        if (!ExactApproved(candidate, approvedOrigin)) return;
+        _navigationId = id; _candidate = candidate; _historyOrReload = historyOrReload;
+    }
+
+    private bool Current(ulong id, string? actual, string? approvedOrigin) =>
+        _navigationId == id && string.Equals(actual, _candidate, StringComparison.Ordinal) &&
+        ExactApproved(actual, approvedOrigin);
+
+    internal void ContentLoading(ulong id, string? actual, string? approvedOrigin, bool errorPage)
+    {
+        if (!Current(id, actual, approvedOrigin)) return;
+        _content = !errorPage; _dom = false;
+    }
+
+    internal void DomLoaded(ulong id, string? actual, string? approvedOrigin)
+    {
+        if (Current(id, actual, approvedOrigin) && _content) _dom = true;
+    }
+
+    internal Evidence Complete(ulong id, string? actual, string? approvedOrigin,
+        bool succeeded, int httpStatus, bool connectionAborted)
+    {
+        if (_navigationId != id) return Evidence.None;
+        var evidence = Evidence.None;
+        if (Current(id, actual, approvedOrigin)) {
+            if (succeeded && httpStatus is >= 200 and < 300) {
+                evidence = Evidence.FullHttp;
+                // Only known successful *bookmark-safe* exact public URLs
+                // can restore local chrome on a no-response history/reload.
+                if (SavedSites.Page(actual) is not null && _known.Add(actual!)) {
+                    _order.Enqueue(actual!);
+                    if (_order.Count > MaxKnownPages) _known.Remove(_order.Dequeue());
+                }
+            } else if (succeeded && _historyOrReload && httpStatus is 0 or 304 &&
+                _known.Contains(actual!)) {
+                evidence = Evidence.KnownHistory;
+            } else if (!succeeded && connectionAborted && httpStatus is >= 200 and < 300 &&
+                _content && _dom) {
+                // A page may stop further image/script loads after its main
+                // DOM loaded. This is explicitly partial, not audit success.
+                evidence = Evidence.PartialHttp;
+            }
+        }
+        Reset();
+        return evidence;
     }
 }
 

@@ -12,8 +12,12 @@
     <Compile Include="../AdsKill.Windows/AdsDiagnosticReport.cs" Link="AdsDiagnosticReport.cs"/>
     <Compile Include="../AdsKill.Windows/GithubReleaseUpdater.cs" Link="GithubReleaseUpdater.cs"/>
     <Compile Include="../AdsKill.Windows/SavedSites.cs" Link="SavedSites.cs"/>
+    <Compile Include="../AdsKill.Windows/FavoriteProgress.cs" Link="FavoriteProgress.cs" />
+    <Compile Include="../AdsKill.Windows/BookmarkNames.cs" Link="BookmarkNames.cs" />
+    <Compile Include="../AdsKill.Windows/FavoriteCatalog.cs" Link="FavoriteCatalog.cs" />
     <Compile Include="../AdsKill.Windows/HostsElevation.cs" Link="HostsElevation.cs"/>
     <Compile Include="../AdsKill.Windows/BrowserAddress.cs" Link="BrowserAddress.cs"/>
+    <Compile Include="../AdsKill.Windows/BrowserChromePalette.cs" Link="BrowserChromePalette.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGeminiSystemBrowser.cs" Link="NexusGeminiSystemBrowser.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGroup.cs" Link="NexusGroup.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGitHubFile.cs" Link="NexusGitHubFile.cs"/>

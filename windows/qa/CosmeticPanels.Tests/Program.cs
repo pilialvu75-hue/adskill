@@ -1,0 +1,44 @@
+using AdsKill.Windows;
+void Verify(bool result,string reason)
+{
+    if(!result)throw new InvalidOperationException(reason);
+    Console.WriteLine("PASS: "+reason);
+}
+const string origin="https://manhuaplus.com";
+var rule=new BrowserCosmeticPanels.Rule("adskeeper","DIV","868490");
+Verify(BrowserCosmeticPanels.EligibleOrigin(origin+"/read/954")==origin,"public reader path");
+foreach(var address in new[]{origin+"/login",origin+"/account",origin+"/checkout",origin+"/privacy",origin+"/read/954?token=private",origin+"/read/954#x",origin+"/read/../read/954","https://example.net/read/954","http://manhuaplus.com/read/954","https://user@manhuaplus.com/read/954"})
+    Verify(BrowserCosmeticPanels.EligibleOrigin(address) is null,"no protected/unrelated/noncanonical address");
+Verify(BrowserCosmeticPanels.Valid(rule),"exact public vendor marker");
+Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmeticPanels.Valid(rule with{Tag="IFRAME"})&&!BrowserCosmeticPanels.Valid(rule with{Kind="unknown"}),"reject malformed slot/frame/kind");
+Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
+Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
+Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}]}]}""";
+var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
+Verify(report is not null,"typed read-only diagnostic");
+var detail=BrowserCosmeticPanels.DiagnosticText(report!);
+Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&!detail.Contains("https://"),"enum-only native presentation");
+foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private.example/query\""),diagnostic.Replace("\"frame\"","\"private iframe content\""),
+    diagnostic.Replace("\"numeric\":true","\"numeric\":true,\"raw\":\"PRIVATE_TEXT\""),diagnostic.Replace("\"count\":1","\"count\":97"),
+    diagnostic.Replace("\"count\":1","\"count\":2"),diagnostic.Replace("\"position\":\"fixed\"","\"position\":\"evil\""),
+    new string('x',4097)})
+    Verify(BrowserCosmeticPanels.ParseDiagnostic(malicious) is null,"malformed diagnostic rejected without rendering raw data");
+Verify(BrowserCosmeticPanels.ParseDiagnostic("""{"status":"diagnostic","loader":"multiple","count":96,"truncated":true,"rows":[]}""") is not null,"bounded diagnostic overflow receipt");
+Verify(BrowserCosmeticPanels.Parse(diagnostic) is null,"diagnosis cannot become hide or memory rule");
+var root=Path.Combine(Path.GetTempPath(),"adskill-cosmetic-"+Guid.NewGuid().ToString("N"));
+try {
+    var file=Path.Combine(root,"memory.txt");
+    var store=new BrowserCosmeticPanels.Store(file);
+    Verify(store.Get(origin) is null,"memory absent by default");
+    Verify(!store.Set("https://example.net",rule),"foreign origin denied");
+    Verify(store.Set(origin,rule),"explicit remember");
+    Verify(File.ReadAllLines(file).SequenceEqual(new[]{origin+"|adskeeper|DIV|868490"}),"only exact origin and numeric public widget identity stored");
+    Verify(new BrowserCosmeticPanels.Store(file).Get(origin)==rule,"fresh store recalls persisted rule");
+    Verify(store.Get("https://www.manhuaplus.com") is null,"distinct origin does not inherit");
+    Verify(store.Set("https://www.manhuaplus.com",rule with{Slot="7"}),"second exact site origin");
+    Verify(store.Set(origin,null)&&store.Get(origin) is null,"forget removes exact origin");
+    Verify(store.Get("https://www.manhuaplus.com")?.Slot=="7","forget does not erase another origin");
+    File.WriteAllText(file,"unexpected");
+    Verify(store.Get(origin) is null,"malformed storage fail closed");
+}finally{if(Directory.Exists(root))Directory.Delete(root,true);}

@@ -92,6 +92,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 <a href="https://www.youtube.com/watch?v=QwErTyUiOp1">Fixture video watch result</a>
 <a href="https://www.youtube.com/watch?v=QwErTyUiOp2" target="_blank" rel="noopener">Fixture video new tab result</a>
 <a href="/script-guard">Fixture script guard</a>"""
+        elif host == "duckduckgo.com" and self.path == "/?q=fixture%20navigation&ia=web":
+            print("SEARCH_WEB " + self.path, flush=True)
+            html = """<!doctype html><title>Synthetic search web mode</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="https://gemini.google.com/?hl=it&amp;token=fixture">Fixture rejected extra locale field</a>
+<a href="https://gemini.google.com/?hl=it">Fixture public locale root</a>"""
+        elif host == "gemini.google.com":
+            # Closed loopback page, not an actual provider or sign-in.
+            if self.path != "/?hl=it":
+                print("GEMINI_UNAPPROVED_REQUEST", flush=True)
+                self.send_error(409)
+                return
+            print("GEMINI_LOCALE /?hl=it", flush=True)
+            html = "<!doctype html><title>Synthetic public language root</title><p>Closed locale fixture; no account or provider.</p>"
         elif host == "duckduckgo.com" and self.path == "/local-result":
             print("RESULT " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic published result</title><p>Fixture local result</p>"
@@ -117,6 +131,18 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
                     return
                 time.sleep(0.05)
             html = "<!doctype html><title>Slow address fixture</title><p>First document complete</p>"
+        elif host == "example.net" and self.path == "/bookmark-stale":
+            html = """<!doctype html><title>Fixture stale bookmark</title>
+<style>body{font:24px sans-serif}</style>
+<a id="route" href="/bookmark-stale-route">Fixture delayed route</a>
+<script>document.getElementById('route').onclick=(event)=>{
+  event.preventDefault();
+  setTimeout(()=>history.pushState({},'', '/bookmark-stale-route'),3000);
+};</script>"""
+        elif host == "example.net" and self.path == "/bookmark-stale-route":
+            print("BOOKMARK_STALE_UNEXPECTED_HTTP",flush=True)
+            self.send_error(404)
+            return
         elif host == "example.net" and self.path == "/spa-start":
             # Ordinary same-origin links use browser-owned history routes.
             # Visible link captions change only after verifying the new URL.
@@ -182,6 +208,53 @@ fourth.addEventListener('click', event => {
             html = """<!doctype html><title>Fixture chapter</title>
 <style>body{font:24px sans-serif} a{display:block;height:45px}</style>
 <p>Approved document visible</p><a href="/handoff">Fixture ordinary handoff</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-954/":
+            html = """<!doctype html><title>Synthetic chapter 954</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="/manga/demon-magic-emperor01/chapter-955/">Fixture capitolo successivo</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-955/":
+            html = """<!doctype html><title>Synthetic chapter 955</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="/manga/demon-magic-emperor01/chapter-956/">Fixture capitolo non disponibile</a>"""
+        elif host == "example.net" and self.path == "/manga/demon-magic-emperor01/chapter-956/":
+            print("READING_ERROR_956",flush=True)
+            self.send_error(503)
+            return
+        elif host == "example.net" and self.path == "/partial-main":
+            # Genuine successful main response and parsed DOM, then stop
+            # while a slow image is pending; a late cross-origin child is
+            # still canceled and cannot overwrite the main page status.
+            html = """<!doctype html><title>Fixture partial main</title>
+<style>body{font:24px sans-serif}</style>
+<p>Approved partial page visible</p><img src="/partial-slow-image" alt="Slow synthetic resource">
+<p id="late">Waiting for late frame</p>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  setTimeout(()=>window.stop(),800);
+  setTimeout(()=>{
+    let frame=document.createElement('iframe');
+    frame.src='https://example.org/partial-frame';
+    document.body.append(frame);
+    document.getElementById('late').textContent='Fixture late frame attempted';
+  },1300);
+});
+</script>"""
+        elif host == "example.net" and self.path == "/partial-error":
+            print("PARTIAL_ERROR_503",flush=True)
+            self.send_error(503)
+            return
+        elif host == "example.net" and self.path == "/partial-slow-image":
+            print("PARTIAL_SLOW_IMAGE",flush=True)
+            time.sleep(8)
+            # The document should stop this transfer before the delay ends.
+            # Do not let a broken connection fail the server.
+            try:
+                self.send_response(204)
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+            except (BrokenPipeError,ConnectionResetError):
+                pass
+            return
         elif host == "example.net" and self.path == "/handoff":
             print("APPROVED " + self.path, flush=True)
             self.send_response(302)

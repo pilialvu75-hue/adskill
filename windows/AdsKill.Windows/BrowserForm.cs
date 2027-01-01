@@ -10,7 +10,6 @@ internal sealed class BrowserForm : Form
         Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true
     };
     private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
-    private readonly Button _new = new() { Text = "Nuova scheda", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
     private readonly Button _reopen = new() {
         Text = "↶", AccessibleName = "Riapri ultima scheda",
@@ -24,11 +23,16 @@ internal sealed class BrowserForm : Form
     private int _nextNexusId;
     private readonly Button _nexus = new() { Text = "Nexus", AccessibleName = "AIVEXUS Nexus", AutoSize = true };
     private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
+    private readonly Button _menuButton = new() {
+        Text = "⋮", AccessibleName = "Menu principale", AccessibleDescription = "Aspetto e impostazioni", Width = 32
+    };
+    private readonly ContextMenuStrip _browserMenu = new();
+    private bool _menuKeyboardActivation;
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
     private string? _recentClosedPage;
 
-    internal BrowserForm(string? selectedPage = null)
+    internal BrowserForm(string? selectedPage = null,string? progressAnchor=null)
     {
         if (HostsElevation.IsElevated())
             throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
@@ -38,40 +42,78 @@ internal sealed class BrowserForm : Form
         MinimumSize = new(560, 340);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 37, WrapContents = false };
         actions.Controls.Add(_homeButton);
-        actions.Controls.Add(_new);
         actions.Controls.Add(_close);
         actions.Controls.Add(_reopen);
         actions.Controls.Add(_nexus);
         actions.Controls.Add(_count);
+        // Keep the compact menu reachable at minimum width, even if the long
+        // existing settings shortcut needs more room.
+        actions.Controls.Add(_menuButton);
         actions.Controls.Add(_settings);
         Controls.Add(_tabs);
         Controls.Add(actions);
         _homeButton.Click += (_, _) => ShowHome();
-        _new.Click += (_, _) => AddTab();
         _close.Click += (_, _) => CloseTab();
         _reopen.Click += (_, _) => ReopenTab();
         _settings.Click += (_, _) => OpenSettings();
+        _browserMenu.AccessibleName = "Menu principale";
+        var appearanceItem = new ToolStripMenuItem("Aspetto") {
+            AccessibleName = "Aspetto", AccessibleRole = AccessibleRole.MenuItem
+        };
+        appearanceItem.Click += (_, _) => {
+            using var appearance = new AppearanceDialog();
+            appearance.ShowDialog(this);
+        };
+        var settingsItem = new ToolStripMenuItem("Impostazioni e protezione") {
+            AccessibleName = "Impostazioni e protezione", AccessibleRole = AccessibleRole.MenuItem
+        };
+        settingsItem.Click += (_, _) => OpenSettings();
+        _browserMenu.Items.Add(appearanceItem);
+        _browserMenu.Items.Add(settingsItem);
+        // .NET 10 ContextMenuStrip has no owner item on its first opening.
+        // Create the accessibility objects before it opens and give the
+        // first command keyboard selection instead of leaving focus silent.
+        _ = _browserMenu.AccessibilityObject;
+        _ = appearanceItem.AccessibilityObject;
+        _ = settingsItem.AccessibilityObject;
+        _browserMenu.Opened += (_, _) => {
+            if (_menuKeyboardActivation) appearanceItem.Select();
+            _menuKeyboardActivation = false;
+        };
+        _menuButton.Click += (_, _) => ShowMainMenu(keyboard: false);
+        _menuButton.KeyDown += (_, e) => {
+            if (!e.Control && !e.Alt && (e.KeyCode is Keys.Space or Keys.Enter) && !_browserMenu.Visible) {
+                e.SuppressKeyPress = true;
+                ShowMainMenu(keyboard: true);
+            }
+        };
         _nexus.Click += (_, _) => OpenNexus();
-        FormClosed += (_, _) => { _nexusGroup.Clear(); _nexusIds.Clear(); };
+        FormClosed += (_, _) => { _browserMenu.Dispose(); _nexusGroup.Clear(); _nexusIds.Clear(); };
         _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
-        AddTab(selectedPage);
+        AddTab(selectedPage,progressAnchor:progressAnchor);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
     }
 
-    private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
+    private void ShowMainMenu(bool keyboard)
+    {
+        _menuKeyboardActivation = keyboard;
+        _browserMenu.Show(_menuButton, new Point(0, _menuButton.Height));
+    }
+
+    private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
         _nexusIds.Add(page, checked(++_nextNexusId));
-        MountTab(page, savedPage, confirmedExternal, publicFile);
+        MountTab(page, savedPage, confirmedExternal, publicFile,progressAnchor);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
         ActivateTab();
     }
 
-    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
+    private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
-        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile) { Dock = DockStyle.Fill };
+        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile,progressAnchor) { Dock = DockStyle.Fill };
         browser.OpenConfirmedPage += target => {
             if (_tabs.SelectedTab != page || page.IsDisposed || IsDisposed || Disposing) return;
             if (_tabs.TabCount >= MaxTabs) {
@@ -79,6 +121,9 @@ internal sealed class BrowserForm : Form
                 return;
             }
             AddTab(target, confirmedExternal: true);
+        };
+        browser.NewTabRequested += () => {
+            if (_tabs.SelectedTab == page && !page.IsDisposed) AddTab();
         };
         browser.TitleChanged += value => {
             if (!page.IsDisposed) {
@@ -243,7 +288,7 @@ internal sealed class BrowserForm : Form
             MessageBox.Show(this, "Chiudi una scheda per aprire il preferito.");
             return;
         }
-        AddTab(page);
+        AddTab(page,progressAnchor:settings.PendingSavedProgressAnchor);
     }
 
     private void CloseTab()
@@ -271,7 +316,9 @@ internal sealed class BrowserForm : Form
     {
         _count.Text = $"Schede: {_tabs.TabCount}/{MaxTabs}";
         _count.AccessibleName = _count.Text;
-        _new.Enabled = _tabs.TabCount < MaxTabs;
+        foreach (var tabPage in _tabs.TabPages.Cast<TabPage>())
+            if (tabPage.Controls.Count > 0 && tabPage.Controls[0] is BrowserTab tab)
+                tab.SetNewTabAvailable(_tabs.TabCount < MaxTabs);
         _close.Enabled = _tabs.TabCount != 0;
         _reopen.Enabled = _tabs.TabCount < MaxTabs && _recentClosedPage is not null;
         if (_ready && _tabs.SelectedTab is { Controls.Count: > 0 } page && page.Controls[0] is BrowserTab browser) browser.Activate();
@@ -279,6 +326,10 @@ internal sealed class BrowserForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_menuButton.Focused && !_browserMenu.Visible && (keyData is Keys.Space or Keys.Enter)) {
+            ShowMainMenu(keyboard: true);
+            return true;
+        }
         if ((keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
             && _tabs.TabCount > 1) {
             var step = (keyData & Keys.Shift) != 0 ? -1 : 1;
@@ -296,7 +347,7 @@ internal sealed class BrowserForm : Form
     }
 }
 
-internal sealed class BrowserTab : UserControl
+internal sealed partial class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
@@ -304,12 +355,19 @@ internal sealed class BrowserTab : UserControl
     private bool _applyingNavigatedAddress;
     private readonly Button _open = new() { Text = "Apri", Enabled = false, AutoSize = true };
     private readonly Button _favorite = new() {
-        Text = "☆", AccessibleName = "Salva nei preferiti", Visible = false, TabStop = false,
-        AutoSize = true, MinimumSize = new(32, 0)
+        Text = "☆", AccessibleName = "Salva nei preferiti", Enabled = false, TabStop = false,
+        AccessibleDescription = "Disponibile dopo il caricamento di una pagina HTTPS salvabile",
+        Width = 32, Dock = DockStyle.Fill
     };
     private string? _favoriteDocument;
     private readonly Button _clear = new() {
-        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false, AutoSize = true
+        Text = "×", AccessibleName = "Cancella indirizzo", Enabled = false,
+        Width = 28, Dock = DockStyle.Fill, Margin = Padding.Empty,
+        FlatStyle = FlatStyle.Flat
+    };
+    private readonly Button _newTab = new() {
+        Text = "+", AccessibleName = "Nuova scheda", AccessibleDescription = "Apri una nuova scheda (Ctrl+T)",
+        Width = 32, Dock = DockStyle.Fill
     };
     private readonly FlowLayoutPanel _home = new() {
         Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
@@ -327,9 +385,13 @@ internal sealed class BrowserTab : UserControl
     private object _nexusRecipientOriginEpoch=new();
     internal object NexusRecipientOriginEpoch=>_nexusRecipientOriginEpoch;
     private string? _selectedPage;
+    private string? _selectedProgressAnchor;
+    private FavoriteProgress.Session? _reading;
+    private readonly FavoriteProgress.Diagnostic _readingDiagnostic=new();
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
+    private readonly BrowserNormalDocument _normalDocument = new();
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
@@ -368,23 +430,84 @@ internal sealed class BrowserTab : UserControl
     }
     internal event Action<string>? TitleChanged;
     internal event Action<string>? OpenConfirmedPage;
+    internal event Action? NewTabRequested;
+    internal void SetNewTabAvailable(bool available) => _newTab.Enabled = available;
 
-    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null)
+    private static void StyleGlyph(Button button, Color background, Color foreground,
+        Color hover, Color pressed, Color border, bool framed)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.UseVisualStyleBackColor = false;
+        button.BackColor = background;
+        button.ForeColor = foreground;
+        button.FlatAppearance.BorderSize = framed ? 1 : 0;
+        button.FlatAppearance.BorderColor = border;
+        button.FlatAppearance.MouseOverBackColor = hover;
+        button.FlatAppearance.MouseDownBackColor = pressed;
+        ImproveChromeFont(button,11f);
+    }
+
+    private static void ImproveChromeFont(Control control,float minimumPoints)
+    {
+        if (BrowserAppearance.HighContrastAtStartup) return;
+        var current=control.Font;
+        var style=current.Style | FontStyle.Bold;
+        if(!current.FontFamily.IsStyleAvailable(style)) style=current.Style;
+        var bold=new Font(current.FontFamily,Math.Max(current.SizeInPoints,minimumPoints),style,GraphicsUnit.Point);
+        control.Font=bold;
+        control.Disposed+=(_,_)=>bold.Dispose();
+    }
+
+    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         _publicFileRequest=publicFile;
         _selectedPage = confirmedExternal
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
             : SavedSites.Page(selectedPage);
+        _selectedProgressAnchor = !confirmedExternal && publicFile is null ? progressAnchor : null;
         var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 7, RowCount = 1 };
+        // Keep the sole native row inside the visible toolbar. The default
+        // implicit AutoSize row can outgrow a fixed-height TableLayoutPanel,
+        // clipping centered glyphs while their HWND remains enabled.
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         for (int i = 0; i < 7; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
         bar.Controls.Add(_reload, 2, 0);
-        bar.Controls.Add(_address, 3, 0);
-        bar.Controls.Add(_clear, 4, 0);
-        bar.Controls.Add(_favorite, 5, 0);
-        bar.Controls.Add(_open, 6, 0);
+        // One bordered field: the text and clear affordance share a native container.
+        // WinForms dark mode can independently theme a native EDIT, its
+        // parent and a Button visual style. Explicitly pair each surface with
+        // its corresponding foreground instead of mixing those defaults.
+        var chrome = BrowserChromePalette.Select(BrowserAppearance.NativeDarkAtStartup,
+            BrowserAppearance.HighContrastAtStartup, BrowserChromePalette.System());
+        var addressBox = new TableLayoutPanel {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            BackColor = chrome.FieldBack, ForeColor = chrome.FieldText, BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(3), Padding = Padding.Empty
+        };
+        addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+        addressBox.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _address.BorderStyle = BorderStyle.None;
+        _address.BackColor = chrome.FieldBack;
+        _address.ForeColor = chrome.FieldText;
+        // A slightly heavier native face avoids thin antialiased strokes
+        // disappearing at narrow widths. Never reduce the system font size,
+        // and leave high contrast's own typography untouched.
+        ImproveChromeFont(_address,10f);
+        _address.Dock = DockStyle.None;
+        _address.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _address.Margin = new Padding(6, 0, 3, 0);
+        StyleGlyph(_clear, chrome.FieldBack, chrome.FieldText, chrome.FieldHover, chrome.FieldPressed, chrome.Border, false);
+        StyleGlyph(_favorite, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
+        StyleGlyph(_newTab, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
+        addressBox.Controls.Add(_address, 0, 0);
+        addressBox.Controls.Add(_clear, 1, 0);
+        bar.Controls.Add(addressBox, 3, 0);
+        bar.Controls.Add(_favorite, 4, 0);
+        bar.Controls.Add(_open, 5, 0);
+        bar.Controls.Add(_newTab, 6, 0);
         var content = new Panel { Dock = DockStyle.Fill };
         var headline = new Label { Text = "ADS Kill", AutoSize = true, Margin = new(3, 3, 3, 4) };
         headline.Font = new Font(Font.FontFamily, 21, FontStyle.Bold);
@@ -400,6 +523,8 @@ internal sealed class BrowserTab : UserControl
         content.Controls.Add(_home);
         _home.BringToFront();
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
+        MountCosmeticControls();
+        _newTab.Click += (_, _) => NewTabRequested?.Invoke();
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
@@ -413,18 +538,20 @@ internal sealed class BrowserTab : UserControl
         };
         VisibleChanged += (_, _) => {
             if (!Visible) {
+                StopReading();
                 _externalOffer = null;
                 _redirectNavigation.Reset();
                 if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);
             }
         };
         _favorite.Click += (_, _) => OpenFavorite();
-        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
-        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
-        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoBack); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoForward); };
+        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.Reload); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
+            _favorite.Visible = false;
             _home.Visible=false; _status.Text="Audit pubblico: inizializzazione scheda isolata…";
             Disposed+=(_,_)=>{AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);ReleasePublicProfile();};
         }
@@ -482,6 +609,7 @@ internal sealed class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
+            if (!IsPublicAuditTab) BrowserAppearance.ApplyWebView(core);
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
@@ -542,16 +670,22 @@ internal sealed class BrowserTab : UserControl
                 // Keep the existing origin guard and the independent document
                 // request filter authoritative. A gesture only suggests UI.
                 var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
-                _navigationStatus.Begin(e.NavigationId, denial);
+                // A background renderer attempt cannot replace the last
+                // actual main document status. Keep real user clicks and the
+                // approved top-level redirect chain diagnostic visible.
+                bool report = IsPublicAuditTab || denial is null || e.IsUserInitiated ||
+                    (e.IsRedirected && _lastTopLevelNavigation == e.NavigationId);
+                if (report) _navigationStatus.Begin(e.NavigationId, denial);
                 _redirectNavigation.Observe(e.NavigationId, e.Uri, _approvedOrigin, e.IsRedirected,
                     e.NavigationKind == CoreWebView2NavigationKind.NewDocument, denial is not null,
                     Visible && !_confirmingExternal && !_confirmingRedirect &&
                     Environment.TickCount64 >= _nextExternalPrompt);
                 if (denial is not null) {
                     e.Cancel = true;
-                    _status.Text = denial;
+                    if (report) _status.Text = denial;
                 }
                 if (e.Cancel) {
+                    StopReading(report?FavoriteProgress.Stage.DeniedReported:FavoriteProgress.Stage.DeniedBackground);
                     if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
                         _completedDocument is { } page && HasApprovedDocument(core) &&
@@ -564,6 +698,16 @@ internal sealed class BrowserTab : UserControl
                     }
                     return;
                 }
+                // Bind opted-in local reading progress before clearing the
+                // old exact native full-document receipt. No arbitrary search,
+                // renderer route, redirect or background target is tracked.
+                if (!IsPublicAuditTab && _reading is {} reading &&
+                    !reading.Begin(e.NavigationId,
+                        string.Equals(_completedDocument,_address.Text,StringComparison.Ordinal)&&
+                            string.Equals(_completedDocument,core.Source,StringComparison.Ordinal)?_completedDocument:null,
+                        e.Uri,e.IsUserInitiated,e.IsRedirected,
+                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
+                    StopReading();
                 // An actual permitted navigation invalidates the source, not a
                 // denied attempt that leaves the previous document visible.
                 _addressDisplay.BeginDocument();
@@ -573,6 +717,11 @@ internal sealed class BrowserTab : UserControl
                 _favoriteDocument = null;
                 RefreshFavorite();
                 _lastTopLevelNavigation = e.NavigationId;
+                if (!IsPublicAuditTab) {
+                    _normalDocument.Begin(e.NavigationId,e.Uri,_approvedOrigin,
+                        e.NavigationKind is CoreWebView2NavigationKind.BackOrForward or CoreWebView2NavigationKind.Reload);
+                    _status.Text="Caricamento pagina HTTPS…";
+                }
                 if (IsPublicAuditTab && NexusGitHubFile.StartDocument(e.Uri,e.IsRedirected,
                     e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.Cancel) is { } fileRequest)
                     _gitHubFileCandidate=new(fileRequest,e.NavigationId);
@@ -596,6 +745,14 @@ internal sealed class BrowserTab : UserControl
                 if (BrowserAddress.TryAddress(e.Request.Uri, out var document) &&
                     BrowserAddress.Origin(document!) == _approvedOrigin) {
                     if (IsPublicAuditTab) _publicResponse.NoteAllowed(_gitHubFileCandidate);
+                    else if (_reading is {} reading && e.ResourceContext==CoreWebView2WebResourceContext.Document) {
+                        try {
+                            reading.DocumentRequest(e.Request.Uri,e.Request.Method,
+                                e.RequestedSourceKind==CoreWebView2WebResourceRequestSourceKinds.Document);
+                        } catch(Exception ex) when(ex is System.Runtime.InteropServices.COMException or NotImplementedException or InvalidOperationException) {
+                            StopReading(FavoriteProgress.Stage.RequestEventUnavailable);
+                        }
+                    }
                     return;
                 }
                 e.Response = env.CreateWebResourceResponse(null, 403, "Navigation denied",
@@ -634,12 +791,15 @@ internal sealed class BrowserTab : UserControl
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
+                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading(FavoriteProgress.Stage.SameDocumentRoute);
                     _completedDocument = null;
                     _gitHubFileDocument = null;
                     _externalOffer = null;
                 }
                 if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
                     _favoriteDocument = null;
+                if (!string.Equals(_reopenCandidate, core.Source, StringComparison.Ordinal))
+                    _reopenCandidate = null;
                 // SPA routes can change the browser-owned source without
                 // a new document's NavigationCompleted. Display only; do not
                 // promote the route to a completed/favorite/consent document.
@@ -650,6 +810,19 @@ internal sealed class BrowserTab : UserControl
             };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
+            // These are actual main frame WebView2 events. A partial HTTP
+            // result can restore local chrome only when both events matched
+            // the same allowed top-level navigation, not a loaded frame.
+            if (!IsPublicAuditTab) {
+                core.ContentLoading += (_, e) => {
+                    _normalDocument.ContentLoading(e.NavigationId,core.Source,_approvedOrigin,e.IsErrorPage);
+                    _reading?.Content(e.NavigationId,core.Source,e.IsErrorPage);
+                };
+                core.DOMContentLoaded += (_, e) => {
+                    _normalDocument.DomLoaded(e.NavigationId,core.Source,_approvedOrigin);
+                    _reading?.Dom(e.NavigationId,core.Source);
+                };
+            }
             core.NavigationCompleted += (_, e) => {
                 var message = _navigationStatus.Complete(e.NavigationId, e.IsSuccess, e.WebErrorStatus.ToString());
                 var redirectOffer = _redirectNavigation.Complete(e.NavigationId, e.IsSuccess,
@@ -677,19 +850,31 @@ internal sealed class BrowserTab : UserControl
                     return;
                 }
                 if (message is not null) _status.Text = message;
-                if (e.IsSuccess && _lastTopLevelNavigation == e.NavigationId && HasApprovedDocument(core)) {
-                    // A slow document must not erase a URL or search the user
-                    // has started typing. A stale completion also cannot
-                    // adopt another navigation's source into native chrome.
+                var normalEvidence = IsPublicAuditTab ? BrowserNormalDocument.Evidence.None :
+                    _normalDocument.Complete(e.NavigationId,core.Source,_approvedOrigin,e.IsSuccess,e.HttpStatusCode,
+                        e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted);
+                if (_lastTopLevelNavigation == e.NavigationId && HasApprovedDocument(core) &&
+                    (e.IsSuccess || normalEvidence == BrowserNormalDocument.Evidence.PartialHttp)) {
+                    // Never erase a genuinely unsent native draft typed after
+                    // navigation began. Only explicit native chrome navigation
+                    // abandons a previous one.
                     SetNavigatedAddress(core.Source, preserveDraft: true);
-                    _reopenCandidate = IsPublicAuditTab ? null : SavedSites.Page(core.Source);
-                    if (e.HttpStatusCode is >= 200 and < 300) {
+                    if (!IsPublicAuditTab && normalEvidence != BrowserNormalDocument.Evidence.None) {
+                        _reopenCandidate=SavedSites.Page(core.Source);
+                        if (_reopenCandidate is not null) _favoriteDocument=core.Source;
+                        _addressDisplay.MarkCompleted();
+                        if (normalEvidence == BrowserNormalDocument.Evidence.PartialHttp)
+                            _status.Text="Pagina HTTPS visibile; caricamento incompleto.";
+                        else _status.Text="Pagina HTTPS";
+                    }
+                    // Deliberately keep the existing exact HTTP success gate
+                    // for external proposal and pinned audit authorization.
+                    if (e.IsSuccess && e.HttpStatusCode is >= 200 and < 300) {
                         _addressDisplay.MarkCompleted();
                         _completedDocument = core.Source;
                         if (e.HttpStatusCode==200 && IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && _publicDocumentRequestSeen && _gitHubFileCandidate is { } candidate &&
                             candidate.NavigationId==e.NavigationId && candidate.Request.ApiUrl==core.Source)
                             _gitHubFileDocument=candidate;
-                        if (_reopenCandidate is not null) _favoriteDocument = core.Source;
                     }
                     UpdatePageTitle(core);
                 }
@@ -698,9 +883,15 @@ internal sealed class BrowserTab : UserControl
                         completed.NavigationId==e.NavigationId && IsCurrentGitHubFile(completed);
                     if (!capture.NavigationCompleted(pinned,exact)) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.CompletionIdentity);
                 }
+                if (!IsPublicAuditTab && _reading is {} activeReading) {
+                    activeReading.Complete(e.NavigationId,core.Source,
+                        normalEvidence==BrowserNormalDocument.Evidence.FullHttp &&
+                        string.Equals(_completedDocument,core.Source,StringComparison.Ordinal),Visible);
+                }
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
             };
+            BindCosmeticCore(core);
             if(!IsPublicAuditTab) {_normalEnvironment=env;_normalInventoryCore=core;}
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = !IsPublicAuditTab;
@@ -811,21 +1002,64 @@ internal sealed class BrowserTab : UserControl
             try {
                 var store = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt"));
                 bool saved = store.Read().Contains(page, StringComparer.Ordinal);
+            if(!saved&&FavoriteProgress.Supported(page)) {
+                try {saved=ProgressStore().AnchorFor(page) is not null;}
+                catch(IOException){}catch(UnauthorizedAccessException){}
+            }
                 _favorite.Text = saved ? "★" : "☆";
                 _favorite.AccessibleName = saved ? "Gestisci pagina nei preferiti" : "Salva nei preferiti";
+                _favorite.AccessibleDescription = saved ? "Pagina salvata: apri il gestore dei preferiti" : "Salva la pagina HTTPS corrente";
                 available = true;
             } catch (IOException) {
                 // Storage unavailable: never imply the page is or is not saved.
             } catch (UnauthorizedAccessException) { }
         }
-        _favorite.TabStop = _favorite.Visible = available;
+        if (!available) {
+            _favorite.Text = "☆";
+            _favorite.AccessibleName = "Salva nei preferiti";
+            _favorite.AccessibleDescription = "Disponibile dopo il caricamento di una pagina HTTPS salvabile";
+        }
+        _favorite.Visible = !IsPublicAuditTab;
+        _favorite.Enabled = _favorite.TabStop = available;
     }
 
     private void OpenFavorite()
     {
-        if (!Visible || !_favorite.Visible || FavoriteCandidate() is not { } page) return;
-        using var dialog = new SavedSitesDialog(page);
-        dialog.ShowDialog(this);
+        if (!Visible || !_favorite.Enabled || FavoriteCandidate() is not { } page) return;
+        var core=_view.CoreWebView2;
+        var document=_lastTopLevelNavigation;
+        bool Current()=>!IsDisposed&&!Disposing&&Visible&&ReferenceEquals(core,_view.CoreWebView2)&&
+            _lastTopLevelNavigation==document&&FavoriteCandidate()==page;
+        try {
+            using var dialog=new BookmarkBubble(page,_favorite.RectangleToScreen(_favorite.ClientRectangle),Current,_readingDiagnostic.Summary);
+            var choice=dialog.ShowDialog(this);
+            if(!Current()){RefreshFavorite();return;}
+            if(dialog.OpenManager) {
+                using var manager=new SavedSitesDialog();
+                if(manager.ShowDialog(this)==DialogResult.OK&&manager.SelectedPage is {} selected&&Visible&&!IsDisposed&&!Disposing) {
+                    OpenReadingBookmark(selected,manager.SelectedProgressAnchor);
+                    return;
+                }
+            }
+            if(choice==DialogResult.OK&&dialog.SelectedPage is {} destination) {
+                OpenReadingBookmark(destination,dialog.SelectedProgressAnchor,dialog.SelectedProgressEntry);
+                return;
+            }
+            if(Current()&&dialog.ActivatedCurrentProgress is {} grant) {
+                StopReading();
+                _readingDiagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+                try {
+                    var store=ProgressStore();
+                    if(store.Get(grant.Original)==grant) {
+                        var reading=new FavoriteProgress.Session(store,grant,_readingDiagnostic);
+                        if(reading.AttachExplicitCurrent(page,
+                            string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
+                    } else _readingDiagnostic.Reject(FavoriteProgress.Stage.ConsentChanged);
+                }catch(IOException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+                 catch(UnauthorizedAccessException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+            }
+        }catch(IOException){_status.Text="Preferiti locali non disponibili.";}
+         catch(UnauthorizedAccessException){_status.Text="Preferiti locali non disponibili.";}
         RefreshFavorite();
     }
 
@@ -833,25 +1067,30 @@ internal sealed class BrowserTab : UserControl
     {
         if (IsPublicAuditTab || !_isBlank) return;
         foreach (var old in _shortcuts.Controls.Cast<Control>().ToArray()) old.Dispose();
-        IEnumerable<string> pages = [];
+        IReadOnlyList<(string Original,string? Name)> pages=[];
         try {
-            pages = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt")).Read()
-                .Select(page => SavedSites.Page(page)).OfType<string>().Take(6).ToArray();
+            var catalog=new FavoriteCatalog(WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-labels-v1"),WindowsAppData.PathFor("favorite-progress-v1.json"));
+            pages=catalog.HomeEntries();
         } catch (IOException) {
             // The browser remains usable if its local favorites cannot be read.
         } catch (UnauthorizedAccessException) { }
-        foreach (string page in pages) {
+        foreach (var item in pages) {
+            string page=item.Original;
             var uri = new Uri(page);
             var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
-            if (label.Length > 48) label = label[..47] + "…";
+            if(item.Name is {} name)label=name+" · "+uri.IdnHost;
+            label=BookmarkNames.CropTileLabel(label);
             var tile = new Button {
-                Text = label, AccessibleName = "Apri preferito: " + label,
+                Text = label, UseMnemonic=false, AccessibleName = "Apri preferito: " + label, AccessibleDescription=page,
                 AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled
             };
             tile.Click += (_, _) => {
                 if (!_isBlank || !_open.Enabled || !Visible) return;
-                _address.Text = page;
-                OpenAddress();
+                string destination=page;string? anchor=null;
+                try {
+                    if(ProgressStore().Get(page) is {} state){destination=state.Last;anchor=state.Original;}
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+                OpenReadingBookmark(destination,anchor);
             };
             _shortcuts.Controls.Add(tile);
         }
@@ -863,8 +1102,31 @@ internal sealed class BrowserTab : UserControl
     {
         if (IsPublicAuditTab || !Visible || !_open.Enabled || _selectedPage is not { } page) return;
         _selectedPage = null;
-        _address.Text = page;
-        OpenAddress();
+        var anchor=_selectedProgressAnchor;_selectedProgressAnchor=null;
+        OpenReadingBookmark(page,anchor);
+    }
+
+    private static FavoriteProgress.Store ProgressStore()=>new(
+        WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-progress-v1.json"));
+    private void StopReading(FavoriteProgress.Stage reason=FavoriteProgress.Stage.NativeNavigation){_reading?.Revoke(reason);_reading=null;}
+    private void OpenReadingBookmark(string page,string? anchor,FavoriteProgress.Entry? expected=null)
+    {
+        StopReading();
+        if(anchor is not null&&!IsPublicAuditTab) {
+            _readingDiagnostic.Start(FavoriteProgress.Stage.ResumeRequested);
+            try {
+                var store=ProgressStore();
+                if(store.Get(anchor) is {} state&&state.Last==page&&(expected is null||state==expected))
+                    _reading=new(store,state,_readingDiagnostic);
+                else _readingDiagnostic.Reject(FavoriteProgress.Stage.ConsentChanged);
+            }catch(IOException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+             catch(UnauthorizedAccessException){_readingDiagnostic.Reject(FavoriteProgress.Stage.StorageUnavailable);}
+        }
+        // A stale resume never obtains either a reading lease or a silent
+        // fallback navigation. The owner can choose the original explicitly.
+        if(anchor is not null&&_reading is null){_status.Text="Avanzamento cambiato. Riapri i siti salvati.";return;}
+        _address.Text=page;
+        OpenAddress(readingStart:_reading is not null);
     }
 
     private void UpdatePageTitle(CoreWebView2 core)
@@ -887,12 +1149,24 @@ internal sealed class BrowserTab : UserControl
         _reload.Enabled = approved;
     }
 
+    private void BeginNativeHistory(CoreWebView2 core,Action navigate)
+    {
+        // A deliberate Back/Forward/Reload is a native navigation choice,
+        // not an unsolicited page route. Abandon any earlier unsubmitted
+        // text (including a cleared address) before the operation starts.
+        if (IsPublicAuditTab || !HasApprovedDocument(core)) return;
+        SetNavigatedAddress(core.Source);
+        navigate();
+    }
+
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is { } denial) {
+        // A same-target child request is ambiguous for the opt-in GET receipt.
+        _reading?.Child(e.Uri);
+        // Keep the existing network guard but do not report the frame's
+        // rejection as a main-page failure.
+        if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is not null)
             e.Cancel = true;
-            _status.Text = denial;
-        }
     }
     private bool IsCurrentOffer(CoreWebView2 core, ExternalOffer offer) =>
         !IsDisposed && !Disposing && Visible && ReferenceEquals(_externalOffer, offer) &&
@@ -1002,13 +1276,14 @@ internal sealed class BrowserTab : UserControl
         TitleChanged?.Invoke("Audit pubblico da confermare");
     }
 
-    private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false)
+    private void OpenAddress(bool allowRedirectOffer = true,bool publicAuditStart=false,bool readingStart=false)
     {
         if (IsPublicAuditTab && (!publicAuditStart || _publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicNavigationSent ||
             _publicFileRequest?.ApiUrl!=_address.Text)) return;
         if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
+        if(!readingStart)StopReading();
         _completedDocument = null;
         _externalOffer = null;
         _reopenCandidate = null;
@@ -1019,13 +1294,16 @@ internal sealed class BrowserTab : UserControl
         _navigationStatus.Reset();
         _redirectNavigation.Reset();
         var nextOrigin=BrowserAddress.Origin(uri!);
-        if(!string.Equals(_approvedOrigin,nextOrigin,StringComparison.Ordinal))
+        if(!string.Equals(_approvedOrigin,nextOrigin,StringComparison.Ordinal)) {
             _nexusRecipientOriginEpoch=new();
+            _normalDocument.Reset(forgetKnown:true);
+        } else _normalDocument.Reset();
         _approvedOrigin=nextOrigin;
         SetNavigatedAddress(uri!.AbsoluteUri);
         _isBlank = false;
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
+        if (!IsPublicAuditTab) _status.Text="Caricamento pagina HTTPS…";
         if (allowRedirectOffer) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
         if (IsPublicAuditTab) _publicNavigationSent=true;
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);

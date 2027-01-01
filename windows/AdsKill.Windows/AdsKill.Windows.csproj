@@ -9,10 +9,11 @@
     <AssemblyName>AdsKill.Windows</AssemblyName>
     <RootNamespace>AdsKill.Windows</RootNamespace>
     <ApplicationIcon>AdsKill.ico</ApplicationIcon>
-    <Version>0.2.3-beta26</Version>
+    <Version>0.2.3-beta28</Version>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <EmbeddedResource Include="BrowserCosmeticPanels.js" LogicalName="AdsKill.Windows.BrowserCosmeticPanels.js" />
   </ItemGroup>
 </Project>

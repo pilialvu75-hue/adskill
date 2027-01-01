@@ -25,6 +25,7 @@ public sealed class MainForm : Form
     private bool _hostsBusy;
 
     internal string? PendingSavedPage { get; private set; }
+    internal string? PendingSavedProgressAnchor { get; private set; }
 
     public MainForm(bool fromBrowser = false)
     {
@@ -35,7 +36,6 @@ public sealed class MainForm : Form
         Height = 835;
         MinimumSize = new Size(580, 465);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(247, 250, 253);
 
         var outer = new FlowLayoutPanel
         {
@@ -56,7 +56,6 @@ public sealed class MainForm : Form
                 Height = height,
                 Text = text,
                 Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
-                ForeColor = Color.FromArgb(25, 45, 67),
                 Margin = new Padding(0, 5, 0, 7)
             };
             outer.Controls.Add(label);
@@ -123,9 +122,10 @@ public sealed class MainForm : Form
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedPage is not { } page) return;
             if (fromBrowser) {
                 PendingSavedPage = page;
+                PendingSavedProgressAnchor = dialog.SelectedProgressAnchor;
                 Close();
             } else {
-                OpenBrowser(page);
+                OpenBrowser(page,dialog.SelectedProgressAnchor);
             }
         };
         outer.Controls.Add(savedLinks);
@@ -183,13 +183,13 @@ public sealed class MainForm : Form
     }
 
 
-    private void OpenBrowser(string? savedPage = null)
+    private void OpenBrowser(string? savedPage = null,string? progressAnchor=null)
     {
         if (HostsElevation.IsElevated()) {
             MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
             return;
         }
-        using var window = new BrowserForm(savedPage);
+        using var window = new BrowserForm(savedPage,progressAnchor);
         window.ShowDialog(this);
     }
 
@@ -435,7 +435,10 @@ public sealed class MainForm : Form
         {
             bool enabled = HostsStore.IsProtected();
             _status.Text = enabled ? "● Regole HOSTS installate" : "○ Regole HOSTS disattivate";
-            _status.ForeColor = enabled ? Color.DarkGreen : Color.DarkRed;
+            _status.ForeColor = BrowserAppearance.HighContrastAtStartup ? SystemColors.ControlText
+                : BrowserAppearance.NativeDarkAtStartup
+                    ? (enabled ? Color.LightGreen : Color.LightCoral)
+                    : (enabled ? Color.DarkGreen : Color.DarkRed);
             _rules.Text = enabled
                 ? HostsSections.Domains.Length + " domini pubblicitari nel file HOSTS"
                 : "Regole Ads Kill non presenti nel file HOSTS";

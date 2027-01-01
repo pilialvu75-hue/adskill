@@ -36,7 +36,7 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
 
     # Process-only synthetic routing; there are no external browser endpoints.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'
     $env:HTTP_PROXY = $env:HTTPS_PROXY
     $env:ALL_PROXY = $env:HTTPS_PROXY
@@ -176,6 +176,18 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public static IntPtr ChildStartsWith(IntPtr window, string type, string name) {
+        IntPtr found=IntPtr.Zero;
+        EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
+                !Caption(h).StartsWith(name,StringComparison.Ordinal)) return true;
+            found=h; return false;
+        },IntPtr.Zero);
+        return found;
+    }
     public static bool Click(IntPtr button) {
         // BN_CLICKED to the WinForms parent; unlike synchronous Invoke it does not wait on a modal dialog.
         return Post(GetParent(button),0x0111,(IntPtr)(GetDlgCtrlID(button)&0xffff),button);
@@ -233,6 +245,17 @@ Add-Type -TypeDefinition $native
                 $focused = [Windows.Automation.AutomationElement]::FocusedElement
                 return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $address)
             } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+              catch [System.InvalidOperationException] { return $false }
+              catch [System.Management.Automation.MethodInvocationException] {
+                # UIA may see a new HWND before TabPage activation has settled.
+                # Retry only the transient focus/availability condition; the
+                # same bounded loop still requires exact focused handle.
+                $cause=$_.Exception.InnerException
+                if ($cause -is [System.InvalidOperationException] -or
+                    $cause -is [Windows.Automation.ElementNotAvailableException] -or
+                    $cause -is [Windows.Automation.ElementNotEnabledException]) { return $false }
+                throw
+            }
         } 'confirmed focus on the active browser address'
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
@@ -246,9 +269,10 @@ Add-Type -TypeDefinition $native
         $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') } 'closed trusted TLS navigation'
     }
     function No-Star([string]$stage) {
-        if ([SavedSitesSmoke]::Child($browser,'BUTTON','☆') -ne [IntPtr]::Zero -or
+        $star = [SavedSitesSmoke]::Child($browser,'BUTTON','☆')
+        if ($star -eq [IntPtr]::Zero -or [SavedSitesSmoke]::Enabled($star) -or
             [SavedSitesSmoke]::Child($browser,'BUTTON','★') -ne [IntPtr]::Zero) {
-            throw ('Unexpected favorite control: ' + $stage)
+            throw ('Ineligible favorite must be visible but empty and disabled: ' + $stage)
         }
     }
     No-Star 'initial home'
@@ -256,26 +280,48 @@ Add-Type -TypeDefinition $native
     No-Star 'address typed before loading'
     Open-Source
     Invoke-Ui $browser '☆'
-    $favoriteDialog = Window 'Siti salvati'
-    Invoke-Ui $favoriteDialog 'Salva sito'
+    $favoriteDialog = Window 'Preferito'
     $favoritesFile = Join-Path $data 'saved-sites-v1.txt'
-    $null = Wait-Until { [bool]((Test-Path $favoritesFile) -and
-        (Get-Content $favoritesFile) -ceq 'https://example.net/landing') } 'exact favorite saved'
-    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing save dialog failed' }
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'favorite now appears filled'
+    $labelsDirectory=Join-Path $data 'favorite-labels-v1'
+    if(Test-Path $favoritesFile){throw 'Opening compact editor may not save implicitly'}
+    $urlLabel=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'STATIC','https://example.net/landing')} 'compact exact original URL label'
+    if([Windows.Automation.AutomationElement]::FromHandle($urlLabel).Current.Name -cne
+        'Indirizzo originale del preferito: https://example.net/landing') {
+        throw 'Accessible compact editor did not expose the original URL'
+    }
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'native compact name'
+    if(![SavedSitesSmoke]::SetText($nameBox,'AT&T fixture')){throw 'Name draft was not entered'}
+    Invoke-Ui $favoriteDialog 'Fine'
+    $null=Wait-Until {
+        (Test-Path $favoritesFile) -and (Get-Content $favoritesFile) -ceq 'https://example.net/landing' -and
+        @(Get-ChildItem $labelsDirectory -Filter '*.txt' -ErrorAction SilentlyContinue).Count -eq 1 -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'exact favorite and explicit name saved after Fine'
+    $labelFile=(Get-ChildItem $labelsDirectory -Filter '*.txt').FullName
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){throw 'Exact explicit name not saved'}
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'favorite now appears filled'
     Invoke-Ui $browser '★'
-    $favoriteDialog = Window 'Siti salvati'
-    Invoke-Ui $favoriteDialog 'Salva sito'
-    if (![SavedSitesSmoke]::Close($favoriteDialog)) { throw 'Closing management dialog failed' }
+    $favoriteDialog = Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($favoriteDialog,'EDIT','')} 'compact editor reopens existing name'
+    if([SavedSitesSmoke]::Text($nameBox) -cne 'AT&T fixture' -or
+       ![SavedSitesSmoke]::SetText($nameBox,'draft no save')){throw 'Existing exact name missing'}
+    Invoke-Ui $favoriteDialog 'Annulla'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'cancel compact editor'
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){throw 'Canceled title draft changed saved name'}
+    Invoke-Ui $browser '★'
+    $favoriteDialog=Window 'Preferito'
+    Invoke-Ui $favoriteDialog 'Fine'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'same favorite Fine'
     if (@(Get-Content $favoritesFile).Count -ne 1) { throw 'Favorite was duplicated' }
-    Invoke-Ui $browser 'Nuova scheda'
+    Mark 'BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
         [SavedSitesSmoke]::Child($browser,'STATIC','ADS Kill') -ne [IntPtr]::Zero
     } 'new tab home is foreground'
     No-Star 'new blank tab'
     Invoke-Ui $browser 'Chiudi scheda'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','★') } 'saved page remains marked when reselected'
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'saved page remains marked when reselected'
     Set-Url $browser 'fixture navigation'
     No-Star 'unsent address on an existing favorite'
     Mark 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK'
@@ -295,7 +341,7 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '‹'
     Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation' 'Back restored the synthetic results'
     Mark 'ENTER_SEARCH_RESULT_AND_BACK'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
         [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -ne [IntPtr]::Zero -and
@@ -401,8 +447,57 @@ Add-Type -TypeDefinition $native
         throw 'Timer, popup, or embedded frame escaped its guard'
     }
     Mark 'SCRIPT_POPUP_FRAME_DENIED_WITHOUT_PROMPT'
+    # Reproduce the exact DDG web-mode shape and Gemini locale root without
+    # a real provider request, account, tracker or network access.
+    Set-Url $browser 'https://duckduckgo.com/?q=fixture%20navigation&ia=web'
+    Submit-Address
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'completed synthetic web-mode results'
+    function Locale-Count {
+        return @((Get-Content (Join-Path $Root 'fixture.log')) |
+            Where-Object { $_ -ceq 'GEMINI_LOCALE /?hl=it' }).Count
+    }
+    No-Star 'web-mode query results'
+    Hit-Link 'Fixture rejected extra locale field'
+    # Denied document leaves source unchanged and even a user click may not
+    # propose a URI carrying the unknown extra field.
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
+    } 'extra query denied'
+    if ([SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero -or
+        (Locale-Count) -ne 0 -or
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
+        throw 'Extra locale field reached transport or native confirmation'
+    }
+    Mark 'DDG_WEB_EXTRA_QUERY_NO_OFFER_NO_HTTP'
+    $dialog = Click-ProposedLink 'Fixture public locale root' 'https://gemini.google.com/?hl=it'
+    if (![SavedSitesSmoke]::DefaultsNo($dialog) -or (Locale-Count) -ne 0) {
+        throw 'Locale root native default or transport before approval failed'
+    }
+    if (![SavedSitesSmoke]::Choose($dialog,7)) { throw 'Locale root decline not delivered' }
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero
+    } 'locale root decline dismissed'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'decline kept exact search'
+    if ((Locale-Count) -ne 0) { throw 'Declined locale fetched' }
+    Mark 'DDG_WEB_LOCALE_DEFAULT_NO_ZERO_BEFORE_CONSENT'
+    Start-Sleep -Milliseconds 1000
+    $dialog = Click-ProposedLink 'Fixture public locale root' 'https://gemini.google.com/?hl=it'
+    if ((Locale-Count) -ne 0) { throw 'Locale before second consent' }
+    if (![SavedSitesSmoke]::Choose($dialog,6)) { throw 'Locale root approval not delivered' }
+    Expect-Document 'https://gemini.google.com/?hl=it' 'exact approved locale root committed'
+    if ((Locale-Count) -ne 1 -or [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -eq [IntPtr]::Zero) {
+        throw 'Expected one request and one independent tab'
+    }
+    No-Star 'public query locale root'
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'source retained after locale tab close'
+    Mark 'DDG_WEB_LOCALE_ONE_AFTER_CONSENT'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
+    # The address is already typed before Submit-Address dispatches; the
+    # previous document may still expose Pagina HTTPS. Move on only after
+    # exactly one destination request actually reached the closed fixture.
+    $null = Wait-Until { (Outside-Count '/address-entry') -eq 1 } 'explicit address reached exactly once'
     Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
     Mark 'OUTSIDE_RESULT_DENIED_DIRECT_ADDRESS_ALLOWED'
     Open-Source
@@ -412,6 +507,23 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text($edit) -ceq 'https://example.net/chapter' -and
             [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
     } 'same-site chapter committed'
+    # Explicit native Back/Forward/Reload abandons an earlier cleared
+    # or unsubmitted field; eligible actual pages retain their star.
+    Set-Url $browser ''
+    Invoke-Ui $browser '‹'
+    Expect-Document 'https://example.net/landing' 'native Back restores current address despite cleared field'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'known landing favorite restored'
+    Set-Url $browser 'deliberately unsent draft'
+    Invoke-Ui $browser '›'
+    Expect-Document 'https://example.net/chapter' 'native Forward restores current address despite draft'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'chapter favorite restored'
+    $reloadBefore=@((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq 'APPROVED /chapter'}).Count
+    Set-Url $browser ''
+    Invoke-Ui $browser '↻'
+    $null=Wait-Until { @((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq 'APPROVED /chapter'}).Count -eq ($reloadBefore+1) } 'explicit chapter reload reached fixture'
+    Expect-Document 'https://example.net/chapter' 'native Reload restores current address despite cleared field'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'reloaded chapter favorite restored'
+    Mark 'NATIVE_HISTORY_AND_RELOAD_RESTORE_ADDRESS_AND_STAR'
     $beforeReopen = @((Get-Content (Join-Path $Root 'fixture.log')) |
         Where-Object { $_ -ceq 'APPROVED /chapter' }).Count
     Invoke-Ui $browser 'Chiudi scheda'
@@ -502,17 +614,82 @@ Add-Type -TypeDefinition $native
         throw 'Private redirect was offered or fetched'
     }
     Mark 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP'
+    # A true 2xx document can intentionally stop further loading after
+    # its actual DOM is available. If WebView2 reports ConnectionAborted,
+    # keep exact visible public page chrome, label partial, never full success.
+    # Isolate this added scenario in a temporary tab so the pre-existing
+    # delayed-navigation suite resumes its original tab and history.
+    $partialTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tabs before partial scenario'
+    $partialBefore=[SavedSitesSmoke]::TabCount($partialTabs)
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq ($partialBefore+1) -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq '' -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero
+    } 'temporary normal partial tab initialized'
+    Set-Url $browser 'https://example.net/partial-main'
+    Invoke-Ui $browser 'Apri'
+    function Expect-PartialPage {
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/partial-main' -and
+            [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS visibile; caricamento incompleto.') -ne [IntPtr]::Zero -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))
+        } 'confirmed visible partial HTTP page has native address and favorite'
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $marker=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,'Fixture late frame attempted')
+        $null=Wait-Until {
+            $found=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$marker)
+            return [bool]($found -and !$found.Current.IsOffscreen)
+        } 'actual rendered late frame marker'
+        Start-Sleep -Milliseconds 500
+        if ([SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS visibile; caricamento incompleto.') -eq [IntPtr]::Zero -or
+            (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'DEST /partial-frame') {
+            throw 'Rejected child frame changed main page status or escaped'
+        }
+    }
+    Expect-PartialPage
+    Mark 'VISIBLE_PARTIAL_HTTP_HAS_ADDRESS_STAR_AND_FRAME_STATUS_ISOLATED'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶')) } 'partial verified public page available for explicit reopen'
+    Invoke-Ui $browser '↶'
+    Expect-PartialPage
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
+        throw 'Partial reopen must consume the single in-memory entry'
+    }
+    Mark 'VISIBLE_PARTIAL_HTTP_REOPEN_EXACT'
+    # A new unsuccessful main navigation must drop the previous local
+    # favorite/reopen candidate, even if an old page was previously visible.
+    Set-Url $browser 'https://example.net/partial-error'
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'PARTIAL_ERROR_503' -and
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
+    } 'actual 503 completion is not visible partial HTTP evidence'
+    No-Star 'unsuccessful new navigation did not keep old favorite'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq $partialBefore -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/private-start' -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'original private-redirect tab and history restored after partial scenario'
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
+        throw 'Failed new navigation preserved prior reopen candidate'
+    }
+    Mark 'FAILED_NEW_DOCUMENT_HAS_NO_FAVORITE_OR_REOPEN'
     # Native address editing must survive a genuinely late NavigationCompleted.
     # A fresh tab has never yet reached "Pagina HTTPS"; its status proves
     # completion rather than simply seeing a buffered or partially loaded page.
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
         $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
             [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
     } 'fresh tab for delayed address fixture'
     Set-Url $browser 'https://example.net/slow-address'
-    Submit-Address
+    # This gate tests late completion and draft ownership, not OS keyboard
+    # delivery (covered earlier). Invoke the actual native Apri command.
+    Invoke-Ui $browser 'Apri'
     $null = Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'SLOW_WAIT /slow-address'
     } 'first document received but held by fixture'
@@ -535,13 +712,13 @@ Add-Type -TypeDefinition $native
         throw 'Unsent address caused HTTP transport'
     }
     Mark 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR'
-    Submit-Address
+    Invoke-Ui $browser 'Apri'
     Expect-Document $draft 'explicit submit of preserved address'
     $null = Wait-Until {
         @((Get-Content (Join-Path $Root 'fixture.log')) |
           Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -eq 1
     } 'one explicitly submitted next document'
-    $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'exact next document eligible after successful navigation'
+    $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'exact next document eligible after successful navigation'
     Mark 'PRESERVED_DRAFT_EXPLICIT_SUBMIT'
     # Real packaged WebView2 same-document history changes: a normal pointer
     # click, browser-owned URL, visible DOM marker, no document fetch.
@@ -558,7 +735,7 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://example.net/spa-start'
     Submit-Address
     Expect-Document 'https://example.net/spa-start' 'SPA initial TLS document committed'
-    $null=Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'SPA initial document eligible'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'SPA initial document eligible'
     $spaTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'SPA native tab control'
     $spaTabCount=[SavedSitesSmoke]::TabCount($spaTabs)
     if ($spaTabCount -lt 1) { throw 'SPA tab count unavailable' }
@@ -652,7 +829,7 @@ Add-Type -TypeDefinition $native
         @((Get-Content (Join-Path $Root 'fixture.log')) |
           Where-Object { $_ -ceq 'APPROVED /spa-draft' }).Count -eq 1
     } 'one explicitly submitted SPA draft'
-    $null=Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'SPA draft eligible only after full completion'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'SPA draft eligible only after full completion'
     Mark 'SPA_DRAFT_EXPLICIT_SUBMIT'
     # Closed TLS fixture: prove the ordinary persistent profile sends its
     # synthetic cookie, whereas the explicitly isolated public-file tab cannot.
@@ -1300,7 +1477,7 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'Nexus close before replacing test tab'
     Invoke-Ui $browser 'Chiudi scheda'
     $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 1} 'isolated source closed before inventory'
-    Invoke-Ui $browser 'Nuova scheda'
+    Invoke-Ui $browser '+'
     $null=Wait-Until {[SavedSitesSmoke]::TabCount($fileTabs) -eq 2 -and
         [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero} 'new normal source initialized'
     Invoke-Ui $browser 'Nexus'
@@ -1390,6 +1567,185 @@ Add-Type -TypeDefinition $native
     Assert-IndexBoundary 3
     Mark 'NEXUS_UI_INDEX_NO_REPLACEMENT'
     [Windows.Forms.Clipboard]::Clear()
+
+    # Separate local reader proof after all existing Nexus receipts. Same
+    # installed app and unchanged local bookmark list, no external host.
+    Invoke-Ui $nexus 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'ordinary tab ready for reader'
+    $readerBase='https://example.net/manga/demon-magic-emperor01/chapter-'
+    $ch954=$readerBase+'954/'
+    $ch955=$readerBase+'955/'
+    $points=Join-Path $data 'favorite-progress-v1.json'
+    if(Test-Path $points){throw 'No reading progress should exist before explicit opt-in'}
+    Set-Url $browser $ch954
+    Invoke-Ui $browser 'Apri'
+    Expect-Document $ch954 'reader original fully committed'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Fine'
+    $null=Wait-Until { (Get-Content $favoritesFile) -ccontains $ch954 -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero } 'exact original bookmark saved'
+    if(Test-Path $points){throw 'Ordinary save did not need a progress grant'}
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Ricorda avanzamento'
+    $consent=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($consent) -or ![SavedSitesSmoke]::Choose($consent,6)){
+        throw 'Reader progress explicit default-No consent failed'
+    }
+    function Reading-Last([string]$original) {
+        if(!(Test-Path $points)){return $null}
+        $entries=@(Get-Content $points -Raw|ConvertFrom-Json)
+        $entry=@($entries|Where-Object {$_.Original -ceq $original})
+        if($entry.Count -ne 1){return $null}
+        return $entry[0].Last
+    }
+    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
+    if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'retained current reader lease'
+    Hit-Link 'Fixture capitolo successivo'
+    Expect-Document $ch955 'actual deliberate next chapter fully committed'
+    $null=Wait-Until {
+        (Reading-Last $ch954) -ceq $ch955 -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))
+    } 'reading point advanced and original star resolves'
+    if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
+       (Get-Content $favoritesFile) -ccontains $ch955) {throw 'Original bookmark was rewritten'}
+    Mark 'READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Diagnostica lettura'
+    $diag=Window 'Diagnostica lettura'
+    $diagLabel=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($diag,'STATIC','Motivo: ')} 'native reading diagnostic receipt'
+    $diagText=[SavedSitesSmoke]::Text($diagLabel)
+    foreach($stage in @('Attached','NextBegin','MatchingGet','Content','Dom','Advanced')){
+        if($diagText -cnotmatch ('\b'+$stage+'\b')){throw ('Missing finite reading diagnostic stage: '+$stage)}
+    }
+    if($diagText -cnotmatch 'Motivo: nessun rifiuto' -or $diagText -match 'https|example\.net|chapter-|/manga/'){
+        throw 'Diagnostic did not preserve the expected privacy-safe successful result'
+    }
+    # This is a read-only receipt, not a consent prompt. Use the same native
+    # window-close path as the bookmark editor, without assuming that focus has
+    # already transferred to the MessageBox after its STATIC label appeared.
+    if(![SavedSitesSmoke]::Close($diag)){throw 'Closing diagnostic receipt failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Diagnostica lettura') -eq [IntPtr]::Zero} 'diagnostic closed'
+    if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite diagnostic editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'closed diagnostic editor'
+    if((Reading-Last $ch954) -cne $ch955){throw 'Reading diagnostic altered saved chapter'}
+    Mark 'READING_DIAGNOSTIC_NATIVE_PRIVATE'
+    Hit-Link 'Fixture capitolo non disponibile'
+    $null=Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'READING_ERROR_956' -and
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
+    } 'next chapter HTTP error reached but not verified'
+    if((Reading-Last $ch954) -cne $ch955){throw 'Failed chapter changed progress point'}
+    No-Star 'unsuccessful reader chapter'
+    Mark 'READING_FAILED_956_DID_NOT_ADVANCE'
+    Stop-Process -Id $p.Id
+    if(!$p.WaitForExit(6000)){throw 'Reader app did not stop'}
+    $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh normal app initialized'
+    if((Get-Content $labelFile -Raw) -cne 'AT&T fixture'){
+        throw 'Named ordinary bookmark file content changed after cold restart'
+    }
+    # Apri becomes enabled before RefreshHome mounts the shortcut controls.
+    # Require the actual visible native tile and exact accessible Name; do
+    # not assume that observing the first enabled button proves Home is ready.
+    $namedCondition=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Apri preferito: AT&T fixture · example.net')
+    try {
+        $namedTile=Wait-Until {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+            $node=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$namedCondition)
+            if($node -and !$node.Current.IsOffscreen){[IntPtr]$node.Current.NativeWindowHandle}else{[IntPtr]::Zero}
+        } 'visible exact named Home tile after cold restart'
+    } catch {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $buttons=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+        foreach($node in $rootNode.FindAll([Windows.Automation.TreeScope]::Descendants,$buttons)) {
+            if(!$node.Current.IsOffscreen){Mark ('NAMED_HOME_NATIVE_BUTTON '+$node.Current.Name+' | '+[SavedSitesSmoke]::Text([IntPtr]$node.Current.NativeWindowHandle))}
+        }
+        throw
+    }
+    $namedNode=[Windows.Automation.AutomationElement]::FromHandle($namedTile)
+    if($namedNode.Current.Name -cne 'Apri preferito: AT&T fixture · example.net' -or
+       [SavedSitesSmoke]::Text($namedTile) -cne 'AT&T fixture · example.net' -or
+       ![string]::IsNullOrEmpty($namedNode.Current.AccessKey)){
+        throw ('Literal ampersand in bookmark label changed UIA name/caption or became mnemonic: '+
+            $namedNode.Current.Name+' | '+[SavedSitesSmoke]::Text($namedTile)+' | '+$namedNode.Current.AccessKey)
+    }
+    Mark 'BOOKMARK_TITLE_COLD_HOME_PRESERVED'
+    Mark 'BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC'
+    $uri=[Uri]$ch954
+    $label=$uri.IdnHost+$uri.AbsolutePath
+    if($label.Length -gt 48){$label=$label.Substring(0,47)+'…'}
+    Invoke-Ui $browser $label
+    Expect-Document $ch955 'cold home bookmark resumes 955 rather than original 954'
+    Mark 'READING_COLD_HOME_RESUME_955'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Azzera avanzamento'
+    $resetConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($resetConfirm) -or ![SavedSitesSmoke]::Choose($resetConfirm,6)){
+        throw 'Reader reset explicit default-No confirmation failed'
+    }
+    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit reset returned point to original'
+    Invoke-Ui $fav 'Riprendi lettura'
+    Expect-Document $ch954 'reset resume reopens original 954'
+    if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
+       (Get-Content $favoritesFile) -ccontains $ch955){throw 'Reset rewrote original bookmark'}
+    Mark 'READING_RESET_RESUME_ORIGINAL_954'
+    # Actual native removal and re-add may not revive the old local name.
+    Set-Url $browser 'https://example.net/landing'
+    Invoke-Ui $browser 'Apri'
+    Expect-Document 'https://example.net/landing' 'named saved fixture'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Preferito'
+    Invoke-Ui $fav 'Rimuovi'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
+        !(Test-Path $labelFile) -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'compact remove clears original and title'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))} 'star becomes empty after remove'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'new empty name box'
+    if([SavedSitesSmoke]::Text($nameBox) -ne ''){throw 'Old name revived after removal'}
+    Invoke-Ui $fav 'Fine'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -ccontains 'https://example.net/landing' -and
+        !(Test-Path $labelFile) -and [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'explicit re-add does not revive name'
+    Mark 'BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME'
+    # A delayed browser-owned same-origin route invalidates the compact
+    # dialog's exact native document, even though its owner remains open.
+    Set-Url $browser 'https://example.net/bookmark-stale'
+    Invoke-Ui $browser 'Apri'
+    Expect-Document 'https://example.net/bookmark-stale' 'stale editor original committed'
+    Hit-Link 'Fixture delayed route'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Preferito'
+    $nameBox=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'stale editor draft input'
+    if(![SavedSitesSmoke]::SetText($nameBox,'Non salvare')){throw 'Stale editor draft not entered'}
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/bookmark-stale-route'
+    } 'actual native source changed while compact editor open'
+    Invoke-Ui $fav 'Fine'
+    $staleLabel=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','La pagina è cambiata. Riapri la stellina.')} 'stale editor refused'
+    if([Windows.Automation.AutomationElement]::FromHandle($staleLabel).Current.Name -cne
+        'La pagina è cambiata. Riapri la stellina.'){
+        throw 'Accessible compact status hid stale refusal text'
+    }
+    Mark 'BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS'
+    if((Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale' -or
+       (Get-Content $favoritesFile) -ccontains 'https://example.net/bookmark-stale-route' -or
+       @(Get-ChildItem $labelsDirectory -Filter '*.txt' -ErrorAction SilentlyContinue).Count -ne 0){
+        throw 'Stale compact dialog changed bookmark or title'
+    }
+    Invoke-Ui $fav 'Annulla'
+    Mark 'BOOKMARK_COMPACT_STALE_ROUTE_REFUSED'
 
 
 } catch {

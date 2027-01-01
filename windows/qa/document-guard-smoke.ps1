@@ -8,7 +8,7 @@ $account = $server = $child = $cert = $null
 New-Item $temp -ItemType Directory | Out-Null
 try {
     $certTool = 'C:\Program Files\Git\usr\bin\openssl.exe'
-    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:www.youtube.com,DNS:api.github.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
+    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:gemini.google.com,DNS:www.youtube.com,DNS:api.github.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
     if ($LASTEXITCODE) { throw 'Fixture certificate generation failed' }
 
     & $certTool x509 -in "$temp/leaf.pem" -outform DER -out "$temp/leaf.cer"
@@ -139,6 +139,39 @@ try {
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_B' }).Count -ne 2 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
+    }
+    foreach ($marker in @('DDG_WEB_EXTRA_QUERY_NO_OFFER_NO_HTTP',
+        'DDG_WEB_LOCALE_DEFAULT_NO_ZERO_BEFORE_CONSENT','DDG_WEB_LOCALE_ONE_AFTER_CONSENT')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing exact DDG/Gemini locale native UI receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'SEARCH_WEB /?q=fixture%20navigation&ia=web'}).Count -ne 1 -or
+        @($hits | Where-Object {$_ -ceq 'GEMINI_LOCALE /?hl=it'}).Count -ne 1 -or
+        $hits -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
+        throw 'Unexpected DDG/Gemini locale loopback transport receipts'
+    }
+    foreach ($marker in @('NATIVE_HISTORY_AND_RELOAD_RESTORE_ADDRESS_AND_STAR',
+        'VISIBLE_PARTIAL_HTTP_HAS_ADDRESS_STAR_AND_FRAME_STATUS_ISOLATED','VISIBLE_PARTIAL_HTTP_REOPEN_EXACT',
+        'FAILED_NEW_DOCUMENT_HAS_NO_FAVORITE_OR_REOPEN')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing native address/favorite/partial-page receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /partial-main'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'PARTIAL_SLOW_IMAGE'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'PARTIAL_ERROR_503'}).Count -ne 1 -or
+        $hits -ccontains 'DEST /partial-frame') {
+        throw 'Unexpected partial document or blocked child wire receipts'
+    }
+    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
+    }
+    if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}
+    foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED','READING_DIAGNOSTIC_NATIVE_PRIVATE',
+        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 2 -or
+        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1) {
+        throw 'Unexpected reading wire receipts'
     }
     $expectedIndexUiMarkers=@(
         'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET',
