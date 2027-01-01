@@ -1,0 +1,24 @@
+name: Nexus native discussion paste boundary
+on:
+  pull_request:
+    paths:
+      - windows/AdsKill.Windows/NexusDiscussionDialog.cs
+      - windows/AdsKill.Windows/NexusDiscussionCase.cs
+      - windows/qa/NexusDiscussionPasteQa/**
+      - .github/workflows/nexus-discussion-paste-qa.yml
+permissions:
+  contents: read
+jobs:
+  native-paste:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate actual dialog controls and offline local turn model
+        shell: pwsh
+        run: dotnet run --project windows/qa/NexusDiscussionPasteQa/NexusDiscussionPasteQa.csproj -c Release

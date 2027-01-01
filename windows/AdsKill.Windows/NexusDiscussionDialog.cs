@@ -35,7 +35,9 @@ internal static class NexusDiscussionDialog
         panel.Controls.Add(Line(archive is null?"Nessun repository richiesto. Puoi discutere una domanda generale.":
             archive.Snapshot.Repository+" · commit "+archive.Snapshot.Commit+" · "+archive.SelectedCount+
             "/"+archive.Entries.Count+" file locali verificati. Solo segmenti scelti esplicitamente, non accesso esterno integrale."));
-        var question=Box("Domanda unica del gruppo",NexusDiscussionCase.MaxQuestionBytes,65);panel.Controls.Add(question);
+        // Leave one overflow sentinel character; the model rejects byte/JSON overflows.
+        // WinForms paste otherwise truncates ASCII at the exact accepted limit.
+        var question=Box("Domanda unica del gruppo",NexusDiscussionCase.MaxQuestionBytes+1,65);panel.Controls.Add(question);
         var synthesizer=new ComboBox{Width=350,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Revisore per la sintesi"};
         synthesizer.Items.AddRange(request.Members.Cast<object>().ToArray());
         panel.Controls.Add(Row(Line("Sintesi affidata a"),synthesizer));
@@ -59,7 +61,7 @@ internal static class NexusDiscussionDialog
         preview.ReadOnly=true;panel.Controls.Add(preview);
         var copy=Button("Conferma copia e apri scheda");var declared=Button("Dichiaro lotto trasferito");
         panel.Controls.Add(Row(copy,declared));
-        var response=Box("Incolla risposta attribuita (max 1536 byte UTF-8)",NexusDiscussionCase.MaxReplyBytes,90);panel.Controls.Add(response);
+        var response=Box("Incolla risposta attribuita (max 1536 byte UTF-8)",NexusDiscussionCase.MaxReplyBytes+1,90);panel.Controls.Add(response);
         var import=Button("Importa risposta attribuita");panel.Controls.Add(import);
         var history=Box("Cronologia attribuita e sintesi (non verificata)",int.MaxValue,160);
         history.ReadOnly=true;panel.Controls.Add(history);
