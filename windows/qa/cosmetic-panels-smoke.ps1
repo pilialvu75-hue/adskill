@@ -40,7 +40,7 @@ try {
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\cosmetic-panels-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
-    $finished = $child.WaitForExit(170000)
+    $finished = $child.WaitForExit(220000)
     $lines = Get-Content "$root\result.txt"
     $lines | Write-Host
     $hits = Get-Content "$root\fixture.log"
@@ -48,7 +48,7 @@ try {
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
 
-    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','COSMETIC_NATIVE_CANCEL_NO_HIDE','COSMETIC_NATIVE_HIDE_UNDO','COSMETIC_NATIVE_EXACT_CHAPTER_RECALL','COSMETIC_NATIVE_RELAUNCH_RECALL','COSMETIC_NATIVE_PROTECTED_AND_FORGET','COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY','COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO')) {
+    foreach ($marker in @('NON_ELEVATED_SYNTHETIC_ENTRY','PROFILE_READY_NO_TRUST_CHANGES','COSMETIC_NATIVE_CANCEL_NO_HIDE','COSMETIC_NATIVE_HIDE_UNDO','COSMETIC_NATIVE_EXACT_CHAPTER_RECALL','COSMETIC_NATIVE_RELAUNCH_RECALL','COSMETIC_NATIVE_PROTECTED_AND_FORGET','COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY','COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO','COSMETIC_NATIVE_MANUAL_POINTER_SCOPE_UNDO','COSMETIC_NATIVE_DOUBLE_PRESS_HELD_CANCEL','COSMETIC_NATIVE_FOCUS_LOSS_HELD_CANCEL','COSMETIC_NATIVE_GEOMETRY_DRIFT_HELD_CANCEL','COSMETIC_NATIVE_ESCAPE_HELD_CANCEL')) {
         if ($lines -cnotcontains $marker) {throw "Missing $marker"}
     }
     if (@($hits|Where-Object {$_ -clike '*_INVALID' -or $_ -ceq 'UNAPPROVED_REQUEST'}).Count -ne 0) {throw 'Protected error/media altered, unexpected ad close click or unapproved request'}
