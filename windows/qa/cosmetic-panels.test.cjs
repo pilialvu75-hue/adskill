@@ -258,3 +258,34 @@ for(const alter of [
  assert.equal(f.act('hide',wrapRule).status,'changed');assert.equal(w.box.getClientRects().length,1);
 }
 console.log('PASS: separate fixed wrapper proof, exact vendor-host creative + close geometry, safe memory/undo, protected and unknown sibling denial, no old-rule migration.');
+
+function multi(f){
+ const w=wrapped(f);w.link.remove();
+ const group=new Node('DIV',{}, {position:'relative'});
+ w.mid.append(group);group.append(w.link);
+ const headline=new Node('A',{href:'https://clck.adskeeper.com/headline?q=PRIVATE'}, {position:'relative'},
+   {left:220,top:243,right:400,bottom:260,width:180,height:17});
+ const credit=new Node('A',{href:'https://clck.adskeeper.com/credit'}, {position:'relative'},
+   {left:220,top:265,right:260,bottom:277,width:40,height:12});
+ group.append(headline);group.append(credit);
+ return {...w,group,headline,credit};
+}
+{
+ const f=fixture(),w=multi(f);
+ const receipt=f.act('diagnose');assert.equal(receipt.rows[0].wrapper,'shape_ok');
+ assert.ok(!JSON.stringify(receipt).includes('PRIVATE')&&!JSON.stringify(receipt).includes('clck.adskeeper.com'));
+ assert.equal(f.act('preview').status,'preview');assert.equal(f.act('hide',wrapRule).status,'hidden');
+ f.act('undo');assert.equal(w.box.getClientRects().length,1);
+}
+for (const alter of [
+ w=>{w.credit.remove();w.mid.append(w.credit);}, // disjoint creative branch
+ w=>w.credit.attrs.href='https://ordinary.example/content',
+ w=>{w.group.append(new Node('A',{href:'https://clck.adskeeper.com/four'}));w.group.append(new Node('A',{href:'https://clck.adskeeper.com/five'}));},
+ w=>{w.credit.rect={left:700,top:265,right:740,bottom:277,width:40,height:12};},
+ w=>{w.close.textContent='X'+' '.repeat(40)+'ordinary content';},
+ w=>{const unknown=new Node('SPAN');unknown.textContent='ordinary content';w.group.append(unknown);}
+]){
+ const f=fixture(),w=multi(f);alter(w);
+ assert.equal(f.act('preview').status,'none');assert.equal(w.box.getClientRects().length,1);
+}
+console.log('PASS: grouped triplet vendor links; reject disjoint group, unknown link/branch, overflow, geometry and non-close text.');

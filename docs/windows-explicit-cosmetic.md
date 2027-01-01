@@ -33,7 +33,8 @@ This does **not** by itself prove the actual live overlay ancestry.
 
 The wrapper candidate requires the same exact loader and unique numeric marker,
 a fixed bounded grandparent, the marker's specific offscreen geometry, one
-visible exact HTTPS vendor-host creative link, one visible close control, and
+to four visible exact HTTPS vendor-host creative links within a single branch
+(the physical AX exposed image/headline/attribution), one visible close control, and
 all three inside the same bounded subtree. Unknown branches, text outside the
 ad/control, protected elements/markers and ambiguous or out-of-box geometry
 refuse. No link is followed or resource fetched. The wrapper has a separate

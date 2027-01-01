@@ -65,9 +65,17 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     let scannedChildNodes=0;
     const isClose=n=>{
       if(!['BUTTON','DIV','SPAN'].includes(n.tagName))return false;
+      if(n.tagName!=='BUTTON'&&n.children.length!==0)return false;
       const label=(n.getAttribute('aria-label')||n.getAttribute('title')||'').trim();
-      const text=(n.children.length===0&&n.childNodes.length<=4?(n.textContent||'').slice(0,32):'').trim();
-      return /^(?:close|chiudi|fermer|cerrar)$/i.test(label) || (!label&&/^[×✕✖xX]$/.test(text));
+      if(label.length>32||n.childNodes.length>8)return false;
+      let raw='';
+      for(const c of n.childNodes){if(c.nodeType!==3)continue;
+        if(c.textContent.length>32-raw.length)return false;
+        raw+=c.textContent;
+      }
+      const text=raw.trim(),glyph=/^[×✕✖xX]$/;
+      return /^(?:close|chiudi|fermer|cerrar)$/i.test(label) ? (!text||glyph.test(text)||/^(?:close|chiudi|fermer|cerrar)$/i.test(text)) :
+        !label&&glyph.test(text);
     };
     for(let i=0;i<nodes.length;i++){
       const n=nodes[i];
@@ -84,21 +92,27 @@ function cosmeticPanel(expected, stateKey, command, requested) {
           if(u.protocol!=='https:'||u.hostname!=='clck.adskeeper.com'||u.port||u.username||u.password)
             return {reason:'creative'};
           creative.push(n);
+          if(creative.length>4)return {reason:'creative'};
         }catch{return {reason:'creative'};}
-      }else if(isClose(n))close.push(n);
+      }else if(!close.some(x=>x.contains(n))&&isClose(n))close.push(n);
       else if(n.tagName==='BUTTON')return {reason:'unknown'};
     }
-    if(creative.length!==1)return {reason:'creative'};
+    if(!creative.length)return {reason:'creative'};
     if(close.length!==1)return {reason:'close'};
-    const a=creative[0],x=close[0];
-    if(a.contains(x)||x.contains(a)||node.contains(a)||node.contains(x))return {reason:'unknown'};
+    const x=close[0];
+    const branch=n=>{while(n.parentElement&&n.parentElement!==inner)n=n.parentElement;return n.parentElement===inner?n:null;};
+    const creativeBranch=branch(creative[0]);
+    if(!creativeBranch||creative.some(a=>branch(a)!==creativeBranch||a.contains(x)||x.contains(a)||node.contains(a))||
+       creative.some(a=>creative.some(other=>other!==a&&a.contains(other)))||node.contains(x)||branch(x)===creativeBranch)return {reason:'creative'};
+    // Multiple links are permitted only within one vendor creative group, as
+    // observed for the image, headline and attribution of the same banner.
     // No unrelated branch, arbitrary interactive control, or meaningful
     // sibling text can be hidden along with the positive ad evidence.
     for(const n of nodes){
-      const inCreative=a.contains(n),inClose=x.contains(n);
-      if(!(n.contains(node)||n.contains(a)||n.contains(x)||inCreative||inClose))return {reason:'unknown'};
-      if(n!==a&&n!==x&&!neutral(n))return {reason:'protected'};
-      if(n===a||n===x){
+      const inCreative=creative.some(a=>a.contains(n)),inClose=x.contains(n),isCreative=creative.includes(n);
+      if(!(n.contains(node)||creative.some(a=>n.contains(a))||n.contains(x)||inCreative||inClose))return {reason:'unknown'};
+      if(!isCreative&&n!==x&&!neutral(n))return {reason:'protected'};
+      if(isCreative||n===x){
         if(['role','aria-labelledby','aria-modal','aria-hidden','tabindex','contenteditable','hidden','inert'].some(name=>n.hasAttribute(name)))return {reason:'protected'};
       }
       if(n.tagName==='IMG'&&!inCreative)return {reason:'unknown'};
@@ -106,10 +120,11 @@ function cosmeticPanel(expected, stateKey, command, requested) {
         if(c.nodeType!==3)continue;
         if(c.textContent.length>256)return {reason:'unknown'};
         if(protectedWords.test(c.textContent))return {reason:'protected'};
+        if(inClose&&c.textContent.trim()&&!/^(?:[×✕✖xX]|close|chiudi|fermer|cerrar)$/i.test(c.textContent.trim()))return {reason:'unknown'};
         if(!inCreative&&!inClose&&c.textContent.trim())return {reason:'unknown'};
       }
     }
-    return {reason:'candidate',key:{...key,kind:'adskeeper-wrapper'},target:outer,creative:a,close:x};
+    return {reason:'candidate',key:{...key,kind:'adskeeper-wrapper'},target:outer,creative,close:x};
   };
   const resolve = node => {
     const direct=structural(node);
@@ -127,12 +142,12 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   const wrapperGeometry = (node,proof) => {
     if(!proof.key)return proof.reason;
     const rect=boundedRect(proof.target,100,35);
-    const ad=boundedRect(proof.creative,70,25),close=boundedRect(proof.close,8,8);
+    const ads=proof.creative.map(a=>boundedRect(a,1,1)),close=boundedRect(proof.close,8,8);
     const inside=(a,b)=>a&&b&&b.left>=a.left&&b.top>=a.top&&b.right<=a.right&&b.bottom<=a.bottom;
     const markerRect=node.getBoundingClientRect();
     if(markerRect.width<100||markerRect.height<35||!(markerRect.left<0||markerRect.top<0||markerRect.right>innerWidth||markerRect.bottom>innerHeight))return 'marker_geometry';
     if(!rect||rect.width*rect.height>innerWidth*innerHeight*0.4)return 'outer_geometry';
-    if(!inside(rect,ad))return 'creative_geometry';
+    if(!ads.every(ad=>inside(rect,ad))||!ads.some(ad=>ad.width>=70&&ad.height>=25))return 'creative_geometry';
     if(!inside(rect,close)||close.width>100||close.height>100)return 'close_geometry';
     return 'shape_ok';
   };
