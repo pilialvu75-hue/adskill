@@ -1,0 +1,50 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "|https://ads.example.net/fixture/",
+      "initiatorDomains": [
+        "reader.example.com"
+      ],
+      "requestDomains": [
+        "ads.example.net"
+      ],
+      "domainType": "thirdParty",
+      "requestMethods": [
+        "get"
+      ],
+      "resourceTypes": [
+        "image",
+        "script"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 10,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "|https://ads.example.net/fixture/enabled/essential.png|",
+      "initiatorDomains": [
+        "reader.example.com"
+      ],
+      "requestDomains": [
+        "ads.example.net"
+      ],
+      "domainType": "thirdParty",
+      "requestMethods": [
+        "get"
+      ],
+      "resourceTypes": [
+        "image",
+        "script"
+      ]
+    }
+  }
+]
