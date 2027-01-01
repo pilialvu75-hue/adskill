@@ -1,0 +1,57 @@
+name: Brave exact full public list one-shot lab
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/brave-full-pin-qa.yml'
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pinned dependency prefetch
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          rustup toolchain install 1.100.1 --profile minimal
+          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
+          cargo +1.100.1 fetch --locked
+      - name: Qualified synthetic fixture before any raw public source request
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          cp ../brave-full-list-qa/audit.rs src/bin/full_list_audit.rs
+          trap 'rm -f src/bin/full_list_audit.rs' EXIT
+          cargo +1.100.1 build --locked --offline --release --bin full_list_audit
+          target/release/full_list_audit --fixture-only
+          git diff --exit-code -- Cargo.lock
+      - name: Check reviewed MPL notice and perform ONE immutable public GET
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-list-source-qa
+          printf '%s  brave-adblock-lists-MPL-2.0.txt\n' 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5 | sha256sum -c
+          python3 -B - <<'PY'
+          import os,pathlib,time
+          from source_probe import fetch,LIVE_PIN
+          c,status=fetch(LIVE_PIN,int(time.time()))
+          assert status=="fresh_200"
+          pathlib.Path(os.environ["RUNNER_TEMP"],"brave-reviewed-list.txt").write_bytes(c.body)
+          print("VERIFIED_PIN_PREFETCH",len(c.body),c.receipt.digest)
+          PY
+      - name: FULL real pin parse and synthetic last-good invariant (offline)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          trap 'rm -f "$RUNNER_TEMP/brave-reviewed-list.txt"' EXIT
+          /usr/bin/time -v target/release/full_list_audit "$RUNNER_TEMP/brave-reviewed-list.txt"
+          git diff --exit-code -- Cargo.lock
