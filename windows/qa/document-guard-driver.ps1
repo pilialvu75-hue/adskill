@@ -713,6 +713,11 @@ Add-Type -TypeDefinition $native
     # Official public Mozilla migration, closed loopback only. Its exact
     # static source marker may be offered, never fetched before default-No.
     $mozillaTabs=[SavedSitesSmoke]::TabCount($nativeTabs)
+    $originalPrivateEdit=Wait-Until {[SavedSitesSmoke]::Child($browser,'EDIT','')} 'original private redirect edit identity'
+    $originalPrivatePlus=Wait-Until {
+        $control=[SavedSitesSmoke]::Child($browser,'BUTTON','+')
+        if([SavedSitesSmoke]::Enabled($control)){$control}
+    } 'original private redirect + identity'
     Invoke-Ui $browser '+'
     $null=Wait-Until {
         [SavedSitesSmoke]::TabCount($nativeTabs) -eq ($mozillaTabs+1) -and
@@ -737,7 +742,17 @@ Add-Type -TypeDefinition $native
        (Exact-Wire 'MOZILLA_MIGRATION_UNAPPROVED') -ne 0){throw 'Unexpected Mozilla migration navigation'}
     Mark 'MOZILLA_EXACT_PUBLIC_QUERY_REDIRECT_DEFAULT_NO_ONE_AFTER_APPROVAL'
     Invoke-Ui $browser 'Chiudi scheda'
-    $null=Wait-Until {[SavedSitesSmoke]::TabCount($nativeTabs) -eq $mozillaTabs} 'original private redirect tab retained'
+    # CloseTab removes the page before selected-page activation settles.
+    # Wait for the exact previous native controls, not just changed count.
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($nativeTabs) -eq $mozillaTabs -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $originalPrivateEdit -and
+        [SavedSitesSmoke]::Text($originalPrivateEdit) -ceq 'https://example.net/private-start' -and
+        [SavedSitesSmoke]::Child($browser,'BUTTON','+') -eq $originalPrivatePlus -and
+        [SavedSitesSmoke]::Enabled($originalPrivatePlus) -and
+        [SavedSitesSmoke]::Child($browser,'STATIC',"Reindirizzamento esterno bloccato. Apri direttamente l'indirizzo HTTPS finale.") -ne [IntPtr]::Zero
+    } 'original private redirect exact visible tab restored'
+    Mark 'MOZILLA_CLOSE_RESTORES_EXACT_ORIGINAL_NATIVE_TAB'
     # A true 2xx document can intentionally stop further loading after
     # its actual DOM is available. If WebView2 reports ConnectionAborted,
     # keep exact visible public page chrome, label partial, never full success.
@@ -746,11 +761,25 @@ Add-Type -TypeDefinition $native
     $partialTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tabs before partial scenario'
     $partialBefore=[SavedSitesSmoke]::TabCount($partialTabs)
     Invoke-Ui $browser '+'
-    $null=Wait-Until {
-        [SavedSitesSmoke]::TabCount($partialTabs) -eq ($partialBefore+1) -and
-        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq '' -and
-        [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero
-    } 'temporary normal partial tab initialized'
+    try {
+        $null=Wait-Until {
+            [SavedSitesSmoke]::TabCount($partialTabs) -eq ($partialBefore+1) -and
+            [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq '' -and
+            [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero
+        } 'temporary normal partial tab initialized'
+    } catch {
+        $edit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+        $state=if([SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero){'Ready'}
+          elseif([SavedSitesSmoke]::Child($browser,'STATIC','Avvio browser…') -ne [IntPtr]::Zero){'Starting'}
+          elseif([SavedSitesSmoke]::Child($browser,'STATIC','Impossibile inizializzare il browser WebView2.') -ne [IntPtr]::Zero){'InitFailed'}
+          elseif([SavedSitesSmoke]::Child($browser,'STATIC','Microsoft Edge WebView2 Runtime non trovato.') -ne [IntPtr]::Zero){'RuntimeMissing'}
+          else{'Other'}
+        Mark ('PARTIAL_TAB_INIT_DIAG count='+[SavedSitesSmoke]::TabCount($partialTabs)+
+            ' expected='+($partialBefore+1)+' editPresent='+($edit -ne [IntPtr]::Zero)+
+            ' original='+($edit -eq $originalPrivateEdit)+' blank='+([SavedSitesSmoke]::Text($edit) -ceq '')+
+            ' openEnabled='+[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))+' state='+$state)
+        throw
+    }
     Set-Url $browser 'https://example.net/partial-main'
     Invoke-Ui $browser 'Apri'
     function Expect-PartialPage {

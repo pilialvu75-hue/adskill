@@ -146,7 +146,8 @@ try {
     }
     foreach ($marker in @('DDG_NORMALIZED_PLUS_SAME_QUERY_DEFAULT_NO_ONE_AFTER_APPROVAL',
         'RENDERER_HISTORY_CROSS_ORIGIN_DENIED_NO_HTTP','NATIVE_HISTORY_BACK_FORWARD_ACROSS_APPROVED_ORIGINS',
-        'DDG_DIFFERENT_QUERY_NO_OFFER_NO_HTTP','MOZILLA_EXACT_PUBLIC_QUERY_REDIRECT_DEFAULT_NO_ONE_AFTER_APPROVAL')) {
+        'DDG_DIFFERENT_QUERY_NO_OFFER_NO_HTTP','MOZILLA_EXACT_PUBLIC_QUERY_REDIRECT_DEFAULT_NO_ONE_AFTER_APPROVAL',
+        'MOZILLA_CLOSE_RESTORES_EXACT_ORIGINAL_NATIVE_TAB')) {
         if (@($lines | Where-Object {$_ -ceq $marker}).Count -ne 1) {throw 'Missing exact ordinary cross-origin native receipt'}
     }
     # Browser history may restore from cache or issue an exact previously
