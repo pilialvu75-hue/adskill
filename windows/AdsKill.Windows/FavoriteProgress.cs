@@ -133,16 +133,24 @@ internal static class FavoriteProgress
             var advanced=New(expected.Original,next,manual);values[expected.Original]=advanced;
             Write(values);return advanced;
         }
-        // An exact saved chapter wins; only a single opted-in same-series
-        // anchor can otherwise be offered for manual management.
-        internal string? AnchorFor(string current)
+        // Expose the distinction between no matching grant and an ambiguous
+        // series. Keep the existing authority/selection policy untouched.
+        internal enum AnchorKind { None, Exact, UniqueRelated, Ambiguous }
+        internal sealed record AnchorMatch(AnchorKind Kind,string? Original);
+        internal AnchorMatch ResolveAnchor(string current)
         {
             var pages=Saved.Read();
-            if(pages.Contains(current,StringComparer.Ordinal))return current;
+            if(pages.Contains(current,StringComparer.Ordinal))return new(AnchorKind.Exact,current);
             var matches=ReadAll().Values.Where(e=>pages.Contains(e.Original,StringComparer.Ordinal)&&
                 SameSeries(e.Original,current)).Take(2).ToArray();
-            return matches.Length==1?matches[0].Original:null;
+            return matches.Length switch {
+                1=>new(AnchorKind.UniqueRelated,matches[0].Original),
+                2=>new(AnchorKind.Ambiguous,null),
+                _=>new(AnchorKind.None,null)
+            };
         }
+        // Existing callers retain the same exact/unique-or-none semantics.
+        internal string? AnchorFor(string current)=>ResolveAnchor(current).Original;
     }
 
     // Per-tab, volatile diagnostic evidence. Only fixed enum values and bounded

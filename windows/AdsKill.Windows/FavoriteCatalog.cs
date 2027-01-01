@@ -52,12 +52,17 @@ internal sealed class FavoriteCatalog(string favoritesPath,string labelsDirector
         using var hold=Lock();
         return ExistsLocked(original)?SnapshotLocked(original):null;
     }
-    internal (string Original,Snapshot? Saved) Resolve(string page)
+    internal (string Original,Snapshot? Saved,bool Ambiguous) Resolve(string page)
     {
         using var hold=Lock();
-        string original=page;
-        try {original=Progress.AnchorFor(page)??page;}catch(IOException){}catch(UnauthorizedAccessException){}
-        return (original,ExistsLocked(original)?SnapshotLocked(original):null);
+        string original=page;bool ambiguous=false;
+        try {
+            var match=Progress.ResolveAnchor(page);
+            original=match.Original??page;
+            ambiguous=match.Kind==FavoriteProgress.Store.AnchorKind.Ambiguous;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        var saved=ExistsLocked(original)?SnapshotLocked(original):null;
+        return (original,saved,ambiguous&&saved is null);
     }
     internal string? ReadName(string original)
     {

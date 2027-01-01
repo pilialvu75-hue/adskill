@@ -2220,6 +2220,186 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'manual marker editor closed'
     No-Remember
     Mark 'SPA_MANUAL_MARK_EXPLICIT_LOCAL_NO_HTTP_ORIGINAL_UNCHANGED'
+    # Separate explicit distant-chapter bookmarks: the original 954 with
+    # remembered 955 is still the unique related grant here. No implicit
+    # rebasing and no change to the existing strict adjacent manual mark.
+    $far14='https://example.net/manga/spa-proof-series/chapter-14/'
+    $far25='https://example.net/manga/spa-proof-series/chapter-25/'
+    $originalBeforeSeparate=Reading-Entry $spa954
+    if($originalBeforeSeparate.Original -cne $spa954 -or $originalBeforeSeparate.Last -cne $spa955 -or
+       $originalBeforeSeparate.Manual -ne $true){throw 'Expected existing exact old manual grant before distant bookmark'}
+    function Assert-OriginalSeparateUnchanged {
+        $old=Reading-Entry $spa954
+        if($null -eq $old -or $old.Original -cne $originalBeforeSeparate.Original -or
+           $old.Last -cne $originalBeforeSeparate.Last -or $old.Revision -cne $originalBeforeSeparate.Revision -or
+           $old.Manual -ne $originalBeforeSeparate.Manual -or
+           (Get-Content $favoritesFile) -cnotcontains $spa954){
+            throw 'Separate current-page action changed original bookmark or exact prior progress revision'
+        }
+    }
+    function Open-Far14([int]$count) {
+        Set-Url $browser $far14
+        Invoke-Ui $browser 'Apri'
+        $null=Wait-Until {(Exact-Wire 'SPA_SEPARATE_14_WIRE') -eq $count} 'far chapter14 actual HTTPS GET'
+        Expect-Document $far14 'far chapter14 visible'
+    }
+    function Open-FarAlias {
+        $star=Wait-Until {
+            $candidate=[SavedSitesSmoke]::Child($browser,'BUTTON','★')
+            if([SavedSitesSmoke]::Enabled($candidate)){$candidate}
+        } 'related star on far chapter'
+        if([Windows.Automation.AutomationElement]::FromHandle($star).Current.Name -cne 'Gestisci preferito collegato'){
+            throw 'Related star accessibility falsely identified current page as saved'
+        }
+        Invoke-Ui $browser '★'
+        $editor=Window 'Preferito'
+        $currentLabel=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($editor,'STATIC','Indirizzo pagina corrente:')} 'exact far current URL label'
+        $originalLabel=Wait-Until {[SavedSitesSmoke]::Child($editor,'STATIC',$spa954)} 'exact original linked URL label'
+        if(![SavedSitesSmoke]::Text($currentLabel).Contains($far14) -or
+           [Windows.Automation.AutomationElement]::FromHandle($currentLabel).Current.Name -cne ('Indirizzo pagina corrente: '+$far14) -or
+           [Windows.Automation.AutomationElement]::FromHandle($originalLabel).Current.Name -cne ('Indirizzo originale del preferito: '+$spa954)){
+            throw 'Far page and prior anchor are not visually/accessibly distinct'
+        }
+        $saveCurrent=Wait-Until {[SavedSitesSmoke]::Child($editor,'BUTTON','Salva questa pagina separatamente')} 'separate current page action'
+        if(![SavedSitesSmoke]::Enabled($saveCurrent) -or
+           [SavedSitesSmoke]::Child($editor,'BUTTON','Ricorda questo indirizzo capitolo') -ne [IntPtr]::Zero){
+            throw 'Far page must save separately, never authorize nonadjacent manual progress'
+        }
+        return $editor
+    }
+    Open-Far14 1
+    $farDialog=Open-FarAlias
+    Invoke-Ui $farDialog 'Annulla'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'far separate save canceled'
+    if((Get-Content $favoritesFile) -ccontains $far14 -or (Reading-Entry $far14) -ne $null -or
+       (Exact-Wire 'SPA_SEPARATE_14_WIRE') -ne 1){throw 'Opening/canceling separate action wrote or reloaded'}
+    Assert-OriginalSeparateUnchanged
+    Mark 'SPA_SEPARATE_FAR_ALIAS_EXACT_URL_CANCEL_NO_WRITE'
+    # Route changes while the linked favorite editor remains open. Current
+    # address and actual source no longer match; the distinct save must refuse.
+    Hit-Link 'Fixture delayed separate route'
+    $farDialog=Open-FarAlias
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq ($far14+'?stale=1')
+    } 'actual native source changed while separate editor open'
+    Invoke-Ui $farDialog 'Salva questa pagina separatamente'
+    $null=Wait-Until {[SavedSitesSmoke]::Child($farDialog,'STATIC','La pagina è cambiata. Riapri la stellina.')} 'stale separate action refused'
+    if((Get-Content $favoritesFile) -ccontains $far14 -or (Reading-Entry $far14) -ne $null -or
+       (Exact-Wire 'SPA_SEPARATE_14_WIRE') -ne 1){throw 'Stale current separate save wrote or navigated'}
+    Assert-OriginalSeparateUnchanged
+    if(![SavedSitesSmoke]::Close($farDialog)){throw 'Closing stale separate editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'stale separate editor closed'
+    $null=Wait-Until {Visible-RouteMarker 'Fixture changed separate route visible'} 'actual changed route link visible after editor closed'
+    No-Star 'stale separate route remains ineligible'
+    Mark 'SPA_SEPARATE_STALE_ROUTE_REFUSED_NO_WRITE'
+    Open-Far14 2
+    $farDialog=Open-FarAlias
+    Invoke-Ui $farDialog 'Salva questa pagina separatamente'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'separate current favorite editor committed'
+    if((Get-Content $favoritesFile) -cnotcontains $far14 -or (Reading-Entry $far14) -ne $null -or
+       (Exact-Wire 'SPA_SEPARATE_14_WIRE') -ne 2){throw 'Separate exact save absent, implicitly opted in, or reloaded'}
+    Assert-OriginalSeparateUnchanged
+    Wait-ReaderStar
+    $exactStar=[SavedSitesSmoke]::Child($browser,'BUTTON','★')
+    if([Windows.Automation.AutomationElement]::FromHandle($exactStar).Current.Name -cne 'Gestisci pagina nei preferiti'){
+        throw 'Separately saved exact page did not take priority'
+    }
+    Mark 'SPA_SEPARATE_FAR_CURRENT_EXACT_SAVE_NO_HTTP_PRIOR_UNCHANGED'
+    Invoke-Ui $browser '★'
+    $farDialog=Window 'Preferito'
+    $exactLabel=Wait-Until {[SavedSitesSmoke]::Child($farDialog,'STATIC',$far14)} 'separate exact 14 favorite'
+    if([Windows.Automation.AutomationElement]::FromHandle($exactLabel).Current.Name -cne ('Indirizzo originale del preferito: '+$far14) -or
+       [SavedSitesSmoke]::Child($farDialog,'BUTTON','Salva questa pagina separatamente') -ne [IntPtr]::Zero){
+        throw 'Reopened star did not show exact current separate favorite'
+    }
+    Invoke-Ui $farDialog 'Ricorda avanzamento'
+    $farConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($farConfirm) -or ![SavedSitesSmoke]::Choose($farConfirm,6)){
+        throw 'Separate reading grant must be explicitly opted in'
+    }
+    Wait-GrantUI $farDialog
+    $farGrant=Reading-Entry $far14
+    if($farGrant.Original -cne $far14 -or $farGrant.Last -cne $far14 -or
+       $farGrant.Revision -ceq $originalBeforeSeparate.Revision -or $farGrant.Manual -eq $true){
+        throw 'Separate chapter14 grant not exact and independent'
+    }
+    Assert-OriginalSeparateUnchanged
+    if(![SavedSitesSmoke]::Close($farDialog)){throw 'Closing separate reading grant editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'separate grant closed'
+    Mark 'SPA_SEPARATE_EXACT_14_EXPLICIT_GRANT_PRIOR_UNCHANGED'
+    # Multiple active same-series grants must not silently choose an anchor
+    # for chapter25 or authorize a manual mark. Ordinary exact save remains.
+    Set-Url $browser $far25
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {(Exact-Wire 'SPA_SEPARATE_25_WIRE') -eq 1} 'far chapter25 actual HTTPS GET'
+    Expect-Document $far25 'far chapter25 visible'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))} 'ambiguous current chapter unsaved star'
+    Invoke-Ui $browser '☆'
+    $laterDialog=Window 'Preferito'
+    $ambiguity=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($laterDialog,'STATIC','Più avanzamenti per questa serie:')} 'explicit multiple-grant ambiguity'
+    $laterUrl=Wait-Until {[SavedSitesSmoke]::Child($laterDialog,'STATIC',$far25)} 'ambiguous exact current 25 address'
+    if([Windows.Automation.AutomationElement]::FromHandle($laterUrl).Current.Name -cne ('Indirizzo originale del preferito: '+$far25) -or
+       ![SavedSitesSmoke]::Text($ambiguity).Contains('nessuno selezionato') -or
+       [SavedSitesSmoke]::Child($laterDialog,'BUTTON','Ricorda questo indirizzo capitolo') -ne [IntPtr]::Zero -or
+       [SavedSitesSmoke]::Child($laterDialog,'BUTTON','Riprendi lettura') -ne [IntPtr]::Zero -or
+       [SavedSitesSmoke]::Child($laterDialog,'BUTTON','Salva questa pagina separatamente') -ne [IntPtr]::Zero){
+        throw 'Multiple grants silently selected prior reading anchor'
+    }
+    Invoke-Ui $laterDialog 'Annulla'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'ambiguous exact save canceled'
+    if((Get-Content $favoritesFile) -ccontains $far25 -or (Reading-Entry $far25) -ne $null){
+        throw 'Ambiguous favorite was created without explicit save'
+    }
+    Assert-OriginalSeparateUnchanged
+    Mark 'SPA_MULTIPLE_GRANTS_AMBIGUITY_NO_SILENT_SELECTION'
+    Invoke-Ui $browser '☆'
+    $laterDialog=Window 'Preferito'
+    Invoke-Ui $laterDialog 'Fine'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'ambiguous exact favorite saved explicitly'
+    if((Get-Content $favoritesFile) -cnotcontains $far25 -or (Reading-Entry $far25) -ne $null -or
+       (Exact-Wire 'SPA_SEPARATE_25_WIRE') -ne 1){throw 'Ambiguous exact save created implicit grant or network request'}
+    Assert-OriginalSeparateUnchanged
+    Wait-ReaderStar
+    Invoke-Ui $browser '★'
+    $laterDialog=Window 'Preferito'
+    Invoke-Ui $laterDialog 'Ricorda avanzamento'
+    $laterConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($laterConfirm) -or ![SavedSitesSmoke]::Choose($laterConfirm,6)){
+        throw 'Exact chapter25 independent grant explicit consent failed'
+    }
+    Wait-GrantUI $laterDialog
+    $laterGrant=Reading-Entry $far25
+    $farAfter=Reading-Entry $far14
+    if($laterGrant.Original -cne $far25 -or $laterGrant.Last -cne $far25 -or
+       $laterGrant.Revision -in @($farGrant.Revision,$originalBeforeSeparate.Revision) -or
+       $farAfter.Original -cne $farGrant.Original -or $farAfter.Last -cne $farGrant.Last -or
+       $farAfter.Revision -cne $farGrant.Revision -or $laterGrant.Manual -eq $true -or
+       (Exact-Wire 'SPA_SEPARATE_25_WIRE') -ne 1){throw 'Independent exact chapter25 grant altered prior chapter14 or URL'}
+    Assert-OriginalSeparateUnchanged
+    Mark 'SPA_AMBIGUOUS_25_EXACT_SAVE_AND_EXPLICIT_GRANT_PRIOR_UNCHANGED'
+    # Remove only our two new synthetic favorites; original native tests
+    # resume using the prior 954/955 grant and exact wire counts.
+    Invoke-Ui $laterDialog 'Rimuovi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'synthetic exact chapter25 removed'
+    if((Get-Content $favoritesFile) -ccontains $far25 -or (Reading-Entry $far25) -ne $null){
+        throw 'Synthetic chapter25 cleanup failed'
+    }
+    Open-Far14 3
+    Wait-ReaderStar
+    Invoke-Ui $browser '★'
+    $farDialog=Window 'Preferito'
+    Invoke-Ui $farDialog 'Rimuovi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'synthetic exact chapter14 removed'
+    if((Get-Content $favoritesFile) -ccontains $far14 -or (Reading-Entry $far14) -ne $null){
+        throw 'Synthetic chapter14 cleanup failed'
+    }
+    Assert-OriginalSeparateUnchanged
+    Set-Url $browser $spa955
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 6} 'return to original saved 955 after separate cleanup'
+    Expect-Document $spa955 'original remembered 955 fully visible again'
+    Wait-ReaderStar
+    Mark 'SPA_SEPARATE_FIXTURE_CLEANUP_PRIOR_UNCHANGED'
     Reset-SpaReader
     $manualReset=Reading-Entry $spa954
     if($manualReset.Last -cne $spa954 -or $manualReset.Manual -eq $true){

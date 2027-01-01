@@ -107,6 +107,43 @@ internal static class FavoriteCatalogRaceTests
                 new SavedSites(Path.Combine(dir,"saved.txt")).Read().Contains(Original)&&
                 !new SavedSites(Path.Combine(dir,"saved.txt")).Read().Contains(next),
                 "manual marker atomically checks snapshot, revision and original, no separate bookmark");
+            // The chapter currently read can be far from the remembered
+            // point. Resolve still offers the unique related original, but an
+            // explicit separate save uses only the exact current URL.
+            string far=Original.Replace("chapter-954","chapter-14");
+            string later=Original.Replace("chapter-954","chapter-25");
+            string after=Original.Replace("chapter-954","chapter-956");
+            var related=catalog.Resolve(far);
+            verify(related.Original==Original&&related.Saved==fresh&&!related.Ambiguous,
+                "far chapter exposes unique related original without rebasing it");
+            verify(catalog.SaveOrRename(far,null,"")==FavoriteCatalog.Result.Saved&&
+                catalog.SaveOrRename(far,null,"not an overwrite")==FavoriteCatalog.Result.Stale&&
+                catalog.TryProgress(fresh,out var oldPoint)&&oldPoint==manual,
+                "explicit exact separate save never overwrites existing exact bookmark or prior grant");
+            var farSnapshot=catalog.Observe(far)!;
+            var exactFar=catalog.Resolve(far);
+            verify(exactFar.Original==far&&exactFar.Saved==farSnapshot&&!exactFar.Ambiguous&&farSnapshot.Name is null&&
+                catalog.TryProgress(farSnapshot,out var farAbsent)&&farAbsent is null,
+                "current exact favorite wins, starts without implicit progress consent");
+            verify(catalog.ChangeProgress(farSnapshot,null,FavoriteCatalog.ProgressAction.Enable,out var farGrant)&&
+                farGrant is not null&&farGrant.Original==far&&farGrant.Last==far&&farGrant.Revision!=manual!.Revision,
+                "explicit opt-in creates independent current-chapter grant");
+            var ambiguous=catalog.Resolve(later);
+            verify(ambiguous.Ambiguous&&ambiguous.Original==later&&ambiguous.Saved is null&&
+                !catalog.MarkAddress(fresh,manual!,after,out _)&&
+                catalog.Resolve(Original).Saved==fresh&&!catalog.Resolve(Original).Ambiguous,
+                "multiple same-series grants make an unsaved chapter ambiguous; no silent manual mark, exact original wins");
+            verify(catalog.SaveOrRename(later,null,"")==FavoriteCatalog.Result.Saved&&
+                catalog.Resolve(later).Saved is not null&&!catalog.Resolve(later).Ambiguous&&
+                catalog.TryProgress(fresh,out var priorStill)&&priorStill==manual&&
+                catalog.TryProgress(farSnapshot,out var farStill)&&farStill==farGrant,
+                "ambiguous current page can be saved as exact independent favorite without touching either prior grant");
+            var laterSnapshot=catalog.Observe(later)!;
+            verify(catalog.TryProgress(laterSnapshot,out var noLaterGrant)&&noLaterGrant is null&&
+                catalog.Remove(laterSnapshot)==FavoriteCatalog.Result.Removed&&
+                catalog.Remove(farSnapshot)==FavoriteCatalog.Result.Removed&&
+                catalog.TryProgress(fresh,out var remaining)&&remaining==manual,
+                "synthetic independent favorite cleanup leaves original progress unchanged");
             verify(catalog.ChangeProgress(fresh,manual,FavoriteCatalog.ProgressAction.Reset,out var reset)&&reset is {Manual:false}&&reset.Last==Original,
                 "manual point reset reuses existing grant lifecycle");
             verify(catalog.SaveOrRename(next,null,"separate chapter")==FavoriteCatalog.Result.Saved&&
