@@ -33,8 +33,8 @@ try {
     $childStarted=$child.StartTime.ToUniversalTime()
     if (!$child.WaitForExit(115000)) { throw 'Synthetic attachment QA driver watchdog' }
     $lines=@(Get-Content -LiteralPath $out)
-    if ($child.ExitCode -ne 0) {
-        $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
+    $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
+    if ($null -eq $child.ExitCode -or $child.ExitCode -ne 0 -or $driverReceipt -cne 'NEXUS_ATTACHMENT_DRIVER NativeExit ExitZero') {
         if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|ProfileInit|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {
             Write-Host $driverReceipt
         } else {
@@ -50,7 +50,13 @@ try {
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs' }).Count -ne 2 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED' }).Count -ne 1 -or
-        @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider' }).Count -ne 1) { throw 'Native attachment UI receipts mismatch' }
+        @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider' }).Count -ne 1 -or
+        @($lines | Where-Object { $_ -clike 'NEXUS_ATTACHMENT_UI_FAILURE*' }).Count -ne 0) {
+        Write-Host $driverReceipt
+        foreach($line in @($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_FAILURE [a-z0-9-]+( [A-Za-z0-9-]+)?$' })) {Write-Host $line}
+        Write-Host ("NEXUS_ATTACHMENT_UI_RECEIPT_COUNT "+$lines.Count)
+        throw 'Native attachment UI receipts mismatch'
+    }
     $lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_(MODAL_OK|TURNS_OK|TAMPER_REVOKED|MEMBERSHIP_REVOKED|PASS)( .*)?$' } | ForEach-Object {Write-Host $_}
     $verified=$true
 } finally {

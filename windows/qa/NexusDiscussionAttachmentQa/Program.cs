@@ -48,6 +48,15 @@ internal static class NexusLocalContextShell {
 internal static class NativeDiscussionAttachmentQa {
     private static void Need(bool condition,string code) {if(!condition)throw new InvalidOperationException(code);}
     private static string Stage="startup";
+    // The alternate-credential process has no reliable attached stdout.
+    // Append only finite QA receipts to the parent's precreated synthetic log.
+    private static string? ReceiptPath;
+    private static void Receipt(string value) {
+        if(ReceiptPath is null)return;
+        Need(value.Length<=200 && value.StartsWith("NEXUS_ATTACHMENT_UI_",StringComparison.Ordinal)
+            && !value.Contains('\r') && !value.Contains('\n'),"receipt-format");
+        File.AppendAllText(ReceiptPath,value+Environment.NewLine,Encoding.ASCII);
+    }
     private static readonly Queue<(string Text,int Id)> Confirmations=new();
     private const uint WmPaste=0x0302,BmClick=0x00F5,WmClose=0x0010;
     private delegate bool EnumProc(nint hwnd,nint param);
@@ -171,7 +180,7 @@ internal static class NativeDiscussionAttachmentQa {
         driver.Stop();
         Need(failure is null&&stage==3&&Confirmations.Count==0&&session?.Attachments is not null,"modal-full-receipt");
         Need(session!.Attachments!.Receipt.Files.Count==3,"multipart");
-        Console.WriteLine("NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only");
+        Receipt("NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only");
         return session;
     }
     private static async Task Exercise(Form host,NexusLocalContextArchive.Identity id,bool mutate) {
@@ -232,7 +241,7 @@ internal static class NativeDiscussionAttachmentQa {
         await Wait(()=>prepare.Enabled,"second-declaration-not-ready");
         prepare.PerformClick();await Wait(()=>copy.Enabled,"second-preview-not-ready");
         Need(preview.Text.Contains("Turn 2/5")&&preview.Text.Contains(session.Attachments.Manifest)&&!preview.Text.Contains("Synthetic reply"),"second-independent-manifest");
-        Console.WriteLine("NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs");
+        Receipt("NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs");
         Stage=mutate?"receipt-change":"membership-loss";
         int opens=opened.Count,folders=NexusLocalContextShell.Paths.Count;
         string originalClipboard=Clipboard.GetText(TextDataFormat.UnicodeText);
@@ -245,13 +254,13 @@ internal static class NativeDiscussionAttachmentQa {
         Need(history.Text==""&&preview.Text==""&&!copy.Enabled&&!open.Enabled&&!prepare.Enabled&&
             opened.Count==opens&&NexusLocalContextShell.Paths.Count==folders&&
             Clipboard.GetText(TextDataFormat.UnicodeText)==originalClipboard,"revocation-no-advance");
-        Console.WriteLine(mutate?"NEXUS_ATTACHMENT_UI_TAMPER_REVOKED":"NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED");
+        Receipt(mutate?"NEXUS_ATTACHMENT_UI_TAMPER_REVOKED":"NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED");
         discussion.Close();
     }
     [STAThread]
     private static int Main() {
         try{return Run();}
-        catch(Exception ex){Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+ex.GetType().Name);return 3;}
+        catch(Exception ex){Receipt("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+ex.GetType().Name);return 3;}
     }
     private static int Run() {
         Stage="identity";
@@ -260,6 +269,16 @@ internal static class NativeDiscussionAttachmentQa {
             Environment.GetEnvironmentVariable("ADS_DISCUSSION_ATTACHMENT_QA")!="synthetic-local"||
             !Regex.IsMatch(identity.Name.Split('\\')[^1],@"\AAKTxtQA[a-f0-9]{8}\z")||
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))return 2;
+        Stage="receipt-path";
+        string account=identity.Name.Split('\\')[^1];
+        string receiptRoot=Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments),"AdsKillAttachmentQA"+account["AKTxtQA".Length..]));
+        string receiptPath=Path.Combine(receiptRoot,"qa.log");
+        Need(Regex.IsMatch(receiptRoot,@"\AC:\\Users\\Public\\Documents\\AdsKillAttachmentQA[a-f0-9]{8}\z") &&
+            Path.GetFullPath(Environment.CurrentDirectory).Equals(receiptRoot,StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(receiptRoot) && (File.GetAttributes(receiptRoot)&FileAttributes.ReparsePoint)==0 &&
+            File.Exists(receiptPath) && (File.GetAttributes(receiptPath)&FileAttributes.ReparsePoint)==0 &&
+            new FileInfo(receiptPath).Length==0,"receipt-path");
+        ReceiptPath=receiptPath;
         Stage="winforms-init";ApplicationConfiguration.Initialize();
         Stage="fixture-create";
         string root=Path.Combine(Path.GetTempPath(),"AdsKillAttachmentQa-"+Guid.NewGuid().ToString("N"));
@@ -271,7 +290,7 @@ internal static class NativeDiscussionAttachmentQa {
         native.Tick+=(_,_)=>{
             HandlePrompt();
             if(watchdog.Elapsed>TimeSpan.FromSeconds(80)) {
-                Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE watchdog-"+Stage);
+                Receipt("NEXUS_ATTACHMENT_UI_FAILURE watchdog-"+Stage);
                 var hwnd=OwnedPrompt();if(hwnd!=0)PostMessage(hwnd,WmClose,0,0);else host.Close();
             }
         };
@@ -280,9 +299,9 @@ internal static class NativeDiscussionAttachmentQa {
             try {
                 await Exercise(host,id,true);await Exercise(host,id,false);
                 Need(FixturePicker.ZipChoices==2&&FixturePicker.FolderChoices==2&&Confirmations.Count==0,"fixture-picker-or-confirmation");
-                Console.WriteLine("NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider");
+                Receipt("NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider");
                 result=0;
-            } catch(Exception ex){Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+(Regex.IsMatch(ex.Message,@"\A[a-z0-9-]+\z")?ex.Message:ex.GetType().Name));}
+            } catch(Exception ex){Receipt("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+(Regex.IsMatch(ex.Message,@"\A[a-z0-9-]+\z")?ex.Message:ex.GetType().Name));}
             finally {native.Stop();host.Close();}
         };
         try {Application.Run(host);}

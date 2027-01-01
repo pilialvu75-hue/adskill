@@ -54,10 +54,10 @@ try {
     $exe=Join-Path $Root 'NexusDiscussionAttachmentQa.exe'
     $out=Join-Path $Root 'qa.log';$err=Join-Path $Root 'qa.err'
     $stage='NativeStart';Record $stage 'Entered'
-    $child=Start-Process -FilePath $exe -WorkingDirectory $Root -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $child=Start-Process -FilePath $exe -WorkingDirectory $Root -WindowStyle Hidden -PassThru -RedirectStandardError $err
     $stage='NativeWait';Record $stage 'Entered'
     if(!$child.WaitForExit(95000)){throw 'Synthetic native process watchdog'}
-    $stage='NativeExit';Record $stage $(if($child.ExitCode -eq 0){'ExitZero'}else{'ExitNonzero'})
+    $stage='NativeExit';if($null -eq $child.ExitCode){throw 'Native exit unavailable'};Record $stage $(if($child.ExitCode -eq 0){'ExitZero'}else{'ExitNonzero'})
     exit $child.ExitCode
 } catch {
     Record $stage ($_.Exception.GetType().Name)
