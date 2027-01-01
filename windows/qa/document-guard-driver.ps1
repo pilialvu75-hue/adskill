@@ -1746,13 +1746,51 @@ Add-Type -TypeDefinition $native
     if(![SavedSitesSmoke]::DefaultsNo($consent) -or ![SavedSitesSmoke]::Choose($consent,6)){
         throw 'Reader progress explicit default-No consent failed'
     }
-    function Reading-Last([string]$original) {
-        if(!(Test-Path $points)){return $null}
-        $entries=@(Get-Content $points -Raw|ConvertFrom-Json)
-        $entry=@($entries|Where-Object {$_.Original -ceq $original})
-        if($entry.Count -ne 1){return $null}
-        return $entry[0].Last
+    function Reading-EntryFromJson([string]$json,[string]$original) {
+        $decoded=ConvertFrom-Json -InputObject $json
+        $exactRows=@()
+        # Windows PowerShell may emit an array as one pipeline object.
+        # Assignment followed by explicit enumeration avoids comparing
+        # vector-valued PSObject properties and requires one scalar record.
+        foreach($row in $decoded) {
+            if($row -and $row.Original -is [string] -and $row.Original -ceq $original) {
+                $revision=[Guid]::Empty
+                if($row.Last -isnot [string] -or $row.Revision -isnot [string] -or
+                   ![Guid]::TryParseExact($row.Revision,'N',[ref]$revision)){return $null}
+                $exactRows+=,$row
+            }
+        }
+        if($exactRows.Count -ne 1){return $null}
+        return $exactRows[0]
     }
+    function Reading-Entry([string]$original) {
+        if(!(Test-Path $points)){return $null}
+        return (Reading-EntryFromJson (Get-Content $points -Raw) $original)
+    }
+    function Reading-Last([string]$original) {
+        $entry=Reading-Entry $original
+        if($null -eq $entry){return $null}
+        return [string]$entry.Last
+    }
+    # Reproduce the original helper on the actual Windows PowerShell 5.1
+    # interpreter with two synthetic independent records. Record only finite
+    # count/scalar flags; the replacement must return exact identities.
+    $probe='[{"Original":"one","Last":"first","Revision":"0123456789abcdef0123456789abcdef"},{"Original":"two","Last":"second","Revision":"fedcba9876543210fedcba9876543210"}]'
+    $legacyEntries=@($probe|ConvertFrom-Json)
+    $legacyMatches=@($legacyEntries|Where-Object {$_.Original -ceq 'two'})
+    $legacyLast=if($legacyMatches.Count -eq 1){$legacyMatches[0].Last}else{$null}
+    $legacyScalar=$legacyLast -is [string] -and $legacyLast -ceq 'second'
+    Mark ('READING_JSON_LEGACY_PROBE entries='+$legacyEntries.Count+' matches='+$legacyMatches.Count+' exactScalar='+$legacyScalar)
+    $probeOne=Reading-EntryFromJson $probe 'one'
+    $probeTwo=Reading-EntryFromJson $probe 'two'
+    if($probeOne.Original -cne 'one' -or $probeOne.Last -cne 'first' -or
+       $probeOne.Revision -cne '0123456789abcdef0123456789abcdef' -or
+       $probeTwo.Original -cne 'two' -or $probeTwo.Last -cne 'second' -or
+       $probeTwo.Revision -cne 'fedcba9876543210fedcba9876543210' -or
+       $null -ne (Reading-EntryFromJson $probe 'absent')){
+        throw 'Exact scalar two-record reading parser failed'
+    }
+    Mark 'READING_JSON_TWO_RECORDS_SCALAR_EXACT'
     $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
     if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'retained current reader lease'
@@ -1895,6 +1933,8 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'route favorite editor closed'
     # Separate closed synthetic series for the physically observed exact
     # next-chapter pushState route. No actual provider, credentials or network.
+    $otherBefore=Reading-Entry $ch954
+    if($null -eq $otherBefore){throw 'Prior independent reader state missing before SPA grant'}
     $spa954='https://example.net/manga/spa-proof-series/chapter-954/'
     $spa955='https://example.net/manga/spa-proof-series/chapter-955/'
     Set-Url $browser $spa954
@@ -1915,7 +1955,28 @@ Add-Type -TypeDefinition $native
     if(![SavedSitesSmoke]::DefaultsNo($spaConsent) -or ![SavedSitesSmoke]::Choose($spaConsent,6)){
         throw 'SPA reader explicit consent required'
     }
-    $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'SPA original opted-in'
+    try {
+        $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'SPA original opted-in'
+    }catch{
+        $rows=if(Test-Path $points){@(ConvertFrom-Json -InputObject (Get-Content $points -Raw))}else{@()}
+        $matched=Reading-Entry $spa954
+        $state=if([SavedSitesSmoke]::Child($spaEditor,'STATIC','Il preferito è cambiato. Riapri la stellina.') -ne [IntPtr]::Zero){'Stale'}
+          elseif([SavedSitesSmoke]::Child($spaEditor,'STATIC','Operazione locale non riuscita.') -ne [IntPtr]::Zero){'Io'}
+          elseif([SavedSitesSmoke]::Child($spaEditor,'BUTTON','Disattiva avanzamento') -ne [IntPtr]::Zero){'Enabled'}
+          else{'Other'}
+        Mark ('SPA_OPT_IN_DIAG rows='+$rows.Count+' exactRecord='+($null -ne $matched)+
+            ' exactLast='+($null -ne $matched -and $matched.Last -ceq $spa954)+' state='+$state)
+        throw
+    }
+    $spaGrant=Reading-Entry $spa954
+    $otherAfter=Reading-Entry $ch954
+    if($null -eq $spaGrant -or $spaGrant.Original -cne $spa954 -or $spaGrant.Last -cne $spa954 -or
+       $null -eq $otherAfter -or $otherAfter.Original -cne $otherBefore.Original -or
+       $otherAfter.Last -cne $otherBefore.Last -or $otherAfter.Revision -cne $otherBefore.Revision -or
+       $spaGrant.Revision -ceq $otherAfter.Revision){
+        throw 'Independent native reading grant/previous revision did not remain exact'
+    }
+    Mark 'SPA_INDEPENDENT_GRANT_EXACT_ORIGINAL_LAST_REVISION'
     if(![SavedSitesSmoke]::Close($spaEditor)){throw 'Closing SPA consent editor failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'SPA reading attached'
     function Spa-RouteOnly {

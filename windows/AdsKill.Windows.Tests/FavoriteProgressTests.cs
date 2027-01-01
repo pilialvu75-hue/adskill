@@ -155,9 +155,15 @@ internal static class FavoriteProgressTests
             // must still satisfy every existing GET/content/DOM/full gate.
             string candidateSaved=Path.Combine(dir,"candidate-saved.txt"),candidatePoint=Path.Combine(dir,"candidate-progress.json");
             var candidateList=new SavedSites(candidateSaved);
-            verify(candidateList.Save(first),"candidate fixture separate original");
+            verify(candidateList.Save(first)&&candidateList.Save(other),"candidate fixture separate originals");
             var candidateStore=new FavoriteProgress.Store(candidateSaved,candidatePoint);
             var candidateGrant=candidateStore.Enable(first)!;
+            var independentGrant=candidateStore.Enable(other)!;
+            string candidateOriginalFile=File.ReadAllText(candidateSaved);
+            verify(candidateStore.Get(first)==candidateGrant&&candidateStore.Get(other)==independentGrant&&
+                candidateGrant.Original==first&&candidateGrant.Last==first&&independentGrant.Original==other&&
+                independentGrant.Last==other&&candidateGrant.Revision!=independentGrant.Revision,
+                "multiple independent reading grants retain exact original, last and revisions");
             var candidateDiagnostic=new FavoriteProgress.Diagnostic();
             FavoriteProgress.Session Candidate() {
                 candidateDiagnostic.Start(FavoriteProgress.Stage.AttachRequested);
@@ -231,7 +237,7 @@ internal static class FavoriteProgressTests
                 "exact candidate followed by real deliberate new document");
             candidate.DocumentRequest(second,"GET",true);candidate.Content(40,second,false);candidate.Dom(40,second);
             verify(candidate.Complete(40,second,true,true)&&candidateStore.Get(first)?.Last==second&&
-                File.ReadAllText(candidateSaved).Trim()==first,
+                File.ReadAllText(candidateSaved)==candidateOriginalFile&&candidateStore.Get(other)==independentGrant,
                 "only actual exact full next GET advances candidate and preserves original");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
