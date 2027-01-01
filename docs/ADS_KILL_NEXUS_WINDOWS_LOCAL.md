@@ -128,8 +128,12 @@ one-prompt provider audit is not demonstrated by the prototype.
 ## Shared audit case UI candidate (Gemini / Gru)
 
 After verifying the offline ZIP and reviewing its selected content, open
-`Caso audit condiviso Gemini / Gru`. This is a local audit queue, not a connected
-Gemini or Gru account. Both labels and reply attribution are owner assertions.
+`Caso audit condiviso Gemini / Gru` and explicitly confirm opening the separate
+case window. This is a local audit queue, not a connected Gemini or Gru account.
+Both labels and reply attribution are owner assertions. The two modal preparation
+dialogs close, leaving the ordinary browser tabs interactive while a single
+browser-owned case stays open. Move or minimize it and click Nexus to return to
+the same window. No credentials or account authority are carried into it.
 
 1. Enter one common question and explicitly open the case over the verified
    snapshot. Search the local index by file path, inspect exact ranges, and add
@@ -148,8 +152,14 @@ Gemini or Gru account. Both labels and reply attribution are owner assertions.
    re-reads the exact file bytes. Copy/export success creates a local queue
    entry, **not** provider delivery. Paste or attach manually in the
    official Gemini/Gru window. Gemini Web authentication/availability is unchanged.
-   If returning to an integrated ADS Kill tab, save the case first and reopen it
-   from the same verified ZIP; this is a modal dialog, like the existing preview.
+   Ordinary tab navigation does not require saving or reopening the case.
+   The case itself can explicitly launch the official Gemini root in the Windows
+   system browser; this still does not transfer any prompt, attachment or account.
+   Its immutable ZIP, exact attached native inventory ticket (when used) and
+   local recipient read scope remain required: replacing or revoking that
+   ticket, removing or replacing the native recipient tab container, or changing
+   its origin clears the visible case and permanently revokes it. A new review is required. An independently verified manifest
+   remains local, without native or provider permissions.
 4. Choose the specific transferred turn, declare that it was transferred, then
    manually import the attributed reply (8,192-byte limit). The next reviewer
    can receive only explicitly selected prior replies with new source ranges.
@@ -168,7 +178,9 @@ Gemini or Gru account. Both labels and reply attribution are owner assertions.
    payload digest, exact archive/brief/plan, replays all handoff packet hashes
    and verifies the quote ranges. Its digest is **not a signature**: imported
    history and any unverified reply remain owner declarations. Failed restore
-   never mutates an existing case. Closing with unsaved changes prompts first.
+   never mutates an existing case. Closing the case or its browser with
+   unsaved changes prompts first; explicit authority loss clears the local
+   case instead of authorizing a stale export.
 
 No provider network route, cookie/session extraction, DOM automation, API key,
 background transmission, provider cost, or automatic forwarding is introduced.

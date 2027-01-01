@@ -18,6 +18,7 @@ internal sealed class BrowserForm : Form
         Width = 36, Enabled = false
     };
     private readonly NexusGroup _nexusGroup = new();
+    private Form? _nexusSharedAudit;
     private object _nexusTabEpoch = new();
     private readonly Dictionary<TabPage,int> _nexusIds = [];
     private int _nextNexusId;
@@ -176,12 +177,41 @@ internal sealed class BrowserForm : Form
         });
     }
 
+    private NexusSharedAuditRecipient? CurrentSharedAuditRecipient(int id) {
+        if(IsDisposed||Disposing)return null;
+        var page=_tabs.TabPages.Cast<TabPage>().FirstOrDefault(p=>!p.IsDisposed&&
+            _nexusIds.TryGetValue(p,out var serial)&&serial==id);
+        if(page is null||page.Controls.Count==0||page.Controls[0] is not BrowserTab tab||
+            tab.IsPublicAuditTab||tab.IsDisposed||tab.Disposing)return null;
+        return new(id,tab,tab.NexusRecipientOriginEpoch);
+    }
+
     private void OpenNexus()
     {
+        // Keep only one shared case per browser. The ordinary tabs remain
+        // interactive; the Nexus button brings that case back into view.
+        if(_nexusSharedAudit is {IsDisposed:false} existing) {
+            if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;
+            existing.Activate();return;
+        }
         var page=_tabs.SelectedTab; var epoch=_nexusTabEpoch;
         using var dialog = new NexusWorkspaceDialog(_nexusGroup, LiveNexusTabs, OpenNexusTab, CurrentNexusGitHubSource,
-            CurrentNexusInventorySource);
+            CurrentNexusInventorySource,CurrentSharedAuditRecipient);
         dialog.ShowDialog(this);
+        if(dialog.RequestedSharedAuditCase is {} session) {
+            var auditWindow=NexusSharedAuditDialog.Create(session,()=>!IsDisposed&&!Disposing);
+            if(auditWindow is null) {
+                MessageBox.Show(this,"Il contesto locale non è più autorizzato. Verifica nuovamente lo ZIP.");
+                return;
+            }
+            _nexusSharedAudit=auditWindow;
+            auditWindow.Disposed+=(_,_)=>{if(ReferenceEquals(_nexusSharedAudit,auditWindow))_nexusSharedAudit=null;};
+            try {auditWindow.Show(this);}
+            catch {
+                auditWindow.Dispose();MessageBox.Show(this,"Impossibile aprire il caso locale. Nessun dato è stato trasferito.");
+            }
+            return;
+        }
         // A public file must never use the authenticated normal profile.
         // Explicit preview opens one dedicated tab through the same browser environment.
         if (dialog.RequestedPublicFileLink is { } request) {
@@ -287,6 +317,8 @@ internal sealed class BrowserTab : UserControl
     private readonly Button _reload = new() { Text = "↻", AccessibleName = "Ricarica", Enabled = false, AutoSize = true };
     private readonly Label _status = new() { Text = "Avvio browser…", Dock = DockStyle.Bottom, Height = 26 };
     private string? _approvedOrigin;
+    private object _nexusRecipientOriginEpoch=new();
+    internal object NexusRecipientOriginEpoch=>_nexusRecipientOriginEpoch;
     private string? _selectedPage;
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
@@ -979,7 +1011,10 @@ internal sealed class BrowserTab : UserControl
         _addressDisplay.BeginDocument();
         _navigationStatus.Reset();
         _redirectNavigation.Reset();
-        _approvedOrigin = BrowserAddress.Origin(uri!);
+        var nextOrigin=BrowserAddress.Origin(uri!);
+        if(!string.Equals(_approvedOrigin,nextOrigin,StringComparison.Ordinal))
+            _nexusRecipientOriginEpoch=new();
+        _approvedOrigin=nextOrigin;
         SetNavigatedAddress(uri!.AbsoluteUri);
         _isBlank = false;
         _home.Visible = false;

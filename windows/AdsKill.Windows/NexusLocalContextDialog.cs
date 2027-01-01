@@ -17,7 +17,8 @@ internal static class NexusLocalContextDialog
         var row=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=true,MaximumSize=new(660,0)};
         row.Controls.AddRange(controls);return row;
     }
-    internal static void Open(Form owner,Func<NexusLocalContextArchive.Identity?> nativeCurrent,string? suggestedRepository) {
+    internal static NexusSharedAuditSession? Open(Form owner,Func<NexusLocalContextArchive.Identity?> nativeCurrent,string? suggestedRepository) {
+        NexusSharedAuditSession? sharedSession=null;
         using var form=new Form{Text="Nexus · contesto repository offline",Width=735,Height=820,
             MinimumSize=new(700,500),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false};
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,
@@ -294,12 +295,23 @@ internal static class NexusLocalContextDialog
         sharedAudit.Click+=(_,_)=>{
             if(busy||verified is not {} exact||!reviewed.Checked||!consent.Checked||
                 !AnchorStillCurrent(exact.Snapshot)||!Visible())return;
+            // A new, explicitly confirmed case may leave the modal verifier.
+            // No mutable verifier input or consent UI is kept alive to grant
+            // authority. The snapshot is immutable; its native anchor (if any)
+            // must still match the exact attached ticket at all later steps.
+            if(MessageBox.Show(form,"Aprire il caso locale in una finestra separata, mantenendo disponibili le schede del browser? "+
+                "Gemini e Gru restano etichette locali. Nessun caricamento, incollaggio o invio automatico.",
+                "AIVEXUS Nexus",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(busy||!ReferenceEquals(verified,exact)||!reviewed.Checked||!consent.Checked||
+                !AnchorStillCurrent(exact.Snapshot)||!Visible())return;
+            sharedSession=NexusSharedAuditSession.Create(exact,true,useNative.Checked?nativeCurrent:null);
+            if(sharedSession is null){status.Text="Caso non autorizzato: verifica nuovamente lo ZIP.";return;}
             InvalidateHandoff();
-            NexusSharedAuditDialog.Open(form,exact,()=>Visible()&&!busy&&ReferenceEquals(verified,exact)&&
-                reviewed.Checked&&consent.Checked&&AnchorStillCurrent(exact.Snapshot));
-            UpdateExports();UpdateHandoff();
+            form.Close();
         };
         SyncInputs();
         form.ShowDialog(owner);
+        return sharedSession;
     }
 }
