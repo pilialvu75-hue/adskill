@@ -22,36 +22,25 @@ jobs:
       - name: Upstream pinned Rust toolchain
         run: |
           set -euo pipefail
-          rustup toolchain install 1.100 --profile minimal
-          rustc +1.100 --version
-      - name: Generate initial lock or use exact checked-in lock; fetch dependencies only
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc +1.100.1 --version
+      - name: Require exact checked-in lock; fetch dependencies only
         run: |
           set -euo pipefail
-          if [[ ! -f Cargo.lock ]]; then
-            cargo +1.100 generate-lockfile
-            echo "GENERATED_LOCK_FOR_REVIEW"
-          else
-            echo "CHECKED_IN_LOCK"
-          fi
+          test -s Cargo.lock
+          echo "CHECKED_IN_LOCK"
           sha256sum Cargo.lock
-          # Public dependency metadata only; record exact generated lock for review.
-          python3 - <<'PY'
-          import base64,pathlib
-          data=base64.b64encode(pathlib.Path("Cargo.lock").read_bytes()).decode()
-          for i in range(0,len(data),240):
-              print(f"LOCK_B64 {i//240:04d} {data[i:i+240]}")
-          PY
-          cargo +1.100 fetch --locked
+          cargo +1.100.1 fetch --locked
       - name: Compile and exercise closed synthetic network matcher (offline)
         env:
           CARGO_NET_OFFLINE: 'true'
         run: |
           set -euo pipefail
-          cargo +1.100 test --locked --offline --release
-          cargo +1.100 build --locked --offline --release --bin measure
+          cargo +1.100.1 test --locked --offline --release
+          cargo +1.100.1 build --locked --offline --release --bin measure
           /usr/bin/time -v target/release/measure 2>&1 | tee synthetic-metrics.txt
           grep -q '^SYNTHETIC_METRIC rules=1000 queries=20000 matched=10000 ' synthetic-metrics.txt
-          cargo +1.100 metadata --locked --offline --format-version 1 > cargo-metadata.tmp
+          cargo +1.100.1 metadata --locked --offline --format-version 1 > cargo-metadata.tmp
           python3 - <<'PY'
           import json,pathlib
           p=pathlib.Path("cargo-metadata.tmp")
@@ -60,7 +49,11 @@ jobs:
           pathlib.Path("dependency-license-metadata.json").write_text(json.dumps(metadata,indent=2)+"\n")
           p.unlink()
           print("DEPENDENCY_METADATA_COUNT",len(metadata))
+          for package in metadata:
+              print("DEPENDENCY_LICENSE",json.dumps(package,separators=(",",":")))
+
           PY
+          git diff --exit-code -- Cargo.lock
       - name: Retain review-only dependency lock and synthetic measurements (no binaries)
         uses: actions/upload-artifact@v4
         with:
