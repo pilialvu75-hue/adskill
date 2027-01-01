@@ -1,4 +1,10 @@
-import http.server,ssl,sys,re,struct,zlib,json
+import http.server,ssl,sys,re,struct,zlib,json,threading
+# ThreadingHTTPServer may issue simultaneous request receipts. Serialize each
+# entire enumerated line and its flush without changing response or gate semantics.
+_receipt_lock=threading.Lock()
+def receipt(line):
+    with _receipt_lock:
+        print(line,flush=True)
 # All origins are reserved synthetic example names. No cookies, logs of raw
 # headers/paths, request bodies, remote redirects, media payloads or real sites.
 HOSTS={"base":"reader.example.com","enabled":"reader.example.com","removed":"reader.example.com",
@@ -23,7 +29,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if self.path=="/favicon.ico":return self.reply(204,"text/plain")
         m=re.fullmatch(r"/qa/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)",self.path)
         if m and HOSTS[m[1]]==host:
-            phase=m[1]; print("DNR_SERVER "+phase+" document",flush=True)
+            phase=m[1]; receipt("DNR_SERVER "+phase+" document")
             a=f"https://{ASSET}/fixture/{phase}"
             def j(s):return json.dumps(s)
             script=f"""window.qa={{}};function done(n,v){{qa[n]=v;if(n==='adScript')qa.adRan=window.qaAdRan===true;if(n==='contentScript')qa.contentRan=window.qaContentRan===true}}
@@ -39,21 +45,21 @@ let media=document.createElement('audio');media.preload='metadata';media.src={j(
         m=re.fullmatch(r"/fixture/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/(ad\.png|ad\.js|essential\.png|silent\.wav)",self.path)
         if m and host==ASSET:
             phase,kind=m.groups();names={"ad.png":"ad_image","ad.js":"ad_script","essential.png":"exception","silent.wav":"media"}
-            print("DNR_SERVER "+phase+" "+names[kind],flush=True)
+            receipt("DNR_SERVER "+phase+" "+names[kind])
             if kind=="silent.wav":return self.reply(204,"audio/wav")
             if kind=="ad.js":return self.reply(200,"application/javascript",b"window.qaAdRan=true;")
             return self.reply(200,"image/png",PNG)
         m=re.fullmatch(r"/content/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/(chapter\.png|content\.js)",self.path)
         if m and host==HOSTS[m[1]]:
-            phase,kind=m.groups();print("DNR_SERVER "+phase+" "+("content_image" if kind=="chapter.png" else "content_script"),flush=True)
+            phase,kind=m.groups();receipt("DNR_SERVER "+phase+" "+("content_image" if kind=="chapter.png" else "content_script"))
             return self.reply(200,"image/png",PNG) if kind=="chapter.png" else self.reply(200,"application/javascript",b"window.qaContentRan=true;")
         m=re.fullmatch(r"/legitimate/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/public\.png",self.path)
         if m and host==ASSET:
-            print("DNR_SERVER "+m[1]+" legitimate",flush=True);return self.reply(200,"image/png",PNG)
+            receipt("DNR_SERVER "+m[1]+" legitimate");return self.reply(200,"image/png",PNG)
         return self.bad()
     def bad(self):
-        print("DNR_UNAPPROVED_REQUEST",flush=True);self.reply(403,"text/plain")
+        receipt("DNR_UNAPPROVED_REQUEST");self.reply(403,"text/plain")
 server=http.server.ThreadingHTTPServer(("127.0.0.1",443),Fixture)
 ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(sys.argv[1],sys.argv[2]);server.socket=ctx.wrap_socket(server.socket,server_side=True)
-print("DNR_FIXTURE_READY",flush=True);server.serve_forever()
+receipt("DNR_FIXTURE_READY");server.serve_forever()
