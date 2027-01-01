@@ -1,5 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using System.Text.Json;
+using System.Drawing;
+using System.Windows.Forms;
 
 namespace AdsKill.Windows;
 
@@ -169,14 +171,32 @@ internal sealed partial class BrowserTab
     private async Task CosmeticManualPick(CosmeticDocument d)
     {
         if(!CurrentCosmetic(d)||BrowserCosmeticPanels.ManualScope(d.Page) is null||FindForm() is not { } owner)return;
-        var bounds=_view.RectangleToScreen(_view.ClientRectangle);
-        if(bounds.Width<100||bounds.Height<100)return;
-        BrowserCosmeticPickWindow.PointFraction? point;
-        using(var picker=new BrowserCosmeticPickWindow(bounds)){
-            if(picker.ShowDialog(owner)!=DialogResult.OK)return;
-            point=picker.Selected;
+        BrowserCosmeticPanels.PickGeometry Snapshot(){
+            var rect=_view.RectangleToScreen(_view.ClientRectangle);
+            return new(rect.X,rect.Y,rect.Width,rect.Height,_view.DeviceDpi,_view.ZoomFactor);
         }
-        if(point is null||!CurrentCosmetic(d)||_view.RectangleToScreen(_view.ClientRectangle)!=bounds)return;
+        var geometry=Snapshot();
+        if(!geometry.Usable)return;
+        bool CurrentGeometry()=>CurrentCosmetic(d)&&geometry.Matches(Snapshot());
+        var bounds=new Rectangle(geometry.X,geometry.Y,geometry.Width,geometry.Height);
+        BrowserCosmeticPickWindow.PointFraction? point;
+        using(var picker=new BrowserCosmeticPickWindow(bounds,CurrentGeometry)){
+            // Any observed host move/resize/DPI/zoom invalidates this pick even
+            // if the rectangle is restored before the pending release.
+            EventHandler moved=(_,_)=>picker.Revoke();
+            EventHandler<EventArgs> zoom=(_,_)=>picker.Revoke();
+            DpiChangedEventHandler dpi=(_,_)=>picker.Revoke();
+            owner.LocationChanged+=moved;owner.SizeChanged+=moved;owner.DpiChanged+=dpi;
+            _view.LocationChanged+=moved;_view.SizeChanged+=moved;_view.DpiChangedAfterParent+=moved;_view.ZoomFactorChanged+=zoom;
+            try{
+                if(picker.ShowDialog(owner)!=DialogResult.OK)return;
+                point=picker.Selected;
+            }finally{
+                owner.LocationChanged-=moved;owner.SizeChanged-=moved;owner.DpiChanged-=dpi;
+                _view.LocationChanged-=moved;_view.SizeChanged-=moved;_view.DpiChangedAfterParent-=moved;_view.ZoomFactorChanged-=zoom;
+            }
+        }
+        if(point is null||!CurrentGeometry())return;
         var result=await CosmeticCommand(d,"pick",point);
         if(!CurrentCosmetic(d))return;
         if(result?.Status!="preview"||result.Rule is not {Kind:"adskeeper-manual"} rule){

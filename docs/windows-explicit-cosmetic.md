@@ -71,3 +71,7 @@ and a wrong target, independently count any document pointer event or link
 click as INVALID, prove Cancel no hide, explicit remember, same series and
 cold reopen, different series/protected sibling refusal, and Undo. This
 models known presentation shapes, not a confirmed real ManhuaPlus DOM fill.
+
+### Manual picker lifecycle hardening
+
+Cancellation on focus/capture loss, Escape, double press or observed host bounds, DPI, zoom, navigation epoch drift now clears the pick and keeps the owner disabled until every pointer button is released and a full settling interval elapses. No recapture from WM_CAPTURECHANGED. Real hosted native pointer tests explicitly hold a second press, transfer focus to a disposable empty QA window, move/resize and restore host geometry before release, and cancel with Escape; any page pointer event, preview, hidden region or remembered rule on cancellation fails the gate. DPI/zoom equality is covered in typed snapshot tests; actual multi-monitor DPI hardware is not claimed.

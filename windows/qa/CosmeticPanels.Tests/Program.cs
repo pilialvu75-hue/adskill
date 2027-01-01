@@ -5,6 +5,8 @@ void Verify(bool result,string reason)
     Console.WriteLine("PASS: "+reason);
 }
 const string origin="https://manhuaplus.com";
+var geometry=new BrowserCosmeticPanels.PickGeometry(10,20,800,600,96,1.0);
+Verify(geometry.Matches(geometry)&&!geometry.Matches(geometry with{X=11})&&!geometry.Matches(geometry with{Width=801})&&!geometry.Matches(geometry with{Dpi=120})&&!geometry.Matches(geometry with{Zoom=1.25})&&!geometry.Matches(geometry with{Zoom=double.NaN}),"selection snapshot denies bounds, size, DPI and zoom drift");
 var rule=new BrowserCosmeticPanels.Rule("adskeeper","DIV","868490");
 Verify(BrowserCosmeticPanels.EligibleOrigin(origin+"/read/954")==origin,"public reader path");
 foreach(var address in new[]{origin+"/login",origin+"/account",origin+"/checkout",origin+"/privacy",origin+"/read/954?token=private",origin+"/read/954#x",origin+"/read/../read/954","https://example.net/read/954","http://manhuaplus.com/read/954","https://user@manhuaplus.com/read/954"})

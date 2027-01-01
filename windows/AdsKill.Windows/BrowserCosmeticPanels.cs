@@ -13,6 +13,11 @@ internal static class BrowserCosmeticPanels
 {
     internal sealed record Rule(string Kind, string Tag, string Slot);
     internal sealed record Receipt(string Status, Rule? Rule);
+    internal readonly record struct PickGeometry(int X,int Y,int Width,int Height,int Dpi,double Zoom)
+    {
+        internal bool Usable=>Width>=100&&Height>=100&&Dpi>0&&double.IsFinite(Zoom)&&Zoom>0;
+        internal bool Matches(PickGeometry other)=>Usable&&other.Usable&&this==other;
+    }
     internal static readonly JsonSerializerOptions Json = new() {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
