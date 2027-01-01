@@ -1,0 +1,39 @@
+name: Brave offline filter data-update model
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-list-update-qa/**'
+      - '.github/workflows/brave-list-update-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  last-good-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pinned native engine dependencies only
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          cd prototypes/brave-filter-core
+          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
+          cargo +1.100.1 fetch --locked
+      - name: Real engine, authenticated fixture manifests and atomic last-good rollback (offline)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
+          lab="$GITHUB_WORKSPACE/prototypes/brave-list-update-qa"
+          cd "$core"
+          cargo +1.100.1 build --locked --offline --release --lib
+          export BRAVE_TEST_LIBRARY="$core/target/release/libaivexus_brave_filter_prototype.so"
+          cd "$lab"
+          python3 -B test_update_model.py
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- prototypes/brave-filter-core/Cargo.lock
+          echo "PASS: offline authenticated-pin manifest, actual upstream matcher qualification, atomic last-good and rollback; no network updater, key, device or application activation."
