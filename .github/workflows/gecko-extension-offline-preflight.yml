@@ -1,0 +1,25 @@
+name: Gecko162 offline extension signature preflight
+on:
+  pull_request:
+    paths:
+      - 'labs/gecko-extension-qa/**'
+      - '.github/workflows/gecko-extension-offline-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  unsigned-signature:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Run isolated signature rejection canary
+        run: bash labs/gecko-extension-qa/offline-preflight.sh
