@@ -14,7 +14,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Pinned public data and dependency prefetch
+      - name: Pinned dependency prefetch
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          rustup toolchain install 1.100.1 --profile minimal
+          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
+          cargo +1.100.1 fetch --locked
+      - name: Synthetic decision audit offline (before any source request)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cd prototypes/brave-filter-core
+          cp ../brave-full-list-qa/audit.rs src/bin/full_list_audit.rs
+          trap 'rm -f src/bin/full_list_audit.rs' EXIT
+          cargo +1.100.1 build --locked --offline --release --bin full_list_audit
+          target/release/full_list_audit --fixture-only
+          git diff --exit-code -- Cargo.lock
+      - name: Single pinned public list prefetch only after synthetic PASS
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
@@ -28,18 +46,12 @@ jobs:
           pathlib.Path(os.environ["RUNNER_TEMP"],"brave-reviewed-list.txt").write_bytes(c.body)
           print("VERIFIED_PIN_PREFETCH",len(c.body),c.receipt.digest)
           PY
-          cd ../brave-filter-core
-          rustup toolchain install 1.100.1 --profile minimal
-          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
-          cargo +1.100.1 fetch --locked
       - name: FULL source and synthetic decision audit offline
         env:
           CARGO_NET_OFFLINE: 'true'
         run: |
           set -euo pipefail
           cd prototypes/brave-filter-core
-          cp ../brave-full-list-qa/audit.rs src/bin/full_list_audit.rs
-          trap 'rm -f src/bin/full_list_audit.rs "$RUNNER_TEMP/brave-reviewed-list.txt"' EXIT
-          cargo +1.100.1 build --locked --offline --release --bin full_list_audit
+          trap 'rm -f "$RUNNER_TEMP/brave-reviewed-list.txt"' EXIT
           /usr/bin/time -v target/release/full_list_audit "$RUNNER_TEMP/brave-reviewed-list.txt"
           git diff --exit-code -- Cargo.lock

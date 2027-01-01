@@ -114,7 +114,7 @@ impl Full {
     }
 }
 fn check(f:&Full,source:&str,target:&str,kind:&str,want:Decision){
-    assert_eq!(f.decide(source,target,kind,true,true,true),want);
+    assert_eq!(f.decide(source,target,kind,true,true,true),want,"fixture context={kind} source={source} target={target}");
 }
 fn raw(engine:&Engine,source:&str,target:&str,kind:&str)->bool{
     engine.check_network_request(&Request::new(target,source,kind,"GET").unwrap()).should_block()
@@ -135,7 +135,7 @@ fn fixture(){
       (SRC,"https://important.example.net/a.png","image",BlockAd),
       (SRC,"https://redirect.example.net/a.js","script",Allow),
       (SRC,"https://both.example.net/a.js","script",Allow),
-      (SRC,"https://cancelredirect.example.net/a.js","script",BlockAd),
+      (SRC,"https://cancelredirect.example.net/a.js","script",Allow),
       (SRC,"https://query.example.net/a.js?tracking=abc","script",Allow),
       (SRC,"https://frame.example.net/embed","subdocument",Allow),
       (SRC,"https://cancel.example.net/a.js","script",Allow),
@@ -156,6 +156,10 @@ fn fixture(){
       f.lookups.store(0,Ordering::Relaxed);
       let result=engine.check_network_request(&req);
       assert!(result.should_block()&&result.redirect.is_none()&&f.lookups.load(Ordering::Relaxed)>0);
+      let req=Request::new("https://cancelredirect.example.net/a.js",SRC,"script","GET").unwrap();
+      f.lookups.store(0,Ordering::Relaxed);
+      let canceled=engine.check_network_request(&req);
+      assert!(!canceled.should_block()&&canceled.exception.is_some()&&f.lookups.load(Ordering::Relaxed)==0,"upstream redirect exception cancels block and resource");
       let req=Request::new("https://query.example.net/a.js?tracking=abc",SRC,"script","GET").unwrap();
       assert!(engine.check_network_request(&req).rewritten_url.is_some());
       // Simulated reentrant/concurrent call cannot consume previous lookup state.
@@ -169,7 +173,8 @@ fn fixture(){
 }
 fn main(){
     fixture();
-    let file=std::env::args().nth(1).expect("verified pin path");
+    let file=std::env::args().nth(1).expect("verified pin path or --fixture-only");
+    if file=="--fixture-only"{return;}
     let text=std::fs::read_to_string(file).unwrap();
     let start=Instant::now();
     let (c,full)=audit(&text).unwrap();
