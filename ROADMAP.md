@@ -40,6 +40,12 @@ Aggiornata il 28 dicembre 2026. Un solo prodotto per piattaforma, aggiornamenti 
 - Integrare solo miglioramenti testati nel prodotto unico. Per ogni beta: commit preciso, test e log, pacchetto ufficiale, SHA256, installazione/aggiornamento verificato. Mantenere punti di ripristino senza perdere funzioni. Identificare costi, licenze e limiti prima di nuove dipendenze.
 - Audit indipendenti: registrare per ogni osservazione commit, file, gravità, evidenza riproducibile, falso positivo eventuale, correzione, collaudo e stato. Non considerare verificato un suggerimento prima di confrontarlo con il codice. Nessun dato sensibile nei report pubblici.
 
+## P3 — lettura e traduzione dei fumetti (dopo la stabilizzazione)
+
+- **Traduci fumetto**: pulsante opzionale durante la lettura, su richiesta dell'utente. Riconoscere il testo nelle nuvolette delle immagini (OCR), tradurlo nella lingua scelta e visualizzarlo senza modificare il file originale. Alternare originale/traduzione, rispettare ordine delle vignette e riquadri; prevedere annullamento e segnalazione del testo non riconosciuto.
+- Preferire elaborazione locale leggera, progressiva e cancellabile. Nessuna trasmissione di immagini o contenuti a un provider esterno senza scelta esplicita; niente traduzioni in background, spese o carico permanente. Qualificare Android e Windows su fumetti di prova autorizzati, con misure di qualità, RAM e latenza. Non aggirare protezioni del sito o diritti di accesso.
+- **Decisione 1 gennaio 2027:** protezione Brave nativa come priorità dove compatibile; uBlock Origin (Firefox) o variante Chromium resta una futura estensione opzionale, separata e con permessi verificati. Non attivare contemporaneamente filtri concorrenti; estensioni aggiuntive disattivate nel canale Tor e isolate da account e Nexus. Non dichiarare compatibilità prima dei collaudi reali.
+
 ## Riferimenti
 
 - [README](README.md)
