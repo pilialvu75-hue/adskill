@@ -45,13 +45,13 @@ cat > "$stage/app/src/main/AndroidManifest.xml" <<'EOF'
     </application>
 </manifest>
 EOF
+sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+image='system-images;android-35;google_apis;x86_64'
+"$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
 gradle -p "$stage" --no-daemon :app:assembleDebug
 apk="$stage/app/build/outputs/apk/debug/app-debug.apk"
 test -f "$apk"
 unzip -l "$apk" | grep -F 'lib/x86_64/libxul.so'
-sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-image='system-images;android-35;google_apis;x86_64'
-"$sdk/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" platform-tools emulator "$image"
 test -c /dev/kvm
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
