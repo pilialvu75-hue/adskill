@@ -5,7 +5,7 @@ $user='AKTxtQA'+$chunk
 $parent=[Environment]::GetFolderPath('CommonDocuments')
 $root=Join-Path $parent ('AdsKillAttachmentQA'+$chunk)
 if ($root -notmatch '^C:\\Users\\Public\\Documents\\AdsKillAttachmentQA[a-f0-9]{8}$' -or (Test-Path -LiteralPath $root)) { throw 'Fresh synthetic root required' }
-$account=$child=$null
+$account=$child=$childStarted=$null
 $cleanupFailed=$false
 $verified=$false
 try {
@@ -26,9 +26,11 @@ try {
         if ($LASTEXITCODE) { throw 'Synthetic log ACL failed' }
     }
     $credential=[PSCredential]::new(($env:COMPUTERNAME+'\'+$user),$password)
-    $env:ADS_DISCUSSION_ATTACHMENT_QA='synthetic-local'
-    $child=Start-Process -FilePath $exe -WorkingDirectory $root -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    if (!$child.WaitForExit(100000)) { throw 'Synthetic attachment QA watchdog' }
+    Copy-Item -LiteralPath windows/qa/NexusDiscussionAttachmentQa/driver.ps1 -Destination $root
+    $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $child=Start-Process -FilePath $powershell -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru
+    $childStarted=$child.StartTime.ToUniversalTime()
+    if (!$child.WaitForExit(115000)) { throw 'Synthetic attachment QA driver watchdog' }
     $lines=@(Get-Content -LiteralPath $out)
     if ($child.ExitCode -ne 0) {
         $diagnoses=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_FAILURE [a-z0-9-]+( [A-Za-z0-9-]+)?$' })
@@ -46,6 +48,24 @@ try {
     try {
         if ($child -and !$child.HasExited) { Stop-Process -InputObject $child -Force; if(!$child.WaitForExit(5000)){throw 'Synthetic process did not reap'} }
     } catch { $cleanupFailed=$true }
+    # Reap only a still-running exact executable started by this exact driver,
+    # after checking path, start time and synthetic SID; no unrelated process.
+    try {
+        if($child -and $account -and $childStarted) {
+            $found=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$child.Id+" AND Name='NexusDiscussionAttachmentQa.exe'"))
+            if($found.Count -gt 1){throw 'Unexpected QA child count'}
+            if($found.Count -eq 1) {
+                $entry=$found[0]
+                $expected=Join-Path $root 'NexusDiscussionAttachmentQa.exe'
+                if(!$entry.ExecutablePath.Equals($expected,[StringComparison]::OrdinalIgnoreCase) -or
+                    ([datetime]$entry.CreationDate).ToUniversalTime() -lt $childStarted){throw 'Synthetic child identity mismatch'}
+                $owner=Invoke-CimMethod -InputObject $entry -MethodName GetOwnerSid
+                if($owner.ReturnValue -ne 0 -or $owner.Sid -cne $account.SID.Value){throw 'Synthetic child owner mismatch'}
+                $owned=[Diagnostics.Process]::GetProcessById([int]$entry.ProcessId);$null=$owned.Handle
+                if(!$owned.HasExited){Stop-Process -InputObject $owned -Force;if(!$owned.WaitForExit(5000)){throw 'Synthetic child did not reap'}}
+            }
+        }
+    } catch {$cleanupFailed=$true}
     if ($account) {
         try {
             for ($n=0;$n -lt 10;$n++) {

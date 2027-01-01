@@ -250,12 +250,18 @@ internal static class NativeDiscussionAttachmentQa {
     }
     [STAThread]
     private static int Main() {
+        try{return Run();}
+        catch(Exception ex){Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+ex.GetType().Name);return 3;}
+    }
+    private static int Run() {
+        Stage="identity";
         using var identity=WindowsIdentity.GetCurrent();
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"||
             Environment.GetEnvironmentVariable("ADS_DISCUSSION_ATTACHMENT_QA")!="synthetic-local"||
             !Regex.IsMatch(identity.Name.Split('\\')[^1],@"\AAKTxtQA[a-f0-9]{8}\z")||
             new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))return 2;
-        ApplicationConfiguration.Initialize();
+        Stage="winforms-init";ApplicationConfiguration.Initialize();
+        Stage="fixture-create";
         string root=Path.Combine(Path.GetTempPath(),"AdsKillAttachmentQa-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var id=Fixture(root);int result=1;
@@ -281,7 +287,7 @@ internal static class NativeDiscussionAttachmentQa {
         };
         try {Application.Run(host);}
         finally {
-            Clipboard.Clear();
+            Stage="fixture-cleanup";Clipboard.Clear();
             string temp=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
             string resolved=Path.GetFullPath(root);
             Need(resolved.StartsWith(temp+"AdsKillAttachmentQa-",StringComparison.OrdinalIgnoreCase),"fixture-cleanup-path");
