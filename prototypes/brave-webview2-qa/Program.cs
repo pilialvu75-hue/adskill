@@ -49,7 +49,7 @@ sealed class Lab:Form {
     readonly Dictionary<string,(string Page,CoreWebView2WebResourceContext Kind,CoreWebView2WebResourceRequestSourceKinds Source)> negative=new();
     readonly List<MemoryStream> streams=new();
     readonly byte[] png;
-    string frameDoc,workerScript,frameCopy,workerCopy;
+    string frameDoc,workerScript,frameCopy,workerCopy,copyTarget;
     bool mediaSeen,workerServed,frameServed;
     int matcherCalls,deniedUnexpected,guardProof;
     Exception? handlerError;
@@ -59,7 +59,7 @@ sealed class Lab:Form {
         owner=new Page($"{Reader}/qa/{token}/owner.html",true);
         secondary=new Page($"{Reader}/qa/{other}/secondary.html",false);
         frameDoc=$"{Reader}/qa/{other}/frame.html";workerScript=$"{Reader}/qa/{other}/worker.js";
-        frameCopy=$"{Ads}/copy/{token}/frame.png";workerCopy=$"{Ads}/copy/{token}/worker.png";
+        frameCopy=$"{Ads}/copy/{token}/frame.png";workerCopy=$"{Ads}/copy/{token}/worker.png";copyTarget=$"{Ads}/copy/{token}/direct.png";
         Add("adImage",$"{Ads}/banner/{token}/ad.png",CoreWebView2WebResourceContext.Image,1,1);
         Add("adScript",$"{Ads}/script/{token}/ad.js",CoreWebView2WebResourceContext.Script,2,1);
         Add("exception",$"{Ads}/essential.png/{token}",CoreWebView2WebResourceContext.Image,1,0);
@@ -67,6 +67,8 @@ sealed class Lab:Form {
         Add("contentImage",$"{Reader}/content/{token}/chapter.png",CoreWebView2WebResourceContext.Image,1,0);
         Add("contentScript",$"{Reader}/content/{token}/script.js",CoreWebView2WebResourceContext.Script,2,0);
         Add("media",$"{Ads}/media/{token}/silence.wav",CoreWebView2WebResourceContext.Media,0,0);
+        // Exact owner-registered capability, intentionally unused in owner to avoid cached response ambiguity.
+        Add("unusedCopy",copyTarget,CoreWebView2WebResourceContext.Image,1,1);
         using var bitmap=new Bitmap(1,1);bitmap.SetPixel(0,0,Color.Green);
         using var ms=new MemoryStream();bitmap.Save(ms,ImageFormat.Png);png=ms.ToArray();
         var split=new SplitContainer(){Dock=DockStyle.Fill,Orientation=Orientation.Vertical};
@@ -102,6 +104,7 @@ sealed class Lab:Form {
                 e.RequestedSourceKind==CoreWebView2WebResourceRequestSourceKinds.Document && !p.Committed){
                 p.Served=true;Html(p,e,"<p>Closed test document</p>",Csp(p.Owner));return;
             }
+            if(!p.Owner&&(uri==frameDoc||uri==workerScript))Console.WriteLine($"WEBVIEW_SECONDARY_ROUTE {(uri==frameDoc?"frame":"worker")} kind={e.ResourceContext} source={e.RequestedSourceKind} committed={p.Committed}");
             if(!p.Owner && p.Committed && uri==frameDoc && e.ResourceContext==CoreWebView2WebResourceContext.Document){
                 frameServed=true;Html(p,e,$"<img src='{frameCopy}'>","default-src 'none'; img-src https://ads.example.net; object-src 'none'; base-uri 'none'");return;
             }
@@ -110,9 +113,9 @@ sealed class Lab:Form {
                     "Content-Security-Policy: default-src 'none'; connect-src https://ads.example.net\r\n");return;
             }
             // The copied image is an exact registered owner resource. No attribution inherited by a second View.
-            if(!p.Owner && (uri==Url("adImage")||uri==frameCopy||uri==workerCopy)){
-                string label=uri==Url("adImage")?"copied":uri==frameCopy?"iframe":"worker";
-                negative.TryAdd(label,("secondary",e.ResourceContext,e.RequestedSourceKind));
+            if(!p.Owner && (uri==copyTarget||uri==frameCopy||uri==workerCopy)){
+                string label=uri==copyTarget?"copied":uri==frameCopy?"iframe":"worker";
+                if(negative.TryAdd(label,("secondary",e.ResourceContext,e.RequestedSourceKind)))Console.WriteLine($"WEBVIEW_NEGATIVE_EVENT {label} {e.ResourceContext} {e.RequestedSourceKind} NO_MATCHER");
                 Respond(p,e,403,"text/plain",[]);return;
             }
             if(p.Owner && expected.TryGetValue(uri,out var r)){
@@ -151,7 +154,7 @@ sealed class Lab:Form {
             bool ok=e.IsSuccess&&p.Served&&c.Source==p.Doc;
             p.Committed=ok;p.Ready.TrySetResult(ok);
         };
-        c.FrameCreated+=(_,e)=>{p.Frames++;if(p.Owner){p.Committed=false;p.Issued=false;}};
+        c.FrameCreated+=(_,e)=>{p.Frames++;Console.WriteLine($"WEBVIEW_FRAME_CREATED owner={p.Owner} count={p.Frames}");if(p.Owner){p.Committed=false;p.Issued=false;}};
         c.NewWindowRequested+=(_,e)=>e.Handled=true;
         c.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
         c.DownloadStarting+=(_,e)=>e.Cancel=true;
@@ -194,8 +197,12 @@ sealed class Lab:Form {
         // Body for blocked script is EMPTY, no marker; positive native decision receipt separately observed.
         Console.WriteLine("WEBVIEW_DOM_PASS blocked_image exception auth content media_neutral");
         // All of these are host-owned test scripts, in a DIFFERENT view sharing environment/profile.
-        await secondary.View.CoreWebView2.ExecuteScriptAsync($"(()=>{{let i=new Image();i.src={Js(Url("adImage"))};document.body.append(i);let f=document.createElement('iframe');f.src={Js(frameDoc)};document.body.append(f);window.qaWorker=new Worker({Js(workerScript)});return true}})()");
-        await Wait(()=>negative.Count==3&&frameServed&&workerServed&&secondary.Frames>0,"cross-tab/iframe/worker evidence missing");
+        await secondary.View.CoreWebView2.ExecuteScriptAsync($"(()=>{{window.qaNeg={{csp:[]}};document.addEventListener('securitypolicyviolation',e=>qaNeg.csp.push(e.violatedDirective));let i=new Image();i.onload=()=>qaNeg.copy='load';i.onerror=()=>qaNeg.copy='error';i.src={Js(copyTarget)};document.body.append(i);let f=document.createElement('iframe');f.onload=()=>qaNeg.frame='load';f.onerror=()=>qaNeg.frame='error';f.src={Js(frameDoc)};document.body.append(f);try{{window.qaWorker=new Worker({Js(workerScript)});window.qaWorker.onerror=()=>qaNeg.worker='error';qaNeg.worker='created'}}catch(e){{qaNeg.worker=e.name}}return true}})()");
+        try{await Wait(()=>negative.Count==3&&frameServed&&workerServed&&secondary.Frames>0,"cross-tab/iframe/worker evidence missing");}
+        finally{
+            Console.WriteLine($"WEBVIEW_SECONDARY_STATE copied={negative.ContainsKey("copied")} iframe={negative.ContainsKey("iframe")} worker={negative.ContainsKey("worker")} frameServed={frameServed} workerServed={workerServed} frames={secondary.Frames} committed={secondary.Committed} denied={deniedUnexpected}");
+            Console.WriteLine("WEBVIEW_SECONDARY_JS "+await secondary.View.CoreWebView2.ExecuteScriptAsync("JSON.stringify(window.qaNeg||{})"));
+        }
         foreach(var (label,x) in negative)Console.WriteLine($"WEBVIEW_UNATTRIBUTED {label} {x.Page} {x.Kind} {x.Source} NO_MATCHER");
         Check(matcherCalls==6&&guardProof==1&&owner.Frames==0&&owner.Committed,"matcher escaped explicit owner scope");
         Console.WriteLine($"WEBVIEW_FIXTURE_PASS calls={matcherCalls} negative={negative.Count} denied_unexpected={deniedUnexpected} media_neutral={mediaSeen}");
