@@ -150,6 +150,89 @@ internal static class FavoriteProgressTests
             traced.DocumentRequest(third,"GET",true);traced.Content(26,third,false);traced.Dom(26,third);
             verify(!traced.Complete(26,third,false,true)&&store.Get(first)==state,
                 "fragment eligibility still cannot advance incomplete next document");
+            // The observed next whole-chapter path is only a volatile
+            // candidate. A later exact user-initiated document receipt
+            // must still satisfy every existing GET/content/DOM/full gate.
+            string candidateSaved=Path.Combine(dir,"candidate-saved.txt"),candidatePoint=Path.Combine(dir,"candidate-progress.json");
+            var candidateList=new SavedSites(candidateSaved);
+            verify(candidateList.Save(first),"candidate fixture separate original");
+            var candidateStore=new FavoriteProgress.Store(candidateSaved,candidatePoint);
+            var candidateGrant=candidateStore.Enable(first)!;
+            var candidateDiagnostic=new FavoriteProgress.Diagnostic();
+            FavoriteProgress.Session Candidate() {
+                candidateDiagnostic.Start(FavoriteProgress.Stage.AttachRequested);
+                var x=new FavoriteProgress.Session(candidateStore,candidateGrant,candidateDiagnostic);
+                verify(x.AttachExplicitCurrent(first,true)&&
+                    x.ObserveSameDocument(first,first,second,true,nowMs:1000)&&x.HasRouteCandidate&&
+                    candidateStore.Get(first)==candidateGrant,
+                    "exact 954 to 955 same-document path only nominates inert candidate");
+                return x;
+            }
+            var candidate=Candidate();
+            verify(candidate.SourceForNext(null,second,second,nowMs:1100)==first&&
+                candidate.SourceForNext(null,first,second,nowMs:1100) is null&&
+                candidate.SourceForNext(null,second,third,nowMs:1100) is null&&
+                candidate.SourceForNext(null,second,second,nowMs:6001) is null&&
+                candidateStore.Get(first)==candidateGrant,
+                "candidate source must be exact visible next route, no persistence, five-second lease");
+            foreach(var badRoute in new[]{third,other,second+"#reader",second+"?reader=1",
+                second.Replace("manhuaplus.com","www.manhuaplus.com")}) {
+                var x=new FavoriteProgress.Session(candidateStore,candidateGrant);
+                verify(x.AttachExplicitCurrent(first,true)&&!x.ObserveSameDocument(first,first,badRoute,true,1000)&&
+                    !x.HasRouteCandidate&&candidateStore.Get(first)==candidateGrant,
+                    "same-document candidate refuses skip, wrong series, fragment, query and origin");
+            }
+            foreach(var changed in new[]{third,second+"?reader=1",second+"#reader",first}) {
+                candidate=Candidate();
+                verify(!candidate.ObserveSameDocument(null,second,changed,true,1100)&&
+                    candidateStore.Get(first)==candidateGrant,"second route change revokes inert candidate");
+            }
+            candidate=Candidate();
+            verify(!candidate.Begin(31,candidate.SourceForNext(null,second,second,1100),second,false,false,true,true,nowMs:1100)&&
+                candidateDiagnostic.Reason==FavoriteProgress.Stage.NoUserGesture&&candidateStore.Get(first)==candidateGrant,
+                "background same-target top-level request cannot advance candidate");
+            candidate=Candidate();
+            verify(!candidate.Begin(32,candidate.SourceForNext(null,second,second,6001),second,true,false,true,true,nowMs:6001)&&
+                candidateDiagnostic.Reason==FavoriteProgress.Stage.SameDocumentPathExpired&&candidateStore.Get(first)==candidateGrant,
+                "expired candidate refuses even deliberate request");
+            candidate=Candidate();
+            verify(!candidate.Begin(33,candidate.SourceForNext(null,second,second,1100),third,true,false,true,true,nowMs:1100)&&
+                candidateStore.Get(first)==candidateGrant,"candidate cannot authorize different real next target");
+            candidate=Candidate();
+            verify(!candidate.Begin(34,candidate.SourceForNext(null,second,second,1100),second,true,true,true,true,nowMs:1100)&&
+                candidateStore.Get(first)==candidateGrant,"candidate cannot authorize redirect");
+            candidate=Candidate();
+            verify(!candidate.Begin(35,candidate.SourceForNext(null,second,second,1100),second,true,false,true,false,nowMs:1100)&&
+                candidateStore.Get(first)==candidateGrant,"hidden tab candidate is never proof");
+            candidate=Candidate();
+            verify(!candidate.Begin(36,candidate.SourceForNext(null,"unsent draft",second,1100),second,true,false,true,true,nowMs:1100)&&
+                candidateStore.Get(first)==candidateGrant,"address draft blocks candidate receipt");
+            candidate=Candidate();
+            verify(candidate.Begin(37,candidate.SourceForNext(null,second,second,1100),second,true,false,false,true,
+                nativeReload:true,nowMs:1100),"candidate can bind exact genuine native reload");
+            candidate.Content(37,second,false);candidate.Dom(37,second);
+            verify(!candidate.Complete(37,second,true,true)&&candidateStore.Get(first)==candidateGrant,
+                "candidate reload without actual matching GET never advances");
+            candidate=Candidate();
+            verify(candidate.Begin(38,candidate.SourceForNext(null,second,second,1100),second,true,false,true,true,nowMs:1100),
+                "candidate genuine next document arms");
+            candidate.DocumentRequest(second,"GET",true);candidate.Content(38,second,false);candidate.Dom(38,second);
+            verify(!candidate.Complete(38,second,false,true)&&candidateStore.Get(first)==candidateGrant,
+                "failed or partial candidate document cannot advance");
+            candidate=Candidate();
+            verify(candidate.Begin(39,candidate.SourceForNext(null,second,second,1100),second,true,false,true,true,nowMs:1100),
+                "candidate stale-revision fixture arms");
+            candidate.DocumentRequest(second,"GET",true);candidate.Content(39,second,false);candidate.Dom(39,second);
+            candidateGrant=candidateStore.Reset(first)!;
+            verify(!candidate.Complete(39,second,true,true)&&candidateStore.Get(first)==candidateGrant,
+                "candidate consent revision revoked before full commit");
+            candidate=Candidate();
+            verify(candidate.Begin(40,candidate.SourceForNext(null,second,second,1100),second,true,false,true,true,nowMs:1100),
+                "exact candidate followed by real deliberate new document");
+            candidate.DocumentRequest(second,"GET",true);candidate.Content(40,second,false);candidate.Dom(40,second);
+            verify(candidate.Complete(40,second,true,true)&&candidateStore.Get(first)?.Last==second&&
+                File.ReadAllText(candidateSaved).Trim()==first,
+                "only actual exact full next GET advances candidate and preserves original");
             fail=Fresh();
             verify(fail.Begin(11,second,third,true,false,true,true),"stale consent fixture arms");
             fail.DocumentRequest(third,"GET",true);fail.Content(11,third,false);fail.Dom(11,third);

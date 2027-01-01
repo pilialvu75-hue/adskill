@@ -1893,6 +1893,147 @@ Add-Type -TypeDefinition $native
     Mark 'READING_PATH_PUSHSTATE_REVOKED'
     if(![SavedSitesSmoke]::Close($editor)){throw 'Closing route favorite editor failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'route favorite editor closed'
+    # Separate closed synthetic series for the physically observed exact
+    # next-chapter pushState route. No actual provider, credentials or network.
+    $spa954='https://example.net/manga/spa-proof-series/chapter-954/'
+    $spa955='https://example.net/manga/spa-proof-series/chapter-955/'
+    Set-Url $browser $spa954
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_954_WIRE') -eq 1} 'exact SPA original full GET'
+    Expect-Document $spa954 'SPA fixture original fully committed'
+    Invoke-Ui $browser '☆'
+    $spaEditor=Window 'Preferito'
+    Invoke-Ui $spaEditor 'Fine'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -ccontains $spa954 -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'separate SPA original bookmark'
+    Invoke-Ui $browser '★'
+    $spaEditor=Window 'Preferito'
+    Invoke-Ui $spaEditor 'Ricorda avanzamento'
+    $spaConsent=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($spaConsent) -or ![SavedSitesSmoke]::Choose($spaConsent,6)){
+        throw 'SPA reader explicit consent required'
+    }
+    $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'SPA original opted-in'
+    if(![SavedSitesSmoke]::Close($spaEditor)){throw 'Closing SPA consent editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'SPA reading attached'
+    function Spa-RouteOnly {
+        $before=Exact-Wire 'SPA_READING_955_WIRE'
+        Hit-Link 'Fixture SPA only next'
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq $spa955 -and
+            (Visible-RouteMarker 'Fixture SPA next visible 955')
+        } 'actual native same-document exact next path'
+        No-Star 'SPA path has no full favorite authority'
+        if((Reading-Last $spa954) -cne $spa954 -or
+           (Exact-Wire 'SPA_READING_955_WIRE') -ne $before) {
+            throw 'Inert SPA route saved progress or triggered a document GET'
+        }
+    }
+    function Spa-Diagnostic([string]$reason,[string[]]$stages) {
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))} 'full SPA diagnostic star'
+        Invoke-Ui $browser '★'
+        $dialog=Window 'Preferito'
+        Invoke-Ui $dialog 'Diagnostica lettura'
+        $receipt=Window 'Diagnostica lettura'
+        $label=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($receipt,'STATIC','Motivo: ')} 'finite SPA diagnostic receipt'
+        $diagnostic=[SavedSitesSmoke]::Text($label)
+        foreach($stage in $stages) {
+            if($diagnostic -cnotmatch ('\b'+$stage+'\b')){throw ('Missing SPA diagnostic event '+$stage)}
+        }
+        if($diagnostic -cnotmatch ('Motivo: '+$reason+'\b') -or
+            $diagnostic -match 'https|example\.net|chapter-|/manga/|reader=1'){
+            throw ('Unexpected SPA diagnostic reason, expected '+$reason)
+        }
+        if(![SavedSitesSmoke]::Close($receipt)){throw 'SPA diagnostic close failed'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Diagnostica lettura') -eq [IntPtr]::Zero} 'SPA diagnostic closed'
+        if(![SavedSitesSmoke]::Close($dialog)){throw 'SPA favorite editor close failed'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'SPA editor closed'
+    }
+    function Reset-SpaReader {
+        $before=Exact-Wire 'SPA_READING_954_WIRE'
+        Invoke-Ui $browser '★'
+        $dialog=Window 'Preferito'
+        Invoke-Ui $dialog 'Azzera avanzamento'
+        $confirm=Window 'Avanzamento lettura'
+        if(![SavedSitesSmoke]::DefaultsNo($confirm) -or ![SavedSitesSmoke]::Choose($confirm,6)){
+            throw 'SPA reset explicit confirmation failed'
+        }
+        $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'reset SPA reading grant revision'
+        Invoke-Ui $dialog 'Riprendi lettura'
+        $null=Wait-Until {(Exact-Wire 'SPA_READING_954_WIRE') -eq ($before+1)} 'SPA original fresh full GET after reset'
+        Expect-Document $spa954 'SPA original fresh exact resume'
+    }
+    Spa-RouteOnly
+    Mark 'SPA_EXACT_NEXT_PATH_ALONE_NO_WRITE_NO_HTTP'
+    # Immediately click the actual ordinary same-target link, not a QA
+    # action that synthesizes a full-document receipt or bypasses WebView.
+    Hit-Link 'Fixture deliberate full same-target GET'
+    $null=Wait-Until {
+        (Exact-Wire 'SPA_READING_955_WIRE') -eq 1 -and
+        (Reading-Last $spa954) -ceq $spa955
+    } 'genuine user-initiated same-target full document advances candidate'
+    Expect-Document $spa955 'SPA full target document verified'
+    Spa-Diagnostic 'nessun rifiuto' @('SameDocumentPathCandidate','NextBegin','MatchingGet','Content','Dom','Advanced')
+    if((Get-Content $favoritesFile) -cnotcontains $spa954 -or
+       (Get-Content $favoritesFile) -ccontains $spa955){throw 'SPA candidate rewrote original bookmark'}
+    Mark 'SPA_EXACT_NEXT_REAL_USER_GET_FULL_ADVANCES_ORIGINAL_UNCHANGED'
+    Reset-SpaReader
+    # The owner clicks the synthetic timer arm only. No subsequent user
+    # document gesture is supplied by the driver.
+    Hit-Link 'Fixture SPA timer request'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 2} 'timer attempted actual same-target GET'
+    Expect-Document $spa955 'timer navigation reached full document without owner next gesture'
+    if((Reading-Last $spa954) -cne $spa954){throw 'Timer full target incorrectly advanced candidate'}
+    Spa-Diagnostic 'NoUserGesture' @('SameDocumentPathCandidate')
+    Mark 'SPA_TIMER_FULL_GET_NO_USER_GESTURE_NO_WRITE'
+    Reset-SpaReader
+    Spa-RouteOnly
+    Start-Sleep -Milliseconds 5600
+    Hit-Link 'Fixture deliberate full same-target GET'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 3} 'expired candidate actual full GET'
+    Expect-Document $spa955 'expired candidate destination load completed'
+    if((Reading-Last $spa954) -cne $spa954){throw 'Expired candidate advanced'}
+    Spa-Diagnostic 'SameDocumentPathExpired' @('SameDocumentPathCandidate')
+    Mark 'SPA_EXPIRED_CANDIDATE_FULL_GET_NO_WRITE'
+    Reset-SpaReader
+    Spa-RouteOnly
+    Hit-Link 'Fixture SPA changed query'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq ($spa955+'?reader=1') -and
+        (Visible-RouteMarker 'Fixture SPA changed query visible')
+    } 'actual changed candidate query route'
+    Hit-Link 'Fixture deliberate full same-target GET'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 4} 'changed route subsequent full document'
+    Expect-Document $spa955 'changed route later actual document loads normally'
+    if((Reading-Last $spa954) -cne $spa954){throw 'Changed SPA query retained candidate authority'}
+    Spa-Diagnostic 'SameDocumentPath' @('SameDocumentPathCandidate')
+    Mark 'SPA_CHANGED_QUERY_CANDIDATE_FULL_GET_NO_WRITE'
+    Reset-SpaReader
+    Spa-RouteOnly
+    Mark 'SPA_READING_FAIL_ARMED'
+    Hit-Link 'Fixture deliberate full same-target GET'
+    $null=Wait-Until {
+        (Exact-Wire 'SPA_READING_955_ERROR') -eq 1 -and
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
+    } 'candidate deliberate target HTTP error'
+    No-Star 'failed candidate has no favorite authority'
+    if((Reading-Last $spa954) -cne $spa954){throw 'Failed candidate advanced'}
+    Mark 'SPA_FAILED_FULL_TARGET_NO_WRITE'
+    Set-Url $browser $spa954
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_954_WIRE') -eq 6} 'SPA original cleanup full GET'
+    Expect-Document $spa954 'SPA cleanup full original document'
+    Invoke-Ui $browser '★'
+    $spaEditor=Window 'Preferito'
+    Invoke-Ui $spaEditor 'Rimuovi'
+    $null=Wait-Until {
+        (Get-Content $favoritesFile) -cnotcontains $spa954 -and
+        (Reading-Last $spa954) -eq $null -and
+        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+    } 'separate SPA favorite/progress removed'
+    Mark 'SPA_LAB_CLEANUP_ORIGINAL_OTHER_FAVORITES_PRESERVED'
     # Actual native removal and re-add may not revive the old local name.
     Set-Url $browser 'https://example.net/landing'
     Invoke-Ui $browser 'Apri'
