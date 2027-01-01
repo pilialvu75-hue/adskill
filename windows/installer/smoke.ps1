@@ -25,7 +25,7 @@ function End-SmokeStage {
   }
 }
 Begin-SmokeStage 'pristine-profile-and-inputs'
-$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta29-win-x64-Setup.exe).Path
+$setup = (Resolve-Path installer-dist/AdsKill-Windows-v0.2.3-beta30-win-x64-Setup.exe).Path
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\AIVEXUS\ADS Kill'
 $exe = Join-Path $dir 'AdsKill.Windows.exe'
 $uninstall = Join-Path $dir 'unins000.exe'
@@ -71,21 +71,21 @@ $expected = (Get-FileHash -LiteralPath 'dist/AdsKill.Windows.exe' -Algorithm SHA
 End-SmokeStage
 $app = $null
 try {
-  $oldSetup = Join-Path $env:RUNNER_TEMP 'AdsKill-Windows-v0.2.3-beta28-win-x64-Setup.exe'
-  $oldUrl = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta28/AdsKill-Windows-v0.2.3-beta28-win-x64-Setup.exe'
+  $oldSetup = Join-Path $env:RUNNER_TEMP 'AdsKill-Windows-v0.2.3-beta29-win-x64-Setup.exe'
+  $oldUrl = 'https://github.com/pilialvu75-hue/adskill/releases/download/adskill-windows-v0.2.3-beta29/AdsKill-Windows-v0.2.3-beta29-win-x64-Setup.exe'
   Begin-SmokeStage 'predecessor-download-and-digest'
   $downloadSeconds = [int][Math]::Floor((Get-StageWaitMs $smokeClock.ElapsedMilliseconds 90000) / 1000)
   if ($downloadSeconds -lt 1) { throw 'Overall smoke budget exhausted before predecessor download' }
   Invoke-WebRequest -UseBasicParsing -Uri $oldUrl -OutFile $oldSetup -TimeoutSec $downloadSeconds
   if ((Get-FileHash -LiteralPath $oldSetup -Algorithm SHA256).Hash -ine
-      '72b40556d7943a9190bac8d345714a4721ff83d3ed6c947c191a8b19e54e3a75') {
-    throw 'Published beta28 Setup digest did not match'
+      'b72fb7bae6a8dafe90d0c08f9ffd0f4d866d6e6274fb168473a300e53285bfd1') {
+    throw 'Published beta29 Setup digest did not match'
   }
   End-SmokeStage
   Run-Quiet $oldSetup 'predecessor-install'
   Begin-SmokeStage 'predecessor-version'
-  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta28([+]|$)') {
-    throw 'Expected published beta28 before replacement'
+  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notmatch '^0\.2\.3-beta29([+]|$)') {
+    throw 'Expected published beta29 before replacement'
   }
   End-SmokeStage
   Run-Quiet $setup 'candidate-install'
@@ -136,7 +136,7 @@ try {
     Set-Content -LiteralPath 'installer-dist/SHA256SUMS.txt' -Encoding ASCII
   Write-Host ("ADS Kill Setup Authenticode status: " + (Get-AuthenticodeSignature $setup).Status)
   End-SmokeStage
-  Write-Host "PASS: verified published beta28 to beta29 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
+  Write-Host "PASS: verified published beta29 to beta30 per-user setup, native icons and shortcuts, desktop launch, in-place reinstall, uninstall and retained Favorites."
 } catch {
   Write-Host ("SMOKE_STAGE_FAILED {0} elapsed_ms={1}" -f $smokeStage,$smokeClock.ElapsedMilliseconds)
   if ($lastQuietLog -and (Test-Path -LiteralPath $lastQuietLog -PathType Leaf)) {
