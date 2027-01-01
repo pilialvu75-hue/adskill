@@ -35,7 +35,6 @@ public sealed class MainForm : Form
         Height = 835;
         MinimumSize = new Size(580, 465);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(247, 250, 253);
 
         var outer = new FlowLayoutPanel
         {
@@ -56,7 +55,6 @@ public sealed class MainForm : Form
                 Height = height,
                 Text = text,
                 Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
-                ForeColor = Color.FromArgb(25, 45, 67),
                 Margin = new Padding(0, 5, 0, 7)
             };
             outer.Controls.Add(label);
@@ -435,7 +433,10 @@ public sealed class MainForm : Form
         {
             bool enabled = HostsStore.IsProtected();
             _status.Text = enabled ? "● Regole HOSTS installate" : "○ Regole HOSTS disattivate";
-            _status.ForeColor = enabled ? Color.DarkGreen : Color.DarkRed;
+            _status.ForeColor = BrowserAppearance.HighContrastAtStartup ? SystemColors.ControlText
+                : BrowserAppearance.NativeDarkAtStartup
+                    ? (enabled ? Color.LightGreen : Color.LightCoral)
+                    : (enabled ? Color.DarkGreen : Color.DarkRed);
             _rules.Text = enabled
                 ? HostsSections.Domains.Length + " domini pubblicitari nel file HOSTS"
                 : "Regole Ads Kill non presenti nel file HOSTS";

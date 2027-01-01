@@ -23,6 +23,11 @@ internal sealed class BrowserForm : Form
     private int _nextNexusId;
     private readonly Button _nexus = new() { Text = "Nexus", AccessibleName = "AIVEXUS Nexus", AutoSize = true };
     private readonly Button _settings = new() { Text = "Impostazioni e protezione", AutoSize = true };
+    private readonly Button _menuButton = new() {
+        Text = "⋮", AccessibleName = "Menu principale", AccessibleDescription = "Aspetto e impostazioni", Width = 32
+    };
+    private readonly ContextMenuStrip _browserMenu = new();
+    private bool _menuKeyboardActivation;
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
     private string? _recentClosedPage;
@@ -41,6 +46,9 @@ internal sealed class BrowserForm : Form
         actions.Controls.Add(_reopen);
         actions.Controls.Add(_nexus);
         actions.Controls.Add(_count);
+        // Keep the compact menu reachable at minimum width, even if the long
+        // existing settings shortcut needs more room.
+        actions.Controls.Add(_menuButton);
         actions.Controls.Add(_settings);
         Controls.Add(_tabs);
         Controls.Add(actions);
@@ -48,11 +56,48 @@ internal sealed class BrowserForm : Form
         _close.Click += (_, _) => CloseTab();
         _reopen.Click += (_, _) => ReopenTab();
         _settings.Click += (_, _) => OpenSettings();
+        _browserMenu.AccessibleName = "Menu principale";
+        var appearanceItem = new ToolStripMenuItem("Aspetto") {
+            AccessibleName = "Aspetto", AccessibleRole = AccessibleRole.MenuItem
+        };
+        appearanceItem.Click += (_, _) => {
+            using var appearance = new AppearanceDialog();
+            appearance.ShowDialog(this);
+        };
+        var settingsItem = new ToolStripMenuItem("Impostazioni e protezione") {
+            AccessibleName = "Impostazioni e protezione", AccessibleRole = AccessibleRole.MenuItem
+        };
+        settingsItem.Click += (_, _) => OpenSettings();
+        _browserMenu.Items.Add(appearanceItem);
+        _browserMenu.Items.Add(settingsItem);
+        // .NET 10 ContextMenuStrip has no owner item on its first opening.
+        // Create the accessibility objects before it opens and give the
+        // first command keyboard selection instead of leaving focus silent.
+        _ = _browserMenu.AccessibilityObject;
+        _ = appearanceItem.AccessibilityObject;
+        _ = settingsItem.AccessibilityObject;
+        _browserMenu.Opened += (_, _) => {
+            if (_menuKeyboardActivation) appearanceItem.Select();
+            _menuKeyboardActivation = false;
+        };
+        _menuButton.Click += (_, _) => ShowMainMenu(keyboard: false);
+        _menuButton.KeyDown += (_, e) => {
+            if (!e.Control && !e.Alt && (e.KeyCode is Keys.Space or Keys.Enter) && !_browserMenu.Visible) {
+                e.SuppressKeyPress = true;
+                ShowMainMenu(keyboard: true);
+            }
+        };
         _nexus.Click += (_, _) => OpenNexus();
-        FormClosed += (_, _) => { _nexusGroup.Clear(); _nexusIds.Clear(); };
+        FormClosed += (_, _) => { _browserMenu.Dispose(); _nexusGroup.Clear(); _nexusIds.Clear(); };
         _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
         AddTab(selectedPage);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
+    }
+
+    private void ShowMainMenu(bool keyboard)
+    {
+        _menuKeyboardActivation = keyboard;
+        _browserMenu.Show(_menuButton, new Point(0, _menuButton.Height));
     }
 
     private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null)
@@ -281,6 +326,10 @@ internal sealed class BrowserForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_menuButton.Focused && !_browserMenu.Visible && (keyData is Keys.Space or Keys.Enter)) {
+            ShowMainMenu(keyboard: true);
+            return true;
+        }
         if ((keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
             && _tabs.TabCount > 1) {
             var step = (keyData & Keys.Shift) != 0 ? -1 : 1;
@@ -513,6 +562,7 @@ internal sealed partial class BrowserTab : UserControl
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
+            if (!IsPublicAuditTab) BrowserAppearance.ApplyWebView(core);
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
