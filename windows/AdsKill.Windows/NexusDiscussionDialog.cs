@@ -23,6 +23,7 @@ internal static class NexusDiscussionDialog
         if(!ownerAlive()||!request.TryOpen()){request.Revoke();return null;}
         bool Authority()=>ownerAlive()&&request.Current();
         var archive=request.Context?.Archive;
+        var attachments=request.Context?.Attachments;
         var form=new Form{Text="Nexus · discussione di gruppo",Width=735,Height=840,
             MinimumSize=new(700,500),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false};
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new(12)};
@@ -34,7 +35,9 @@ internal static class NexusDiscussionDialog
             "Non inserire credenziali o dati privati."));
         panel.Controls.Add(Line(archive is null?"Nessun repository richiesto. Puoi discutere una domanda generale.":
             archive.Snapshot.Repository+" · commit "+archive.Snapshot.Commit+" · "+archive.SelectedCount+
-            "/"+archive.Entries.Count+" file locali verificati. Solo segmenti scelti esplicitamente, non accesso esterno integrale."));
+            "/"+archive.Entries.Count+" file locali verificati. "+(attachments is null?
+                "Solo segmenti scelti esplicitamente, non accesso esterno integrale.":
+                "Manifesto TXT completi della sola selezione verificata; allegati manuali, lettura non verificata.")));
         // Leave one overflow sentinel character; the model rejects byte/JSON overflows.
         // WinForms paste otherwise truncates ASCII at the exact accepted limit.
         var question=Box("Domanda unica del gruppo",NexusDiscussionCase.MaxQuestionBytes+1,65);panel.Controls.Add(question);
@@ -49,12 +52,19 @@ internal static class NexusDiscussionDialog
             SelectionMode=SelectionMode.MultiExtended,AccessibleName="Segmenti comuni verificati"};
         var selectEvidence=Button("Conferma segmenti comuni");
         var evidenceState=Line(archive is null?"Nessun repository.":"Nessun segmento ancora selezionato.");
-        if(archive is not null) {
+        if(archive is not null&&attachments is null) {
             panel.Controls.Add(Line("Scegli segmenti comuni prima del primo trasferimento; stessa evidenza per tutti. "+
                 "Massimo 8000 byte serializzati, nessun taglio automatico. Se non entra, riduci la selezione."));
             panel.Controls.Add(filter);panel.Controls.Add(sources);panel.Controls.Add(selectEvidence);panel.Controls.Add(evidenceState);
         }
 
+        var openAttachments=Button("Apri TXT e scheda del prossimo revisore");
+        var declareAttachments=Button("Dichiaro tutti gli allegati nel turno corrente");
+        var attachmentState=Line("Nessuna dichiarazione di allegati per il turno.");
+        if(attachments is not null) {
+            panel.Controls.Add(Line("Manifesto comune congelato. Per ogni turno controlla la conversazione/account esatti; allega manualmente indice e tutte le parti, oppure conferma che siano ancora disponibili nella stessa conversazione. Non dimostra lettura o invio."));
+            panel.Controls.Add(Row(openAttachments,declareAttachments));panel.Controls.Add(attachmentState);
+        }
         var progress=Line("");progress.AccessibleName="Fase e turno discussione";panel.Controls.Add(progress);
         var prepare=Button("Prepara prossimo turno");panel.Controls.Add(prepare);
         var preview=Box("Anteprima esatta del turno",NexusDiscussionCase.MaxPacketBytes,130);
@@ -74,6 +84,8 @@ internal static class NexusDiscussionDialog
         NexusDiscussionCase? discussion=null;
         NexusDiscussionCase.Packet? prepared=null,pending=null;
         Task<NexusRepositoryAuditLedger>? openWorker=null;
+        Task<NexusDiscussionAttachmentScope.VerifiedCheck?>? attachmentWorker=null;
+        NexusDiscussionCase.AttachmentTicket? attachmentTicket=null;
         bool busy=false,dirty=false,sourceFrozen=false,revoked=false;
         bool Visible()=>!form.IsDisposed&&!form.Disposing&&form.Visible&&!token.IsCancellationRequested;
         string NameOf(int id)=>request.Members.FirstOrDefault(m=>m.Serial==id)?.Caption??"Scheda non disponibile";
@@ -101,11 +113,14 @@ internal static class NexusDiscussionDialog
             var state=discussion?.Status();
             bool running=active&&!busy&&state is not null&&state.Phase!=NexusDiscussionCase.Phase.Completed&&
                 state.Phase!=NexusDiscussionCase.Phase.Revoked;
-            prepare.Enabled=running&&pending is null;
+            bool attachmentReady=attachments is null||discussion?.AttachmentsDeclared==true;
+            openAttachments.Enabled=attachments is not null&&running&&pending is null;
+            declareAttachments.Enabled=attachments is not null&&running&&pending is null&&attachmentTicket is not null&&!attachmentReady;
+            prepare.Enabled=running&&pending is null&&attachmentReady;
             copy.Enabled=running&&pending is null&&prepared is not null&&discussion!.IsCurrent(prepared);
             declared.Enabled=running&&pending is not null&&state!.AwaitingTransfer;
             response.Enabled=import.Enabled=running&&pending is not null&&state!.AwaitingReply;
-            filter.Enabled=sources.Enabled=selectEvidence.Enabled=running&&archive is not null&&!sourceFrozen;
+            filter.Enabled=sources.Enabled=selectEvidence.Enabled=running&&archive is not null&&attachments is null&&!sourceFrozen;
             stop.Enabled=active&&(busy||discussion is not null)&&state?.Phase!=NexusDiscussionCase.Phase.Revoked;
             progress.Text=state is null?"":PhaseName(state.Phase)+" · "+state.ImportedReplies+"/"+state.TotalTurns+
                 " risposte attribuite"+(state.NextRecipient is int id?" · prossimo: "+NameOf(id):"")+
@@ -114,9 +129,9 @@ internal static class NexusDiscussionDialog
         }
         void ClearRevoked(string reason) {
             monitor.Stop();revoked=true;request.Revoke();discussion?.Stop();discussion=null;
-            prepared=pending=null;busy=false;dirty=false;
+            prepared=pending=null;attachmentTicket=null;busy=false;dirty=false;
             question.Clear();response.Clear();preview.Clear();history.Clear();filter.Clear();sources.Items.Clear();
-            evidenceState.Text="Contesto revocato.";status.Text=reason;
+            evidenceState.Text=attachmentState.Text="Contesto revocato.";status.Text=reason;
             Refresh();
             try{cancellation.Cancel();}catch(AggregateException){}
         }
@@ -127,6 +142,21 @@ internal static class NexusDiscussionDialog
                 " · risposta attribuita (non verificata)\r\nSHA256 pacchetto: "+r.PacketSha256+"\r\n"+r.OwnerAttributedText));
         }
 
+        // A bounded receipt recheck runs off the UI thread, once per explicit
+        // action. The scope issues a single-use token; no timer polls disk.
+        async Task WithReceipt(Action<NexusDiscussionAttachmentScope.VerifiedCheck?> action) {
+            if(attachments is null){action(null);return;}
+            if(busy||!ReviewReady()||attachments.BeginCheck() is not {} requestCheck)return;
+            busy=true;Refresh();
+            try {
+                var worker=Task.Run(()=>attachments.Verify(requestCheck,token),token);
+                attachmentWorker=worker;var check=await worker;
+                if(ReviewReady()&&check is not null)action(check);
+                else if(Visible())ClearRevoked("Ricevuta TXT o autorizzazione non più valida. Discussione revocata.");
+            } catch(OperationCanceledException) {if(Visible())ClearRevoked("Verifica annullata. Discussione revocata.");}
+            catch {if(Visible())ClearRevoked("Verifica TXT non riuscita. Discussione revocata.");}
+            finally {attachmentWorker=null;if(Visible()){busy=false;Refresh();}}
+        }
         async Task Start() {
             if(!Current()||busy||discussion is not null)return;
             if(synthesizer.SelectedItem is not NexusDiscussionRequest.Member moderator){status.Text="Scegli il revisore per la sintesi.";return;}
@@ -138,6 +168,7 @@ internal static class NexusDiscussionDialog
             busy=true;Refresh();status.Text="Preparazione discussione locale…";
             try {
                 if(archive is null)discussion=NexusDiscussionCase.Create(brief,ids,moderator.Serial,true,Authority);
+                else if(attachments is not null)discussion=NexusDiscussionCase.CreateWithAttachments(brief,ids,moderator.Serial,true,Authority,request.Context!,true);
                 else {
                     // The archive index worker touches only ZIP data; every
                     // group/recipient/UI check stays on the owning thread.
@@ -148,7 +179,8 @@ internal static class NexusDiscussionDialog
                 }
                 dirty=discussion is not null;
                 status.Text=discussion is null?"Domanda o autorizzazione non valida. Scegli revisore e domanda entro 2000 byte.":
-                    archive is null?"Pronto. Prepara la prima risposta indipendente.":"Pronto. Conferma i segmenti comuni.";
+                    archive is null?"Pronto. Prepara la prima risposta indipendente.":
+                    attachments is not null?"Pronto. Apri i TXT per il prossimo revisore e dichiara gli allegati.":"Pronto. Conferma i segmenti comuni.";
                 RefreshSources();
             } catch(NexusLocalContextArchive.Rejected ex) {if(Visible())status.Text=ex.Message;}
             catch(OperationCanceledException) {if(Visible())status.Text="Preparazione annullata.";}
@@ -166,48 +198,89 @@ internal static class NexusDiscussionDialog
                 "Selezione rifiutata; nessun precedente segmento mantenuto.";
             Refresh();
         };
-        prepare.Click+=(_,_)=>{
-            if(!ReviewReady()||pending is not null)return;
-            InvalidatePreview();
-            prepared=discussion!.Prepare(true);
-            if(prepared is {} packet) {
-                preview.Text=packet.Text;status.Text="Anteprima "+packet.Bytes+" byte · destinazione "+NameOf(packet.Recipient)+
-                    " · SHA256 "+packet.Sha256;
-            } else status.Text="Anteprima non disponibile: verifica evidenza comune, fase e limiti.";
-            Refresh();
+        openAttachments.Click+=async (_,_)=>{
+            if(attachments is null||!ReviewReady()||pending is not null||discussion!.Status().NextRecipient is not int recipient)return;
+            if(!Confirm(form,"Aprire cartella TXT verificata e scheda di "+NameOf(recipient)+
+                "? Nessun caricamento, incollaggio o invio automatico."))return;
+            await WithReceipt(check=>{
+                InvalidatePreview();attachmentTicket=null;
+                var ticket=discussion!.PrepareAttachments(true,check);
+                if(ticket is null||ticket.Recipient!=recipient||!OperatingSystem.IsWindows()||HostsElevation.IsElevated()) {
+                    attachmentState.Text="Apertura TXT non autorizzata.";return;
+                }
+                try {
+                    var opened=NexusLocalContextShell.RequestOpen(attachments.Receipt,System.Diagnostics.Process.Start);
+                    if(!ReviewReady()||!request.OpenRecipient(recipient)) {
+                        attachmentState.Text="Scheda non disponibile. Nessun allegato dichiarato.";return;
+                    }
+                    attachmentTicket=ticket;attachmentState.Text=opened+" Controlla la conversazione di "+NameOf(recipient)+
+                        " e allega manualmente tutti i "+attachments.Receipt.Files.Count+" TXT.";
+                } catch {attachmentState.Text="Cartella non aperta. Nessun allegato dichiarato.";}
+            });
         };
-        copy.Click+=(_,_)=>{
+        declareAttachments.Click+=async (_,_)=>{
+            if(attachments is null||!ReviewReady()||attachmentTicket is not {} ticket)return;
+            if(!Confirm(form,"Dichiari che indice e tutte le parti TXT di questo manifesto sono allegati o ancora disponibili "+
+                "nella stessa conversazione/account esatti di "+NameOf(ticket.Recipient)+" per il turno #"+ticket.Turn+
+                "? Questa dichiarazione non prova invio, disponibilità o lettura."))return;
+            await WithReceipt(check=>{
+                if(discussion!.DeclareAttachments(ticket,true,check))attachmentState.Text=
+                    "Allegati dichiarati per "+NameOf(ticket.Recipient)+" · turno "+ticket.Turn+" · lettura non verificata.";
+                else attachmentState.Text="Dichiarazione non valida.";
+            });
+        };
+        prepare.Click+=async (_,_)=>{
+            if(!ReviewReady()||pending is not null)return;
+            await WithReceipt(check=>{
+                InvalidatePreview();
+                prepared=discussion!.Prepare(true,check);
+                if(prepared is {} packet) {
+                    preview.Text=packet.Text;status.Text="Anteprima "+packet.Bytes+" byte · destinazione "+NameOf(packet.Recipient)+
+                        " · SHA256 "+packet.Sha256;
+                } else status.Text="Anteprima non disponibile: verifica evidenza comune, fase e limiti.";
+                Refresh();
+            });
+        };
+        copy.Click+=async (_,_)=>{
             if(!ReviewReady()||prepared is not {} p||!discussion!.IsCurrent(p))return;
             if(!Confirm(form,"Copiare esattamente il turno #"+p.Turn+" per "+NameOf(p.Recipient)+
                 " e aprire quella scheda? Nessun incollaggio o invio automatico."))return;
-            if(!ReviewReady()||!discussion!.IsCurrent(p))return;
-            try {
-                Clipboard.SetText(p.Text,TextDataFormat.UnicodeText);
-                string? observed=Clipboard.ContainsText(TextDataFormat.UnicodeText)?Clipboard.GetText(TextDataFormat.UnicodeText):null;
-                if(!ReviewReady()||!discussion!.RecordClipboard(p,observed,true)) {
-                    status.Text="Appunti non corrispondenti. Nessuna ricevuta creata; non incollare.";return;
-                }
-            } catch {status.Text="Appunti non disponibili. Nessuna ricevuta creata; riprova.";return;}
-            pending=p;prepared=null;dirty=sourceFrozen=true;
-            status.Text=request.OpenRecipient(p.Recipient)?
-                "Copia locale verificata; incolla e invia tu. Torna con Nexus per registrare il trasferimento.":
-                "Copia locale verificata, ma scheda non disponibile. Nessun invio.";
-            Refresh();
+            await WithReceipt(check=>{
+                if(!ReviewReady()||!discussion!.AuthorizeClipboard(p,true,check))return;
+                try {
+                    Clipboard.SetText(p.Text,TextDataFormat.UnicodeText);
+                    string? observed=Clipboard.ContainsText(TextDataFormat.UnicodeText)?Clipboard.GetText(TextDataFormat.UnicodeText):null;
+                    if(!ReviewReady()||!discussion!.RecordClipboard(p,observed,true)) {
+                        status.Text="Appunti non corrispondenti. Nessuna ricevuta creata; non incollare.";return;
+                    }
+                } catch {status.Text="Appunti non disponibili. Nessuna ricevuta creata; riprova.";return;}
+                pending=p;prepared=null;dirty=sourceFrozen=true;
+                status.Text=request.OpenRecipient(p.Recipient)?
+                    "Copia locale verificata; incolla e invia tu. Torna con Nexus per registrare il trasferimento.":
+                    "Copia locale verificata, ma scheda non disponibile. Nessun invio.";
+                Refresh();
+            });
         };
-        declared.Click+=(_,_)=>{
+        declared.Click+=async (_,_)=>{
             if(!ReviewReady()||pending is not {} p||
                 !Confirm(form,"Dichiari di aver trasferito il turno #"+p.Turn+" a "+NameOf(p.Recipient)+"? Non prova la lettura."))return;
-            if(ReviewReady()&&discussion!.DeclareTransfer(p,true))status.Text="Trasferimento dichiarato. Incolla qui la risposta attribuita.";
-            Refresh();
+            await WithReceipt(check=>{
+                if(ReviewReady()&&discussion!.DeclareTransfer(p,true,check))status.Text="Trasferimento dichiarato. Incolla qui la risposta attribuita.";
+                Refresh();
+            });
         };
-        import.Click+=(_,_)=>{
+        import.Click+=async (_,_)=>{
             if(!ReviewReady()||pending is not {} p||
                 !Confirm(form,"Attribuire questa risposta a "+NameOf(p.Recipient)+" per il turno #"+p.Turn+"? Identità e lettura non verificate."))return;
-            if(ReviewReady()&&discussion!.ImportReply(p,response.Text,true)) {
-                response.Clear();pending=null;preview.Clear();dirty=true;RenderHistory();
-                status.Text="Risposta attribuita importata. Prepara il prossimo turno.";
-            } else status.Text="Risposta non valida: controlla limite, contenuto e trasferimento.";
-            Refresh();
+            string reply=response.Text;
+            await WithReceipt(check=>{
+                if(ReviewReady()&&response.Text==reply&&discussion!.ImportReply(p,reply,true,check)) {
+                    response.Clear();pending=null;preview.Clear();dirty=true;RenderHistory();
+                    attachmentTicket=null;attachmentState.Text="Nessuna dichiarazione di allegati per il prossimo turno.";
+                    status.Text="Risposta attribuita importata. Prepara il prossimo turno.";
+                } else status.Text="Risposta non valida: controlla limite, contenuto e trasferimento.";
+                Refresh();
+            });
         };
         stop.Click+=(_,_)=>{
             if(Current()&&Confirm(form,"Revocare questa discussione e cancellare domanda e risposte locali non salvate?")) {
@@ -222,8 +295,9 @@ internal static class NexusDiscussionDialog
         form.Disposed+=(_,_)=>{
             monitor.Stop();monitor.Dispose();request.Revoke();discussion?.Stop();
             try{cancellation.Cancel();}catch(AggregateException){}
-            if(openWorker is {IsCompleted:false} worker)
-                _=worker.ContinueWith(_=>cancellation.Dispose(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            var workers=new Task?[]{openWorker,attachmentWorker}.Where(w=>w is {IsCompleted:false}).Cast<Task>().ToArray();
+            if(workers.Length>0)
+                _=Task.WhenAll(workers).ContinueWith(_=>cancellation.Dispose(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
             else cancellation.Dispose();
         };
         form.Shown+=(_,_)=>{Refresh();monitor.Start();};

@@ -64,6 +64,8 @@ internal static class NexusLocalContextDialog
         var sharedAudit=Button(forDiscussion?"Usa ZIP per discussione di gruppo":"Caso audit condiviso Gemini / Gru");sharedAudit.Enabled=false;
         var close=Button("Annulla / chiudi");close.Click+=(_,_)=>form.Close();form.CancelButton=close;
         panel.Controls.Add(Row(sharedAudit));
+        var discussionTxt=new CheckBox{Text="Discussione con tutti i TXT verificati (allegati manuali, non inviati)",AutoSize=true,Enabled=false};
+        if(forDiscussion)panel.Controls.Add(discussionTxt);
         panel.Controls.Add(Row(exportFocused));
         panel.Controls.Add(Row(export,exportTxt,close));
         var openTxt=Button("Apri cartella TXT");openTxt.Enabled=false;
@@ -88,6 +90,7 @@ internal static class NexusLocalContextDialog
             if(lastTxtReceipt?.FocusPaths is not null)
                 status.Text="Lotto mirato precedente non più valido per il passaggio. Ripeti l'esportazione della selezione corrente.";
             lastTxtReceipt=null;openTxt.Enabled=copyTxt.Enabled=false;
+            discussionTxt.Checked=discussionTxt.Enabled=false;
         }
         string[] CurrentFocus()=>list.SelectedItems.Cast<FileRow>().Select(x=>x.Entry.Path)
             .OrderBy(x=>x,StringComparer.Ordinal).ToArray();
@@ -108,6 +111,7 @@ internal static class NexusLocalContextDialog
         void UpdateHandoff() {
             openTxt.Enabled=copyTxt.Enabled=lastTxtReceipt is not null&&ReceiptCurrent(lastTxtReceipt)&&
                 !busy&&reviewed.Checked&&consent.Checked;
+            discussionTxt.Enabled=forDiscussion&&openTxt.Enabled&&lastTxtReceipt?.FocusPaths is null;
         }
         bool Visible()=>!form.IsDisposed&&!form.Disposing&&form.Visible&&!token.IsCancellationRequested;
         bool AnchorStillCurrent(NexusLocalContextArchive.Identity expected) =>
@@ -292,25 +296,47 @@ internal static class NexusLocalContextDialog
         export.Click+=async (_,_)=>await ExportSelected(false);
         exportTxt.Click+=async (_,_)=>await ExportSelected(true);
         exportFocused.Click+=async (_,_)=>await ExportSelected(true,true);
-        sharedAudit.Click+=(_,_)=>{
+        sharedAudit.Click+=async (_,_)=>{
             if(busy||verified is not {} exact||!reviewed.Checked||!consent.Checked||
                 !AnchorStillCurrent(exact.Snapshot)||!Visible())return;
-            // A new, explicitly confirmed case may leave the modal verifier.
-            // No mutable verifier input or consent UI is kept alive to grant
-            // authority. The snapshot is immutable; its native anchor (if any)
-            // must still match the exact attached ticket at all later steps.
-            if(MessageBox.Show(form,forDiscussion?
+            bool useAttachments=forDiscussion&&discussionTxt.Checked;
+            var receipt=useAttachments?lastTxtReceipt:null;
+            long revision=handoffRevision;
+            if(useAttachments&&(receipt is null||receipt.FocusPaths is not null||!ReceiptCurrent(receipt))) {
+                status.Text="TXT completi non più validi. Ripeti esportazione.";return;
+            }
+            // Attachment scope is separately reviewed and explicitly chosen.
+            if(MessageBox.Show(form,useAttachments?
+                "Confermare tutti i TXT del solo archivio verificato per gli esatti revisori scelti? "+
+                "Controlla contenuto e nominativi; per ogni turno allegherai o confermerai tu nella stessa conversazione. Nessun caricamento o invio automatico.":
+                forDiscussion?
                 "Confermare lo ZIP per la discussione con gli esatti revisori scelti? Nessun accesso o invio automatico.":
                 "Aprire il caso locale in una finestra separata, mantenendo disponibili le schede del browser? "+
                 "Gemini e Gru restano etichette locali. Nessun caricamento, incollaggio o invio automatico.",
                 "AIVEXUS Nexus",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-            if(busy||!ReferenceEquals(verified,exact)||!reviewed.Checked||!consent.Checked||
-                !AnchorStillCurrent(exact.Snapshot)||!Visible())return;
-            sharedSession=NexusSharedAuditSession.Create(exact,true,useNative.Checked?nativeCurrent:null);
-            if(sharedSession is null){status.Text="Caso non autorizzato: verifica nuovamente lo ZIP.";return;}
-            InvalidateHandoff();
-            form.Close();
+            bool StillCurrent()=>ReferenceEquals(verified,exact)&&reviewed.Checked&&consent.Checked&&
+                AnchorStillCurrent(exact.Snapshot)&&Visible()&&(!useAttachments||
+                (discussionTxt.Checked&&revision==handoffRevision&&ReferenceEquals(lastTxtReceipt,receipt)&&ReceiptCurrent(receipt!)));
+            if(!StillCurrent())return;
+            NexusDiscussionAttachmentScope? attachments=null;
+            try {
+                if(useAttachments) {
+                    busy=true;reviewed.Enabled=false;UpdateExports();UpdateHandoff();
+                    status.Text="Verifica locale di tutti i TXT e dell'identità…";
+                    attachments=await Task.Run(()=>NexusDiscussionAttachmentScope.TryCreate(exact,receipt!,true,token),token);
+                    if(!StillCurrent()||attachments is null) {
+                        attachments?.Revoke();
+                        if(Visible()){InvalidateHandoff();status.Text="Ricevuta TXT rifiutata o non più attuale. Nessuna discussione con allegati avviata.";}
+                        return;
+                    }
+                }
+                sharedSession=NexusSharedAuditSession.Create(exact,true,useNative.Checked?nativeCurrent:null,attachments);
+                if(sharedSession is null){attachments?.Revoke();status.Text="Caso non autorizzato: verifica nuovamente lo ZIP.";return;}
+                InvalidateHandoff();
+                form.Close();
+            } catch(OperationCanceledException) {attachments?.Revoke();}
+            finally {if(Visible()){busy=false;reviewed.Enabled=true;UpdateExports();UpdateHandoff();}}
         };
         SyncInputs();
         form.ShowDialog(owner);

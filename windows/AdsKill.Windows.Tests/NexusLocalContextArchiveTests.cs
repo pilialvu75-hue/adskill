@@ -71,6 +71,126 @@ internal static class NexusLocalContextArchiveTests
         using var manifest=native?null:new MemoryStream(f.Manifest);
         return NexusLocalContextArchive.Inspect(zip,manifest,f.Id,confirm,native);
     }
+    private static void DiscussionAttachments(string root,Action<bool,string> verify) {
+        var archive=Read(Make(content:new string('a',600_000),noteContent:new string('b',600_000)),false);
+        var receipt=archive.ExportAuditPackReceipt(root,true);
+        verify(receipt.Files.Count==3,"Discussion attachments real multipart fixture index plus two parts");
+        var other=Read(Make(content:"different archive"),false);
+        verify(NexusDiscussionAttachmentScope.TryCreate(archive,receipt,false) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(other,receipt,true) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(archive,receipt with{Identity=receipt.Identity with{Commit=new string('2',40)}},true) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(archive,receipt with{ReviewZipSha256=new string('0',64)},true) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(archive,receipt with{Files=receipt.Files.Take(2).ToArray()},true) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(archive,receipt with{Files=receipt.Files.Reverse().ToArray()},true) is null,
+            "Discussion attachments rejects unconfirmed, cross-snapshot, commit, ZIP, partial and noncanonical receipt");
+        // Focused output is never accepted as complete, even with owner consent.
+        var focused=other.ExportFocusedAuditPackReceipt(root,["README.md"],true,true);
+        verify(NexusDiscussionAttachmentScope.TryCreate(other,focused,true) is null&&
+            NexusDiscussionAttachmentScope.TryCreate(other,focused with{FocusPaths=null},true) is null,
+            "Discussion attachments rejects focused receipt and forged full scope");
+        using(var cancel=new CancellationTokenSource()) {
+            cancel.Cancel();bool cancelled=false;
+            try {NexusDiscussionAttachmentScope.TryCreate(archive,receipt,true,cancel.Token);}
+            catch(OperationCanceledException){cancelled=true;}
+            verify(cancelled,"Discussion attachment initial bounded pack rebuild is cancellable");
+        }
+        var scope=NexusDiscussionAttachmentScope.TryCreate(archive,receipt,true)!;
+        bool current=true;
+        var session=NexusSharedAuditSession.Create(archive,true,null,scope)!;
+        verify(scope is not null&&session is not null&&session.TryOpen()&&scope.BeginCheck() is null&&
+            NexusSharedAuditSession.Create(archive,true,null,scope) is null,
+            "Discussion attachment receipt single-session exact immutable scope");
+        var caseA=NexusDiscussionCase.CreateWithAttachments("Audit selected sources",[1,2],1,true,()=>current,session,true)!;
+        verify(caseA is not null&&NexusDiscussionCase.CreateWithAttachments("Other case",[1,2],1,true,()=>current,session,true) is null&&
+            !caseA.SelectCommonEvidence([1],true)&&caseA.BrowseEvidence("").Count==0,
+            "Discussion full receipt is frozen common evidence; cannot widen or reuse session");
+        var scopeB=NexusDiscussionAttachmentScope.TryCreate(archive,receipt,true)!;
+        var sessionB=NexusSharedAuditSession.Create(archive,true,null,scopeB)!;sessionB.TryOpen();
+        var caseB=NexusDiscussionCase.CreateWithAttachments("Separate case",[1,2],1,true,()=>true,sessionB,true)!;
+        NexusDiscussionAttachmentScope.VerifiedCheck Fresh(NexusDiscussionAttachmentScope s)=>s.Verify(s.BeginCheck()!)!;
+        var foreign=Fresh(scopeB);
+        verify(caseA.Prepare(true,Fresh(scope)) is null&&caseA.PrepareAttachments(true,foreign) is null&&
+            caseA.PrepareAttachments(false,Fresh(scope)) is null,
+            "Discussion attachments rejects no declaration, foreign receipt check and missing owner confirmation");
+        var old=Fresh(scope);var newest=Fresh(scope);
+        verify(caseA.PrepareAttachments(true,old) is null,"Discussion attachment stale generation rejected");
+        var ticket=caseA.PrepareAttachments(true,newest)!;
+        var bTicket=caseB.PrepareAttachments(true,Fresh(scopeB))!;
+        verify(ticket is not null&&ticket.Recipient==1&&ticket.Turn==1&&
+            !caseA.DeclareAttachments(bTicket,true,Fresh(scope))&&
+            !caseA.DeclareAttachments(ticket with{},true,Fresh(scope))&&
+            !caseA.DeclareAttachments(ticket,false,Fresh(scope)),
+            "Discussion attachments rejects cross-case/clone/unconfirmed declaration");
+        var replacement=caseA.PrepareAttachments(true,Fresh(scope))!;
+        verify(!caseA.DeclareAttachments(ticket,true,Fresh(scope))&&
+            caseA.DeclareAttachments(replacement,true,Fresh(scope))&&
+            !caseA.DeclareAttachments(replacement,true,Fresh(scope)),
+            "Discussion attachment replaces stale ticket; declaration exact and one-shot");
+        var p=caseA.Prepare(true,Fresh(scope))!;
+        verify(p is not null&&p.Text.Contains("Common attachment manifest")&&
+            p.Text.Contains("No delivery, external reading or persistent context proof")&&
+            p.Text.Contains("2 of 3 tracked files")&&
+            receipt.Files.All(f=>p.Text.Contains(f.Name)&&p.Text.Contains(f.Sha256))&&
+            !p.Text.Contains(receipt.DirectoryPath)&&!p.Text.Contains(new string('a',100))&&
+            !p.Text.Contains("icon.ico")&&p.Bytes<=NexusDiscussionCase.MaxPacketBytes&&!caseA.ExternalReadVerified,
+            "Discussion manifest contains exact shared metadata only, no absolute path/source/excluded data or read claim");
+        verify(!caseA.RecordClipboard(p,p.Text,true)&&
+            !caseA.AuthorizeClipboard(p,false,Fresh(scope))&&
+            caseA.AuthorizeClipboard(p,true,Fresh(scope)),
+            "Discussion attachments require explicit fresh local clipboard authorization");
+        var staleClipboard=Fresh(scope);
+        verify(!caseA.RecordClipboard(p,p.Text,true)&&caseA.AuthorizeClipboard(p,true,staleClipboard)&&
+            caseA.RecordClipboard(p,p.Text,true)&&
+            !caseA.DeclareTransfer(p,true)&&caseA.DeclareTransfer(p,true,Fresh(scope))&&
+            !caseA.ImportReply(p,"No evidence claim",true)&&
+            caseA.ImportReply(p,"No evidence claim",true,Fresh(scope)),
+            "Discussion attachment generation invalidation, clipboard, transfer and reply each gated; advances once");
+        verify(caseA.Prepare(true,Fresh(scope)) is null&&
+            !caseA.DeclareAttachments(replacement,true,Fresh(scope)),
+            "Discussion attachments previous reviewer declaration cannot authorize next reviewer");
+        var next=caseA.PrepareAttachments(true,Fresh(scope))!;
+        verify(next.Recipient==2&&next.Turn==2&&caseA.DeclareAttachments(next,true,Fresh(scope))&&
+            caseA.Prepare(true,Fresh(scope)) is {} nextPacket&&nextPacket.Text.Contains(scope.Manifest),
+            "Discussion second reviewer receives same frozen exact manifest only after fresh declaration");
+        current=false;
+        verify(caseA.Prepare(true,Fresh(scope)) is null&&caseA.History.Count==0&&!scope.Active,
+            "Discussion attachment membership or origin loss revokes before egress");
+        current=true;
+        verify(caseA.Status().Phase==NexusDiscussionCase.Phase.Revoked&&scope.BeginCheck() is null,
+            "Discussion attachment revoked case cannot revive");
+        caseB.Stop();
+        // Mutated local output cannot be accepted by supplying a changed digest.
+        string dataPath=Path.Combine(receipt.DirectoryPath,receipt.Files[1].Name);
+        var original=File.ReadAllBytes(dataPath);var bad=original.ToArray();bad[^1]^=1;
+        File.WriteAllBytes(dataPath,bad);
+        var forged=receipt with{Files=receipt.Files.Select((f,i)=>i==1?f with{
+            Sha256=Convert.ToHexString(SHA256.HashData(bad)).ToLowerInvariant()}:f).ToArray()};
+        verify(NexusDiscussionAttachmentScope.TryCreate(archive,forged,true) is null,
+            "Discussion attachment refuses forged digest not matching deterministic archive pack");
+        File.WriteAllBytes(dataPath,original);
+        // Same-length tamper, missing part, extra file or relocation invalidate
+        // exact receipt generation; restoration cannot revive a revoked scope.
+        foreach(string mutation in new[]{"tamper","missing","extra","move"}) {
+            var affected=archive.ExportAuditPackReceipt(root,true);
+            var active=NexusDiscussionAttachmentScope.TryCreate(archive,affected,true)!;
+            var held=NexusSharedAuditSession.Create(archive,true,null,active)!;held.TryOpen();
+            var discussion=NexusDiscussionCase.CreateWithAttachments("Inspect",[1,2],1,true,()=>true,held,true)!;
+            var first=discussion.PrepareAttachments(true,Fresh(active))!;
+            verify(discussion.DeclareAttachments(first,true,Fresh(active))&&discussion.Prepare(true,Fresh(active)) is not null,
+                "Discussion attachment "+mutation+" fixture prepared");
+            string file=Path.Combine(affected.DirectoryPath,affected.Files[2].Name);
+            byte[] data=File.ReadAllBytes(file);
+            if(mutation=="tamper"){data[^1]^=1;File.WriteAllBytes(file,data);}
+            else if(mutation=="missing")File.Delete(file);
+            else if(mutation=="extra")File.WriteAllText(Path.Combine(affected.DirectoryPath,"extra.txt"),"fixture");
+            else Directory.Move(affected.DirectoryPath,affected.DirectoryPath+"-moved");
+            verify(active.Verify(active.BeginCheck()!) is null&&!active.Active&&
+                discussion.Prepare(true) is null&&discussion.History.Count==0&&
+                discussion.Status().Phase==NexusDiscussionCase.Phase.Revoked,
+                "Discussion attachment "+mutation+" revokes exact path/bytes before next action, never advances");
+        }
+    }
+
     internal static void Run(Action<bool,string> verify) {
         var fixture=Make();
         var offline=Read(fixture,false);
@@ -516,6 +636,7 @@ internal static class NexusLocalContextArchiveTests
             verify(Directory.GetFileSystemEntries(root).Length==dirsBefore,
                 "Nexus focused TXT refused consent, budget and cancellation create no directory");
             string[] requested=["docs/note.txt"];
+            DiscussionAttachments(root,verify);
             var focusedReceipt=offline.ExportFocusedAuditPackReceipt(root,requested,true,true);
             requested[0]="README.md";
             NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt);
