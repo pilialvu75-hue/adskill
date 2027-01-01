@@ -14,6 +14,18 @@ Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmetic
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}]}]}""";
+var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
+Verify(report is not null,"typed read-only diagnostic");
+var detail=BrowserCosmeticPanels.DiagnosticText(report!);
+Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&!detail.Contains("https://"),"enum-only native presentation");
+foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private.example/query\""),diagnostic.Replace("\"frame\"","\"private iframe content\""),
+    diagnostic.Replace("\"numeric\":true","\"numeric\":true,\"raw\":\"PRIVATE_TEXT\""),diagnostic.Replace("\"count\":1","\"count\":97"),
+    diagnostic.Replace("\"count\":1","\"count\":2"),diagnostic.Replace("\"position\":\"fixed\"","\"position\":\"evil\""),
+    new string('x',4097)})
+    Verify(BrowserCosmeticPanels.ParseDiagnostic(malicious) is null,"malformed diagnostic rejected without rendering raw data");
+Verify(BrowserCosmeticPanels.ParseDiagnostic("""{"status":"diagnostic","loader":"multiple","count":96,"truncated":true,"rows":[]}""") is not null,"bounded diagnostic overflow receipt");
+Verify(BrowserCosmeticPanels.Parse(diagnostic) is null,"diagnosis cannot become hide or memory rule");
 var root=Path.Combine(Path.GetTempPath(),"adskill-cosmetic-"+Guid.NewGuid().ToString("N"));
 try {
     var file=Path.Combine(root,"memory.txt");

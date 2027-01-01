@@ -100,6 +100,15 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public static bool ContainsCaption(IntPtr dialog,string value) {
+        bool found=false;
+        EnumChildWindows(dialog,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
+            if (Caption(h).IndexOf(value,StringComparison.Ordinal)>=0) { found=true; return false; }
+            return true;
+        },IntPtr.Zero);
+        return found;
+    }
     public static IntPtr Foreground(uint process) {
         var h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
         return pid==process?h:IntPtr.Zero;
@@ -317,6 +326,31 @@ Add-Type -TypeDefinition $native
     Start-Sleep -Milliseconds 1000
     if((Proof-Count 'COSMETIC_proof_956_HIDDEN') -ne 0){throw 'Forgotten rule reappeared'}
     Mark 'COSMETIC_NATIVE_PROTECTED_AND_FORGET'
+    Open-Page '/read/958'
+    Proof 'COSMETIC_proof_958_VISIBLE'
+    Invoke-Ui $browser 'ADS Kill'
+    $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::DefaultsNo($prompt)){throw 'Diagnostic opt-in default must be No'}
+    if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Diagnostic decline failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'diagnostic decline closed'
+    if([SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -ne [IntPtr]::Zero){throw 'Diagnostic displayed without opt-in'}
+    Feedback 'Nessun riquadro pubblicitario idoneo.'
+    Invoke-Ui $browser 'ADS Kill'
+    $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::Choose($prompt,6)){throw 'Diagnostic explicit opt-in failed'}
+    $diag=Window 'ADS Kill – Diagnosi locale'
+    foreach($wanted in @('loader=query','widget DIV/static','DIV/fixed','protection=frame','reject=loader')){
+        if(![SavedSitesSmoke]::ContainsCaption($diag,$wanted)){throw "Missing bounded native receipt $wanted"}
+    }
+    foreach($forbidden in @('PRIVATE_FIXTURE_SECRET','PRIVATE_FRAME','https://','868490','123456')){
+        if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw data reached native diagnostic'}
+    }
+    if(![SavedSitesSmoke]::Choose($diag,1)){throw 'Cannot close local diagnostic'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'diagnostic dismissed'
+    Start-Sleep -Milliseconds 500
+    if((Proof-Count 'COSMETIC_proof_958_HIDDEN') -ne 0){throw 'Read-only diagnosis hid content'}
+    if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Read-only diagnosis saved memory'}
+    Mark 'COSMETIC_NATIVE_DIAGNOSTIC_OPT_IN_READ_ONLY'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

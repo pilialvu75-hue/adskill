@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AdsKill.Windows;
@@ -40,6 +42,59 @@ internal static class BrowserCosmeticPanels
                 ? Valid(result.Rule) ? result : null
                 : result.Rule is null ? result : null;
         } catch (JsonException) { return null; }
+    }
+
+    // Separate read-only response; never pass diagnostic strings into rules or storage.
+    internal sealed record DiagnosticAncestor(string Tag,string Position,bool Neutral,string Children,string Protection);
+    internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
+        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors);
+    internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
+    private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+    private static bool DiagnosticTag(string? s)=>s is "DIV" or "SPAN" or "SECTION" or "ASIDE" or "IFRAME" or "BODY"
+        or "MAIN" or "ARTICLE" or "HEADER" or "FOOTER" or "NAV" or "DIALOG" or "OTHER";
+    private static bool DiagnosticPosition(string? s)=>s is "fixed" or "sticky" or "static" or "relative" or "absolute" or "other";
+    private static bool DiagnosticProtection(string? s)=>s is "none" or "marker" or "frame" or "media" or "form" or "semantic" or "uninspected";
+    internal static Diagnostic? ParseDiagnostic(string? json)
+    {
+        if(json is null || json.Length>4096)return null;
+        try {
+            var d=JsonSerializer.Deserialize<Diagnostic>(json,DiagnosticJson);
+            if(d is null || d.Status!="diagnostic" || d.Loader is not ("exact" or "multiple" or "query" or "fragment" or "shape" or "other" or "none")
+                || d.Count is <0 or >96 || d.Rows is null || d.Rows.Length>4
+                || !(d.Rows.Length==Math.Min(d.Count,4) && d.Truncated==(d.Count>d.Rows.Length) ||
+                     d.Count==96 && d.Truncated && d.Rows.Length==0))return null;
+            foreach(var r in d.Rows){
+                if(r is null || r.Marker is not ("widget" or "widget_id" or "labeled" or "vendor_frame")
+                   || !DiagnosticTag(r.Tag) || !DiagnosticPosition(r.Position)
+                   || r.Geometry is not ("hidden" or "small" or "offscreen" or "large" or "bounded")
+                   || r.Reject is not ("marker" or "loader" or "protected_self" or "protected_descendant" or "scan_limit"
+                       or "protected_marker" or "protected_attr" or "parent_topology" or "position" or "visibility"
+                       or "hidden" or "small" or "offscreen" or "large" or "shape_ok")
+                   || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
+                foreach(var n in r.Ancestors)
+                    if(n is null || !DiagnosticTag(n.Tag) || !DiagnosticPosition(n.Position) ||
+                       n.Children is not ("zero" or "one" or "many") || !DiagnosticProtection(n.Protection))return null;
+            }
+            return d;
+        }catch(JsonException){return null;}
+    }
+    // Render only previously checked enum values. No source JSON, IDs, page
+    // addresses, slot values, text or DOM fragments may reach the local dialog.
+    internal static string DiagnosticText(Diagnostic d)
+    {
+        var b=new StringBuilder("Solo osservazione locale. Nessuna pubblicità nascosta, nessuna memoria modificata, nessun invio.\n");
+        b.Append($"loader={d.Loader}; markers={d.Count}; limitato={(d.Truncated?"si":"no")}\n");
+        for(int i=0;i<d.Rows.Length;i++){
+            var r=d.Rows[i];
+            b.Append($"\n#{i+1} {r.Marker} {r.Tag}/{r.Position} geometry={r.Geometry}\n");
+            b.Append($"reject={r.Reject}; protection={r.Protection}; numeric={(r.Numeric?"si":"no")}; duplicate={(r.Duplicate?"si":"no")}\n");
+            b.Append("parents: ");
+            b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
+            b.Append('\n');
+        }
+        return b.ToString();
     }
 
     // One explicit rule per exact HTTPS origin, at most the two approved

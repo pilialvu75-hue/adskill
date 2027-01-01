@@ -63,6 +63,99 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     if ([...all].filter(node=>sameSlot(node,eligible[0].proof.key)).length !== 1) return {status:'ambiguous'};
     return {status:'selected',...eligible[0]};
   };
+  // Explicit native opt-in only after a failed preview. This is observation,
+  // not an expanded hide selector. Every returned value is a bounded enum or
+  // count/boolean. No raw marker, slot, URL, text, frame document or coordinates.
+  if (command === 'diagnose') {
+    const scripts = document.querySelectorAll('script[src^="https://jsc.adskeeper.com/site/"]');
+    const related = document.querySelectorAll('script[src^="https://jsc.adskeeper.com/"],script[src^="https://adskeeper.com/"],script[src^="https://www.adskeeper.com/"]');
+    const rawLoader = scripts.length===1 ? (scripts[0].getAttribute('src')||'') : '';
+    const loaderState = loader() ? 'exact' : scripts.length > 1 ? 'multiple' :
+      /^https:\/\/jsc\.adskeeper\.com\/site\/\d{1,12}\.js\?/.test(rawLoader) ? 'query' :
+      /^https:\/\/jsc\.adskeeper\.com\/site\/\d{1,12}\.js#/.test(rawLoader) ? 'fragment' :
+      scripts.length === 1 ? 'shape' : related.length ? 'other' : 'none';
+    const diagnosticSelector = '[data-type="_mgwidget"],div[data-ad-slot][aria-label],section[data-ad-slot][aria-label],aside[data-ad-slot][aria-label],iframe[src^="https://jsc.adskeeper.com/"],iframe[src^="https://adskeeper.com/"],iframe[src^="https://www.adskeeper.com/"]' +
+      (loaderState === 'none' ? '' : ',div[data-widget-id]');
+    const all = document.querySelectorAll(diagnosticSelector);
+    if (all.length > 96) return {status:'diagnostic',loader:loaderState,count:96,truncated:true,rows:[]};
+    const normal = document.querySelectorAll(selector);
+    const tag = n => ['DIV','SPAN','SECTION','ASIDE','IFRAME','BODY','MAIN','ARTICLE','HEADER','FOOTER','NAV','DIALOG'].includes(n?.tagName) ? n.tagName : 'OTHER';
+    const position = n => {
+      const p=getComputedStyle(n).position;
+      return ['fixed','sticky','static','relative','absolute'].includes(p) ? p : 'other';
+    };
+    const findProtected = (n,desc) => {
+      if(n.matches(protectedElements))return {node:n};
+      if(!desc)return {};
+      // Inspect a bounded number of element references only. If the subtree
+      // exceeds the cap, don't infer absence of protected content.
+      const queue=[]; let limited=false, sampled=0;
+      const add=parent=>{
+        const remaining=128-sampled-queue.length;
+        if(parent.children.length>remaining)limited=true;
+        for(let i=0;i<Math.min(parent.children.length,remaining);i++)queue.push(parent.children[i]);
+      };
+      add(n);
+      while(queue.length&&sampled<128){
+        const current=queue.shift();sampled++;
+        if(current.matches(protectedElements))return {node:current};
+        add(current);
+      }
+      return limited?{limited:true}:{};
+    };
+    const protection = (n,desc) => {
+      const result=findProtected(n,desc), found=result.node;
+      if(result.limited)return 'uninspected';
+      if (!found) return protectedWords.test(marker(n)) ? 'marker' : 'none';
+      if (['IFRAME','FRAME','OBJECT','EMBED'].includes(found.tagName)) return 'frame';
+      if (['VIDEO','AUDIO','CANVAS'].includes(found.tagName)) return 'media';
+      if (['FORM','INPUT','TEXTAREA','SELECT'].includes(found.tagName)) return 'form';
+      return 'semantic';
+    };
+    const geometry = n => {
+      const css=getComputedStyle(n), r=n.getBoundingClientRect();
+      if(css.display==='none'||css.visibility!=='visible'||!(Number(css.opacity)>0))return 'hidden';
+      if(r.width<100||r.height<35)return 'small';
+      if(r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight)return 'offscreen';
+      if(r.width*r.height>innerWidth*innerHeight*0.4)return 'large';
+      return 'bounded';
+    };
+    const reason = n => {
+      if(!n.isConnected||!n.matches(selector)||!keyOf(n))return 'marker';
+      const key=keyOf(n);
+      if(key.kind==='adskeeper'&&!loader())return 'loader';
+      if(n.matches(protectedElements))return 'protected_self';
+      const protectedScan=findProtected(n,true);
+      if(protectedScan.node)return 'protected_descendant';
+      if(protectedScan.limited)return 'scan_limit';
+      if(protectedWords.test(marker(n)))return 'protected_marker';
+      if(['role','aria-labelledby','aria-modal','aria-hidden','tabindex','contenteditable','hidden','inert'].some(name=>n.hasAttribute(name)))return 'protected_attr';
+      const p=n.parentElement;
+      if(p!==document.body&&!(p?.tagName==='DIV'&&p.parentElement===document.body&&neutral(p)))return 'parent_topology';
+      if(!['fixed','sticky'].includes(position(n)))return 'position';
+      if(getComputedStyle(n).visibility!=='visible')return 'visibility';
+      const g=geometry(n);
+      return g==='bounded'?'shape_ok':g;
+    };
+    const rows=[...all].slice(0,4).map(n=>{
+      const kind=n.tagName==='IFRAME'?'vendor_frame':n.getAttribute('data-type')==='_mgwidget'?'widget':
+        n.hasAttribute('data-ad-slot')?'labeled':'widget_id';
+      const key=keyOf(n);
+      const numeric=slot(n.getAttribute(kind==='labeled'?'data-ad-slot':'data-widget-id'));
+      const duplicate=!!key&&(normal.length>96||[...normal].filter(x=>sameSlot(x,key)).length>1);
+      const ancestors=[];
+      for(let p=n.parentElement;p&&ancestors.length<4;p=p.parentElement){
+        const pos=position(p);
+        ancestors.push({tag:tag(p),position:pos,neutral:neutral(p),
+          children:p.children.length===0?'zero':p.children.length===1?'one':'many',
+          protection:protection(p,p!==document.body&&['fixed','sticky'].includes(pos))});
+        if(p===document.body)break;
+      }
+      return {marker:kind,tag:tag(n),position:position(n),geometry:geometry(n),reject:reason(n),
+        protection:protection(n,true),numeric,duplicate,ancestors};
+    });
+    return {status:'diagnostic',loader:loaderState,count:all.length,truncated:all.length>rows.length,rows};
+  }
   const previous = window[stateKey];
   if (command === 'undo' || command === 'cancel') {
     if (previous?.page === expected && typeof previous.cleanup === 'function') previous.cleanup();

@@ -146,4 +146,57 @@ for (const setup of [
   assert.equal(f.act('hide',{kind:'labeled',tag:'ASIDE',slot:'42'}).status,'hidden');
   assert.equal(sibling.getClientRects().length,1);f.act('undo');
 }
+// Read-only diagnosis of the real failure shapes: nested vendor marker,
+// strict loader query shape, protected iframe/error, no raw values returned.
+{
+  const f=fixture();
+  f.head.append(new Node('SCRIPT',{src:'https://jsc.adskeeper.com/site/123456.js?PRIVATE_QUERY'}));
+  const outer=new Node('DIV',{id:'PRIVATE_WRAPPER'},{position:'fixed'});f.body.append(outer);
+  const a=f.ad('868490',{class:'PRIVATE_CLASS'},{position:'static'},outer);
+  a.append(new Node('IFRAME',{src:'https://jsc.adskeeper.com/frame?PRIVATE_FRAME'}));
+  const notice=new Node('DIV',{'data-ad-slot':'42','aria-label':'Advertisement',role:'alert',id:'PRIVATE_NOTICE'});
+  f.body.append(notice);
+  assert.equal(f.act('preview').status,'none');
+  const before=f.body.children.length;
+  const d=f.act('diagnose');
+  assert.equal(d.status,'diagnostic');assert.equal(d.loader,'query');
+  const row=d.rows.find(x=>x.marker==='widget');
+  assert.equal(row.position,'static');assert.equal(row.reject,'loader');assert.equal(row.protection,'frame');
+  assert.equal(row.ancestors[0].position,'fixed');assert.equal(row.ancestors[0].tag,'DIV');
+  assert.equal(d.rows.find(x=>x.marker==='labeled').reject,'protected_self');
+  assert.equal(d.rows.find(x=>x.marker==='vendor_frame').protection,'frame');
+  const serialized=JSON.stringify(d);
+  for(const secret of ['PRIVATE_','868490','123456','https://','/read/954'])assert.ok(!serialized.includes(secret));
+  assert.equal(f.body.children.length,before);
+  assert.equal(f.context[f.stateKey],undefined);
+  assert.equal(a.getClientRects().length,1);assert.equal(notice.getClientRects().length,1);
+  assert.equal(f.act('preview').status,'none','diagnosis never broadens eligibility');
+}
+{
+  const f=fixture();f.loader();const wrapper=new Node('DIV',{},{position:'fixed'});f.body.append(wrapper);
+  const inner=new Node('DIV',{},{position:'relative'});wrapper.append(inner);
+  f.ad('868490',{}, {position:'static'},inner);
+  const d=f.act('diagnose');assert.equal(d.loader,'exact');
+  assert.equal(d.rows[0].reject,'parent_topology');
+  assert.equal(d.rows[0].ancestors[1].position,'fixed');
+  assert.equal(f.act('preview').status,'none');
+}
+{
+  const f=fixture();f.loader();const a=f.ad('868490',{}, {position:'static'});
+  for(let i=0;i<129;i++)a.append(new Node('SPAN'));
+  const d=f.act('diagnose');assert.equal(d.rows[0].protection,'uninspected');
+  assert.equal(d.rows[0].reject,'scan_limit');assert.equal(a.getClientRects().length,1);
+}
+{
+  const f=fixture();f.loader();for(let i=0;i<97;i++)f.ad(String(i+1));
+  assert.deepEqual(f.act('diagnose'),{status:'diagnostic',loader:'exact',count:96,truncated:true,rows:[]});
+}
+{
+  const f=fixture();f.body.append(new Node('DIV',{class:'aliexpress-banner'}));
+  assert.deepEqual(f.act('diagnose'),{status:'diagnostic',loader:'none',count:0,truncated:false,rows:[]});
+  assert.equal(f.act('preview').status,'none');
+  f.context.document.visibilityState='hidden';assert.equal(f.act('diagnose').status,'unavailable');
+  const x=fixture('https://other.example/read/954');x.loader();x.ad();assert.equal(x.act('diagnose').status,'unavailable');
+}
+console.log('PASS: local bounded vendor diagnostic, nested fixed ancestor, loader query shape, protected content, caps, no raw values and no mutation.');
 console.log('PASS: packaged cosmetic script preview/cancel/hide/undo, exact remembered slot and replacement, changed route, no iframe/consent/error/form/media, duplicate/unknown marker/geometry denial; no request or click.');
