@@ -1,0 +1,152 @@
+name: Brave prototype ABI qualification (no runtime)
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-filter-abi-qa/**'
+      - '.github/workflows/brave-abi-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fetch exact locked upstream dependencies and build offline x64 DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $core=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-filter-core'
+          Set-Location $core
+          $blob=(git rev-parse HEAD:prototypes/brave-filter-core/Cargo.lock).Trim()
+          if ($LASTEXITCODE -or $blob -cne '68973b5e977bb16183ad446b5904553b3f299b0f') {throw 'Exact reviewed Git blob mismatch'}
+          $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "LOCK_WORKTREE_SHA $sha"
+          if ($sha -ceq '2a3a554d40521fd97b70bb4ef7b2190800827ec74c3e49ec614dc204452c294c') {
+            # Git Windows checkout converted the exact reviewed ASCII lock from LF to CRLF.
+            # Only this independently calculated alternate byte digest is admissible.
+            $path=(Resolve-Path Cargo.lock).Path
+            $text=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+            [IO.File]::WriteAllBytes($path,[Text.Encoding]::ASCII.GetBytes($text.Replace("`r`n","`n")))
+            $sha=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "LOCK_CRLF_NORMALIZED $sha"
+          }
+          if ($sha -cne 'b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d') {throw 'Exact reviewed lock mismatch'}
+          cargo +1.100.1 fetch --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CARGO_NET_OFFLINE='true'
+          cargo +1.100.1 build --locked --offline --release --lib
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dll=Join-Path $core 'target/release/aivexus_brave_filter_prototype.dll'
+          if (!(Test-Path -LiteralPath $dll -PathType Leaf)) {throw 'Missing native prototype DLL'}
+          Get-FileHash -LiteralPath $dll -Algorithm SHA256
+          $exe=Join-Path $env:GITHUB_WORKSPACE 'prototypes/brave-filter-abi-qa/windows/Aivexus.BraveAbi.Windows.Qa.csproj'
+          dotnet run --project $exe -c Release -- $dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- Cargo.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  jni-and-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact toolchain and dependency fetch only
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 aarch64-linux-android
+          core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
+          cd "$core"
+          printf '%s  Cargo.lock\n' b44173182c3e98f44ea2c0e1f6552354443a96239e670fbb6a545433267ffa7d | sha256sum -c
+          cargo +1.100.1 fetch --locked
+          cargo +1.100.1 fetch --locked --target aarch64-linux-android
+      - name: Real JVM/JNI calls to host ABI (offline)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
+          lab="$GITHUB_WORKSPACE/prototypes/brave-filter-abi-qa"
+          cd "$core"
+          cargo +1.100.1 build --locked --offline --release --lib
+          out="$RUNNER_TEMP/brave-abi-host"
+          mkdir -p "$out/classes"
+          cp target/release/libaivexus_brave_filter_prototype.so "$out/"
+          jhome="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          test -f "$jhome/include/jni.h"
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,-rpath,'$ORIGIN' \
+            -I"$jhome/include" -I"$jhome/include/linux" -I"$core/include" \
+            "$lab/jni/native_filter.c" -L"$out" -laivexus_brave_filter_prototype -o "$out/libaivexus_filter_jni.so"
+          javac -d "$out/classes" "$lab"/java/dev/aivexus/filterprototype/*.java
+          java -Djava.library.path="$out" -cp "$out/classes" dev.aivexus.filterprototype.NativeFilterTest
+      - name: Inspect exact dependency declarations and packaged license/notice files
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
+          lab="$GITHUB_WORKSPACE/prototypes/brave-filter-abi-qa"
+          cd "$core"
+          cargo +1.100.1 metadata --locked --offline --format-version 1 > "$RUNNER_TEMP/brave-abi-metadata.json"
+          python3 "$lab/license_inventory.py" "$RUNNER_TEMP/brave-abi-metadata.json" "$RUNNER_TEMP/brave-license-review" third-party/adblock-rust-MPL-2.0.txt
+      - name: Cross-compile exact native layer for Android API 29 ARM64 (no APK or device)
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          core="$GITHUB_WORKSPACE/prototypes/brave-filter-core"
+          lab="$GITHUB_WORKSPACE/prototypes/brave-filter-abi-qa"
+          ndk="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.3.13750724"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [[ ! -x "$bin/aarch64-linux-android29-clang" ]]; then
+            echo "ANDROID_ARM64_BLOCKED: pinned preinstalled NDK 27.3.13750724 unavailable; no large download."
+            exit 1
+          fi
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*27\.3\.13750724[[:space:]]*$' "$ndk/source.properties"
+          echo 'ANDROID_ARM64_LAB_NDK 27.3.13750724 (not application NDK 28.2.13676358)'
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android29-clang"
+          cd "$core"
+          cargo +1.100.1 build --locked --offline --release --lib --target aarch64-linux-android
+          out="$RUNNER_TEMP/brave-abi-arm64"
+          mkdir -p "$out"
+          cp target/aarch64-linux-android/release/libaivexus_brave_filter_prototype.so "$out/"
+          "$bin/aarch64-linux-android29-clang" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined \
+            -I"$core/include" "$lab/jni/native_filter.c" -L"$out" -laivexus_brave_filter_prototype -o "$out/libaivexus_filter_jni.so"
+          for name in libaivexus_brave_filter_prototype.so libaivexus_filter_jni.so; do
+            "$bin/llvm-readelf" -h "$out/$name" > "$out/$name.header"
+            grep -q 'Machine:.*AArch64' "$out/$name.header"
+            "$bin/llvm-nm" -D --defined-only "$out/$name" > "$out/$name.exports"
+            "$bin/llvm-readelf" -d "$out/$name" > "$out/$name.dynamic"
+            if grep -Eq 'RPATH|RUNPATH' "$out/$name.dynamic"; then echo 'Unexpected native search path'; exit 1; fi
+            stat -c 'ARM64_BYTES %n %s' "$out/$name" | sed "s|$out/||"
+            (cd "$out"; sha256sum "$name")
+          done
+          for symbol in adskill_filter_new adskill_filter_decide adskill_filter_free; do
+            grep -Eq "[[:space:]]$symbol$" "$out/libaivexus_brave_filter_prototype.so.exports"
+          done
+          for symbol in createNative decideNative freeNative; do
+            grep -Eq "[[:space:]]Java_dev_aivexus_filterprototype_NativeFilter_$symbol$" "$out/libaivexus_filter_jni.so.exports"
+          done
+          grep -q 'libaivexus_brave_filter_prototype.so' "$out/libaivexus_filter_jni.so.dynamic"
+          git diff --exit-code -- Cargo.lock
+          echo "PASS: exact NDK/API29 Android ARM64 ELF + six exported ABI/JNI symbols, dependency linkage verified. Cross-compile only, no Android execution."
+      - name: Retain license review evidence (no DLL, SO, APK or compiled binaries)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brave-abi-license-review
+          path: |
+            ${{ runner.temp }}/brave-license-review/license-inventory.json
+            ${{ runner.temp }}/brave-license-review/license-evidence/
+          retention-days: 7
+          if-no-files-found: warn
