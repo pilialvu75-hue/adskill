@@ -43,6 +43,14 @@ internal static class FavoriteProgress
             (b.Part==0&&b.Chapter==a.Chapter+2));
     }
 
+    // A renderer path alone may only nominate the immediately following
+    // whole chapter from the exact committed bare chapter; no split/jump
+    // exceptions here. A later real document receipt is still mandatory.
+    private static bool NextWholeChapterRoute(string from,string to) {
+        var a=Parse(from);var b=Parse(to);
+        return Same(a,b)&&a!.Part==0&&b!.Part==0&&b.Chapter==a.Chapter+1;
+    }
+
     internal sealed record Entry(string Original,string Last,string Revision);
     internal sealed class Store(string savedPath,string pointPath)
     {
@@ -143,6 +151,7 @@ internal static class FavoriteProgress
         InitialMismatch, NoUserGesture, SourceMismatch, NotNext,
         DeniedReported, DeniedBackground, NativeNavigation, SameDocumentRoute,
         SameDocumentFragment, SameDocumentQuery, SameDocumentPath, SameDocumentOrigin, SameDocumentOther,
+        SameDocumentPathCandidate, SameDocumentPathExpired,
         RequestEventUnavailable, ChildMatches, WrongRequestSource, WrongMethod,
         DuplicateGet, NoMatchingGet, ErrorPage, MissingContent, MissingDom,
         NotFull, ActualMismatch, CompletionNotBound, AdvanceRefused
@@ -170,6 +179,9 @@ internal static class FavoriteProgress
         private Entry _entry=entry;
         private string? _committed;
         private string? _fragmentSource;
+        private const long RouteWindowMs=5000;
+        private sealed record RouteCandidate(string Target,long Deadline);
+        private RouteCandidate? _routeCandidate;
         private sealed record Pending(ulong Id,string Target,bool Initial);
         private Pending? _pending;
         private int _gets;
@@ -178,6 +190,7 @@ internal static class FavoriteProgress
         internal string First=>_entry.Last;
         internal string Original=>_entry.Original;
         internal bool HasFragmentProof=>_fragmentSource is not null;
+        internal bool HasRouteCandidate=>_routeCandidate is not null;
         private bool Current()
         {
             if(_revoked)return false;
@@ -188,7 +201,7 @@ internal static class FavoriteProgress
         }
         internal void Revoke(Stage reason=Stage.NativeNavigation){
             if(!_revoked)diagnostic?.Reject(reason);
-            _revoked=true;_committed=null;_fragmentSource=null;_pending=null;_gets=0;_content=_dom=false;
+            _revoked=true;_committed=null;_fragmentSource=null;_routeCandidate=null;_pending=null;_gets=0;_content=_dom=false;
         }
         private bool Refuse(Stage reason){Revoke(reason);return false;}
         internal bool AttachExplicitCurrent(string actual,bool ownerVerifiedFull)
@@ -217,15 +230,29 @@ internal static class FavoriteProgress
             if(bare!=committed||current.GetLeftPart(UriPartial.Path)!=committed)return Stage.SameDocumentOther;
             return Stage.SameDocumentFragment;
         }
-        internal bool ObserveSameDocument(string? fullDocument,string displayed,string actual,bool visible)
+        internal bool ObserveSameDocument(string? fullDocument,string displayed,string actual,bool visible,long? nowMs=null)
         {
             if(!Current())return false;
             if(_pending is not null)return Refuse(Stage.PendingNavigation);
             if(!visible)return Refuse(Stage.Hidden);
+            long now=nowMs??Environment.TickCount64;
+            if(_routeCandidate is {} already) {
+                if(now>already.Deadline)return Refuse(Stage.SameDocumentPathExpired);
+                return fullDocument is null&&displayed==already.Target&&actual==already.Target
+                    ?true:Refuse(Stage.SameDocumentPath);
+            }
             if(_committed is null||displayed!=_committed||
                 (fullDocument!=_committed&&!(fullDocument is null&&_fragmentSource is not null)))
                 return Refuse(Stage.SourceMismatch);
             var route=Route(_committed,actual);
+            if(route==Stage.SameDocumentPath&&fullDocument==_committed&&_fragmentSource is null&&
+                NextWholeChapterRoute(_committed,actual)) {
+                // Inert, short-lived candidate only. No write, no new
+                // document/gesture authority, no automatic network request.
+                _routeCandidate=new(actual,now+RouteWindowMs);
+                diagnostic?.Note(Stage.SameDocumentPathCandidate);
+                return true;
+            }
             if(route!=Stage.SameDocumentFragment)return Refuse(route);
             // Returning from a previously observed fragment to the bare URL
             // also preserves only this local lease, never the full receipt.
@@ -234,19 +261,31 @@ internal static class FavoriteProgress
             diagnostic?.Note(Stage.SameDocumentFragment);
             return true;
         }
-        internal string? SourceForNext(string? fullDocument,string displayed,string actual)
+        internal string? SourceForNext(string? fullDocument,string displayed,string actual,long? nowMs=null)
         {
+            if(_routeCandidate is {} route)
+                return fullDocument is null&&displayed==route.Target&&actual==route.Target&&
+                    (nowMs??Environment.TickCount64)<=route.Deadline?_committed:null;
             if(fullDocument is not null&&fullDocument==displayed&&fullDocument==actual)return fullDocument;
             return fullDocument is null&&_fragmentSource is not null&&_fragmentSource==actual&&
                 displayed==_committed?_committed:null;
         }
-        internal bool Begin(ulong id,string? from,string to,bool userInitiated,bool redirected,bool newDocument,bool visible)
+        internal bool Begin(ulong id,string? from,string to,bool userInitiated,bool redirected,bool newDocument,bool visible,
+            bool nativeReload=false,long? nowMs=null)
         {
             if(!Current())return false;
             if(redirected)return Refuse(Stage.Redirect);
             if(_pending is not null)return Refuse(Stage.PendingNavigation);
-            if(!newDocument)return Refuse(Stage.NotNewDocument);
+            var candidate=_routeCandidate;
+            if(candidate is null&&!newDocument)return Refuse(Stage.NotNewDocument);
             if(!visible)return Refuse(Stage.Hidden);
+            if(candidate is not null) {
+                if((nowMs??Environment.TickCount64)>candidate.Deadline)return Refuse(Stage.SameDocumentPathExpired);
+                if(!userInitiated)return Refuse(Stage.NoUserGesture);
+                if(!newDocument&&!nativeReload)return Refuse(Stage.NotNewDocument);
+                if(to!=candidate.Target)return Refuse(Stage.NotNext);
+                if(from!=_committed)return Refuse(Stage.SourceMismatch);
+            }
             bool initial=_committed is null;
             if(initial) {
                 if(to!=_entry.Last)return Refuse(Stage.InitialMismatch);
@@ -255,7 +294,7 @@ internal static class FavoriteProgress
                 if(from!=_committed)return Refuse(Stage.SourceMismatch);
                 if(!Next(_committed!,to))return Refuse(Stage.NotNext);
             }
-            _fragmentSource=null;
+            _fragmentSource=null;_routeCandidate=null;
             _pending=new(id,to,initial);_gets=0;_content=_dom=false;
             diagnostic?.Note(initial?Stage.InitialBegin:Stage.NextBegin);return true;
         }

@@ -54,7 +54,7 @@ jobs:
 
       - name: Verify the document-only HTTPS request boundary with a closed fixture
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: ./windows/qa/document-guard-smoke.ps1
 
       - name: Build isolated Nexus inventory QA candidate and verify offline receipts

@@ -534,6 +534,7 @@ internal sealed partial class BrowserTab : UserControl
             if (!_applyingNavigatedAddress) {
                 _addressDisplay.AddressEdited(_address.Text);
                 _ownerHistory.Cancel();
+                if(_reading?.HasRouteCandidate==true)StopReading(FavoriteProgress.Stage.SourceMismatch);
             }
             _clear.Enabled = !IsPublicAuditTab && _address.TextLength != 0;
             _redirectNavigation.InvalidateAddress(_address.Text);
@@ -727,7 +728,8 @@ internal sealed partial class BrowserTab : UserControl
                     !reading.Begin(e.NavigationId,
                         reading.SourceForNext(_completedDocument,_address.Text,core.Source),
                         e.Uri,e.IsUserInitiated,e.IsRedirected,
-                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
+                        e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible,
+                        nativeReload:e.NavigationKind==CoreWebView2NavigationKind.Reload))
                     StopReading();
                 // An actual permitted navigation invalidates the source, not a
                 // denied attempt that leaves the previous document visible.
@@ -825,16 +827,17 @@ internal sealed partial class BrowserTab : UserControl
                     _ordinaryLinkDocument=core.Source;
                 } else if(!string.Equals(_ordinaryLinkDocument,core.Source,StringComparison.Ordinal))
                     _ordinaryLinkDocument=null;
-                // A verified bare chapter may keep only its local reading
-                // lease through an exact same-document fragment. Every normal,
-                // external and Nexus receipt is still cleared below. No route
-                // can itself supply a chapter commit or a new origin approval.
+                // A verified bare chapter may keep its local reading lease
+                // through an exact fragment, or briefly nominate an inert
+                // next whole-chapter path for a subsequent genuine native
+                // user-initiated full document. Every normal/external/Nexus
+                // receipt is still cleared. No route itself commits progress.
                 if (!IsPublicAuditTab && _reading is {} reading) {
                     if(!e.IsNewDocument &&
-                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof)) {
+                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof||reading.HasRouteCandidate)) {
                         if(!reading.ObserveSameDocument(_completedDocument,_address.Text,core.Source,Visible))
                             StopReading();
-                    } else if(e.IsNewDocument&&reading.HasFragmentProof)
+                    } else if(e.IsNewDocument&&(reading.HasFragmentProof||reading.HasRouteCandidate))
                         StopReading(FavoriteProgress.Stage.SameDocumentOther);
                 }
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
