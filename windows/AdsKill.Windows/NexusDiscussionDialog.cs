@@ -292,7 +292,12 @@ internal static class NexusDiscussionDialog
             if(dirty&&(e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing)&&
                 !Confirm(form,"Chiudere e perdere la discussione locale? Questa anteprima non salva la cronologia."))e.Cancel=true;
         };
+        // Modeless Close disposes the form; a caller may still legally dispose
+        // its reference again. Teardown must cancel/dispose each CTS only once.
+        bool teardownStarted=false;
         form.Disposed+=(_,_)=>{
+            if(teardownStarted)return;
+            teardownStarted=true;
             monitor.Stop();monitor.Dispose();request.Revoke();discussion?.Stop();
             try{cancellation.Cancel();}catch(AggregateException){}
             var workers=new Task?[]{openWorker,attachmentWorker}.Where(w=>w is {IsCompleted:false}).Cast<Task>().ToArray();

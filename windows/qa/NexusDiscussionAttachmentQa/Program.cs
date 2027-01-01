@@ -294,7 +294,7 @@ internal static class NativeDiscussionAttachmentQa {
         var opened=new List<int>();
         var request=new NexusDiscussionRequest([new(1,"Reviewer A"),new(2,"Reviewer B")],session,Authority,
             serial=>{if(!Authority()||!live.Contains(serial))return false;opened.Add(serial);return true;});
-        using var discussion=NexusDiscussionDialog.Create(request,()=>!host.IsDisposed)??throw new InvalidOperationException("modeless-create");
+        using(var discussion=NexusDiscussionDialog.Create(request,()=>!host.IsDisposed)??throw new InvalidOperationException("modeless-create")) {
         discussion.Show(host);
         var status=Label(discussion,"Stato discussione");
         var progress=Label(discussion,"Fase e turno discussione");
@@ -356,7 +356,12 @@ internal static class NativeDiscussionAttachmentQa {
             opened.Count==opens&&NexusLocalContextShell.Paths.Count==folders&&
             Clipboard.GetText(TextDataFormat.UnicodeText)==originalClipboard,"revocation-no-advance");
         Receipt(mutate?"NEXUS_ATTACHMENT_UI_TAMPER_REVOKED":"NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED");
+        Receipt($"NEXUS_ATTACHMENT_UI_CLOSE case-{CaseNumber} before-close");
         discussion.Close();
+        Need(discussion.IsDisposed,"close-not-disposed");
+        Receipt($"NEXUS_ATTACHMENT_UI_CLOSE case-{CaseNumber} after-close");
+        } // Deliberately dispose again, as the original using declaration did.
+        Receipt($"NEXUS_ATTACHMENT_UI_CLOSE case-{CaseNumber} after-dispose");
     }
     [STAThread]
     private static int Main() {

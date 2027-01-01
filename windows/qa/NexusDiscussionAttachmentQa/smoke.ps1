@@ -36,6 +36,24 @@ try {
     $lines=@(Get-Content -LiteralPath $out)
     $diagnostics=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_DIAG case-[12] [a-z0-9-]+ [A-Za-z0-9-]+$' } | Select-Object -First 120)
     foreach($line in $diagnostics){Write-Host $line}
+    $allowedReceipts=@(
+        'NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only',
+        'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs',
+        'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED',
+        'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED',
+        'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider'
+    )
+    $partialReceipts=@($lines | Where-Object { $allowedReceipts -ccontains $_ })
+    $expectedClosures=@(
+        'NEXUS_ATTACHMENT_UI_CLOSE case-1 before-close',
+        'NEXUS_ATTACHMENT_UI_CLOSE case-1 after-close',
+        'NEXUS_ATTACHMENT_UI_CLOSE case-1 after-dispose',
+        'NEXUS_ATTACHMENT_UI_CLOSE case-2 before-close',
+        'NEXUS_ATTACHMENT_UI_CLOSE case-2 after-close',
+        'NEXUS_ATTACHMENT_UI_CLOSE case-2 after-dispose'
+    )
+    $closures=@($lines | Where-Object { $expectedClosures -ccontains $_ })
+    foreach($line in $closures){Write-Host $line}
     $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
     if ($null -eq $child.ExitCode -or $child.ExitCode -ne 0 -or $driverReceipt -cne 'NEXUS_ATTACHMENT_DRIVER NativeExit ExitZero') {
         if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|ProfileInit|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {
@@ -46,6 +64,7 @@ try {
             Write-Host ("NEXUS_ATTACHMENT_DRIVER NoEntry "+$kind)
         }
         $diagnoses=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_FAILURE [a-z0-9-]+( [A-Za-z0-9-]+)?$' })
+        foreach($line in $partialReceipts){Write-Host $line}
         foreach($line in $diagnoses){Write-Host $line}
         throw ('Synthetic attachment QA failed exit '+$child.ExitCode)
     }
@@ -54,13 +73,15 @@ try {
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider' }).Count -ne 1 -or
-        @($lines | Where-Object { $_ -clike 'NEXUS_ATTACHMENT_UI_FAILURE*' }).Count -ne 0) {
+        @($lines | Where-Object { $_ -clike 'NEXUS_ATTACHMENT_UI_FAILURE*' }).Count -ne 0 -or
+        ($closures -join '|') -cne ($expectedClosures -join '|')) {
         Write-Host $driverReceipt
+        foreach($line in $partialReceipts){Write-Host $line}
         foreach($line in @($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_FAILURE [a-z0-9-]+( [A-Za-z0-9-]+)?$' })) {Write-Host $line}
         Write-Host ("NEXUS_ATTACHMENT_UI_RECEIPT_COUNT "+$lines.Count)
         throw 'Native attachment UI receipts mismatch'
     }
-    $lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_(MODAL_OK|TURNS_OK|TAMPER_REVOKED|MEMBERSHIP_REVOKED|PASS)( .*)?$' } | ForEach-Object {Write-Host $_}
+    $partialReceipts | ForEach-Object {Write-Host $_}
     $verified=$true
 } finally {
     try {
