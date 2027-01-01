@@ -188,6 +188,21 @@
     return reasonWords[1]+': '+scanned+'. '+reasons+'.'+(limited ? ' '+reasonWords[7] : '');
   };
   let changed = null, firstControl = null;
+  let rememberedKey = null, rememberedClaim = null, unmatched = null, interactionEpoch = 0;
+  // This script runs in the isolated extension world only after the native action.
+  // Never write page storage, read the frame, or ask for another host permission.
+  const mayRemember = legacyVendorHost && typeof browser !== 'undefined'
+    && typeof browser.runtime?.sendMessage === 'function';
+  const memoryMessage = async (type,key,claim) => {
+    if (!mayRemember) return null;
+    try { return await browser.runtime.sendMessage({type,...(key ? {key,claim} : {})}); }
+    catch (_) { return null; }
+  };
+  const rememberWords = ({
+    it:['Nascondi e ricorda (prossimo tocco ADS Kill)','Riquadro ricordato: tocca ADS Kill nel prossimo capitolo','Ripristina e dimentica','Dimentica pubblicità ricordata'],
+    fr:['Masquer et mémoriser (prochain appui ADS Kill)','Encart mémorisé : appuyez sur ADS Kill au prochain chapitre','Restaurer et oublier','Oublier l’encart mémorisé'],
+    es:['Ocultar y recordar (próximo toque ADS Kill)','Recuadro recordado: toca ADS Kill en el próximo capítulo','Restaurar y olvidar','Olvidar el recuadro recordado']
+  })[lang] || ['Hide and remember (next ADS Kill tap)','Panel remembered: tap ADS Kill in the next chapter','Restore and forget','Forget remembered panel'];
   let retained = null, observer = null, observedSlot = null, scanTimer = null, routeTimer = null;
   const ownsDisplay = node => node.style.getPropertyValue('display') === 'none'
     && node.style.getPropertyPriority('display') === 'important';
@@ -307,6 +322,15 @@
     restoreNode(saved);
     close();
   };
+  // Pagehide and automatic proof invalidation restore display without deleting
+  // the remembered identifier; explicit undo is the one operation that forgets it.
+  const undo = () => {
+    interactionEpoch++;
+    const key = rememberedKey, claim = rememberedClaim;
+    rememberedKey = rememberedClaim = null;
+    if (key && claim) void memoryMessage('adskill-forget-explicit',key,claim);
+    restore();
+  };
   const button = (text, fn) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = text;
@@ -315,18 +339,31 @@
       e.stopImmediatePropagation();
       if (!e.isTrusted) return;
       if (!visible()) { close(); return; }
+      interactionEpoch++;
       fn();
     });
     box.append(b);
     if (!firstControl) firstControl = b;
+    return b;
   };
   const render = (text) => { box.replaceChildren(info); firstControl = null; info.textContent = text; };
+  const showHidden = remembered => {
+    render(remembered ? rememberWords[1] : words[5]);
+    button(remembered ? rememberWords[2] : words[6],undo); focusControl();
+  };
+  const commitHide = (node,key) => {
+    hideNode(node,key);
+    globalThis[stateKey] = undo;
+    startRetention(key);
+    outline.style.display = 'none';
+    showHidden(!!rememberedKey);
+  };
   const confirm = node => {
     const first = inspect(node), r = first.rect;
     if (!r) { showCandidates(unavailable); return; }
     Object.assign(outline.style,{display:'block',top:r.top+'px',left:r.left+'px',width:r.width+'px',height:r.height+'px'});
     render(words[0]);
-    button(words[3], () => {
+    const select = remember => {
       const offered = inspect(node), now = offered.rect;
       if (!now || offered.vendorKey !== first.vendorKey || Math.abs(now.x-r.x)+Math.abs(now.y-r.y)+Math.abs(now.width-r.width)+Math.abs(now.height-r.height)>4) {
         showCandidates(unavailable); return;
@@ -334,13 +371,30 @@
       // CSS visibility can be overridden by a visible descendant. The already
       // selected fixed panel is out of normal flow; remove only its boxes and
       // keep the exact prior inline display for reversible restoration.
-      hideNode(node,offered.vendorKey);
-      globalThis[stateKey] = restore;
-      startRetention(offered.vendorKey);
-      outline.style.display = 'none';
-      render(words[5]); button(words[6],restore); focusControl();
-    });
+      const key = offered.vendorKey;
+      commitHide(node,key);
+      if (remember && key && mayRemember && typeof globalThis.crypto?.randomUUID === 'function') {
+        const saved = changed, before = interactionEpoch, claim = globalThis.crypto.randomUUID();
+        // The confirmation is explicitly trusted, and the exact envelope was
+        // just revalidated. An undo while this message is pending must win.
+        rememberedKey = key; rememberedClaim = claim;
+        void memoryMessage('adskill-remember-explicit',key,claim).then(ok => {
+          if (interactionEpoch !== before || changed !== saved || rememberedClaim !== claim) {
+            if (ok === true && interactionEpoch !== before)
+              void memoryMessage('adskill-forget-explicit',key,claim);
+            return;
+          }
+          if (ok !== true) { rememberedKey = rememberedClaim = null; return; }
+          if (visible()) showHidden(true);
+        });
+      }
+    };
+    button(words[3],() => select(false));
     button(words[4],close);
+    if (first.vendorKey && mayRemember && typeof globalThis.crypto?.randomUUID === 'function') {
+      const rememberButton = button(rememberWords[0],() => select(true));
+      rememberButton.style.display = 'block';
+    }
     focusControl();
   };
   const showCandidates = (status) => {
@@ -360,6 +414,11 @@
     render(candidates.length ? message : message+' '+emptyDetail(counts,scanned,possible.length > 96));
     candidates.forEach((node,i) => button(words[2]+' '+(i+1),() => confirm(node)));
     button(words[4],close);
+    if (unmatched) button(rememberWords[3],() => {
+      const {key,claim}=unmatched; unmatched=null;
+      void memoryMessage('adskill-forget-explicit',key,claim);
+      showCandidates();
+    });
     focusControl();
   };
   globalThis[stateKey] = close;
@@ -368,4 +427,24 @@
   pane.append(outline,box);
   document.body.append(host);
   showCandidates();
+  // This same-site memory is a convenience for a fresh explicit toolbar tap,
+  // not automatic access across navigation. Re-run the exact visible envelope
+  // proof, including ambiguity and geometry, rather than replaying a selector.
+  if (mayRemember) {
+    const epoch = interactionEpoch;
+    void memoryMessage('adskill-read-remembered').then(rule => {
+      if (!rule || typeof rule.key !== 'string' || typeof rule.claim !== 'string'
+          || !/^\d{1,12}:stky-a-[1-6]$/.test(rule.key)
+          || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rule.claim)
+          || !visible() || interactionEpoch !== epoch || globalThis[stateKey] !== close) return;
+      const {key,claim} = rule, matches = matchingSticky(key), slots = matchingSlots(key);
+      const candidate = matches?.length === 1 && slots?.length === 1 ? matches[0] : null;
+      const proof = candidate && inspect(candidate);
+      if (!proof?.rect || proof.vendorKey !== key) {
+        unmatched={key,claim}; showCandidates(); return;
+      }
+      rememberedKey = key; rememberedClaim=claim;
+      commitHide(candidate,key);
+    });
+  }
 })();

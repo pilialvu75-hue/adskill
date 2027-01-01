@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const root = path.join(__dirname,'../../app/src/directArm64Assets/explicit-cosmetic');
 const get = (name,i) => process.argv[i] || fs.readFileSync(path.join(root,name),'utf8');
 const manifest = JSON.parse(get('manifest.json',2));
@@ -13,14 +14,16 @@ for (const key of ['host_permissions','optional_host_permissions','content_scrip
   assert.ok(!(key in manifest),key);
 
 const defaults = {active:true,id:3,url:'https://publisher.example.test/article'};
-let action;
+let action, messageHandler, tabRemoved;
 const injections = [];
 vm.runInNewContext(source,{URL,browser:{
   action:{onClicked:{addListener:fn=>action=fn}},
+  runtime:{onMessage:{addListener:fn=>messageHandler=fn}},
+  tabs:{onRemoved:{addListener:fn=>tabRemoved=fn}},
   scripting:{executeScript:async data=>injections.push(JSON.stringify(data))}
 }});
 
-function fake(vendorHost = 'publisher.example.test', language = 'en') {
+function fake(vendorHost = 'publisher.example.test', language = 'en', tabId = null, memorySend = null) {
   const events = {}, docEvents = {}, eventLists = {}, docEventLists = {};
   const register = (target, lists, name, fn) => {
     (lists[name] ||= new Set()).add(fn);
@@ -79,6 +82,11 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     setInterval:cb=>(interval=cb,1), clearInterval:()=>interval=null,
     console
   });
+  if (tabId !== null) context.crypto={randomUUID:()=>crypto.randomUUID()};
+  if (tabId !== null) context.browser={runtime:{sendMessage:message=>{
+    const sender={frameId:0,url:site.href,tab:{id:tabId,url:site.href,active:true,incognito:false}};
+    return memorySend ? memorySend(message,sender) : messageHandler(message,sender);
+  }}};
   w.addEventListener=(name,fn)=>register(events,eventLists,name,fn);
   w.removeEventListener=(name,fn)=>unregister(events,eventLists,name,fn);
   const run=()=>vm.runInContext(picker,context);
@@ -313,8 +321,8 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
     slot.append(offer);offer.append(shell);shell.append(wrap);wrap.append(frame,close);
     return {slot,offer,shell,wrap,frame,close,rect};
   }
-  function stickyPage(host='manhuaplus.com') {
-    const t=fake(host); let items=[];
+  function stickyPage(host='manhuaplus.com',tabId=null,memorySend=null) {
+    const t=fake(host,'en',tabId,memorySend); let items=[];
     t.doc.querySelectorAll=s=>s==='div.pubadx-adcash-sticky'?
       items.filter(x=>x.shell.isConnected).map(x=>x.shell):
       s==='ins.pubadx-slot[data-zoneid]'?items.filter(x=>x.slot.isConnected).map(x=>x.slot):
@@ -413,6 +421,108 @@ function fake(vendorHost = 'publisher.example.test', language = 'en') {
   assert.equal(old.shell.style.getPropertyPriority('display'),'important');
   assert.equal(page.t.scheduled,false,'pagehide removes retention timers');
   console.log('PASS: exact known SafeFrame shell only, trusted confirm, same-page reappearance, replacement geometry, ambiguity, changed identity, undo, pagehide and URL revoke.');
+
+
+  // Two distinct Gecko document worlds, same tab/origin. No reuse of an old
+  // content script grant, only a new toolbar injection and a verified envelope.
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const memoryTab=41, memoryUrl='https://manhuaplus.com/article';
+  const senderFor=(id=memoryTab,url=memoryUrl,extra={})=>({
+    frameId:0,url,tab:{id,url,active:true,incognito:false},...extra
+  });
+  const read=async (id=memoryTab,url=memoryUrl)=>(await messageHandler({type:'adskill-read-remembered'},senderFor(id,url)))?.key || null;
+  let rememberedPage=stickyPage('manhuaplus.com',memoryTab), selected=rememberedPage.add();
+  await action({...defaults,id:memoryTab,url:rememberedPage.t.site.href});
+  rememberedPage.t.run();await settle();
+  rememberedPage.t.buttons()[0].click();
+  assert.deepEqual(rememberedPage.t.buttons().map(b=>b.textContent),
+    ['Hide this panel','Cancel','Hide and remember (next ADS Kill tap)']);
+  rememberedPage.t.buttons()[2].click(false);
+  assert.equal(await read(),null,'synthetic remember cannot authorize memory');
+  rememberedPage.t.buttons()[2].click();await settle();
+  assert.equal(selected.shell.style.getPropertyValue('display'),'none');
+  assert.equal(await read(),'123456:stky-a-2');
+  assert.match(feedback(rememberedPage.t),/Panel remembered/);
+  rememberedPage.t.events.pagehide();
+  assert.equal(selected.shell.style.getPropertyValue('display'),'','leaving page restores original DOM');
+  let next=stickyPage('manhuaplus.com',memoryTab), nextAd=next.add();
+  next.t.site.href='https://manhuaplus.com/chapter-2';
+  assert.equal(nextAd.shell.style.getPropertyValue('display'),'','no injection or automatic access on new document');
+  await action({...defaults,id:memoryTab,url:next.t.site.href});
+  next.t.run();await settle();
+  assert.equal(nextAd.shell.style.getPropertyValue('display'),'none','fresh toolbar tap recalls exact eligible ad');
+  assert.equal(nextAd.frame.style.getPropertyValue('display'),'','frame untouched');
+  assert.equal(nextAd.close.style.getPropertyValue('display'),'','close handler not touched');
+  next.t.run();await settle(); // fresh toolbar click triggers in-document Undo
+  assert.equal(nextAd.shell.style.getPropertyValue('display'),'','undo restores');
+  assert.equal(await read(),null,'undo also forgets the slot');
+  next=stickyPage('manhuaplus.com',memoryTab);nextAd=next.add();
+  next.t.site.href='https://manhuaplus.com/chapter-3';
+  next.t.run();await settle();
+  assert.equal(nextAd.shell.style.getPropertyValue('display'),'','forgotten record no longer acts');
+
+  // Memory is strict, per-tab, exact origin, and does not broaden URL eligibility.
+  const put=(key='123456:stky-a-2',sender=senderFor(),claim=crypto.randomUUID())=>messageHandler({type:'adskill-remember-explicit',key,claim},sender);
+  assert.equal(await put('div.ad'),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(),'<invalid>'),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(memoryTab,memoryUrl,{tab:{id:memoryTab,url:'https://manhuaplus.com/other',active:true,incognito:false}})),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(memoryTab,memoryUrl,{tab:{id:memoryTab,url:memoryUrl,active:true,incognito:true}})),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(memoryTab,memoryUrl,{frameId:3})),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(memoryTab,'https://manhuaplus.com/login')),null);
+  assert.equal(await put('123456:stky-a-2',senderFor(memoryTab,memoryUrl,{tab:{id:memoryTab,url:memoryUrl,active:false}})),null);
+  assert.equal(await put(),true);
+  assert.equal(await read(memoryTab+1),null);
+  assert.equal(await read(memoryTab,'https://manhuaplus.com/checkout'),null);
+  let bad=stickyPage('manhuaplus.com',memoryTab), badAd=bad.add('987654');
+  bad.t.run();await settle();
+  assert.equal(badAd.shell.style.getPropertyValue('display'),'','different zone remains visible');
+  bad=stickyPage('manhuaplus.com',memoryTab);badAd=bad.add();
+  badAd.frame.attrs.src='https://evil.example/frame';bad.t.run();await settle();
+  assert.equal(badAd.shell.style.getPropertyValue('display'),'','changed source refuses remembered hide');
+  bad=stickyPage('manhuaplus.com',memoryTab);badAd=bad.add();let badDup=bad.add();
+  bad.t.run();await settle();
+  assert.equal(badAd.shell.style.getPropertyValue('display'),'','ambiguous remembered slot refuses hide');
+  assert.equal(badDup.shell.style.getPropertyValue('display'),'');
+  bad=stickyPage('manhuaplus.com',memoryTab);badAd=bad.add();
+  badAd.frame.getBoundingClientRect=()=>badAd.rect(30,420,1,1);
+  bad.t.run();await settle();
+  assert.equal(badAd.shell.style.getPropertyValue('display'),'','unfit geometry refuses remembered hide');
+  const forget=bad.t.buttons().find(b=>b.textContent==='Forget remembered panel');
+  assert.ok(forget,'unmatched memory offers an explicit forget control');
+  forget.click();await settle();assert.equal(await read(),null);
+  assert.equal(await put(),true);
+  bad=stickyPage('www.manhuaplus.com',memoryTab);badAd=bad.add();
+  await action({...defaults,id:memoryTab,url:bad.t.site.href});
+  bad.t.run();await settle();
+  assert.equal(badAd.shell.style.getPropertyValue('display'),'','host alias is a different origin');
+  assert.equal(await read(),null);
+  await action({...defaults,id:memoryTab,url:memoryUrl});assert.equal(await put(),true);tabRemoved(memoryTab);
+  assert.equal(await read(),null,'closing tab clears process-local memory');
+  assert.equal(await put(),null,'stale message without a fresh toolbar grant cannot create state');
+
+  // A slow background write completing after the native Undo must not
+  // re-authorize a forgotten slot.
+  let finishWrite;
+  const slow=(message,sender)=>message.type==='adskill-remember-explicit'?
+    new Promise(resolve=>{finishWrite=async ()=>resolve(await messageHandler(message,sender));}):
+    messageHandler(message,sender);
+  rememberedPage=stickyPage('manhuaplus.com',memoryTab,slow);selected=rememberedPage.add();
+  await action({...defaults,id:memoryTab,url:memoryUrl});rememberedPage.t.run();await settle();
+  rememberedPage.t.buttons()[0].click();rememberedPage.t.buttons()[2].click();
+  rememberedPage.t.run(); // Undo before write resolves
+  await finishWrite();await settle();
+  assert.equal(selected.shell.style.getPropertyValue('display'),'');
+  assert.equal(await read(),null,'late remember completion cannot resurrect a rule');
+  // A canceled old request must not overwrite a newer remembered rule, even
+  // if it arrives after the new one. Its cleanup must not erase a newer claim.
+  const retired=crypto.randomUUID(), newer=crypto.randomUUID();
+  await messageHandler({type:'adskill-forget-explicit',key:'123456:stky-a-2',claim:retired},senderFor());
+  assert.equal(await put('654321:stky-a-2',senderFor(),newer),true);
+  assert.equal(await put('123456:stky-a-2',senderFor(),retired),null);
+  await messageHandler({type:'adskill-forget-explicit',key:'123456:stky-a-2',claim:retired},senderFor());
+  assert.equal(await read(),'654321:stky-a-2');
+  tabRemoved(memoryTab);
+  console.log('PASS: trusted opt-in, new document and explicit toolbar grant, exact origin/tab/slot, unsafe or ambiguous proof denied, undo and late write revocation.');
 
   // Explicit local no-candidate feedback: count only guard outcomes already
   // inspected, never raw page text, identifiers, URL or unbounded DOM.
