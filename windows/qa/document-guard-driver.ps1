@@ -1744,14 +1744,48 @@ Add-Type -TypeDefinition $native
     Set-Url $browser 'https://example.net/landing'
     Invoke-Ui $browser 'Apri'
     Expect-Document 'https://example.net/landing' 'named saved fixture'
+    # An address edit and an earlier status alone are not document evidence.
+    # Require the actual unique rendered landing link and the enabled star.
+    $landingLink=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Fixture same-site chapter')
+    $null=Wait-Until {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $link=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$landingLink)
+        $link -and !$link.Current.IsOffscreen -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))
+    } 'actual rendered landing document and eligible saved star'
     Invoke-Ui $browser '★'
     $fav=Window 'Preferito'
+    $removeUrl=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','https://example.net/landing')} 'exact original before compact removal'
+    if([Windows.Automation.AutomationElement]::FromHandle($removeUrl).Current.Name -cne
+        'Indirizzo originale del preferito: https://example.net/landing'){
+        throw 'Removal editor was not bound to exact landing original'
+    }
+    $removeName=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'exact named editor before removal'
+    if([SavedSitesSmoke]::Text($removeName) -cne 'AT&T fixture'){throw 'Removal editor did not retain named landing favorite'}
+    Mark 'BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY'
     Invoke-Ui $fav 'Rimuovi'
-    $null=Wait-Until {
-        (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
-        !(Test-Path $labelFile) -and
-        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
-    } 'compact remove clears original and title'
+    try {
+        $null=Wait-Until {
+            (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
+            !(Test-Path $labelFile) -and
+            [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+        } 'compact remove clears original and title'
+    } catch {
+        $openEditor=[SavedSitesSmoke]::Window($p.Id,'Preferito')
+        $reason='NoneOrOther'
+        if($openEditor -ne [IntPtr]::Zero){
+            foreach($known in @(
+                @('StaleDocument','La pagina è cambiata. Riapri la stellina.'),
+                @('StaleFavorite','Il preferito è cambiato. Riapri la stellina.'),
+                @('StorageFailure','Operazione locale non riuscita.'))){
+                if([SavedSitesSmoke]::Child($openEditor,'STATIC',$known[1]) -ne [IntPtr]::Zero){$reason=$known[0]}
+            }
+        }
+        Mark ('BOOKMARK_REMOVE_REFUSAL landingPresent='+((Get-Content $favoritesFile) -ccontains 'https://example.net/landing')+
+            ' namePresent='+(Test-Path $labelFile)+' editorOpen='+($openEditor -ne [IntPtr]::Zero)+' reason='+$reason)
+        throw
+    }
     $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))} 'star becomes empty after remove'
     Invoke-Ui $browser '☆'
     $fav=Window 'Preferito'
