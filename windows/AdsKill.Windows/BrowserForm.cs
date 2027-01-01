@@ -339,6 +339,7 @@ internal sealed class BrowserTab : UserControl
     private string? _reopenCandidate;
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
+    private readonly BrowserNormalDocument _normalDocument = new();
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
@@ -447,9 +448,9 @@ internal sealed class BrowserTab : UserControl
             }
         };
         _favorite.Click += (_, _) => OpenFavorite();
-        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) core.GoBack(); };
-        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) core.GoForward(); };
-        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) core.Reload(); };
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoBack); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoForward); };
+        _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.Reload); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
         if (IsPublicAuditTab) {
             _address.ReadOnly=true; _clear.Enabled=false; _open.Enabled=false;
@@ -571,14 +572,19 @@ internal sealed class BrowserTab : UserControl
                 // Keep the existing origin guard and the independent document
                 // request filter authoritative. A gesture only suggests UI.
                 var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
-                _navigationStatus.Begin(e.NavigationId, denial);
+                // A background renderer attempt cannot replace the last
+                // actual main document status. Keep real user clicks and the
+                // approved top-level redirect chain diagnostic visible.
+                bool report = IsPublicAuditTab || denial is null || e.IsUserInitiated ||
+                    (e.IsRedirected && _lastTopLevelNavigation == e.NavigationId);
+                if (report) _navigationStatus.Begin(e.NavigationId, denial);
                 _redirectNavigation.Observe(e.NavigationId, e.Uri, _approvedOrigin, e.IsRedirected,
                     e.NavigationKind == CoreWebView2NavigationKind.NewDocument, denial is not null,
                     Visible && !_confirmingExternal && !_confirmingRedirect &&
                     Environment.TickCount64 >= _nextExternalPrompt);
                 if (denial is not null) {
                     e.Cancel = true;
-                    _status.Text = denial;
+                    if (report) _status.Text = denial;
                 }
                 if (e.Cancel) {
                     if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
@@ -602,6 +608,11 @@ internal sealed class BrowserTab : UserControl
                 _favoriteDocument = null;
                 RefreshFavorite();
                 _lastTopLevelNavigation = e.NavigationId;
+                if (!IsPublicAuditTab) {
+                    _normalDocument.Begin(e.NavigationId,e.Uri,_approvedOrigin,
+                        e.NavigationKind is CoreWebView2NavigationKind.BackOrForward or CoreWebView2NavigationKind.Reload);
+                    _status.Text="Caricamento pagina HTTPS…";
+                }
                 if (IsPublicAuditTab && NexusGitHubFile.StartDocument(e.Uri,e.IsRedirected,
                     e.NavigationKind==CoreWebView2NavigationKind.NewDocument,e.Cancel) is { } fileRequest)
                     _gitHubFileCandidate=new(fileRequest,e.NavigationId);
@@ -669,6 +680,8 @@ internal sealed class BrowserTab : UserControl
                 }
                 if (!string.Equals(_favoriteDocument, core.Source, StringComparison.Ordinal))
                     _favoriteDocument = null;
+                if (!string.Equals(_reopenCandidate, core.Source, StringComparison.Ordinal))
+                    _reopenCandidate = null;
                 // SPA routes can change the browser-owned source without
                 // a new document's NavigationCompleted. Display only; do not
                 // promote the route to a completed/favorite/consent document.
@@ -679,6 +692,13 @@ internal sealed class BrowserTab : UserControl
             };
             core.HistoryChanged += (_, _) => UpdateNavigationButtons(core);
             core.DocumentTitleChanged += (_, _) => UpdatePageTitle(core);
+            // These are actual main frame WebView2 events. A partial HTTP
+            // result can restore local chrome only when both events matched
+            // the same allowed top-level navigation, not a loaded frame.
+            if (!IsPublicAuditTab) {
+                core.ContentLoading += (_, e) => _normalDocument.ContentLoading(e.NavigationId,core.Source,_approvedOrigin,e.IsErrorPage);
+                core.DOMContentLoaded += (_, e) => _normalDocument.DomLoaded(e.NavigationId,core.Source,_approvedOrigin);
+            }
             core.NavigationCompleted += (_, e) => {
                 var message = _navigationStatus.Complete(e.NavigationId, e.IsSuccess, e.WebErrorStatus.ToString());
                 var redirectOffer = _redirectNavigation.Complete(e.NavigationId, e.IsSuccess,
@@ -706,19 +726,31 @@ internal sealed class BrowserTab : UserControl
                     return;
                 }
                 if (message is not null) _status.Text = message;
-                if (e.IsSuccess && _lastTopLevelNavigation == e.NavigationId && HasApprovedDocument(core)) {
-                    // A slow document must not erase a URL or search the user
-                    // has started typing. A stale completion also cannot
-                    // adopt another navigation's source into native chrome.
+                var normalEvidence = IsPublicAuditTab ? BrowserNormalDocument.Evidence.None :
+                    _normalDocument.Complete(e.NavigationId,core.Source,_approvedOrigin,e.IsSuccess,e.HttpStatusCode,
+                        e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted);
+                if (_lastTopLevelNavigation == e.NavigationId && HasApprovedDocument(core) &&
+                    (e.IsSuccess || normalEvidence == BrowserNormalDocument.Evidence.PartialHttp)) {
+                    // Never erase a genuinely unsent native draft typed after
+                    // navigation began. Only explicit native chrome navigation
+                    // abandons a previous one.
                     SetNavigatedAddress(core.Source, preserveDraft: true);
-                    _reopenCandidate = IsPublicAuditTab ? null : SavedSites.Page(core.Source);
-                    if (e.HttpStatusCode is >= 200 and < 300) {
+                    if (!IsPublicAuditTab && normalEvidence != BrowserNormalDocument.Evidence.None) {
+                        _reopenCandidate=SavedSites.Page(core.Source);
+                        if (_reopenCandidate is not null) _favoriteDocument=core.Source;
+                        _addressDisplay.MarkCompleted();
+                        if (normalEvidence == BrowserNormalDocument.Evidence.PartialHttp)
+                            _status.Text="Pagina HTTPS visibile; caricamento incompleto.";
+                        else _status.Text="Pagina HTTPS";
+                    }
+                    // Deliberately keep the existing exact HTTP success gate
+                    // for external proposal and pinned audit authorization.
+                    if (e.IsSuccess && e.HttpStatusCode is >= 200 and < 300) {
                         _addressDisplay.MarkCompleted();
                         _completedDocument = core.Source;
                         if (e.HttpStatusCode==200 && IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && _publicDocumentRequestSeen && _gitHubFileCandidate is { } candidate &&
                             candidate.NavigationId==e.NavigationId && candidate.Request.ApiUrl==core.Source)
                             _gitHubFileDocument=candidate;
-                        if (_reopenCandidate is not null) _favoriteDocument = core.Source;
                     }
                     UpdatePageTitle(core);
                 }
@@ -923,12 +955,22 @@ internal sealed class BrowserTab : UserControl
         _reload.Enabled = approved;
     }
 
+    private void BeginNativeHistory(CoreWebView2 core,Action navigate)
+    {
+        // A deliberate Back/Forward/Reload is a native navigation choice,
+        // not an unsolicited page route. Abandon any earlier unsubmitted
+        // text (including a cleared address) before the operation starts.
+        if (IsPublicAuditTab || !HasApprovedDocument(core)) return;
+        SetNavigatedAddress(core.Source);
+        navigate();
+    }
+
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is { } denial) {
+        // This is a child-frame event only. Keep the existing network guard
+        // but do not report the frame's rejection as a main-page failure.
+        if (BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected) is not null)
             e.Cancel = true;
-            _status.Text = denial;
-        }
     }
     private bool IsCurrentOffer(CoreWebView2 core, ExternalOffer offer) =>
         !IsDisposed && !Disposing && Visible && ReferenceEquals(_externalOffer, offer) &&
@@ -1055,13 +1097,16 @@ internal sealed class BrowserTab : UserControl
         _navigationStatus.Reset();
         _redirectNavigation.Reset();
         var nextOrigin=BrowserAddress.Origin(uri!);
-        if(!string.Equals(_approvedOrigin,nextOrigin,StringComparison.Ordinal))
+        if(!string.Equals(_approvedOrigin,nextOrigin,StringComparison.Ordinal)) {
             _nexusRecipientOriginEpoch=new();
+            _normalDocument.Reset(forgetKnown:true);
+        } else _normalDocument.Reset();
         _approvedOrigin=nextOrigin;
         SetNavigatedAddress(uri!.AbsoluteUri);
         _isBlank = false;
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
+        if (!IsPublicAuditTab) _status.Text="Caricamento pagina HTTPS…";
         if (allowRedirectOffer) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
         if (IsPublicAuditTab) _publicNavigationSent=true;
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);

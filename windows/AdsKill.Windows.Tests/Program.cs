@@ -433,6 +433,92 @@ navigationStatus.Reset();
 Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
     "new explicit address resets old cancellation state");
 
+// Ordinary local bookmark/reopen presentation never converts a failed
+// transport, renderer route, or unverified cache hit to an audit receipt.
+var normalDoc = new BrowserNormalDocument();
+const string normalOrigin = "https://example.net";
+const string normalPage = "https://example.net/chapter/954";
+const string nextChapter = "https://example.net/chapter/955";
+normalDoc.Begin(200,normalPage,normalOrigin,false);
+Verify(normalDoc.Complete(200,normalPage,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.FullHttp,
+    "normal current exact 2xx document verified");
+normalDoc.Begin(201,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(201,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.KnownHistory,
+    "exact previously verified native history may restore bookmark after successful zero HTTP");
+normalDoc.Begin(202,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(202,normalPage,normalOrigin,true,304,false)==BrowserNormalDocument.Evidence.KnownHistory,
+    "same exact verified history may restore revalidated cache");
+normalDoc.Begin(203,nextChapter,normalOrigin,true);
+Verify(normalDoc.Complete(203,nextChapter,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "unknown zero HTTP history cannot admit bookmark");
+normalDoc.Begin(204,normalPage,normalOrigin,false);
+Verify(normalDoc.Complete(204,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "non-history no-response cannot restore prior bookmark");
+normalDoc.Begin(205,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(205,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(205,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(205,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.PartialHttp,
+    "ConnectionAborted after exact non-error DOM and 2xx is visible partial page, not full success");
+normalDoc.Begin(206,nextChapter,normalOrigin,true);
+Verify(normalDoc.Complete(206,nextChapter,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "partial page never becomes previously fully verified history authority");
+normalDoc.Begin(207,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(207,nextChapter,normalOrigin,true);
+normalDoc.DomLoaded(207,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(207,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "native error page never admitted despite 2xx and DOM event");
+normalDoc.Begin(208,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(208,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(207,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(208,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "stale DOM event cannot prove partial current document");
+normalDoc.Begin(209,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(209,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(209,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(209,nextChapter,normalOrigin,false,404,true)==BrowserNormalDocument.Evidence.None,
+    "HTTP error never admitted as partial visible result");
+normalDoc.Begin(210,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(210,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(210,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(210,nextChapter,normalOrigin,false,200,false)==BrowserNormalDocument.Evidence.None,
+    "unrelated transport error never treated as visible partial page");
+normalDoc.Begin(211,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(211,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(211,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(212,nextChapter,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.None &&
+    normalDoc.Complete(211,normalPage,normalOrigin,true,200,false)==BrowserNormalDocument.Evidence.None,
+    "wrong navigation ID or actual source cannot adopt bookmark or consume unrelated receipt");
+normalDoc.Begin(213,nextChapter,normalOrigin,false);
+normalDoc.ContentLoading(213,nextChapter,normalOrigin,false);
+normalDoc.DomLoaded(213,nextChapter,normalOrigin);
+Verify(normalDoc.Complete(213,nextChapter,"https://other.example.net",false,200,true)==BrowserNormalDocument.Evidence.None,
+    "origin change revokes exact partial page proof");
+normalDoc.Begin(215,normalPage,normalOrigin,false);
+normalDoc.ContentLoading(215,normalPage,normalOrigin,false);
+normalDoc.DomLoaded(215,normalPage,normalOrigin);
+normalDoc.Begin(216,nextChapter,normalOrigin,false);
+Verify(normalDoc.Complete(215,normalPage,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None &&
+    normalDoc.Complete(216,nextChapter,normalOrigin,false,200,true)==BrowserNormalDocument.Evidence.None,
+    "new admitted top-level document invalidates all stale partial proofs");
+normalDoc.Begin(217,nextChapter,normalOrigin,false);
+Verify(normalDoc.Complete(217,nextChapter,normalOrigin,false,0,false)==BrowserNormalDocument.Evidence.None,
+    "failed network without a response never admits local bookmark/reopen");
+normalDoc.Reset(forgetKnown:true);
+normalDoc.Begin(214,normalPage,normalOrigin,true);
+Verify(normalDoc.Complete(214,normalPage,normalOrigin,true,0,false)==BrowserNormalDocument.Evidence.None,
+    "explicit origin reset forgets previously known pages");
+// A native navigation action intentionally abandons the current draft;
+// later newly typed text still belongs to the owner.
+var nativeHistoryDisplay = new BrowserAddressDisplay();
+nativeHistoryDisplay.SetNavigatedAddress("",normalPage);
+nativeHistoryDisplay.AddressEdited("");
+Verify(nativeHistoryDisplay.SetNavigatedAddress("",normalPage)==normalPage,
+    "native history selection abandons a previously cleared field");
+nativeHistoryDisplay.BeginDocument();
+nativeHistoryDisplay.AddressEdited("new unsent draft");
+Verify(nativeHistoryDisplay.SetNavigatedAddress("new unsent draft",nextChapter,preserveDraft:true)=="new unsent draft",
+    "after native history selection a newly typed draft still survives completion");
+
 // Explicit redirect offers do not authorize any network request. They only
 // bind a single native address action and a denied top-level redirect.
 const string redirectSource = "https://example.net/start";
