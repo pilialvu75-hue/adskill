@@ -128,8 +128,12 @@ one-prompt provider audit is not demonstrated by the prototype.
 ## Shared audit case UI candidate (Gemini / Gru)
 
 After verifying the offline ZIP and reviewing its selected content, open
-`Caso audit condiviso Gemini / Gru`. This is a local audit queue, not a connected
-Gemini or Gru account. Both labels and reply attribution are owner assertions.
+`Caso audit condiviso Gemini / Gru` and explicitly confirm opening the separate
+case window. This is a local audit queue, not a connected Gemini or Gru account.
+Both labels and reply attribution are owner assertions. The two modal preparation
+dialogs close, leaving the ordinary browser tabs interactive while a single
+browser-owned case stays open. Move or minimize it and click Nexus to return to
+the same window. No credentials or account authority are carried into it.
 
 1. Enter one common question and explicitly open the case over the verified
    snapshot. Search the local index by file path, inspect exact ranges, and add
@@ -148,8 +152,14 @@ Gemini or Gru account. Both labels and reply attribution are owner assertions.
    re-reads the exact file bytes. Copy/export success creates a local queue
    entry, **not** provider delivery. Paste or attach manually in the
    official Gemini/Gru window. Gemini Web authentication/availability is unchanged.
-   If returning to an integrated ADS Kill tab, save the case first and reopen it
-   from the same verified ZIP; this is a modal dialog, like the existing preview.
+   Ordinary tab navigation does not require saving or reopening the case.
+   The case itself can explicitly launch the official Gemini root in the Windows
+   system browser; this still does not transfer any prompt, attachment or account.
+   Its immutable ZIP, exact attached native inventory ticket (when used) and
+   local recipient read scope remain required: replacing or revoking that
+   ticket, removing or replacing the native recipient tab container, or changing
+   its origin clears the visible case and permanently revokes it. A new review is required. An independently verified manifest
+   remains local, without native or provider permissions.
 4. Choose the specific transferred turn, declare that it was transferred, then
    manually import the attributed reply (8,192-byte limit). The next reviewer
    can receive only explicitly selected prior replies with new source ranges.
@@ -168,7 +178,9 @@ Gemini or Gru account. Both labels and reply attribution are owner assertions.
    payload digest, exact archive/brief/plan, replays all handoff packet hashes
    and verifies the quote ranges. Its digest is **not a signature**: imported
    history and any unverified reply remain owner declarations. Failed restore
-   never mutates an existing case. Closing with unsaved changes prompts first.
+   never mutates an existing case. Closing the case or its browser with
+   unsaved changes prompts first; explicit authority loss clears the local
+   case instead of authorizing a stale export.
 
 No provider network route, cookie/session extraction, DOM automation, API key,
 background transmission, provider cost, or automatic forwarding is introduced.
@@ -178,3 +190,28 @@ transport. Existing full archive, focused TXT, and native public inventory
 workflows are preserved. Windows native UI and Gemini/Gru physical exchange
 still require a real test; the current candidate only proves local contracts
 and Windows cross-compilation.
+
+## Discussion orchestration (Windows local manual relay)
+
+In Nexus, open the saved audit group, choose `Discussione di gruppo · domanda unica` for a general question or `Discussione con repository · ZIP` for a code audit. Explicitly select 2–4 reviewers (no provider is selected by default); choose the synthesizer and enter the common question. For the ZIP path the selected members must all have existing local AuditRead scope, the reviewed indexed archive and same approved source ranges. A general question requires no repository. The modeless case keeps ordinary browser tabs usable, is reactivated by Nexus, and revokes if any selected tab container, origin, local label, scope or approved context changes. `Prepara prossimo turno` shows the exact packet; `Conferma copia e apri scheda` copies locally and activates the exact chosen tab, never pasting or submitting it. The owner transfers manually, declares transfer and imports the attributed reply. Stop/revocation clears visible sensitive data. This case is in-memory only, with no persisted discussion history. No authenticated provider connection is created.
+
+The owner chooses 2–4 distinct local participants, one common question and one
+synthesizer. A repository is optional: selecting a separately verified ZIP and
+explicitly approved shared ranges indexes the local source but never claims
+that a provider sees all of it. One immutable range selection (8,000 UTF-8
+bytes including framing) is sent only in exact explicitly reviewed packets.
+No repository selection is needed for an ordinary question.
+
+The engine schedules one independent answer per participant with no prior
+reply context, then one critique per participant using the same full set of
+independent replies (but no early critique), then one synthesis request
+containing all initial replies and critiques. Exactly 2N+1 turns maximum (5–9).
+Each turn requires exact clipboard readback, explicit owner declaration of
+transfer, then explicit owner import of the reply to its exact packet. The
+result records participant, phase, turn, and packet SHA-256; it remains
+owner-attributed and unverified. Oversized or invalid data is refused rather
+than omitted. Input limits are explicit (question 2,000 raw/3,000 JSON bytes;
+reply 1,536 raw/2,304 JSON bytes; whole packet 32,768 bytes). Stop or loss of
+live authority clears the case, invalidates the packet and cannot revive it.
+No background relay, automatic submission, account identity or verdict is
+claimed. The packaged UI qualification exercises an ordinary question, exact preview and copy, manual-declared synthetic reply, ordinary tab navigation and live recipient revocation without contacting providers. A real authenticated Gemini/Gru exchange, Android parity and any automatic officially supported transport remain separate gates.

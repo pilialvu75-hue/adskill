@@ -29,8 +29,11 @@ internal static class NexusSharedAuditDialog
     private static bool Confirm(Form form,string text)=>MessageBox.Show(form,text,"AIVEXUS Nexus",
         MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
 
-    internal static void Open(Form owner,NexusLocalContextArchive archive,Func<bool> authority) {
-        using var form=new Form{Text="Nexus · caso condiviso Gemini / Gru",Width=735,Height=870,
+    internal static Form? Create(NexusSharedAuditSession session,Func<bool> ownerAlive) {
+        if(!ownerAlive()||!session.TryOpen()){session.Revoke();return null;}
+        var archive=session.Archive;
+        bool Authority()=>ownerAlive()&&session.Current();
+        var form=new Form{Text="Nexus · caso condiviso Gemini / Gru",Width=735,Height=870,
             MinimumSize=new(700,500),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false};
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new(12)};
         form.Controls.Add(panel);
@@ -56,9 +59,11 @@ internal static class NexusSharedAuditDialog
         var prepare=Button("Prepara anteprima esatta");panel.Controls.Add(prepare);
         var preview=Box("Anteprima lotto condiviso",int.MaxValue,125);preview.ReadOnly=true;panel.Controls.Add(preview);
         var copy=Button("Copia lotto");var export=Button("Esporta lotto TXT locale");panel.Controls.Add(Row(copy,export));
-        panel.Controls.Add(Line("3. Trasferisci manualmente nel browser ufficiale (Gemini/Gru in finestre separate). "+
-            "Se devi tornare alle schede ADS Kill, salva prima il caso, poi riaprilo dallo stesso ZIP. "+
+        panel.Controls.Add(Line("3. Trasferisci tu il lotto nella scheda o finestra ufficiale del revisore. "+
+            "Puoi passare alle schede ADS Kill senza chiudere il caso; sposta o riduci questa finestra e riaprila con Nexus. "+
+            "Gemini nel browser di sistema resta un percorso provvisorio. "+
             "Scegli il lotto nella cronologia e dichiara il trasferimento. La dichiarazione non dimostra lettura."));
+        var gemini=Button("Apri Gemini nel browser di sistema");panel.Controls.Add(Row(gemini));
         var history=List("Cronologia lotti e risposte",105);panel.Controls.Add(history);
         var submitted=Button("Dichiaro lotto trasferito");var readReply=Button("Leggi risposta attribuita");panel.Controls.Add(Row(submitted,readReply));
         var response=Box("Incolla qui risposta del destinatario selezionato (max 8192 byte)",8193,100);panel.Controls.Add(response);
@@ -71,15 +76,27 @@ internal static class NexusSharedAuditDialog
         var status=Line("");status.AccessibleName="Esito caso condiviso";panel.Controls.Add(status);
         var close=Button("Chiudi");close.Click+=(_,_)=>form.Close();form.CancelButton=close;panel.Controls.Add(close);
         NexusRepositoryAuditCase? audit=null;NexusRepositoryAuditCase.Preview? prepared=null;
-        using var cancellation=new CancellationTokenSource();
+        var cancellation=new CancellationTokenSource();
+        var monitor=new System.Windows.Forms.Timer{Interval=200};
         var token=cancellation.Token;bool busy=false,updating=false,dirty=false;
+        Form? detailWindow=null;
+        Task<NexusRepositoryAuditCase?>? openWorker=null;
         var chosen=new SortedDictionary<int,NexusRepositoryAuditLedger.Segment>();
         bool Visible()=>!form.IsDisposed&&!form.Disposing&&form.Visible&&!token.IsCancellationRequested;
+        void RevokeDisplay() {
+            monitor.Stop();session.Revoke();
+            audit?.Revoke();audit=null;prepared=null;chosen.Clear();dirty=false;
+            if(detailWindow is {IsDisposed:false} detail)detail.Close();
+            question.Clear();filter.Clear();preview.Clear();response.Clear();quote.Clear();
+            busy=false;status.Text="Caso non più autorizzato. Chiudi e verifica nuovamente lo ZIP.";
+            Refresh();
+            try {cancellation.Cancel();}catch(AggregateException){}
+        }
         bool Current() {
             if(audit is null)return false;
-            if(Visible()&&authority()&&audit.RefreshAuthority(archive,question.Text,true))return true;
-            audit.Revoke();audit=null;prepared=null;chosen.Clear();preview.Clear();response.Clear();quote.Clear();status.Text="Caso non più autorizzato. Riapri e verifica lo ZIP.";
-            Refresh();return false;
+            if(Visible()&&Authority()&&audit.RefreshAuthority(archive,question.Text,true))return true;
+            if(Visible())RevokeDisplay();
+            return false;
         }
         void Invalidate() {prepared=null;audit?.InvalidatePreview();preview.Clear();copy.Enabled=export.Enabled=false;}
         NexusRepositoryAuditCase.Turn? SelectedTurn()=>history.SelectedItem is TurnRow row?row.Turn:null;
@@ -93,8 +110,11 @@ internal static class NexusSharedAuditDialog
             updating=true;
             int? number=SelectedTurn()?.Number??audit?.History.LastOrDefault()?.Number;
             var oldRefs=refs.SelectedItems.Cast<TurnRow>().Select(x=>x.Turn.Number).ToHashSet();
-            bool active=audit is not null&&!busy;
-            start.Enabled=restore.Enabled=!busy&&audit is null;question.ReadOnly=busy||audit is not null;
+            bool authorized=Authority();
+            bool active=authorized&&audit is not null&&!busy;
+            start.Enabled=restore.Enabled=authorized&&!busy&&audit is null;
+            question.ReadOnly=!authorized||busy||audit is not null;
+            gemini.Enabled=authorized&&!busy;
             save.Enabled=filter.Enabled=results.Enabled=viewRange.Enabled=add.Enabled=basket.Enabled=remove.Enabled=clear.Enabled=
                 recipient.Enabled=refs.Enabled=prepare.Enabled=history.Enabled=active;
             history.Items.Clear();refs.Items.Clear();basket.Items.Clear();
@@ -133,7 +153,7 @@ internal static class NexusSharedAuditDialog
             updating=false;
         }
         async Task OpenCase(bool resume) {
-            if(busy||audit is not null||!authority()||!Visible())return;
+            if(busy||audit is not null||!Authority()||!Visible())return;
             string brief=question.Text;string? path=null;
             if(resume) {
                 using var picker=new OpenFileDialog{CheckFileExists=true,Multiselect=false,ValidateNames=true,Filter="Caso audit JSON|*.json"};
@@ -142,25 +162,38 @@ internal static class NexusSharedAuditDialog
             if(!Confirm(form,resume?
                 "Riprendere un caso locale solo se lo stesso ZIP verificato corrisponde? Risposte e trasferimenti precedenti sono attribuiti dal proprietario, non autenticati.":
                 "Aprire un caso con la domanda comune e l'indice dell'intero ambito già verificato? Il contenuto verrà usato solo per i lotti selezionati. Nessun invio."))return;
-            if(!authority()||!Visible())return;
+            if(!Authority()||!Visible())return;
             busy=true;Refresh();status.Text="Preparazione indice locale in corso…";
             try {
-                var ready=await Task.Run(()=>{
+                // The worker has no reference to UI/clipboard/provider. Its
+                // cancellation source stays alive until it has physically
+                // settled even if the owner closes the modeless window.
+                var worker=Task.Run<NexusRepositoryAuditCase?>(()=>{
                     if(!resume)return new NexusRepositoryAuditCase(archive,brief,true,token);
                     using var stream=NexusLocalContextArchive.OpenSelectedInput(path!);
                     if(stream.Length is <1 or >NexusRepositoryAuditCase.MaxCheckpointBytes)return null;
                     var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
                     return stream.ReadByte()==-1?NexusRepositoryAuditCase.Restore(archive,bytes,true,token):null;
                 },token);
-                if(!Visible()||!authority()){ready?.Revoke();return;}
+                openWorker=worker;
+                var ready=await worker;
+                if(!Visible()||!Authority()){ready?.Revoke();return;}
                 audit=ready;dirty=false;if(ready is not null)question.Text=ready.Brief;
                 status.Text=ready is null?"Caso rifiutato: identità, ricevute o formato non corrispondenti.":"Caso locale pronto. Seleziona i file pertinenti.";
             } catch(NexusLocalContextArchive.Rejected ex) {if(Visible())status.Text=ex.Message;}
             catch(OperationCanceledException) {if(Visible())status.Text="Preparazione annullata.";}
             catch {if(Visible())status.Text="Impossibile preparare o riprendere il caso locale.";}
-            finally {if(Visible()){busy=false;Refresh();}}
+            finally {openWorker=null;if(Visible()){busy=false;Refresh();}}
         }
         start.Click+=async (_,_)=>await OpenCase(false);restore.Click+=async (_,_)=>await OpenCase(true);
+        gemini.Click+=(_,_)=>{
+            if(!Visible()||!Authority())return;
+            status.Text=NexusGeminiSystemBrowser.Open() switch {
+                NexusGeminiSystemBrowser.Result.Requested=>"Apertura richiesta al browser di sistema. Nessun dato del caso è stato trasferito.",
+                NexusGeminiSystemBrowser.Result.Elevated=>"Riapri ADS Kill senza Esegui come amministratore.",
+                _=>"Impossibile aprire Gemini. Apri manualmente https://gemini.google.com/."
+            };
+        };
         filter.TextChanged+=(_,_)=>{if(!updating&&Current())RefreshResults();};
         add.Click+=(_,_)=>{
             if(!Current())return;var picked=results.SelectedItems.Cast<RangeRow>().Select(x=>x.Range).ToArray();
@@ -172,7 +205,9 @@ internal static class NexusSharedAuditDialog
         void ShowText(string title,string text) {
             using var dialog=new Form{Text=title,Width=700,Height=520,StartPosition=FormStartPosition.CenterParent};
             var input=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Text=text};
-            dialog.Controls.Add(input);dialog.ShowDialog(form);
+            dialog.Controls.Add(input);detailWindow=dialog;
+            try {dialog.ShowDialog(form);}
+            finally {if(!input.IsDisposed)input.Clear();detailWindow=null;}
         }
         viewRange.Click+=(_,_)=>{if(Current()&&results.SelectedItem is RangeRow row&&audit!.ReadRange(row.Range.Id) is {} text)ShowText(row.ToString(),text);};
         recipient.SelectedIndexChanged+=(_,_)=>{if(!updating)Invalidate();};
@@ -240,11 +275,20 @@ internal static class NexusSharedAuditDialog
             else status.Text="Citazione non esatta, ambigua, troppo corta, già registrata o assente dalla risposta attribuita.";
         };
         form.FormClosing+=(_,e)=>{
-            if(dirty&&audit is not null&&e.CloseReason==CloseReason.UserClosing&&
+            if(dirty&&audit is not null&&(e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing)&&
                 !Confirm(form,"Chiudere senza salvare le ultime modifiche del caso? Scegli No e Salva caso JSON locale per conservarle.")){e.Cancel=true;return;}
-            cancellation.Cancel();audit?.Revoke();
         };
-        form.Shown+=(_,_)=>Refresh();
-        form.ShowDialog(owner);
+        form.Disposed+=(_,_)=>{
+            monitor.Stop();monitor.Dispose();
+            session.Revoke();audit?.Revoke();
+            try {cancellation.Cancel();}catch(AggregateException){}
+            if(openWorker is {IsCompleted:false} pending)
+                _=pending.ContinueWith(_=>cancellation.Dispose(),CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            else cancellation.Dispose();
+        };
+        monitor.Tick+=(_,_)=>{if(Visible()&&!Authority())RevokeDisplay();};
+        form.Shown+=(_,_)=>{Refresh();monitor.Start();};
+        return form;
     }
 }

@@ -79,6 +79,25 @@ internal static class NexusLocalContextArchiveTests
             offline.ReadPreview("README.md")=="hello\n"&&!offline.NativeTreeAnchor&&
             anchored.NativeTreeAnchor&&anchored.SelectedCount==2&&anchored.ReviewZipSha256==offline.ReviewZipSha256,
             "Nexus local archive: independent manifest and trusted native tree both verify selected bytes");
+        NexusDiscussionCaseTests.Run(offline,verify);
+        // Detached lease is not a provider/account capability. A reviewed
+        // independent manifest needs no native tab; a reviewed native archive
+        // must retain the precise original live ticket across normal tab use.
+        verify(NexusSharedAuditSession.Create(offline,false,null) is null&&
+            NexusSharedAuditSession.Create(anchored,true,null) is null&&
+            NexusSharedAuditSession.Create(offline,true,()=>fixture.Id) is null,
+            "Shared window requires explicit owner confirmation and the correct anchor kind");
+        var localSession=NexusSharedAuditSession.Create(offline,true,null)!;
+        verify(localSession.Current()&&ReferenceEquals(localSession.Archive,offline)&&
+            localSession.TryOpen()&&!localSession.TryOpen(),
+            "Reviewed offline snapshot opens only one modeless case");
+        localSession.Revoke();
+        verify(!localSession.Current()&&!localSession.TryOpen(),"Closed offline case cannot regain authority");
+        NexusGitHubTreeNativeRunner.VerifySharedWindowForTests(anchored,verify);
+        var wrongTree=fixture.Id with{TreeSha=new string('a',40)};
+        verify(NexusSharedAuditSession.Create(anchored,true,()=>wrongTree) is null&&
+            NexusSharedAuditSession.Create(anchored,true,()=>throw new InvalidOperationException()) is null,
+            "Wrong identity and failed native anchor checks refuse a detached case");
         void Reject(Action action,string label) {
             bool refused=false;
             try {action();}
