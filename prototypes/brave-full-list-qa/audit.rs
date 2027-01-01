@@ -17,7 +17,7 @@ const FIX:&str=r#"||ads.example.net^$third-party,image
 ||cancelredirect.example.net^$script
 ||cancelredirect.example.net^$script,redirect-rule=missing.js
 @@||cancelredirect.example.net^$script,redirect-rule=missing.js
-||query.example.net^$script
+||query.example.net^$xmlhttprequest
 ||query.example.net^$removeparam=tracking
 ||frame.example.net^$subdocument
 ||frame.example.net^$csp=script-src 'none'
@@ -136,7 +136,8 @@ fn fixture(){
       (SRC,"https://redirect.example.net/a.js","script",Allow),
       (SRC,"https://both.example.net/a.js","script",Allow),
       (SRC,"https://cancelredirect.example.net/a.js","script",Allow),
-      (SRC,"https://query.example.net/a.js?tracking=abc","script",Allow),
+      (SRC,"https://query.example.net/a.js","xmlhttprequest",BlockAd),
+      (SRC,"https://query.example.net/a.js?tracking=abc","xmlhttprequest",Allow),
       (SRC,"https://frame.example.net/embed","subdocument",Allow),
       (SRC,"https://cancel.example.net/a.js","script",Allow),
       (SRC,"https://auth.example.net/login","image",Allow),
@@ -160,7 +161,7 @@ fn fixture(){
       f.lookups.store(0,Ordering::Relaxed);
       let canceled=engine.check_network_request(&req);
       assert!(!canceled.should_block()&&canceled.exception.is_some()&&f.lookups.load(Ordering::Relaxed)==0,"upstream redirect exception cancels block and resource");
-      let req=Request::new("https://query.example.net/a.js?tracking=abc",SRC,"script","GET").unwrap();
+      let req=Request::new("https://query.example.net/a.js?tracking=abc",SRC,"xmlhttprequest","GET").unwrap();
       assert!(engine.check_network_request(&req).rewritten_url.is_some());
       // Simulated reentrant/concurrent call cannot consume previous lookup state.
       assert_eq!(f.decide(SRC,"https://ads.example.net/banner.png","image",true,true,true),Allow);
