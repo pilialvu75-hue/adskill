@@ -432,6 +432,31 @@ internal sealed partial class BrowserTab : UserControl
     internal event Action? NewTabRequested;
     internal void SetNewTabAvailable(bool available) => _newTab.Enabled = available;
 
+    private static void StyleGlyph(Button button, Color background, Color foreground,
+        Color hover, Color pressed, Color border, bool framed)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.UseVisualStyleBackColor = false;
+        button.BackColor = background;
+        button.ForeColor = foreground;
+        button.FlatAppearance.BorderSize = framed ? 1 : 0;
+        button.FlatAppearance.BorderColor = border;
+        button.FlatAppearance.MouseOverBackColor = hover;
+        button.FlatAppearance.MouseDownBackColor = pressed;
+        ImproveChromeFont(button,11f);
+    }
+
+    private static void ImproveChromeFont(Control control,float minimumPoints)
+    {
+        if (BrowserAppearance.HighContrastAtStartup) return;
+        var current=control.Font;
+        var style=current.Style | FontStyle.Bold;
+        if(!current.FontFamily.IsStyleAvailable(style)) style=current.Style;
+        var bold=new Font(current.FontFamily,Math.Max(current.SizeInPoints,minimumPoints),style,GraphicsUnit.Point);
+        control.Font=bold;
+        control.Disposed+=(_,_)=>bold.Dispose();
+    }
+
     internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         _publicFileRequest=publicFile;
@@ -440,25 +465,42 @@ internal sealed partial class BrowserTab : UserControl
             : SavedSites.Page(selectedPage);
         _selectedProgressAnchor = !confirmedExternal && publicFile is null ? progressAnchor : null;
         var bar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 7, RowCount = 1 };
+        // Keep the sole native row inside the visible toolbar. The default
+        // implicit AutoSize row can outgrow a fixed-height TableLayoutPanel,
+        // clipping centered glyphs while their HWND remains enabled.
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         for (int i = 0; i < 7; i++)
             bar.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_back, 0, 0);
         bar.Controls.Add(_forward, 1, 0);
         bar.Controls.Add(_reload, 2, 0);
         // One bordered field: the text and clear affordance share a native container.
+        // WinForms dark mode can independently theme a native EDIT, its
+        // parent and a Button visual style. Explicitly pair each surface with
+        // its corresponding foreground instead of mixing those defaults.
+        var chrome = BrowserChromePalette.Select(BrowserAppearance.NativeDarkAtStartup,
+            BrowserAppearance.HighContrastAtStartup, BrowserChromePalette.System());
         var addressBox = new TableLayoutPanel {
             Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
-            BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = chrome.FieldBack, ForeColor = chrome.FieldText, BorderStyle = BorderStyle.FixedSingle,
             Margin = new Padding(3), Padding = Padding.Empty
         };
         addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         addressBox.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
         addressBox.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _address.BorderStyle = BorderStyle.None;
+        _address.BackColor = chrome.FieldBack;
+        _address.ForeColor = chrome.FieldText;
+        // A slightly heavier native face avoids thin antialiased strokes
+        // disappearing at narrow widths. Never reduce the system font size,
+        // and leave high contrast's own typography untouched.
+        ImproveChromeFont(_address,10f);
         _address.Dock = DockStyle.None;
         _address.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _address.Margin = new Padding(6, 0, 3, 0);
-        _clear.FlatAppearance.BorderSize = 0;
+        StyleGlyph(_clear, chrome.FieldBack, chrome.FieldText, chrome.FieldHover, chrome.FieldPressed, chrome.Border, false);
+        StyleGlyph(_favorite, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
+        StyleGlyph(_newTab, chrome.ButtonBack, chrome.ButtonText, chrome.ButtonHover, chrome.ButtonPressed, chrome.Border, true);
         addressBox.Controls.Add(_address, 0, 0);
         addressBox.Controls.Add(_clear, 1, 0);
         bar.Controls.Add(addressBox, 3, 0);

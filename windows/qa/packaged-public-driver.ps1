@@ -31,7 +31,11 @@ try {
     $data = Join-Path $folder 'AdsKill'
     if (!$data.StartsWith(($profile + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path $data)) { throw 'Expected pristine user data location' }
     $saved = Join-Path $data 'saved-sites-v1.txt'
+    # Fresh synthetic profile only; real entrypoint starts in saved Dark mode.
+    New-Item -ItemType Directory -Path $data | Out-Null
+    [IO.File]::WriteAllText((Join-Path $data 'appearance-v1.txt'),'dark')
     Mark 'PROFILE_READY_NO_TRUST_CHANGES'
+    Add-Type -AssemblyName System.Drawing
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     Add-Type -AssemblyName System.Windows.Forms
@@ -46,6 +50,49 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
+    public static bool Foreground(IntPtr h) { return GetForegroundWindow()==h || SetForegroundWindow(h)&&GetForegroundWindow()==h; }
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [StructLayout(LayoutKind.Sequential)] public struct PhysicalRect {
+        public int Left,Top,Right,Bottom;
+        public int Width { get {return Right-Left;} }
+        public int Height {get {return Bottom-Top;} }
+        public bool Contains(PhysicalRect other) {
+            return other.Left>=Left && other.Top>=Top && other.Right<=Right && other.Bottom<=Bottom &&
+                other.Width>0 && other.Height>0;
+        }
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out PhysicalRect rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h,out PhysicalRect rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h,ref Point point);
+    public static IntPtr DpiEnter() {
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2
+        if(old==IntPtr.Zero) throw new InvalidOperationException("Physical DPI context unavailable");
+        return old;
+    }
+    public static void DpiLeave(IntPtr previous) {
+        if(SetThreadDpiAwarenessContext(previous)==IntPtr.Zero) throw new InvalidOperationException("DPI restore failed");
+    }
+    public static PhysicalRect WindowPixels(IntPtr h) {
+        var old=DpiEnter();
+        try { PhysicalRect rect; if(!GetWindowRect(h,out rect)) throw new InvalidOperationException("Native window bounds unavailable");
+            return rect; } finally {DpiLeave(old);}
+    }
+    public static PhysicalRect ClientPixels(IntPtr h) {
+        // Caller holds PMv2 context until screen capture completes.
+        PhysicalRect rect;
+        if(!GetClientRect(h,out rect)) throw new InvalidOperationException("Native client bounds unavailable");
+        Point p=new Point {X=rect.Left,Y=rect.Top}, q=new Point {X=rect.Right,Y=rect.Bottom};
+        if(!ClientToScreen(h,ref p)||!ClientToScreen(h,ref q)) throw new InvalidOperationException("Native client origin unavailable");
+        return new PhysicalRect {Left=p.X,Top=p.Y,Right=q.X,Bottom=q.Y};
+    }
+    public static IntPtr Parent(IntPtr h) {return GetParent(h);}
+    public static bool Resize(IntPtr h,int width,int height) {
+        var old=DpiEnter();try{return SetWindowPos(h,IntPtr.Zero,0,0,width,height,0x0016);}finally{DpiLeave(old);}
+    }
     public static bool Enabled(IntPtr h) { return h != IntPtr.Zero && IsWindowEnabled(h); }
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
@@ -252,6 +299,137 @@ Add-Type -TypeDefinition $native
     } 'WebView2 native NavigationCompleted success on example.com'
     Mark 'PACKAGED_EXAMPLE_COM_HTTPS_NAVIGATION_COMPLETED'
     Mark 'ADDRESS_ENTER_FROM_KEYBOARD_COMPLETED'
+    # Actual screen pixels (not configured WinForms properties or just AX)
+    # from the real foreground synthetic browser at narrow desktop width.
+    function Relative-Luminance([Drawing.Color]$color) {
+        $rgb=@($color.R,$color.G,$color.B)|ForEach-Object {
+            $c=[double]$_/255
+            if ($c -le 0.04045) {$c/12.92}else{[Math]::Pow(($c+0.055)/1.055,2.4)}
+        }
+        return (0.2126*$rgb[0]+0.7152*$rgb[1]+0.0722*$rgb[2])
+    }
+    function Check-NativeChromeGeometry([IntPtr]$edit,[IntPtr]$clear,[IntPtr]$star,[IntPtr]$plus,[string]$stage) {
+        $field=[SavedSitesSmoke]::Parent($edit)
+        $bar=[SavedSitesSmoke]::Parent($field)
+        if(!$field -or !$bar -or [SavedSitesSmoke]::Parent($clear) -ne $field -or
+           [SavedSitesSmoke]::Parent($star) -ne $bar -or [SavedSitesSmoke]::Parent($plus) -ne $bar){
+            throw 'Address/clear/star/+ native chrome hierarchy changed'
+        }
+        $oldDpi=[SavedSitesSmoke]::DpiEnter()
+        try {
+            $b=[SavedSitesSmoke]::ClientPixels($bar)
+            $f=[SavedSitesSmoke]::ClientPixels($field)
+            $e=[SavedSitesSmoke]::ClientPixels($edit)
+            $c=[SavedSitesSmoke]::ClientPixels($clear)
+            $s=[SavedSitesSmoke]::ClientPixels($star)
+            $pRect=[SavedSitesSmoke]::ClientPixels($plus)
+            Mark ('NATIVE_CHROME_CLIENT_GEOMETRY '+$stage+' row='+$b.Width+'x'+$b.Height+
+                ' field='+$f.Width+'x'+$f.Height+' edit='+$e.Width+'x'+$e.Height+
+                ' clear='+$c.Width+'x'+$c.Height+' star='+$s.Width+'x'+$s.Height+
+                ' plus='+$pRect.Width+'x'+$pRect.Height)
+            if(!$b.Contains($f) -or !$f.Contains($e) -or !$f.Contains($c) -or
+                !$b.Contains($s) -or !$b.Contains($pRect) -or $e.Right -gt $c.Left -or
+                $e.Width -lt 75 -or $f.Right -gt $s.Left -or $s.Right -gt $pRect.Left){
+                throw ('Actual native chrome is clipped or overlaps at '+$stage)
+            }
+        }finally{[SavedSitesSmoke]::DpiLeave($oldDpi)}
+    }
+    function Check-NativePixels([IntPtr]$handle,[string]$part,[bool]$glyph,[bool]$dark) {
+        if (!$handle -or ![SavedSitesSmoke]::Enabled($handle)) {throw ('Missing enabled native contrast target '+$part)}
+        $node=[Windows.Automation.AutomationElement]::FromHandle($handle)
+        $uiaRect=$node.Current.BoundingRectangle
+        if ($node.Current.IsOffscreen -or $uiaRect.IsEmpty) {throw ('Native contrast target offscreen '+$part)}
+        $oldDpi=[SavedSitesSmoke]::DpiEnter()
+        try {
+        $rect=[SavedSitesSmoke]::ClientPixels($handle)
+        Mark ('NATIVE_CHROME_CAPTURE_BOUNDS '+$part+' native='+$rect.Left+','+$rect.Top+','+$rect.Width+','+$rect.Height+
+            ' uia=' + [int]$uiaRect.X+','+[int]$uiaRect.Y+','+[int]$uiaRect.Width+','+[int]$uiaRect.Height)
+        $marginX=if($glyph){[Math]::Max(5,[Math]::Floor($rect.Width/5))}else{3}
+        $marginY=if($glyph){[Math]::Max(4,[Math]::Floor($rect.Height/5))}else{1}
+        $width=[int]($rect.Width-2*$marginX)
+        $height=[int]($rect.Height-2*$marginY)
+        if ($width -lt 7 -or $height -lt 7) {throw ('Native text area too narrow '+$part)}
+        $bitmap=[Drawing.Bitmap]::new($width,$height)
+        $g=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $g.CopyFromScreen([int]($rect.Left+$marginX),[int]($rect.Top+$marginY),0,0,$bitmap.Size)
+            $counts=@{}
+            for($y=0;$y -lt $height;$y++){for($x=0;$x -lt $width;$x++){
+                $key=$bitmap.GetPixel($x,$y).ToArgb()
+                if($counts.ContainsKey($key)){$counts[$key]++}else{$counts[$key]=1}
+            }}
+            $dominant=$counts.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
+            $bgColor=[Drawing.Color]::FromArgb([int]$dominant.Key)
+            $bg=Relative-Luminance $bgColor
+            $rgb=('{0},{1},{2}' -f $bgColor.R,$bgColor.G,$bgColor.B)
+            $expectedBg=if($part.StartsWith('address')){@('36,36,36')}elseif($part.StartsWith('clear')){@('36,36,36','58,58,58','70,70,70')}else{@('48,48,48','64,64,64','76,76,76')}
+            $foreground=0;$peak=1.0
+            foreach($item in $counts.GetEnumerator()){
+                $l=Relative-Luminance ([Drawing.Color]::FromArgb([int]$item.Key))
+                $ratio=([Math]::Max($l,$bg)+0.05)/([Math]::Min($l,$bg)+0.05)
+                $peak=[Math]::Max($peak,$ratio)
+                if((($dark -and $l -gt $bg) -or (!$dark -and $l -lt $bg)) -and $ratio -ge 4.5){$foreground+=$item.Value}
+            }
+            $minimum=if($glyph){3}else{15}
+            $mode=if($dark){'DARK'}else{'LIGHT'}
+            Mark ('NATIVE_'+$mode+'_PIXELS '+$part+' bgL='+$bg.ToString('F3',[Globalization.CultureInfo]::InvariantCulture)+
+                ' ink='+$foreground+' peak='+$peak.ToString('F2',[Globalization.CultureInfo]::InvariantCulture)+
+                ' width='+$width+' height='+$height)
+            if(($dark -and ($bg -gt 0.18 -or $rgb -cnotin $expectedBg)) -or (!$dark -and $bg -lt 0.65) -or $dominant.Value -lt $width*$height*0.45 -or $foreground -lt $minimum){
+                # Bounded synthetic color histogram; no screenshot contents
+                # or private text saved. Report all four sampled controls.
+                $top=@($counts.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 6|ForEach-Object {'{0:X8}/{1}' -f [int]$_.Key,$_.Value})
+                Mark ('NATIVE_'+$mode+'_PIXEL_DIAG '+$part+' top='+($top -join ','))
+                return $false
+            }
+            return $true
+        }finally{$g.Dispose();$bitmap.Dispose()}
+        }finally{[SavedSitesSmoke]::DpiLeave($oldDpi)}
+    }
+    $oldBounds=[SavedSitesSmoke]::WindowPixels($browser)
+    if(![SavedSitesSmoke]::Resize($browser,560,420)){throw 'Cannot resize real browser to 560px'}
+    $null=Wait-Until { [SavedSitesSmoke]::Foreground($browser) } 'foreground narrow browser'
+    $null=Wait-Until {
+        $homeControl=[SavedSitesSmoke]::Child($browser,'BUTTON','Home')
+        if(!$homeControl){return $false}
+        try{
+            [Windows.Automation.AutomationElement]::FromHandle($homeControl).SetFocus()
+            $focused=[Windows.Automation.AutomationElement]::FocusedElement
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $homeControl)
+        }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+    } 'remove address selection and cursor from pixel samples'
+    Start-Sleep -Milliseconds 500
+    $address=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    $clear=[SavedSitesSmoke]::Child($browser,'BUTTON','×')
+    $star=[SavedSitesSmoke]::Child($browser,'BUTTON','☆')
+    $plus=[SavedSitesSmoke]::Child($browser,'BUTTON','+')
+    if([SavedSitesSmoke]::Text($address) -cne $target -or ![SavedSitesSmoke]::Foreground($browser)){
+        throw 'Pixel proof is not the committed real member browser'
+    }
+    $actualBounds=[SavedSitesSmoke]::WindowPixels($browser)
+    if([Math]::Abs($actualBounds.Width-560) -gt 2){throw 'Actual narrow window not 560 pixels wide'}
+    Check-NativeChromeGeometry $address $clear $star $plus 'dark-560'
+    $darkNarrow=@(
+        (Check-NativePixels $address 'address-560' $false $true),
+        (Check-NativePixels $clear 'clear-560' $true $true),
+        (Check-NativePixels $star 'star-560' $true $true),
+        (Check-NativePixels $plus 'plus-560' $true $true))
+    if(![SavedSitesSmoke]::Resize($browser,[int]$oldBounds.Width,[int]$oldBounds.Height)){throw 'Cannot restore test browser width'}
+    Start-Sleep -Milliseconds 500
+    $normalBounds=[SavedSitesSmoke]::WindowPixels($browser)
+    if($normalBounds.Width -le $actualBounds.Width -or ![SavedSitesSmoke]::Foreground($browser)){throw 'Normal-width test browser not restored'}
+    Check-NativeChromeGeometry $address $clear $star $plus 'dark-normal'
+    $darkNormal=@(
+        (Check-NativePixels $address 'address-normal' $false $true),
+        (Check-NativePixels $clear 'clear-normal' $true $true),
+        (Check-NativePixels $star 'star-normal' $true $true),
+        (Check-NativePixels $plus 'plus-normal' $true $true))
+    if($darkNarrow.Count -ne 4 -or $darkNormal.Count -ne 4 -or
+       $darkNarrow -contains $false -or $darkNormal -contains $false){
+        throw 'Actual dark chrome text or glyph contrast insufficient at narrow or normal width'
+    }
+    Mark 'NATIVE_DARK_COMMITTED_ADDRESS_AND_GLYPH_CONTRAST_560'
+    Mark 'NATIVE_DARK_COMMITTED_ADDRESS_AND_GLYPH_CONTRAST_NORMAL'
     function Expect-Count([string]$caption) {
         $null = Wait-Until { [SavedSitesSmoke]::Child($browser,'STATIC',$caption) } $caption
     }
@@ -506,6 +684,39 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Child($audit,'STATIC','Nessuna copia.') -ne [IntPtr]::Zero} 'live preview dismissed without copy'
     if ([Windows.Forms.Clipboard]::GetText() -cne 'NEXUS-LIVE-PUBLIC-QA-SENTINEL') {throw 'Clipboard changed after cancel'}
     Mark 'LIVE_PUBLIC_PREVIEW_CANCELLED_NO_COPY'
+    # Cold light startup from the same disposable profile, without another
+    # page lookup. The typed synthetic address is never submitted.
+    Stop-Process -Id $p.Id
+    if(!$p.WaitForExit(6000)){throw 'Dark candidate did not stop'}
+    [IO.File]::WriteAllText((Join-Path $data 'appearance-v1.txt'),'light')
+    $p=Start-Process -FilePath $exe -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'light native browser ready'
+    $null=Wait-Until {[SavedSitesSmoke]::Foreground($browser)} 'light synthetic browser foreground'
+    if(![SavedSitesSmoke]::Resize($browser,560,420)){throw 'Cannot resize light browser'}
+    Set-Url $browser $target
+    $null=Wait-Until {
+        $homeControl=[SavedSitesSmoke]::Child($browser,'BUTTON','Home')
+        if(!$homeControl){return $false}
+        try {
+            [Windows.Automation.AutomationElement]::FromHandle($homeControl).SetFocus()
+            $focused=[Windows.Automation.AutomationElement]::FocusedElement
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $homeControl)
+        }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+    } 'light address selection released'
+    Start-Sleep -Milliseconds 500
+    $address=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    if([SavedSitesSmoke]::Text($address) -cne $target -or
+       [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero){
+        throw 'Light contrast test must remain a draft, not a new navigation'
+    }
+    Check-NativeChromeGeometry $address ([SavedSitesSmoke]::Child($browser,'BUTTON','×')) ([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) ([SavedSitesSmoke]::Child($browser,'BUTTON','+')) 'light-560'
+    $light=@(
+        (Check-NativePixels $address 'address-560' $false $false),
+        (Check-NativePixels ([SavedSitesSmoke]::Child($browser,'BUTTON','×')) 'clear-560' $true $false),
+        (Check-NativePixels ([SavedSitesSmoke]::Child($browser,'BUTTON','+')) 'plus-560' $true $false))
+    if($light.Count -ne 3 -or $light -contains $false){throw 'Actual light chrome text or glyph contrast insufficient'}
+    Mark 'NATIVE_LIGHT_DRAFT_ADDRESS_AND_GLYPH_CONTRAST_560'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw
