@@ -1,0 +1,33 @@
+name: WebView2 static DNR closed capability lab
+on:
+  pull_request:
+    paths:
+      - 'prototypes/brave-dnr-qa/**'
+      - '.github/workflows/brave-dnr-lab.yml'
+permissions:
+  contents: read
+jobs:
+  dnr-native:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate exact static no-host-permission manifest and tiny closed rules
+        shell: pwsh
+        run: |
+          python -B -c "import ast,json,pathlib; p=pathlib.Path('prototypes/brave-dnr-qa'); ast.parse((p/'fixture.py').read_text()); m=json.loads((p/'extension/manifest.json').read_text()); r=json.loads((p/'extension/rules.json').read_text()); assert set(m)=={'manifest_version','name','version','permissions','declarative_net_request'} and m['manifest_version']==3 and m['permissions']==['declarativeNetRequest'] and m['declarative_net_request']=={'rule_resources':[{'id':'fixture','enabled':True,'path':'rules.json'}]}; assert len(r)==2 and [x['action'] for x in r]==[{'type':'block'},{'type':'allow'}] and r[1]['priority']>r[0]['priority']; assert all(x['condition']['initiatorDomains']==['reader.example.com'] and x['condition']['requestDomains']==['ads.example.net'] and x['condition']['resourceTypes']==['image','script'] and x['condition']['domainType']=='thirdParty' and x['condition']['requestMethods']==['get'] and set(x['condition'])=={'urlFilter','initiatorDomains','requestDomains','resourceTypes','domainType','requestMethods'} for x in r); assert [x['condition']['urlFilter'] for x in r]==['|https://ads.example.net/fixture/','|https://ads.example.net/fixture/enabled/essential.png|']; print('DNR_STATIC_PERMISSION_SCOPE_PASS')"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build prototypes/brave-dnr-qa/Brave.Dnr.Qa.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Actual closed HTTPS capability, no request interception, remove and cleanup
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./prototypes/brave-dnr-qa/run-hosted.ps1
