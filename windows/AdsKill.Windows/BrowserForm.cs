@@ -298,7 +298,7 @@ internal sealed class BrowserForm : Form
     }
 }
 
-internal sealed class BrowserTab : UserControl
+internal sealed partial class BrowserTab : UserControl
 {
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
     private readonly TextBox _address = new() { Dock = DockStyle.Fill, PlaceholderText = "Cerca o digita un indirizzo", AccessibleName = "Cerca o digita un indirizzo" };
@@ -427,6 +427,7 @@ internal sealed class BrowserTab : UserControl
         content.Controls.Add(_home);
         _home.BringToFront();
         Controls.Add(content); Controls.Add(_status); Controls.Add(bar);
+        MountCosmeticControls();
         _newTab.Click += (_, _) => NewTabRequested?.Invoke();
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
@@ -730,6 +731,7 @@ internal sealed class BrowserTab : UserControl
                 RefreshFavorite();
                 UpdateNavigationButtons(core);
             };
+            BindCosmeticCore(core);
             if(!IsPublicAuditTab) {_normalEnvironment=env;_normalInventoryCore=core;}
             _status.Text = "HTTPS. Per aprire un altro sito, inseriscilo nella barra.";
             _open.Enabled = !IsPublicAuditTab;

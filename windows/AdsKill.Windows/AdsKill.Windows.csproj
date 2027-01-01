@@ -14,5 +14,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <EmbeddedResource Include="BrowserCosmeticPanels.js" LogicalName="AdsKill.Windows.BrowserCosmeticPanels.js" />
   </ItemGroup>
 </Project>

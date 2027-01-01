@@ -1,0 +1,49 @@
+name: ADS Kill Windows native cosmetic panel
+on:
+  pull_request:
+    paths:
+      - windows/AdsKill.Windows/BrowserCosmeticPanels*
+      - windows/AdsKill.Windows/BrowserTab.Cosmetic.cs
+      - windows/AdsKill.Windows/BrowserForm.cs
+      - windows/AdsKill.Windows/AdsKill.Windows.csproj
+      - windows/qa/cosmetic-panels*
+      - windows/qa/CosmeticPanels.Tests/**
+      - .github/workflows/ads-kill-windows-cosmetic-qa.yml
+permissions:
+  contents: read
+jobs:
+  cosmetic:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify typed scope, memory and exact packaged script
+        shell: pwsh
+        run: |
+          dotnet run --project windows/qa/CosmeticPanels.Tests/CosmeticPanels.Tests.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node windows/qa/cosmetic-panels.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -c "import ast,pathlib;ast.parse(pathlib.Path('windows/qa/cosmetic-panels-fixture.py').read_text())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build ordinary packaged entry
+        shell: pwsh
+        run: |
+          dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false --output qa-dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe=Join-Path (Resolve-Path qa-dist) 'AdsKill.Windows.exe'
+          $hash=(Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  AdsKill.Windows.exe" | Set-Content qa-dist/SHA256SUMS.txt -Encoding utf8
+          Compress-Archive -Path qa-dist/AdsKill.Windows.exe,qa-dist/SHA256SUMS.txt -DestinationPath qa-portable.zip
+      - name: Verify native button, exact memory, restore and protected content (closed fixture)
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./windows/qa/cosmetic-panels-smoke.ps1

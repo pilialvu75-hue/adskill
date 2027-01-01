@@ -1,0 +1,139 @@
+// Test the exact bundled script, with a closed synthetic DOM. No network.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const source=fs.readFileSync(path.join(__dirname,'../AdsKill.Windows/BrowserCosmeticPanels.js'),'utf8');
+class Style {
+  constructor(values={}){this.values={...values};this.prior={};}
+  getPropertyValue(k){return this.values[k]||'';}
+  getPropertyPriority(k){return this.prior[k]||'';}
+  setProperty(k,v,p=''){this.values[k]=v;this.prior[k]=p;}
+  removeProperty(k){delete this.values[k];delete this.prior[k];}
+}
+class Node {
+  constructor(tag,attrs={},css={},rect={left:0,top:500,right:300,bottom:580,width:300,height:80}){
+    this.tagName=tag.toUpperCase();this.attrs=attrs;this.id=attrs.id||'';this.className=attrs.class||'';
+    this.style=new Style();this.css={position:'fixed',display:'block',visibility:'visible',opacity:'1',...css};
+    this.rect=rect;this.children=[];this.parentElement=null;
+  }
+  get isConnected(){return this.tagName==='BODY'||this.tagName==='HEAD'||!!this.parentElement?.isConnected;}
+  append(n){n.parentElement=this;this.children.push(n);}
+  remove(){if(!this.parentElement)return;this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.parentElement=null;}
+  getAttribute(k){return this.attrs[k]??null;}
+  hasAttribute(k){return Object.hasOwn(this.attrs,k);}
+  matches(selector){
+    return selector.split(',').some(s=>{
+      const tag=s.match(/^[a-z]+/i)?.[0];if(tag&&tag.toUpperCase()!==this.tagName)return false;
+      for(const [,name,op,value] of s.matchAll(/\[([a-z-]+)(?:(\^?=)"?([^"\]]*)"?)*\]/gi)){
+        if(!this.hasAttribute(name))return false;
+        if(op==='='&&this.attrs[name]!==value)return false;
+        if(op==='^='&&!this.attrs[name].startsWith(value))return false;
+      }
+      return true;
+    });
+  }
+  querySelector(s){return this.children.find(n=>n.matches(s)||n.querySelector(s))||null;}
+  getBoundingClientRect(){return this.style.getPropertyValue('display')==='none'?{left:0,top:0,right:0,bottom:0,width:0,height:0}:this.rect;}
+  getClientRects(){return this.style.getPropertyValue('display')==='none'?[]:[this.rect];}
+}
+function fixture(url='https://manhuaplus.com/read/954'){
+  const body=new Node('BODY'),head=new Node('HEAD');
+  const context={window:null,location:{href:url,hostname:new URL(url).hostname,protocol:'https:'},innerWidth:1000,innerHeight:700,
+    getComputedStyle:n=>({...n.css,display:n.style.getPropertyValue('display')||n.css.display}),
+    document:{body,head,visibilityState:'visible',createElement:t=>new Node(t),querySelectorAll:s=>{
+      const all=[];const walk=n=>{for(const child of n.children){if(child.matches(s))all.push(child);walk(child);}};
+      walk(head);walk(body);return all;
+    }},MutationObserver:class{observe(){}disconnect(){}},
+    setInterval:fn=>{context.tick=fn;return 1;},clearInterval(){},
+    setTimeout:fn=>{context.debounce=fn;return 2;},clearTimeout(){},
+    addEventListener(){},removeEventListener(){}};
+  context.window=context;context.top=context;
+  const fn=vm.runInNewContext('('+source+')',context);
+  const stateKey='0123456789abcdef0123456789abcdef';
+  const act=(cmd,key=null,expected=context.location.href)=>JSON.parse(JSON.stringify(fn(expected,stateKey,cmd,key)));
+  const loader=()=>head.append(new Node('SCRIPT',{src:'https://jsc.adskeeper.com/site/123456.js'}));
+  const ad=(id='868490',attrs={},css={},parent=body)=>{
+    const node=new Node('DIV',{'data-type':'_mgwidget','data-widget-id':id,...attrs},css);parent.append(node);return node;
+  };
+  return {context,body,head,act,loader,ad,stateKey};
+}
+const rule={kind:'adskeeper',tag:'DIV',slot:'868490'};
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  ad.style.setProperty('display','flex','');
+  assert.deepEqual(f.act('preview'),{status:'preview',rule});
+  assert.equal(ad.style.getPropertyValue('display'),'flex');
+  assert.equal(f.act('cancel').status,'restored');
+  assert.equal(ad.style.getPropertyValue('display'),'flex');
+  assert.equal(f.act('preview').status,'preview');
+  assert.deepEqual(f.act('hide',rule),{status:'hidden',rule});
+  assert.equal(ad.getClientRects().length,0);
+  assert.equal(f.act('undo').status,'restored');
+  assert.equal(ad.style.getPropertyValue('display'),'flex');
+}
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  assert.equal(f.act('recall',rule).status,'hidden');
+  ad.remove();const replacement=f.ad();f.context.tick();
+  assert.equal(replacement.getClientRects().length,0);
+  f.context.location.href='https://manhuaplus.com/read/955';f.context.tick();
+  assert.equal(replacement.getClientRects().length,1);
+  assert.equal(f.act('hide',rule).status,'changed'); // no prior native preview on new route
+}
+{
+  const f=fixture('https://manhuaplus.com/read/955');f.loader();const wrong=f.ad('999');
+  assert.equal(f.act('recall',rule).status,'none');
+  assert.equal(wrong.getClientRects().length,1);
+  const correct=f.ad();
+  assert.equal(f.act('recall',rule).status,'hidden');
+  assert.equal(correct.getClientRects().length,0);
+  assert.equal(wrong.getClientRects().length,1);
+  f.act('undo');
+}
+for (const setup of [
+  f=>f.ad(), // no vendor loader
+  f=>{f.loader();f.ad('bad');},
+  f=>{f.loader();f.ad('868490',{}, {position:'static'});},
+  f=>{f.loader();f.ad('868490',{role:'alert'});},
+  f=>{f.loader();f.ad('868490',{class:'cookie-consent'});},
+  f=>{f.loader();f.ad().append(new Node('IFRAME'));},
+  f=>{f.loader();f.ad().append(new Node('FORM'));},
+  f=>{f.loader();f.ad().append(new Node('VIDEO'));},
+  f=>{f.loader();const p=new Node('DIV',{role:'dialog'});f.body.append(p);f.ad('868490',{}, {},p);},
+  f=>{f.loader();f.ad();f.ad();}
+]){
+  const f=fixture();setup(f);
+  assert.ok(['none','ambiguous'].includes(f.act('preview').status));
+  for (const n of f.context.document.querySelectorAll('div[data-widget-id]'))assert.equal(n.getClientRects().length,1);
+}
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  assert.equal(f.act('preview').status,'preview');
+  ad.attrs.role='alert';
+  assert.equal(f.act('hide',rule).status,'changed');
+  assert.equal(ad.getClientRects().length,1);
+}
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  assert.equal(f.act('recall',rule).status,'hidden');
+  ad.attrs.role='alert';f.context.tick();
+  assert.equal(ad.getClientRects().length,1);
+}
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  assert.equal(f.act('recall',rule).status,'hidden');
+  ad.style.setProperty('display','grid','important');f.context.tick();
+  assert.equal(ad.style.getPropertyValue('display'),'grid'); // don't clobber page-owned display
+}
+{
+  const f=fixture('https://other.example/read/954');f.loader();f.ad();
+  assert.equal(f.act('preview').status,'unavailable');
+}
+{
+  const f=fixture();const p=new Node('DIV');f.body.append(p);
+  const ad=new Node('ASIDE',{'aria-label':'Advertisement','data-ad-slot':'42'},{position:'sticky'});
+  const sibling=new Node('DIV');p.append(ad);p.append(sibling);
+  assert.equal(f.act('preview').status,'preview');
+  assert.equal(f.act('hide',{kind:'labeled',tag:'ASIDE',slot:'42'}).status,'hidden');
+  assert.equal(sibling.getClientRects().length,1);f.act('undo');
+}
+console.log('PASS: packaged cosmetic script preview/cancel/hide/undo, exact remembered slot and replacement, changed route, no iframe/consent/error/form/media, duplicate/unknown marker/geometry denial; no request or click.');
