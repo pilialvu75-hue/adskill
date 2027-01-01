@@ -20,7 +20,8 @@ try {
     Copy-Item -LiteralPath $source -Destination $exe
     if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) { throw 'Staged QA executable mismatch' }
     $out=Join-Path $root 'qa.log';$err=Join-Path $root 'qa.err'
-    foreach ($log in @($out,$err)) {
+    $driverStatus=Join-Path $root 'driver.status';$driverOut=Join-Path $root 'driver.stdout';$driverErr=Join-Path $root 'driver.stderr'
+    foreach ($log in @($out,$err,$driverStatus,$driverOut,$driverErr)) {
         New-Item -Path $log -ItemType File | Out-Null
         & icacls $log /grant:r ("*"+$sid+":M") | Out-Null
         if ($LASTEXITCODE) { throw 'Synthetic log ACL failed' }
@@ -28,11 +29,19 @@ try {
     $credential=[PSCredential]::new(($env:COMPUTERNAME+'\'+$user),$password)
     Copy-Item -LiteralPath windows/qa/NexusDiscussionAttachmentQa/driver.ps1 -Destination $root
     $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $child=Start-Process -FilePath $powershell -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru
+    $child=Start-Process -FilePath $powershell -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -WindowStyle Hidden -PassThru -RedirectStandardOutput $driverOut -RedirectStandardError $driverErr
     $childStarted=$child.StartTime.ToUniversalTime()
     if (!$child.WaitForExit(115000)) { throw 'Synthetic attachment QA driver watchdog' }
     $lines=@(Get-Content -LiteralPath $out)
     if ($child.ExitCode -ne 0) {
+        $driverReceipt=(Get-Content -LiteralPath $driverStatus -Raw)
+        if($driverReceipt -cmatch '^NEXUS_ATTACHMENT_DRIVER (Entry|Identity|Profile|Temp|NativeStart|NativeWait|NativeExit|Reap) (Entered|Complete|ExitZero|ExitNonzero|[A-Za-z][A-Za-z0-9]{0,80}Exception)$') {
+            Write-Host $driverReceipt
+        } else {
+            $stderr=((Get-Content -LiteralPath $driverErr -TotalCount 20) -join "\n")
+            $kind=if($stderr -match 'PSSecurityException|running scripts is disabled'){ 'SecurityException' }elseif($stderr -match 'ParserError|ParseException'){ 'ParseException' }elseif($stderr -match 'Access is denied|UnauthorizedAccessException'){ 'UnauthorizedAccessException' }else{'Unavailable'}
+            Write-Host ("NEXUS_ATTACHMENT_DRIVER NoEntry "+$kind)
+        }
         $diagnoses=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_FAILURE [a-z0-9-]+( [A-Za-z0-9-]+)?$' })
         foreach($line in $diagnoses){Write-Host $line}
         throw ('Synthetic attachment QA failed exit '+$child.ExitCode)
