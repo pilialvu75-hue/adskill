@@ -1,0 +1,292 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+namespace AdsKill.Windows;
+
+// Test-only local picker and shell adapters. Real WinForms controls, native
+// MessageBox prompts, case/receipt implementation and clipboard are unchanged.
+// No WebView/provider, login, network, actual Explorer or upload.
+internal static class FixturePicker {
+    internal static string ZipPath="",Parent="";
+    internal static int ZipChoices,FolderChoices;
+}
+internal sealed class OpenFileDialog:IDisposable {
+    public bool CheckFileExists{get;set;} public bool Multiselect{get;set;}
+    public bool ValidateNames{get;set;} public string Filter{get;set;}="";
+    public string FileName=>FixturePicker.ZipPath;
+    public DialogResult ShowDialog(IWin32Window owner) {
+        if(!Filter.Contains("*.zip",StringComparison.Ordinal)||!File.Exists(FileName))return DialogResult.Cancel;
+        FixturePicker.ZipChoices++;return DialogResult.OK;
+    }
+    public void Dispose(){}
+}
+internal sealed class FolderBrowserDialog:IDisposable {
+    public string Description{get;set;}="";public bool ShowNewFolderButton{get;set;}
+    public string SelectedPath=>FixturePicker.Parent;
+    public DialogResult ShowDialog(IWin32Window owner) {
+        if(!Directory.Exists(SelectedPath))return DialogResult.Cancel;
+        FixturePicker.FolderChoices++;return DialogResult.OK;
+    }
+    public void Dispose(){}
+}
+internal static class NexusLocalContextShell {
+    internal static readonly List<string> Paths=[];
+    internal static string RequestOpen(NexusLocalContextArchive.AuditExportReceipt receipt,Func<ProcessStartInfo,Process?> ignored) {
+        NexusLocalContextArchive.VerifyAuditExportReceipt(receipt);
+        Paths.Add(receipt.DirectoryPath);
+        return "Richiesta apertura simulata: nessun Explorer, nessun invio.";
+    }
+}
+
+internal static class NativeDiscussionAttachmentQa {
+    private static void Need(bool condition,string code) {if(!condition)throw new InvalidOperationException(code);}
+    private static string Stage="startup";
+    private static readonly Queue<(string Text,int Id)> Confirmations=new();
+    private const uint WmPaste=0x0302,BmClick=0x00F5,WmClose=0x0010;
+    private delegate bool EnumProc(nint hwnd,nint param);
+    [DllImport("kernel32.dll")]private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]private static extern bool EnumThreadWindows(uint id,EnumProc proc,nint param);
+    [DllImport("user32.dll")]private static extern bool EnumChildWindows(nint hwnd,EnumProc proc,nint param);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]private static extern int GetWindowText(nint hwnd,StringBuilder text,int max);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]private static extern int GetClassName(nint hwnd,StringBuilder text,int max);
+    [DllImport("user32.dll")]private static extern nint GetDlgItem(nint hwnd,int id);
+    [DllImport("user32.dll")]private static extern nint SetActiveWindow(nint hwnd);
+    [DllImport("user32.dll",EntryPoint="SendMessageW")]private static extern nint SendMessage(nint hwnd,uint msg,nint wp,nint lp);
+    [DllImport("user32.dll",EntryPoint="PostMessageW")]private static extern bool PostMessage(nint hwnd,uint msg,nint wp,nint lp);
+    private static string Read(nint hwnd,bool cls=false) {
+        var b=new StringBuilder(16000);
+        if(cls)GetClassName(hwnd,b,b.Capacity);else GetWindowText(hwnd,b,b.Capacity);
+        return b.ToString();
+    }
+    private static nint OwnedPrompt() {
+        nint result=0;
+        EnumThreadWindows(GetCurrentThreadId(),(hwnd,_)=>{
+            if(Read(hwnd,true)=="#32770"&&Read(hwnd)=="AIVEXUS Nexus"){result=hwnd;return false;}
+            return true;
+        },0);
+        return result;
+    }
+    private static void Expect(string fragment,int id=6)=>Confirmations.Enqueue((fragment,id));
+    private static void HandlePrompt() {
+        nint hwnd=OwnedPrompt();
+        if(hwnd==0)return;
+        if(!Confirmations.TryPeek(out var expected))return;
+        var body=new StringBuilder();
+        EnumChildWindows(hwnd,(child,_)=>{body.Append(Read(child));return true;},0);
+        if(!body.ToString().Contains(expected.Text,StringComparison.Ordinal))return;
+        var button=GetDlgItem(hwnd,expected.Id);
+        if(button==0)return;
+        Confirmations.Dequeue();
+        SetActiveWindow(hwnd);
+        PostMessage(button,BmClick,0,0);
+    }
+    private static IEnumerable<Control> All(Control c) {
+        foreach(Control child in c.Controls){yield return child;foreach(var n in All(child))yield return n;}
+    }
+    private static T Find<T>(Control c,Func<T,bool> match) where T:Control=>All(c).OfType<T>().Single(match);
+    private static Button Button(Form f,string name)=>Find<Button>(f,x=>x.Text==name);
+    private static Label Label(Form f,string name)=>Find<Label>(f,x=>x.AccessibleName==name);
+    private static void Click(Form f,string text) {
+        var b=Button(f,text);Need(b.Enabled,"disabled-button");b.PerformClick();
+    }
+    private static async Task Wait(Func<bool> ready,string code) {
+        var timer=Stopwatch.StartNew();
+        while(!ready()) {if(timer.Elapsed>TimeSpan.FromSeconds(15))throw new InvalidOperationException(code);await Task.Delay(50);}
+    }
+    private static void Paste(TextBox field,string text) {
+        field.Clear();Clipboard.SetText(text,TextDataFormat.UnicodeText);
+        Need(Clipboard.GetText(TextDataFormat.UnicodeText)==text,"fixture-clipboard");
+        SendMessage(field.Handle,WmPaste,0,0);Need(field.Text==text,"fixture-paste");
+    }
+    private static string Git(string kind,byte[] data)=>Convert.ToHexString(SHA1.HashData(Encoding.ASCII.GetBytes(kind+" "+data.Length+"\0").Concat(data).ToArray())).ToLowerInvariant();
+    private static string Tree(params(string Mode,string Name,string Hash)[] entries) {
+        using var m=new MemoryStream();
+        foreach(var e in entries){m.Write(Encoding.UTF8.GetBytes(e.Mode+" "+e.Name+"\0"));m.Write(Convert.FromHexString(e.Hash));}
+        return Git("tree",m.ToArray());
+    }
+    private static NexusLocalContextArchive.Identity Fixture(string root) {
+        byte[] a=Encoding.UTF8.GetBytes(new string('a',600000)),b=Encoding.UTF8.GetBytes(new string('b',600000)),icon=[0xff,0];
+        string ah=Git("blob",a),bh=Git("blob",b),ih=Git("blob",icon);
+        var id=new NexusLocalContextArchive.Identity("fixture/review",new string('1',40),
+            Tree(("100644","README.md",ah),("40000","docs",Tree(("100644","note.txt",bh))),("100644","icon.ico",ih)));
+        var receipt=JsonSerializer.SerializeToUtf8Bytes(new {
+            schema=1,repository=id.Repository,commit=id.Commit,tree_sha1=id.TreeSha,
+            metadata_tree_recomputed=true,raw_archive_sha256=new string('a',64),
+            verified_all_tracked_blobs=3,verified_all_tracked_bytes=a.Length+b.Length+icon.Length,
+            selected_for_owner_preview=2,selected_bytes=a.Length+b.Length,upload_authorized=false,external_analysis_demonstrated=false,
+            excluded=new[]{new {path="icon.ico",reason="binary"}},
+            files=new[]{
+                new{path="README.md",mode="100644",blob_sha1=ah,bytes=a.Length,selected=true},
+                new{path="docs/note.txt",mode="100644",blob_sha1=bh,bytes=b.Length,selected=true},
+                new{path="icon.ico",mode="100644",blob_sha1=ih,bytes=icon.Length,selected=false}
+            }});
+        FixturePicker.ZipPath=Path.Combine(root,"synthetic.zip");FixturePicker.Parent=root;
+        using var stream=File.Create(FixturePicker.ZipPath);
+        using var zip=new ZipArchive(stream,ZipArchiveMode.Create);
+        void Add(string name,byte[] data) {
+            var e=zip.CreateEntry(name);e.ExternalAttributes=unchecked((int)(0x8000u<<16));
+            using var output=e.Open();output.Write(data);
+        }
+        Add("receipt.json",receipt);Add("LEGGIMI.txt",Encoding.UTF8.GetBytes("synthetic"));
+        Add("import-folder/README.md",a);Add("import-folder/docs/note.txt",b);
+        return id;
+    }
+    private static NexusSharedAuditSession OpenModal(Form host,NexusLocalContextArchive.Identity id) {
+        Stage="modal-choose";
+        int stage=0;Exception? failure=null;
+        using var driver=new System.Windows.Forms.Timer{Interval=80};
+        driver.Tick+=(_,_)=>{
+            try {
+                var f=Application.OpenForms.Cast<Form>().SingleOrDefault(x=>x.Text=="Nexus · contesto repository offline");
+                if(f is null||OwnedPrompt()!=0)return;
+                if(stage==0) {
+                    stage=1;
+                    Click(f,"Scegli ZIP di revisione");
+                    Find<CheckBox>(f,x=>x.Text.StartsWith("Confermo repository pubblico",StringComparison.Ordinal)).Checked=true;
+                    Click(f,"Verifica archivio e apri anteprima");
+                } else if(stage==1) {
+                    var reviewed=Find<CheckBox>(f,x=>x.Text.StartsWith("Ho esaminato lo ZIP",StringComparison.Ordinal));
+                    if(!reviewed.Enabled)return;
+                    Stage="modal-export";stage=2;
+                    reviewed.Checked=true;
+                    Expect("Creare i TXT completi");Expect("Cartella preparata e verificata",1);
+                    Click(f,"Esporta TXT completi (archivio locale)");
+                } else if(stage==2) {
+                    var box=Find<CheckBox>(f,x=>x.Text.StartsWith("Discussione con tutti i TXT",StringComparison.Ordinal));
+                    if(!box.Enabled||Confirmations.Count!=0)return;
+                    Stage="modal-attach-choice";stage=3;box.Checked=true;Expect("Confermare tutti i TXT");
+                    Click(f,"Usa ZIP per discussione di gruppo");
+                }
+            } catch(Exception ex){failure=ex;driver.Stop();Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="Nexus · contesto repository offline")?.Close();}
+        };
+        driver.Start();
+        var session=NexusLocalContextDialog.Open(host,()=>id,id.Repository,forDiscussion:true);
+        driver.Stop();
+        Need(failure is null&&stage==3&&Confirmations.Count==0&&session?.Attachments is not null,"modal-full-receipt");
+        Need(session!.Attachments!.Receipt.Files.Count==3,"multipart");
+        Console.WriteLine("NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only");
+        return session;
+    }
+    private static async Task Exercise(Form host,NexusLocalContextArchive.Identity id,bool mutate) {
+        var session=OpenModal(host,id);
+        int[] live=[1,2];var group=new NexusGroup();
+        Need(group.Select(live,live)&&live.All(x=>group.ReplaceIntents(x,id.Repository,[NexusGroup.Scope.AuditRead],live)),"simulated-intent");
+        var bindings=live.Select(x=>new NexusSharedAuditRecipient(x,new object(),new object())).ToArray();
+        NexusSharedAuditRecipient? Current(int serial)=>bindings.SingleOrDefault(x=>x.Serial==serial);
+        bool Authority()=>live.All(x=>group.Participants(live).Contains(x)&&group.HasIntent(x,id.Repository,NexusGroup.Scope.AuditRead,live)&&bindings[x-1].Matches(Current(x)));
+        var opened=new List<int>();
+        var request=new NexusDiscussionRequest([new(1,"Reviewer A"),new(2,"Reviewer B")],session,Authority,
+            serial=>{if(!Authority()||!live.Contains(serial))return false;opened.Add(serial);return true;});
+        using var discussion=NexusDiscussionDialog.Create(request,()=>!host.IsDisposed)??throw new InvalidOperationException("modeless-create");
+        discussion.Show(host);
+        var status=Label(discussion,"Stato discussione");
+        var progress=Label(discussion,"Fase e turno discussione");
+        var question=Find<TextBox>(discussion,x=>x.AccessibleName=="Domanda unica del gruppo");
+        var reply=Find<TextBox>(discussion,x=>x.AccessibleName=="Incolla risposta attribuita (max 1536 byte UTF-8)");
+        var preview=Find<TextBox>(discussion,x=>x.AccessibleName=="Anteprima esatta del turno");
+        var history=Find<TextBox>(discussion,x=>x.AccessibleName=="Cronologia attribuita e sintesi (non verificata)");
+        var prepare=Button(discussion,"Prepara prossimo turno");
+        var open=Button(discussion,"Apri TXT e scheda del prossimo revisore");
+        var declare=Button(discussion,"Dichiaro tutti gli allegati nel turno corrente");
+        Stage="modeless-start";Paste(question,"Synthetic audit question");
+        Find<ComboBox>(discussion,x=>x.AccessibleName=="Revisore per la sintesi").SelectedIndex=0;
+        Expect("Avviare una sola discussione");Click(discussion,"Avvia discussione");
+        await Wait(()=>open.Enabled,"start-not-ready");
+        Need(!declare.Enabled&&!prepare.Enabled&&progress.Text.Contains("0/5"),"start-declaration-gate");
+        int pathsBefore=NexusLocalContextShell.Paths.Count;
+        var receipt=session.Attachments!.Receipt;
+        Stage="first-attachment";
+        Expect("Aprire cartella TXT verificata");open.PerformClick();
+        await Wait(()=>declare.Enabled,"folder-not-ready");
+        Need(NexusLocalContextShell.Paths.Count==pathsBefore+1&&NexusLocalContextShell.Paths.Last()==receipt.DirectoryPath&&opened.SequenceEqual(new[]{1})&&!prepare.Enabled,"exact-first-folder-tab");
+        Expect("Dichiari che indice e tutte");declare.PerformClick();
+        await Wait(()=>prepare.Enabled,"declaration-not-ready");
+        Stage="first-preview";prepare.PerformClick();
+        var copy=Button(discussion,"Conferma copia e apri scheda");
+        await Wait(()=>copy.Enabled,"preview-not-ready");
+        string packet=preview.Text;
+        Need(receipt.Files.All(x=>packet.Contains(x.Name)&&packet.Contains(x.Sha256))&&!packet.Contains(receipt.DirectoryPath)&&
+            !packet.Contains(new string('a',100))&&packet.Contains("not externally verified")&&packet.Contains("Turn 1/5"),"first-manifest");
+        Stage="first-copy";Expect("Copiare esattamente il turno");copy.PerformClick();
+        var transfer=Button(discussion,"Dichiaro lotto trasferito");
+        await Wait(()=>transfer.Enabled,"copy-not-ready");
+        Need(Clipboard.GetText(TextDataFormat.UnicodeText)==packet&&opened.SequenceEqual(new[]{1,1}),"copy-exact-tab");
+        Stage="first-transfer";Expect("Dichiari di aver trasferito");transfer.PerformClick();
+        var import=Button(discussion,"Importa risposta attribuita");
+        await Wait(()=>import.Enabled,"transfer-not-ready");
+        Stage="first-import";Paste(reply,"Synthetic reply, evidence not verified.");
+        Expect("Attribuire questa risposta");import.PerformClick();
+        await Wait(()=>open.Enabled&&progress.Text.Contains("1/5"),"import-not-ready");
+        Need(history.Text.Contains("Synthetic reply")&&!prepare.Enabled&&!declare.Enabled,"next-recipient-fresh-required");
+        Stage="second-attachment";Expect("Aprire cartella TXT verificata");open.PerformClick();
+        await Wait(()=>declare.Enabled,"second-folder-not-ready");
+        Need(opened.SequenceEqual(new[]{1,1,2})&&NexusLocalContextShell.Paths.Count==pathsBefore+2&&!prepare.Enabled,"exact-second-folder-tab");
+        Expect("Dichiari che indice e tutte");declare.PerformClick();
+        await Wait(()=>prepare.Enabled,"second-declaration-not-ready");
+        prepare.PerformClick();await Wait(()=>copy.Enabled,"second-preview-not-ready");
+        Need(preview.Text.Contains("Turn 2/5")&&preview.Text.Contains(session.Attachments.Manifest)&&!preview.Text.Contains("Synthetic reply"),"second-independent-manifest");
+        Console.WriteLine("NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs");
+        Stage=mutate?"receipt-change":"membership-loss";
+        int opens=opened.Count,folders=NexusLocalContextShell.Paths.Count;
+        string originalClipboard=Clipboard.GetText(TextDataFormat.UnicodeText);
+        if(mutate) {
+            string part=Path.Combine(receipt.DirectoryPath,receipt.Files[2].Name);
+            byte[] data=File.ReadAllBytes(part);data[^1]^=1;File.WriteAllBytes(part,data);
+            Expect("Copiare esattamente il turno");copy.PerformClick();
+        } else group.RevokeIntents(2,id.Repository,live);
+        await Wait(()=>status.Text.Contains("revocata",StringComparison.OrdinalIgnoreCase),"revocation-not-observed");
+        Need(history.Text==""&&preview.Text==""&&!copy.Enabled&&!open.Enabled&&!prepare.Enabled&&
+            opened.Count==opens&&NexusLocalContextShell.Paths.Count==folders&&
+            Clipboard.GetText(TextDataFormat.UnicodeText)==originalClipboard,"revocation-no-advance");
+        Console.WriteLine(mutate?"NEXUS_ATTACHMENT_UI_TAMPER_REVOKED":"NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED");
+        discussion.Close();
+    }
+    [STAThread]
+    private static int Main() {
+        using var identity=WindowsIdentity.GetCurrent();
+        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"||
+            Environment.GetEnvironmentVariable("ADS_DISCUSSION_ATTACHMENT_QA")!="synthetic-local"||
+            !Regex.IsMatch(identity.Name.Split('\\')[^1],@"\AAKTxtQA[a-f0-9]{8}\z")||
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))return 2;
+        ApplicationConfiguration.Initialize();
+        string root=Path.Combine(Path.GetTempPath(),"AdsKillAttachmentQa-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var id=Fixture(root);int result=1;
+        using var host=new Form{Text="Synthetic local discussion attachment QA",Width=500,Height=240};
+        using var native=new System.Windows.Forms.Timer{Interval=60};
+        var watchdog=Stopwatch.StartNew();
+        native.Tick+=(_,_)=>{
+            HandlePrompt();
+            if(watchdog.Elapsed>TimeSpan.FromSeconds(80)) {
+                Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE watchdog-"+Stage);
+                var hwnd=OwnedPrompt();if(hwnd!=0)PostMessage(hwnd,WmClose,0,0);else host.Close();
+            }
+        };
+        host.Shown+=async (_,_)=>{
+            native.Start();
+            try {
+                await Exercise(host,id,true);await Exercise(host,id,false);
+                Need(FixturePicker.ZipChoices==2&&FixturePicker.FolderChoices==2&&Confirmations.Count==0,"fixture-picker-or-confirmation");
+                Console.WriteLine("NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider");
+                result=0;
+            } catch(Exception ex){Console.WriteLine("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+(Regex.IsMatch(ex.Message,@"\A[a-z0-9-]+\z")?ex.Message:ex.GetType().Name));}
+            finally {native.Stop();host.Close();}
+        };
+        try {Application.Run(host);}
+        finally {
+            Clipboard.Clear();
+            string temp=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            string resolved=Path.GetFullPath(root);
+            Need(resolved.StartsWith(temp+"AdsKillAttachmentQa-",StringComparison.OrdinalIgnoreCase),"fixture-cleanup-path");
+            Directory.Delete(resolved,true);
+        }
+        return result;
+    }
+}
