@@ -183,6 +183,26 @@ setTimeout(() => location.href = 'https://example.org/script-target', 6500);
                     return
                 time.sleep(0.05)
             html = "<!doctype html><title>Slow address fixture</title><p>First document complete</p>"
+        elif host == "example.net" and self.path == "/tab-title-resize":
+            html="""<!doctype html><meta charset="utf-8"><title>A</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<p id="result">Fixture title viewport ready</p>
+<a id="change" href="/tab-title-resize">Fixture change document title only</a>
+<script>
+let armed=false,resized=false;
+const result=document.getElementById('result');
+window.addEventListener('resize',()=>{if(armed){resized=true;result.textContent='Fixture title caused viewport resize';}});
+document.getElementById('change').onclick=e=>{
+  e.preventDefault();
+  const width=innerWidth,height=innerHeight;
+  armed=true;
+  document.title='A much longer document title';
+  setTimeout(()=>{
+    result.textContent=(!resized&&innerWidth===width&&innerHeight===height)?
+      'Fixture title changed without viewport resize':'Fixture title caused viewport resize';
+  },1400);
+};
+</script>"""
         elif host == "example.net" and self.path == "/bookmark-stale":
             html = """<!doctype html><title>Fixture stale bookmark</title>
 <style>body{font:24px sans-serif}</style>

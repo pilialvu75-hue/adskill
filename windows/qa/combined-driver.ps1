@@ -49,6 +49,38 @@ public static class SavedSitesSmoke {
     public static bool Enabled(IntPtr h) { return h != IntPtr.Zero && IsWindowEnabled(h); }
     public static string Text(IntPtr h) { return h == IntPtr.Zero ? "" : Caption(h); }
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] private struct Point {public int X,Y;}
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+    public static bool PointerButton(IntPtr browser,IntPtr button,int x,int y) {
+        if(GetForegroundWindow()!=browser||!Enabled(button)||
+           WindowFromPoint(new Point {X=x,Y=y})!=button||!SetCursorPos(x,y))return false;
+        mouse_event(2u,0,0,0,UIntPtr.Zero);
+        mouse_event(4u,0,0,0,UIntPtr.Zero);return true;
+    }
+    public static bool HeaderSiblings(IntPtr tabs,IntPtr plus) {
+        return tabs!=IntPtr.Zero&&plus!=IntPtr.Zero&&GetParent(tabs)==GetParent(plus)&&FitsParent(plus);
+    }
+    public static int VisiblePlusCount(IntPtr window) {
+        int count=0;
+        EnumChildWindows(window,delegate(IntPtr h,IntPtr _) {
+            if(IsWindowVisible(h)){
+                var cls=new StringBuilder(200);GetClassName(h,cls,cls.Capacity);
+                if(cls.ToString().IndexOf("BUTTON",StringComparison.OrdinalIgnoreCase)>=0&&Caption(h)=="+")++count;
+            }return true;
+        },IntPtr.Zero);
+        return count;
+    }
+    public static int TabCount(IntPtr tabs) {
+        UIntPtr result;
+        if(Number(tabs,0x1304,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero)return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static bool WindowSize(IntPtr h,int width,int height) {
+        Rect r;return GetWindowRect(h,out r)&&r.Right-r.Left==width&&r.Bottom-r.Top==height;
+    }
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
@@ -76,13 +108,13 @@ public static class SavedSitesSmoke {
         if(edit==IntPtr.Zero||clear==IntPtr.Zero||star==IntPtr.Zero||plus==IntPtr.Zero) return false;
         var field=GetParent(edit);
         var bar=GetParent(field);
-        if(field!=GetParent(clear)||bar!=GetParent(star)||bar!=GetParent(plus)) return false;
+        if(field!=GetParent(clear)||bar!=GetParent(star)||bar==GetParent(plus)) return false;
         Rect e,c,f,b,s,p;
         if(!GetWindowRect(edit,out e)||!GetWindowRect(clear,out c)||!GetWindowRect(field,out f)||
             !GetWindowRect(bar,out b)||!GetWindowRect(star,out s)||!GetWindowRect(plus,out p)) return false;
         return e.Left>=f.Left && c.Right<=f.Right && e.Right<=c.Left &&
-            e.Right-e.Left>=75 && s.Left>=f.Right && p.Left>s.Left && p.Right<=b.Right &&
-            p.Right-p.Left<=50 && s.Top>=b.Top && c.Top>=f.Top && c.Bottom<=f.Bottom;
+            e.Right-e.Left>=75 && s.Left>=f.Right && s.Right<=b.Right && p.Bottom<=b.Top &&
+            p.Right-p.Left<=50 && s.Top>=b.Top && s.Bottom<=b.Bottom && c.Top>=f.Top && c.Bottom<=f.Bottom;
     }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW")] private static extern IntPtr GetRect(IntPtr h,uint msg,UIntPtr w,ref Rect rect,uint flags,uint ms,out UIntPtr result);
@@ -586,6 +618,110 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (')
     } 'untrusted loopback TLS rejected in normal package'
     Mark 'UNTRUSTED_LOOPBACK_REJECTED'
+    # Use a distinct synthetic browser process after all existing opaque-ID
+    # and saved-page gates. Their original identities and flows are unchanged.
+    Stop-Process -Id $p.Id
+    if(!$p.WaitForExit(6000)){throw 'Baseline browser did not stop before independent tab-strip scenario'}
+    $p=Start-Process -FilePath $exe -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    if(![SavedSitesSmoke]::Resize($browser,560,420)){throw 'Cannot resize independent tab-strip browser'}
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh independent native browser ready'
+    $plus=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','+')} 'independent new-tab button'
+    # Actual native UIA header items, not an assumed item-width sum. Check
+    # every visible tab, one real sibling button and a positive small gap
+    # after the rightmost tab. Header placement must not cover the address.
+    $strip=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native tab strip'
+    function Expect-TabStrip([int]$count,[int]$width,[int]$height) {
+        $null=Wait-Until {
+            try {
+                if([SavedSitesSmoke]::TabCount($strip) -ne $count -or
+                   ![SavedSitesSmoke]::WindowSize($browser,$width,$height) -or
+                   [SavedSitesSmoke]::VisiblePlusCount($browser) -ne 1 -or
+                   ![SavedSitesSmoke]::HeaderSiblings($strip,$plus)){return $false}
+                $tabNode=[Windows.Automation.AutomationElement]::FromHandle($strip)
+                $condition=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+                $items=@($tabNode.FindAll([Windows.Automation.TreeScope]::Children,$condition))
+                if($items.Count -ne $count){return $false}
+                $bounds=@()
+                foreach($item in $items){
+                    if($item.Current.IsOffscreen -or $item.Current.BoundingRectangle.IsEmpty -or
+                       [string]::IsNullOrWhiteSpace($item.Current.Name)){return $false}
+                    $bounds+=,$item.Current.BoundingRectangle
+                }
+                $last=$bounds|Sort-Object Right -Descending|Select-Object -First 1
+                $first=$bounds|Sort-Object Left|Select-Object -First 1
+                $node=[Windows.Automation.AutomationElement]::FromHandle($plus)
+                $button=$node.Current.BoundingRectangle
+                $stripBounds=$tabNode.Current.BoundingRectangle
+                $gap=$button.Left-$last.Right
+                if($node.Current.Name -cne 'Nuova scheda' -or $node.Current.IsOffscreen -or $button.IsEmpty -or
+                   $node.Current.IsEnabled -ne ($count -lt 8) -or
+                   ($count -lt 8 -and !$node.Current.IsKeyboardFocusable) -or
+                   $first.Left -lt ($stripBounds.Left-2) -or $button.Right -gt $stripBounds.Right -or
+                   $gap -lt 0 -or $gap -gt [Math]::Max(8,$button.Width/2) -or
+                   $button.Top -lt ($last.Top-3) -or $button.Bottom -gt ($last.Bottom+3)){return $false}
+                $currentEdit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+                if($currentEdit -eq [IntPtr]::Zero){return $false}
+                $editRect=[Windows.Automation.AutomationElement]::FromHandle($currentEdit).Current.BoundingRectangle
+                if($button.Bottom -gt $editRect.Top){return $false}
+                $script:stripReceipt=('NATIVE_TAB_STRIP_GEOMETRY tabs='+$count+' window='+$width+'x'+$height+
+                    ' gap='+[int]$gap+' plus='+[int]$button.Width+'x'+[int]$button.Height)
+                return $true
+            } catch [Windows.Automation.ElementNotAvailableException]{return $false}
+        } ('exact native + after '+$count+' tabs at '+$width+'x'+$height)
+        Mark $script:stripReceipt
+    }
+    Expect-TabStrip 1 560 420
+    if(![SavedSitesSmoke]::Resize($browser,827,594)){throw 'Cannot resize to current ASUS-like window'}
+    Expect-TabStrip 1 827 594
+    $plusNode=[Windows.Automation.AutomationElement]::FromHandle($plus)
+    $null=Wait-Until {
+        try {$plusNode.SetFocus();$focused=[Windows.Automation.AutomationElement]::FocusedElement
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $plus)
+        }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+    } 'actual native + keyboard focus before pointer click'
+    $plusRect=[Windows.Automation.AutomationElement]::FromHandle($plus).Current.BoundingRectangle
+    if(![SavedSitesSmoke]::PointerButton($browser,$plus,[int]($plusRect.X+$plusRect.Width/2),[int]($plusRect.Y+$plusRect.Height/2))){
+        throw 'Physical header + does not hit its actual native button'
+    }
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 2 -and [SavedSitesSmoke]::TabIndex($strip) -eq 1} 'physical header + opened and selected second tab'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'second native tab ready'
+    Expect-TabStrip 2 827 594
+    Mark 'NATIVE_TAB_STRIP_PLUS_PHYSICAL_OPEN_ADJACENT'
+    for($count=3;$count -le 8;$count++){
+        Invoke-Ui $browser '+'
+        $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq $count -and [SavedSitesSmoke]::TabIndex($strip) -eq ($count-1)} 'next native tab selected'
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'new native tab ready'
+    }
+    Expect-TabStrip 8 827 594
+    if(![SavedSitesSmoke]::Resize($browser,560,420)){throw 'Cannot resize max native tab strip to minimum'}
+    Expect-TabStrip 8 560 420
+    $homeForKeys=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','Home')} 'native keyboard focus target'
+    $homeNode=[Windows.Automation.AutomationElement]::FromHandle($homeForKeys)
+    $null=Wait-Until {
+        try {$homeNode.SetFocus();$focused=[Windows.Automation.AutomationElement]::FocusedElement
+            return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $homeForKeys)
+        }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+    } 'confirmed browser keyboard focus'
+    [System.Windows.Forms.SendKeys]::SendWait('^t')
+    Expect-TabStrip 8 560 420
+    [System.Windows.Forms.SendKeys]::SendWait('^w')
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 7 -and [SavedSitesSmoke]::TabIndex($strip) -eq 6} 'Ctrl+W at limit selects preceding tab'
+    Expect-TabStrip 7 560 420
+    Mark 'NATIVE_TAB_STRIP_MAX8_RESIZE_KEYBOARD_LIMIT_CLOSE'
+    for($count=6;$count -ge 1;$count--){
+        Invoke-Ui $browser 'Chiudi scheda'
+        $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq $count -and [SavedSitesSmoke]::TabIndex($strip) -eq ($count-1)} 'closing exact selected native tab'
+    }
+    Expect-TabStrip 1 560 420
+    Mark 'NATIVE_TAB_STRIP_SINGLE_RESTORED_AFTER_CLOSE'
+    # Existing address and later Nexus tests continue with original blank tab.
+    $edit=Wait-Until {[SavedSitesSmoke]::Child($browser,'EDIT','')} 'restored original address'
+    $clear=Named-Control $browser 'Cancella indirizzo'
+    $star=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','☆')} 'restored original empty star'
+    $null=Wait-Until {[SavedSitesSmoke]::AddressLayout($edit,$clear,$star,$plus)} 'restored address chrome'
+
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
     throw

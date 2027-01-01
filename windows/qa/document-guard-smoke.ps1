@@ -126,6 +126,7 @@ try {
         $hits -cnotcontains 'APPROVED /slow-address' -or
         $hits -ccontains 'SLOW_RELEASE_TIMEOUT' -or
         @($hits | Where-Object { $_ -ceq 'APPROVED /typed-next' }).Count -ne 1 -or
+        @($hits | Where-Object { $_ -ceq 'APPROVED /tab-title-resize' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'APPROVED /spa-start' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -ceq 'APPROVED /spa-draft' }).Count -ne 1 -or
         @($hits | Where-Object { $_ -clike 'SPA_UNEXPECTED_DOCUMENT *' }).Count -ne 0 -or
@@ -179,7 +180,7 @@ try {
         $hits -ccontains 'DEST /partial-frame') {
         throw 'Unexpected partial document or blocked child wire receipts'
     }
-    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
+    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','NATIVE_TITLE_CHANGE_NO_VIEWPORT_RESIZE_PLUS_STABLE','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
         if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
     }
     if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}

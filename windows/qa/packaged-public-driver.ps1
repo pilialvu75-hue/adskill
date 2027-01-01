@@ -311,9 +311,11 @@ Add-Type -TypeDefinition $native
     function Check-NativeChromeGeometry([IntPtr]$edit,[IntPtr]$clear,[IntPtr]$star,[IntPtr]$plus,[string]$stage) {
         $field=[SavedSitesSmoke]::Parent($edit)
         $bar=[SavedSitesSmoke]::Parent($field)
-        if(!$field -or !$bar -or [SavedSitesSmoke]::Parent($clear) -ne $field -or
-           [SavedSitesSmoke]::Parent($star) -ne $bar -or [SavedSitesSmoke]::Parent($plus) -ne $bar){
-            throw 'Address/clear/star/+ native chrome hierarchy changed'
+        $tabs=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native tab strip'
+        $tabHostHwnd=[SavedSitesSmoke]::Parent($tabs)
+        if(!$field -or !$bar -or !$tabHostHwnd -or [SavedSitesSmoke]::Parent($clear) -ne $field -or
+           [SavedSitesSmoke]::Parent($star) -ne $bar -or [SavedSitesSmoke]::Parent($plus) -ne $tabHostHwnd -or $bar -eq $tabHostHwnd){
+            throw 'Address/clear/star chrome or new header + native hierarchy changed'
         }
         $oldDpi=[SavedSitesSmoke]::DpiEnter()
         try {
@@ -323,13 +325,14 @@ Add-Type -TypeDefinition $native
             $c=[SavedSitesSmoke]::ClientPixels($clear)
             $s=[SavedSitesSmoke]::ClientPixels($star)
             $pRect=[SavedSitesSmoke]::ClientPixels($plus)
+            $h=[SavedSitesSmoke]::ClientPixels($tabHostHwnd)
             Mark ('NATIVE_CHROME_CLIENT_GEOMETRY '+$stage+' row='+$b.Width+'x'+$b.Height+
                 ' field='+$f.Width+'x'+$f.Height+' edit='+$e.Width+'x'+$e.Height+
                 ' clear='+$c.Width+'x'+$c.Height+' star='+$s.Width+'x'+$s.Height+
                 ' plus='+$pRect.Width+'x'+$pRect.Height)
             if(!$b.Contains($f) -or !$f.Contains($e) -or !$f.Contains($c) -or
-                !$b.Contains($s) -or !$b.Contains($pRect) -or $e.Right -gt $c.Left -or
-                $e.Width -lt 75 -or $f.Right -gt $s.Left -or $s.Right -gt $pRect.Left){
+                !$b.Contains($s) -or !$h.Contains($pRect) -or $e.Right -gt $c.Left -or
+                $e.Width -lt 75 -or $f.Right -gt $s.Left -or $pRect.Bottom -gt $b.Top){
                 throw ('Actual native chrome is clipped or overlaps at '+$stage)
             }
         }finally{[SavedSitesSmoke]::DpiLeave($oldDpi)}
