@@ -83,6 +83,9 @@ internal static class NativeDiscussionAttachmentQa {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]private static extern int GetWindowText(nint hwnd,StringBuilder text,int max);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]private static extern int GetClassName(nint hwnd,StringBuilder text,int max);
     [DllImport("user32.dll")]private static extern nint GetDlgItem(nint hwnd,int id);
+    [DllImport("user32.dll")]private static extern int GetDlgCtrlID(nint hwnd);
+    [DllImport("user32.dll")]private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")]private static extern bool IsWindowEnabled(nint hwnd);
     [DllImport("user32.dll")]private static extern nint SetActiveWindow(nint hwnd);
     [DllImport("user32.dll")]private static extern nint GetActiveWindow();
     [DllImport("user32.dll")]private static extern bool IsWindow(nint hwnd);
@@ -139,6 +142,34 @@ internal static class NativeDiscussionAttachmentQa {
             if(!body.ToString().Contains(expected.Text,StringComparison.Ordinal)){Trace(expected.Kind+"-text-mismatch");return;}
             Trace(expected.Kind+"-matched");
             var button=GetDlgItem(hwnd,expected.Id);
+            if(button==0&&expected.Kind==PromptKind.ExportAcknowledgement) {
+                // Runner evidence: genuine export finished; the exact informational
+                // MessageBox matched but had no direct child IDOK. Only this known
+                // confirmation may use a unique visible/enabled native OK button.
+                int count=0,bodyMatches=0; nint candidate=0;
+                string prefix="Cartella preparata e verificata:\n"+
+                    Path.Combine(FixturePicker.Parent,"Nexus-TXT-review-"+new string('1',12)+"-");
+                const string suffix="\n\nNon è stato inviato nulla.";
+                EnumChildWindows(hwnd,(child,_)=>{
+                    string label=Read(child),cls=Read(child,true);
+                    string message=label.Replace("\r\n","\n",StringComparison.Ordinal);
+                    if(message.StartsWith(prefix,StringComparison.Ordinal)&&message.EndsWith(suffix,StringComparison.Ordinal)&&
+                        message.Length==prefix.Length+32+suffix.Length&&
+                        Regex.IsMatch(message.Substring(prefix.Length,32),@"\A[a-f0-9]{32}\z"))bodyMatches++;
+                    if(cls.Equals("Button",StringComparison.OrdinalIgnoreCase)&&
+                        IsWindowVisible(child)&&IsWindowEnabled(child)&&label=="OK") {
+                        count++;candidate=child;
+                    }
+                    return true;
+                },0);
+                Trace(expected.Kind+(bodyMatches==1?"-fallback-exact-body":"-fallback-body-mismatch"));
+                Trace(expected.Kind+(count==0?"-fallback-zero":count==1?"-fallback-one-Button":"-fallback-many"));
+                if(count==1&&bodyMatches==1) {
+                    int id=GetDlgCtrlID(candidate);
+                    Trace(expected.Kind+(id==1?"-fallback-idok":id==0?"-fallback-idzero":"-fallback-idother"));
+                    button=candidate;
+                }
+            }
             if(button==0){Trace(expected.Kind+"-no-button");return;}
             Trace(expected.Kind+"-button-found");
             // Exactly one attempt for this expected native prompt.
