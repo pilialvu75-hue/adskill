@@ -199,17 +199,11 @@ internal sealed class BrowserForm : Form
             CurrentNexusInventorySource,CurrentSharedAuditRecipient);
         dialog.ShowDialog(this);
         if(dialog.RequestedSharedAuditCase is {} session) {
-            var auditWindow=NexusSharedAuditDialog.Create(session,()=>!IsDisposed&&!Disposing);
-            if(auditWindow is null) {
-                MessageBox.Show(this,"Il contesto locale non è più autorizzato. Verifica nuovamente lo ZIP.");
-                return;
-            }
-            _nexusSharedAudit=auditWindow;
-            auditWindow.Disposed+=(_,_)=>{if(ReferenceEquals(_nexusSharedAudit,auditWindow))_nexusSharedAudit=null;};
-            try {auditWindow.Show(this);}
-            catch {
-                auditWindow.Dispose();MessageBox.Show(this,"Impossibile aprire il caso locale. Nessun dato è stato trasferito.");
-            }
+            ShowModelessNexus(NexusSharedAuditDialog.Create(session,()=>!IsDisposed&&!Disposing));
+            return;
+        }
+        if(dialog.RequestedDiscussion is {} discussion) {
+            ShowModelessNexus(NexusDiscussionDialog.Create(discussion,()=>!IsDisposed&&!Disposing));
             return;
         }
         // A public file must never use the authenticated normal profile.
@@ -224,6 +218,19 @@ internal sealed class BrowserForm : Form
                 return;
             }
             AddTab(publicFile:request);
+        }
+    }
+
+    private void ShowModelessNexus(Form? auditWindow) {
+        if(auditWindow is null) {
+            MessageBox.Show(this,"Il gruppo o il contesto locale non è più autorizzato. Riapri Nexus e verifica.");
+            return;
+        }
+        _nexusSharedAudit=auditWindow;
+        auditWindow.Disposed+=(_,_)=>{if(ReferenceEquals(_nexusSharedAudit,auditWindow))_nexusSharedAudit=null;};
+        try {auditWindow.Show(this);}
+        catch {
+            auditWindow.Dispose();MessageBox.Show(this,"Impossibile aprire il caso locale. Nessun dato è stato trasferito.");
         }
     }
 
