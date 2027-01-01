@@ -15,10 +15,11 @@ class Node {
     this.style=new Style();this.css={position:'fixed',display:'block',visibility:'visible',opacity:'1',...css};
     this.rect=rect;this.children=[];this.parentElement=null;this.textContent='';
   }
+  get classList(){return {contains:k=>(this.attrs.class||'').split(/\s+/).includes(k)};}
   get attributes(){return Object.entries(this.attrs).map(([name,value])=>({name,value}));}
   get childNodes(){return [...this.children,...(this.textContent?[{nodeType:3,textContent:this.textContent}]:[])];}
   contains(n){return n===this||this.children.some(c=>c.contains(n));}
-  get isConnected(){return this.tagName==='BODY'||this.tagName==='HEAD'||!!this.parentElement?.isConnected;}
+  get isConnected(){return this.tagName==='BODY'||this.tagName==='HEAD'||!!this.parentElement?.isConnected||!!this._shadowHost?.isConnected;}
   append(n){n.parentElement=this;this.children.push(n);}
   remove(){if(!this.parentElement)return;this.parentElement.children=this.parentElement.children.filter(n=>n!==this);this.parentElement=null;}
   getAttribute(k){return this.attrs[k]??null;}
@@ -344,3 +345,75 @@ for(const alter of [
  assert.equal(f.act('hide',manualRule).status,'changed');assert.equal(w.box.getClientRects().length,1);
 }
 console.log('PASS: explicit pick hit on verified vendor anchor, inert typography/close SVG only, legacy nonmigration, cancel/undo/recall, wrong point and protected/unknown/mutation/geometry refusal.');
+
+const shadowRule={...rule,kind:'adskeeper-shadow'};
+const mockRect=(left,top,width,height)=>({left,top,width,height,right:left+width,bottom:top+height});
+function shadowShape(f){
+ const above=new Node('DIV',{}, {position:'relative'}),outer=new Node('DIV',{}, {position:'fixed'},mockRect(200,200,340,270));
+ const inner=new Node('DIV',{}, {position:'relative'});f.body.append(above);above.append(outer);outer.append(inner);
+ const close=new Node('BUTTON',{type:'button','aria-label':'Close',onclick:"this.parentNode.parentNode.style.display='none'"},{position:'absolute'},mockRect(510,204,25,25));
+ close.textContent='×';inner.append(close);
+ const meta=(tag,attrs,text='')=>{const n=new Node(tag,attrs,{display:'none'});n.textContent=text;n.style.setProperty('display','none','');return n;};
+ const loader=meta('SCRIPT',{src:'https://jsc.adskeeper.com/site/123456.js',async:''});
+ inner.append(loader);
+ const markerNode=f.ad('868490',{'data-uid':'ab123'}, {position:'static'},inner);
+ const init=meta('SCRIPT',{},'(function(w,q){w[q]=w[q]||[];w[q].push(["_mgc.load"])})(window,"_mgq");');
+ inner.append(init);
+ const root={mode:'open',host:markerNode,children:[],get childNodes(){return this.children;},contains(n){return this.children.some(c=>c.contains(n));},
+   elementFromPoint(x,y){return anchors.find(a=>x>=a.rect.left&&x<=a.rect.right&&y>=a.rect.top&&y<=a.rect.bottom)||null;}};
+ markerNode.shadowRoot=root;
+ const container=new Node('DIV',{id:'mgw868490_ab123'}, {},mockRect(210,230,320,230));container._shadowHost=markerNode;root.children.push(container);
+ const styles=['main_','ssp_doubleclick_','new-mvideo-styles_'].map(prefix=>meta('STYLE',{id:prefix+'ab123',class:'Adskeeper868490',type:'text/css'}));
+ for(const st of styles)container.append(st);
+ const contents=new Node('DIV'),group=new Node('DIV',{class:'mgbox','data-template-type':'container'}),header=new Node('DIV',{class:'mgheader','data-template-type':'header'}, {},mockRect(210,230,320,0)),teaser=new Node('DIV',{class:'mgline teaser','data-widget':'868490'}),card=new Node('DIV',{class:'image-with-text'}),image=new Node('DIV',{class:'mcimg'}),text=new Node('DIV',{class:'text-elements'});
+ container.append(contents);contents.append(group);group.append(header);group.append(teaser);teaser.append(card);card.append(image);card.append(text);
+ const anchors=[new Node('A',{href:'https://clck.adskeeper.com/ad?PRIVATE'}, {},mockRect(210,230,320,150)),new Node('A',{href:'https://clck.adskeeper.com/title'}, {},mockRect(210,380,320,30)),new Node('A',{href:'https://clck.adskeeper.com/credit'}, {},mockRect(210,410,80,20))];
+ image.append(anchors[0]);text.append(anchors[1]);text.append(anchors[2]);anchors[1].textContent='Synthetic title';anchors[2].textContent='Synthetic credit';
+ const remote=meta('SCRIPT',{src:'https://cm.adskeeper.com/1.js?cbuster=123',type:'text/javascript',charset:'utf-8',async:''});container.append(remote);
+ f.context.pickHit=markerNode;
+ return {above,outer,inner,close,loader,markerNode,init,root,container,styles,contents,group,header,teaser,card,image,text,anchors,remote};
+}
+const shadowPoint={x:.25,y:.42};
+{
+ const f=manualFixture(),w=shadowShape(f);
+ assert.equal(f.act('preview').status,'none');
+ const d=f.act('diagnose');assert.equal(d.rows[0].wrapper,'tag');assert.equal(d.rows[0].manualWrapper,'tag');assert.equal(d.rows[0].shadowWrapper,'shape_ok');
+ assert.ok(!JSON.stringify(d).includes('ab123')&&!JSON.stringify(d).includes('PRIVATE')&&!JSON.stringify(d).includes('clck.'));
+ assert.equal(f.act('recall',manualRule).status,'none');
+ assert.equal(f.act('recall',wrapRule).status,'none');
+ assert.deepEqual(f.act('pick',shadowPoint),{status:'preview',rule:shadowRule});
+ f.act('cancel');assert.equal(w.outer.getClientRects().length,1);
+ assert.equal(f.act('pick',shadowPoint).status,'preview');
+ assert.equal(f.act('hide',shadowRule).status,'hidden');f.act('undo');assert.equal(w.outer.getClientRects().length,1);
+ assert.equal(f.act('recall',shadowRule).status,'hidden');w.header.append(new Node('FORM'));f.context.tick();
+ assert.equal(w.outer.getClientRects().length,1,'restore on new protected shadow mutation');
+}
+for(const alter of [
+ (f,w)=>{w.markerNode.shadowRoot=null;}, // closed/no root
+ (f,w)=>{w.anchors[0].append(new Node('IFRAME'));},
+ (f,w)=>{w.anchors[0].append(new Node('DIV',{}, {},mockRect(220,240,40,40)));}, // visible opaque nested closed-host-shaped leaf
+ (f,w)=>{const nested=new Node('DIV');nested.shadowRoot={mode:'open'};w.anchors[0].append(nested);},
+ (f,w)=>{w.close.attrs.onclick="this.parentNode.parentNode.style.display='none';location.href='x'";},
+ (f,w)=>{w.close.attrs.onclick="this.parentNode.style.display='none'";},
+ (f,w)=>{w.init.textContent='bad()';},
+ (f,w)=>{w.remote.attrs.src='https://cm.adskeeper.com/other.js?cbuster=123';},
+ (f,w)=>{w.styles[0].attrs.type='application/javascript';},
+ (f,w)=>{w.inner.append(new Node('SCRIPT'));},
+ (f,w)=>{w.text.append(new Node('A',{href:'https://ordinary.example/'}));},
+ (f,w)=>{for(let i=0;i<4;i++)w.text.append(new Node('A',{href:'https://clck.adskeeper.com/extra'}));},
+ (f,w)=>{w.outer.rect=mockRect(-10,200,340,270);},
+ (f,w)=>{f.context.pickHit=w.close;},
+ (f,w)=>{const hidden=new Node('DIV',{role:'alert'});w.header.append(hidden);},
+ (f,w)=>{w.markerNode.attrs['data-uid']='unknown-uid';},
+ (f,w)=>{w.anchors[0].attrs.onclick='bad';}
+]){
+ const f=manualFixture(),w=shadowShape(f);alter(f,w);
+ assert.ok(['none','ambiguous'].includes(f.act('pick',shadowPoint).status));
+ assert.equal(w.outer.getClientRects().length,1);
+}
+{
+ const f=manualFixture(),w=shadowShape(f);assert.equal(f.act('pick',shadowPoint).status,'preview');
+ w.anchors[0].attrs.href='https://ordinary.example/';
+ assert.equal(f.act('hide',shadowRule).status,'changed');assert.equal(w.outer.getClientRects().length,1);
+}
+console.log('PASS: observed open author shadow vendor bootstrap/metadata and direct-only Close proof; exact manual hit/cancel/recall/Undo; reject closed/nested/frame/opaque/active mismatch, protected change and geometry drift.');

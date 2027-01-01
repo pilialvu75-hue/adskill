@@ -45,6 +45,14 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class SavedSitesSmoke {
+    [DllImport("kernel32.dll",EntryPoint="MoveFileExW",CharSet=CharSet.Unicode,SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileEx(string from,string to,uint flags);
+    public static int ProbeAtomicReplace(string from,string to) {
+        // Same native flags used by .NET File.Move(overwrite:true);
+        // paths are disposable fixture-only files in the same directory.
+        return MoveFileEx(from,to,3)?0:Marshal.GetLastWin32Error();
+    }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
@@ -1763,9 +1771,68 @@ Add-Type -TypeDefinition $native
         if($exactRows.Count -ne 1){return $null}
         return $exactRows[0]
     }
+    # Exact fixture observation after native UI completion only. Explicit
+    # sharing is additional safety, not a promise that Windows replacement
+    # succeeds while a target is open (see deterministic Store proof).
+    function Read-ProgressJson {
+        $stream=[IO.File]::Open($points,[IO.FileMode]::Open,[IO.FileAccess]::Read,
+            ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+        try {
+            if($stream.Length -gt 65536){throw 'Progress fixture exceeds expected bound'}
+            $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$false,4096,$true)
+            try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
+        } finally {$stream.Dispose()}
+    }
     function Reading-Entry([string]$original) {
         if(!(Test-Path $points)){return $null}
-        return (Reading-EntryFromJson (Get-Content $points -Raw) $original)
+        return (Reading-EntryFromJson (Read-ProgressJson) $original)
+    }
+    # Reproduce the actual PowerShell filesystem content-reader behavior
+    # without touching product files or timing a polling race. GetReader
+    # returns the provider used by Get-Content and holds it until Close.
+    # The fixture root is intentionally non-writable for new files by
+    # the standard account. Use its already established synthetic Temp.
+    $moveProbe=Join-Path $env:TEMP ('AdsKillMoveProbe-'+[Guid]::NewGuid().ToString('N'))
+    if(!$moveProbe.StartsWith(($profile+'\'),[StringComparison]::OrdinalIgnoreCase) -or
+       (Test-Path -LiteralPath $moveProbe)){throw 'Unexpected synthetic probe directory'}
+    [IO.Directory]::CreateDirectory($moveProbe) | Out-Null
+    $moveOld=Join-Path $moveProbe 'old.txt'
+    $moveNew=Join-Path $moveProbe 'new.txt'
+    try {
+        [IO.File]::WriteAllText($moveOld,'old')
+        [IO.File]::WriteAllText($moveNew,'new')
+        $providerReaders=$ExecutionContext.SessionState.InvokeProvider.Content.GetReader($moveOld)
+        if($providerReaders -is [System.Management.Automation.Provider.IContentReader]){$providerReader=$providerReaders}
+        else {
+            if($providerReaders.Count -ne 1){throw 'Expected one native PowerShell content reader'}
+            $providerReader=$providerReaders[0]
+        }
+        try {
+            $line=$providerReader.Read(1)
+            if($line -is [string]){$lineCount=1;$lineValue=$line}
+            else{$lineCount=$line.Count;$lineValue=[string]$line[0]}
+            if($lineCount -ne 1 -or $lineValue -cne 'old'){throw 'Actual content reader did not read synthetic old file'}
+            $moveCode=[SavedSitesSmoke]::ProbeAtomicReplace($moveNew,$moveOld)
+        } finally {$providerReader.Close();$providerReader.Dispose()}
+        Mark ('READING_POWERSHELL_PROVIDER_MOVE_CODE '+$moveCode)
+        if($moveCode -notin @(5,32) -or [IO.File]::ReadAllText($moveOld) -cne 'old' -or
+           [IO.File]::ReadAllText($moveNew) -cne 'new'){
+            throw 'Actual PowerShell reader did not reproduce held-target atomic refusal'
+        }
+        if([SavedSitesSmoke]::ProbeAtomicReplace($moveNew,$moveOld) -ne 0 -or
+           [IO.File]::ReadAllText($moveOld) -cne 'new' -or (Test-Path $moveNew)){
+            throw 'Atomic replacement after PowerShell content reader close did not succeed exactly'
+        }
+        Mark 'READING_POWERSHELL_PROVIDER_HELD_READER_REFUSAL_AND_CLOSED_SUCCESS'
+    } finally {
+        Remove-Item -LiteralPath $moveOld,$moveNew -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $moveProbe -Force
+    }
+    function Wait-GrantUI([IntPtr]$editor) {
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($editor,'BUTTON','Disattiva avanzamento'))} 'native grant UI committed'
+    }
+    function Wait-ReaderStar {
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))} 'native reading completion star'
     }
     function Reading-Last([string]$original) {
         $entry=Reading-Entry $original
@@ -1791,7 +1858,8 @@ Add-Type -TypeDefinition $native
         throw 'Exact scalar two-record reading parser failed'
     }
     Mark 'READING_JSON_TWO_RECORDS_SCALAR_EXACT'
-    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
+    Wait-GrantUI $fav
+    if((Reading-Last $ch954) -cne $ch954){throw 'Explicit original progress identity missing after committed grant UI'}
     if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'retained current reader lease'
     Hit-Link 'Fixture frammento di lettura'
@@ -1805,10 +1873,8 @@ Add-Type -TypeDefinition $native
     if((Reading-Last $ch954) -cne $ch954){throw 'Fragment pushState advanced reading'}
     Hit-Link 'Fixture capitolo successivo'
     Expect-Document $ch955 'actual deliberate next chapter fully committed'
-    $null=Wait-Until {
-        (Reading-Last $ch954) -ceq $ch955 -and
-        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))
-    } 'reading point advanced and original star resolves'
+    Wait-ReaderStar
+    if((Reading-Last $ch954) -cne $ch955){throw 'Reading point did not advance after committed native star'}
     if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
        (Get-Content $favoritesFile) -ccontains $ch955) {throw 'Original bookmark was rewritten'}
     Mark 'READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED'
@@ -1892,9 +1958,11 @@ Add-Type -TypeDefinition $native
     if(![SavedSitesSmoke]::DefaultsNo($resetConfirm) -or ![SavedSitesSmoke]::Choose($resetConfirm,6)){
         throw 'Reader reset explicit default-No confirmation failed'
     }
-    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit reset returned point to original'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Avanzamento lettura') -eq [IntPtr]::Zero} 'reader reset confirmation closed'
     Invoke-Ui $fav 'Riprendi lettura'
     Expect-Document $ch954 'reset resume reopens original 954'
+    Wait-ReaderStar
+    if((Reading-Last $ch954) -cne $ch954){throw 'Explicit reset did not return point to original after resume'}
     if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
        (Get-Content $favoritesFile) -ccontains $ch955){throw 'Reset rewrote original bookmark'}
     Mark 'READING_RESET_RESUME_ORIGINAL_954'
@@ -1956,14 +2024,19 @@ Add-Type -TypeDefinition $native
         throw 'SPA reader explicit consent required'
     }
     try {
-        $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'SPA original opted-in'
+        Wait-GrantUI $spaEditor
+        if((Reading-Last $spa954) -cne $spa954){throw 'SPA original not opted-in after committed grant UI'}
     }catch{
-        $rows=if(Test-Path $points){@(ConvertFrom-Json -InputObject (Get-Content $points -Raw))}else{@()}
-        $matched=Reading-Entry $spa954
         $state=if([SavedSitesSmoke]::Child($spaEditor,'STATIC','Il preferito è cambiato. Riapri la stellina.') -ne [IntPtr]::Zero){'Stale'}
           elseif([SavedSitesSmoke]::Child($spaEditor,'STATIC','Operazione locale non riuscita.') -ne [IntPtr]::Zero){'Io'}
           elseif([SavedSitesSmoke]::Child($spaEditor,'BUTTON','Disattiva avanzamento') -ne [IntPtr]::Zero){'Enabled'}
           else{'Other'}
+        $rows=@();$matched=$null
+        if($state -ne 'Other' -and (Test-Path $points)){
+            $snapshot=Read-ProgressJson
+            $rows=@(ConvertFrom-Json -InputObject $snapshot)
+            $matched=Reading-EntryFromJson $snapshot $spa954
+        }
         Mark ('SPA_OPT_IN_DIAG rows='+$rows.Count+' exactRecord='+($null -ne $matched)+
             ' exactLast='+($null -ne $matched -and $matched.Last -ceq $spa954)+' state='+$state)
         throw
@@ -2014,6 +2087,7 @@ Add-Type -TypeDefinition $native
     }
     function Reset-SpaReader {
         $before=Exact-Wire 'SPA_READING_954_WIRE'
+        $oldPoint=Reading-Entry $spa954
         Invoke-Ui $browser '★'
         $dialog=Window 'Preferito'
         Invoke-Ui $dialog 'Azzera avanzamento'
@@ -2021,10 +2095,14 @@ Add-Type -TypeDefinition $native
         if(![SavedSitesSmoke]::DefaultsNo($confirm) -or ![SavedSitesSmoke]::Choose($confirm,6)){
             throw 'SPA reset explicit confirmation failed'
         }
-        $null=Wait-Until {(Reading-Last $spa954) -ceq $spa954} 'reset SPA reading grant revision'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Avanzamento lettura') -eq [IntPtr]::Zero} 'SPA reset confirmation closed'
         Invoke-Ui $dialog 'Riprendi lettura'
         $null=Wait-Until {(Exact-Wire 'SPA_READING_954_WIRE') -eq ($before+1)} 'SPA original fresh full GET after reset'
         Expect-Document $spa954 'SPA original fresh exact resume'
+        Wait-ReaderStar
+        $newPoint=Reading-Entry $spa954
+        if($newPoint.Original -cne $spa954 -or $newPoint.Last -cne $spa954 -or
+           $newPoint.Revision -ceq $oldPoint.Revision){throw 'SPA reset did not update exact grant revision after native resume'}
     }
     function Remember-Button {
         $button=[SavedSitesSmoke]::Child($browser,'BUTTON','Ricorda questo capitolo')
@@ -2049,11 +2127,10 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {Remember-Button} 'inert route offers native owner CTA'
     Mark 'SPA_EXACT_NEXT_PATH_ALONE_NO_WRITE_NO_HTTP'
     Click-Remember
-    $null=Wait-Until {
-        (Exact-Wire 'SPA_READING_955_WIRE') -eq 1 -and
-        (Reading-Last $spa954) -ceq $spa955
-    } 'physical native CTA starts one exact full GET and advances'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 1} 'physical native CTA starts one exact full GET'
     Expect-Document $spa955 'SPA full target document verified'
+    Wait-ReaderStar
+    if((Reading-Last $spa954) -cne $spa955){throw 'Physical native CTA did not advance after full document completion'}
     No-Remember
     Spa-Diagnostic 'nessun rifiuto' @('SameDocumentPathCandidate','OwnerVerificationRequested','NextBegin','MatchingGet','Content','Dom','Advanced')
     if((Get-Content $favoritesFile) -cnotcontains $spa954 -or
@@ -2063,13 +2140,16 @@ Add-Type -TypeDefinition $native
     Hit-Link 'Fixture SPA timer request'
     $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 2} 'timer attempted actual same-target GET'
     Expect-Document $spa955 'timer navigation reached full document'
+    Wait-ReaderStar
     if((Reading-Last $spa954) -cne $spa954){throw 'Timer full target incorrectly advanced candidate'}
     $null=Wait-Until {Remember-Button} 'timer proof remains inert with explicit CTA'
     Spa-Diagnostic 'nessun rifiuto' @('SameDocumentPathCandidate','CandidateFullAwaitingOwner')
     Mark 'SPA_TIMER_FULL_GET_NO_WRITE'
     Click-Remember
-    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 3 -and (Reading-Last $spa954) -ceq $spa955} 'owner CTA after timer document only advances fresh reload'
+    $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 3} 'owner CTA after timer document fresh reload'
     Expect-Document $spa955 'owner verified timer destination'
+    Wait-ReaderStar
+    if((Reading-Last $spa954) -cne $spa955){throw 'Owner CTA after timer did not advance on completed native document'}
     No-Remember
     Mark 'SPA_TIMER_THEN_EXPLICIT_CTA_ONE_GET_ADVANCE'
     Reset-SpaReader
@@ -2077,6 +2157,7 @@ Add-Type -TypeDefinition $native
     Hit-Link 'Fixture deliberate full same-target GET'
     $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 4} 'ordinary subsequent same-target full GET'
     Expect-Document $spa955 'real page click full document rendered'
+    Wait-ReaderStar
     if((Reading-Last $spa954) -cne $spa954){throw 'Ordinary page gesture incorrectly advanced fallback'}
     $null=Wait-Until {Remember-Button} 'page click proof remains inert'
     Spa-Diagnostic 'nessun rifiuto' @('SameDocumentPathCandidate','CandidateFullAwaitingOwner')
@@ -2092,11 +2173,59 @@ Add-Type -TypeDefinition $native
     Hit-Link 'Fixture deliberate full same-target GET'
     $null=Wait-Until {(Exact-Wire 'SPA_READING_955_WIRE') -eq 5} 'changed route subsequent full document'
     Expect-Document $spa955 'changed route later actual document loads normally'
+    Wait-ReaderStar
     if((Reading-Last $spa954) -cne $spa954){throw 'Changed SPA query retained candidate authority'}
     No-Remember
     Spa-Diagnostic 'SameDocumentPath' @('SameDocumentPathCandidate')
     Mark 'SPA_CHANGED_QUERY_CANDIDATE_FULL_GET_NO_WRITE'
+    # Previous reading lease is revoked and the old CTA absent. A successful
+    # native ordinary document can still offer an explicit local address mark
+    # through the existing star; opening or declining must not write or reload.
+    $beforeManual=Reading-Entry $spa954
+    $beforeManualWire=Exact-Wire 'SPA_READING_955_WIRE'
+    Invoke-Ui $browser '★'
+    $manualEditor=Window 'Preferito'
+    $manualButton=Wait-Until {[SavedSitesSmoke]::Child($manualEditor,'BUTTON','Ricorda questo indirizzo capitolo')} 'manual address mark action'
+    if(![SavedSitesSmoke]::Enabled($manualButton)){throw 'Manual mark action not enabled on exact current adjacent address'}
+    Invoke-Ui $manualEditor 'Ricorda questo indirizzo capitolo'
+    $manualConfirm=Window 'Avanzamento lettura'
+    $prompt=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($manualConfirm,'STATIC','Ricordare questo indirizzo capitolo come segnalibro locale?')} 'explicit manual address confirmation'
+    $promptText=[SavedSitesSmoke]::Text($prompt)
+    if(!$promptText.Contains($spa955) -or !$promptText.Contains('Non verifica il contenuto o la lettura') -or
+       ![SavedSitesSmoke]::DefaultsNo($manualConfirm) -or ![SavedSitesSmoke]::Choose($manualConfirm,7)){
+        throw 'Manual mark confirmation must name exact target, local-only meaning and default No'
+    }
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Avanzamento lettura') -eq [IntPtr]::Zero} 'manual mark canceled'
+    $afterManualCancel=Reading-Entry $spa954
+    if($afterManualCancel.Last -cne $beforeManual.Last -or $afterManualCancel.Revision -cne $beforeManual.Revision -or
+       (Exact-Wire 'SPA_READING_955_WIRE') -ne $beforeManualWire){throw 'Declining manual mark wrote or reloaded'}
+    Mark 'SPA_MANUAL_MARK_DEFAULT_NO_CANCEL_NO_WRITE_NO_HTTP'
+    Invoke-Ui $manualEditor 'Ricorda questo indirizzo capitolo'
+    $manualConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($manualConfirm) -or ![SavedSitesSmoke]::Choose($manualConfirm,6)){
+        throw 'Explicit manual mark acceptance failed'
+    }
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Child($manualEditor,'STATIC','Indirizzo segnato a mano: chapter-955') -ne [IntPtr]::Zero
+    } 'native manual marker completion UI'
+    $entry=Reading-Entry $spa954
+    if($entry.Original -cne $spa954 -or $entry.Last -cne $spa955 -or $entry.Manual -ne $true -or
+       $entry.Revision -ceq $beforeManual.Revision){throw 'Manual marker not persisted with separate provenance and revision'}
+    if((Get-Content $favoritesFile) -cnotcontains $spa954 -or
+       (Get-Content $favoritesFile) -ccontains $spa955 -or
+       (Exact-Wire 'SPA_READING_955_WIRE') -ne $beforeManualWire){
+        throw 'Manual mark altered original favorite or performed HTTP'
+    }
+    if(![SavedSitesSmoke]::Close($manualEditor)){throw 'Manual marker editor close failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'manual marker editor closed'
+    No-Remember
+    Mark 'SPA_MANUAL_MARK_EXPLICIT_LOCAL_NO_HTTP_ORIGINAL_UNCHANGED'
     Reset-SpaReader
+    $manualReset=Reading-Entry $spa954
+    if($manualReset.Last -cne $spa954 -or $manualReset.Manual -eq $true){
+        throw 'Existing reset failed to undo manual mark and clear provenance'
+    }
+    Mark 'SPA_MANUAL_MARK_EXISTING_RESET_CLEARS_PROVENANCE'
     Spa-RouteOnly
     Mark 'SPA_READING_FAIL_ARMED'
     Click-Remember
@@ -2115,11 +2244,10 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '★'
     $spaEditor=Window 'Preferito'
     Invoke-Ui $spaEditor 'Rimuovi'
-    $null=Wait-Until {
-        (Get-Content $favoritesFile) -cnotcontains $spa954 -and
-        (Reading-Last $spa954) -eq $null -and
-        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
-    } 'separate SPA favorite/progress removed'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'native SPA removal editor closed'
+    if((Get-Content $favoritesFile) -ccontains $spa954 -or (Reading-Last $spa954) -ne $null){
+        throw 'Separate SPA favorite/progress not removed after native editor commit'
+    }
     Mark 'SPA_LAB_CLEANUP_ORIGINAL_OTHER_FAVORITES_PRESERVED'
     # Actual native removal and re-add may not revive the old local name.
     Set-Url $browser 'https://example.net/landing'
