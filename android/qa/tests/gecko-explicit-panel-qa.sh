@@ -14,6 +14,23 @@ boundary = "# Home and the installed fixtures must never issue an unsolicited re
 assert harness.count(boundary) == 1
 checkout = 'root="$(git rev-parse --show-toplevel)"'
 assert harness.count(checkout) == 1
+# The exact startup failure in CI was "adb: unable to connect for root: closed",
+# before this fixture installed/launched any app. Reuse the repository's tested
+# disposable-emulator helper: it verifies the live PID, recognizes only that one
+# closure, allows at most one reconnect retry, and requires a real UID 0 receipt.
+# This is test-only and does not alter any browser action or trust gate.
+root_bridge = '''if [[ "${QA_SCREENSHOT_ROOT_TRANSPORT:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic ]]; then
+  source fixture_root_transport_qa.sh
+  qa_fixture_root "$serial" "$ep"
+else
+  adb -s "$serial" root
+  adb -s "$serial" wait-for-device
+  test "$(adb -s "$serial" shell id -u | tr -d '\\r')" = 0
+fi'''
+assert harness.count(root_bridge) == 1
+harness = harness.replace(root_bridge, '''source fixture_root_transport_qa.sh
+qa_fixture_root "$serial" "$ep"''')
+(dest / "fixture_root_transport_qa.sh").write_bytes(Path("fixture_root_transport_qa.sh").read_bytes())
 (dest / "harness.sh").write_text(harness.split(boundary)[0].replace(checkout, 'root="$COSMETIC_REPO"').replace(
     '[[ "$host" == www.mozilla.org ||', '[[ "$host" == manhuaplus.com || "$host" == www.mozilla.org ||', 1))
 proxy = Path("refresh_proxy.py").read_text()
