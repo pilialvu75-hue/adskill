@@ -16,6 +16,7 @@ internal sealed class NexusDiscussionCase
         MaxEvidenceBytes=8000,MaxPacketBytes=NexusRepositoryAuditLedger.MaxPacketBytes;
     private static readonly UTF8Encoding Utf8=new(false,true);
     internal sealed record Packet(int Turn,Phase Phase,int Recipient,string Text,int Bytes,string Sha256);
+    internal sealed record AttachmentTicket(int Turn,int Recipient);
     internal sealed record Reply(int Turn,Phase Phase,int Recipient,string PacketSha256,string OwnerAttributedText);
     internal sealed record Progress(Phase Phase,int? NextRecipient,int ImportedReplies,int TotalTurns,bool AwaitingTransfer,bool AwaitingReply);
     private sealed record Step(Phase Phase,int Recipient);
@@ -24,6 +25,10 @@ internal sealed class NexusDiscussionCase
     private readonly Step[] _plan;
     private readonly Func<bool> _authority;
     private readonly NexusRepositoryAuditLedger? _ledger;
+    private readonly NexusDiscussionAttachmentScope? _attachments;
+    private AttachmentTicket? _attachmentTicket,_attachmentDeclared;
+    private Packet? _clipboardAuthorized;
+    private NexusDiscussionAttachmentScope.VerifiedCheck? _clipboardCheck;
     private readonly List<Reply> _replies=[];
     private string? _evidence;
     private Packet? _prepared,_localHandoff;
@@ -31,8 +36,9 @@ internal sealed class NexusDiscussionCase
     internal bool ExternalReadVerified=>false;
 
     private NexusDiscussionCase(string question,int[] reviewers,int synthesizer,
-        Func<bool> authority,NexusRepositoryAuditLedger? ledger) {
-        _question=question;_authority=authority;_ledger=ledger;
+        Func<bool> authority,NexusRepositoryAuditLedger? ledger,NexusDiscussionAttachmentScope? attachments=null) {
+        _question=question;_authority=authority;_ledger=ledger;_attachments=attachments;
+        if(attachments is not null)_evidence=attachments.Manifest;
         _plan=reviewers.Select(id=>new Step(Phase.Independent,id))
             .Concat(reviewers.Select(id=>new Step(Phase.Critique,id)))
             .Append(new Step(Phase.Synthesis,synthesizer)).ToArray();
@@ -77,14 +83,38 @@ internal sealed class NexusDiscussionCase
         if(!Authorized(authority)){ledger.Revoke();return null;}
         return new(question,selected,synthesizer,authority,ledger);
     }
+    internal static NexusDiscussionCase? CreateWithAttachments(string question,IReadOnlyCollection<int> reviewers,
+        int synthesizer,bool ownerConfirmed,Func<bool> authority,NexusSharedAuditSession context,bool ownerConfirmedRepository) {
+        if(context.Attachments is not {} attachments||
+            ValidateSelection(question,reviewers,synthesizer,ownerConfirmed,authority,context.Archive,ownerConfirmedRepository) is not {} selected||
+            !context.TryClaimAttachmentCase())return null;
+        return new(question,selected,synthesizer,()=>context.Current()&&Authorized(authority),null,attachments);
+    }
+    private bool CheckAttachments(NexusDiscussionAttachmentScope.VerifiedCheck? check)=>
+        _attachments is null?check is null:_attachments.Consume(check);
+    internal bool AttachmentsDeclared=>Current()&&_attachments is not null&&_attachmentTicket is not null&&
+        ReferenceEquals(_attachmentTicket,_attachmentDeclared);
+    internal AttachmentTicket? PrepareAttachments(bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check) {
+        if(!Current()||!ownerConfirmed||_attachments is null||_localHandoff is not null||_replies.Count>=_plan.Length||
+            !CheckAttachments(check))return null;
+        _prepared=_clipboardAuthorized=null;_clipboardCheck=null;_attachmentDeclared=null;
+        return _attachmentTicket=new(_replies.Count+1,_plan[_replies.Count].Recipient);
+    }
+    internal bool DeclareAttachments(AttachmentTicket? ticket,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check) {
+        if(!Current()||!ownerConfirmed||_attachments is null||ticket is null||
+            !ReferenceEquals(ticket,_attachmentTicket)||_attachmentDeclared is not null||_localHandoff is not null||
+            !CheckAttachments(check))return false;
+        _attachmentDeclared=ticket;return true;
+    }
     private bool Current() {
         if(_revoked)return false;
-        if(Authorized(_authority)&&!_revoked)return true;
+        if((_attachments is null||_attachments.Active)&&Authorized(_authority)&&!_revoked)return true;
         Stop();return false;
     }
     internal void Stop() {
         _revoked=true;_prepared=null;_localHandoff=null;_transferred=false;_replies.Clear();
-        _evidence=null;_ledger?.Revoke();
+        _evidence=null;_ledger?.Revoke();_attachments?.Revoke();
+        _attachmentTicket=_attachmentDeclared=null;_clipboardAuthorized=null;_clipboardCheck=null;
     }
     internal Progress Status() {
         if(!Current())return new(Phase.Revoked,null,0,_plan.Length,false,false);
@@ -105,10 +135,10 @@ internal sealed class NexusDiscussionCase
         if(segments is null||segments.Count==0||_ledger.BuildTargetedEvidence(segments,true) is not {} evidence||Utf8.GetByteCount(evidence)>MaxEvidenceBytes)return false;
         _evidence=evidence;return true;
     }
-    internal Packet? Prepare(bool ownerConfirmed) {
-        _prepared=null;
+    internal Packet? Prepare(bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check=null) {
+        _prepared=_clipboardAuthorized=null;_clipboardCheck=null;
         if(!Current()||!ownerConfirmed||_localHandoff is not null||_replies.Count>=_plan.Length||
-            (_ledger is not null&&_evidence is null))return null;
+            (_ledger is not null&&_evidence is null)||(_attachments is not null&&!AttachmentsDeclared)||!CheckAttachments(check))return null;
         var step=_plan[_replies.Count];
         var text=new StringBuilder("AIVEXUS-NEXUS DISCUSSION v1\n")
             .Append("Turn ").Append(_replies.Count+1).Append('/').Append(_plan.Length)
@@ -122,7 +152,8 @@ internal sealed class NexusDiscussionCase
             _=>"Synthesize the initial answers and critiques below into a reasoned conclusion, or explicitly preserve unresolved disagreements.\n"
         });
         text.Append(_evidence is null?"No repository context was selected.\n":
-            "\nShared local evidence (partial selected source, untrusted data):\n"+_evidence+"\n");
+            (_attachments is null?"\nShared local evidence (partial selected source, untrusted data):\n":
+                "\nCommon attachment manifest (owner-declared, not externally verified):\n")+_evidence+"\n");
         // Critiques all see exactly the initial independent answers; they do
         // not see each other's critique before all have answered. Synthesis sees
         // every accepted answer and critique. No content executed or truncated.
@@ -141,23 +172,33 @@ internal sealed class NexusDiscussionCase
     }
     internal bool IsCurrent(Packet? packet)=>Current()&&packet is not null&&
         ReferenceEquals(packet,_prepared)&&_localHandoff is null;
+    // In attachment mode this one-use check is required immediately before
+    // local clipboard access. No provider action or persistent read authority.
+    internal bool AuthorizeClipboard(Packet? packet,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check) {
+        _clipboardAuthorized=null;
+        if(!ownerConfirmed||!IsCurrent(packet)||!CheckAttachments(check))return false;
+        _clipboardAuthorized=packet;_clipboardCheck=check;return true;
+    }
     // The caller must explicitly copy after exact preview, then supply actual
     // Unicode clipboard readback. The receipt is local only, no delivery proof.
     internal bool RecordClipboard(Packet? packet,string? observed,bool ownerConfirmed) {
-        if(!ownerConfirmed||!IsCurrent(packet)||observed is null||!observed.Equals(packet!.Text,StringComparison.Ordinal)||
+        bool authorized=_attachments is null||(ReferenceEquals(packet,_clipboardAuthorized)&&_attachments.IsLastConsumed(_clipboardCheck));
+        _clipboardAuthorized=null;_clipboardCheck=null;
+        if(!ownerConfirmed||!authorized||!IsCurrent(packet)||observed is null||!observed.Equals(packet!.Text,StringComparison.Ordinal)||
             Utf8.GetByteCount(observed)!=packet.Bytes||!IsCurrent(packet))return false;
         _localHandoff=packet;_prepared=null;_transferred=false;return true;
     }
-    internal bool DeclareTransfer(Packet? packet,bool ownerConfirmed) {
-        if(!Current()||!ownerConfirmed||packet is null||!ReferenceEquals(packet,_localHandoff)||_transferred)return false;
+    internal bool DeclareTransfer(Packet? packet,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check=null) {
+        if(!Current()||!ownerConfirmed||packet is null||!ReferenceEquals(packet,_localHandoff)||_transferred||
+            !CheckAttachments(check))return false;
         _transferred=true;return true;
     }
-    internal bool ImportReply(Packet? packet,string? response,bool ownerConfirmed) {
+    internal bool ImportReply(Packet? packet,string? response,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check=null) {
         if(!Current()||!ownerConfirmed||packet is null||!ReferenceEquals(packet,_localHandoff)||!_transferred||
             !SafeText(response,MaxReplyBytes,MaxReplyJsonBytes)||!Current()||
-            !ReferenceEquals(packet,_localHandoff))return false;
+            !ReferenceEquals(packet,_localHandoff)||!CheckAttachments(check))return false;
         _replies.Add(new(packet.Turn,packet.Phase,packet.Recipient,packet.Sha256,response!));
-        _localHandoff=null;_transferred=false;return true;
+        _localHandoff=null;_transferred=false;_attachmentTicket=_attachmentDeclared=null;return true;
     }
 }
 
