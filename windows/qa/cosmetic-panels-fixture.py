@@ -11,10 +11,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977)/",self.path)):
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981)/",self.path)):
             page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -85,7 +85,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
 
-            if page in tuple(str(n) for n in range(966,978)):
+            if page in tuple(str(n) for n in range(966,982)):
                 # Shadow-specific observed topology. Official loader is mapped
                 # to the local INERT comment fixture. The inner shadow script
                 # is created by innerHTML (inert, no execution or request);
@@ -115,12 +115,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 if page=="974":extra='<iframe title="Protected frame"></iframe>'
                 opaque='<div id="opaque" style="position:absolute;left:2px;top:2px;width:20px;height:20px"></div>' if page=="971" else ''
                 shadow_markup='''<div id="mgw868490_ab123">
-                <style id="main_ab123" class="Adskeeper868490" type="text/css">
+                <style id="main_ab123" class="AdskeeperC868490" type="text/css">
                 :host{display:block} .mgheader{display:none} .mcimg a{display:block;width:320px;height:140px;background:#fc9}
                 .text-elements a{display:block;width:300px;height:25px} #credit{width:100px;height:20px}
                 </style>
-                <style id="ssp_doubleclick_ab123" class="Adskeeper868490" type="text/css"></style>
-                <style id="new-mvideo-styles_ab123" class="Adskeeper868490" type="text/css"></style>
+                <style id="ssp_doubleclick_ab123" class="AdskeeperC868490" type="text/css"></style>
+                <style id="new-mvideo-styles_ab123" class="AdskeeperC868490" type="text/css"></style>
                 <div><div class="mgbox" data-template-type="container">
                   <div class="mgheader" data-template-type="header"></div>
                   <div class="mgline teaser" data-widget="868490"><div class="image-with-text">
@@ -128,8 +128,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     <div class="text-elements"><a id="headline" href="https://clck.adskeeper.com/headline">Headline</a><a id="credit" href="https://clck.adskeeper.com/credit">Credit</a>'''+extra+'''</div>
                   </div></div>
                 </div></div>
-                <script src="https://cm.adskeeper.com/1.js?cbuster=123" type="text/javascript" charset="utf-8" async></script>
+                <script src="https://cm.adskeeper.com/i.js?cbuster=1234567890123456789012" type="text/javascript" charset="utf-8" async></script>
                 </div>'''
+                if page=="978":shadow_markup=shadow_markup.replace('class="AdskeeperC868490"','class="Adskeeper868490"',1)
+                if page=="979":shadow_markup=shadow_markup.replace('/i.js?cbuster=', '/1.js?cbuster=')
+                if page=="980":shadow_markup=shadow_markup.replace('type="text/javascript" charset="utf-8" async','type="text/javascript" charset="utf-8" async data-unexpected="1"')
+                if page=="981":shadow_markup=shadow_markup.replace('1234567890123456789012','12345678901234567890123')
                 # JSON escaping the script closing token prevents it ending the
                 # fixture's outer script; browser innerHTML-created scripts are inert.
                 payload=json.dumps(shadow_markup).replace("</script>","<\\/script>")
