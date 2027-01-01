@@ -999,15 +999,15 @@ internal sealed partial class BrowserTab : UserControl
                 }
             }
             if(choice==DialogResult.OK&&dialog.SelectedPage is {} destination) {
-                OpenReadingBookmark(destination,dialog.SelectedProgressAnchor);
+                OpenReadingBookmark(destination,dialog.SelectedProgressAnchor,dialog.SelectedProgressEntry);
                 return;
             }
-            if(Current()&&dialog.ActivatedCurrentAnchor is {} anchor) {
+            if(Current()&&dialog.ActivatedCurrentProgress is {} grant) {
                 StopReading();
                 try {
                     var store=ProgressStore();
-                    if(store.Get(anchor) is {} state) {
-                        var reading=new FavoriteProgress.Session(store,state);
+                    if(store.Get(grant.Original)==grant) {
+                        var reading=new FavoriteProgress.Session(store,grant);
                         if(reading.AttachExplicitCurrent(page,
                             string.Equals(_completedDocument,page,StringComparison.Ordinal)))_reading=reading;
                     }
@@ -1022,23 +1022,21 @@ internal sealed partial class BrowserTab : UserControl
     {
         if (IsPublicAuditTab || !_isBlank) return;
         foreach (var old in _shortcuts.Controls.Cast<Control>().ToArray()) old.Dispose();
-        IEnumerable<string> pages = [];
+        IReadOnlyList<(string Original,string? Name)> pages=[];
         try {
-            pages = new SavedSites(WindowsAppData.PathFor("saved-sites-v1.txt")).Read()
-                .Select(page => SavedSites.Page(page)).OfType<string>().Take(6).ToArray();
+            var catalog=new FavoriteCatalog(WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-labels-v1"),WindowsAppData.PathFor("favorite-progress-v1.json"));
+            pages=catalog.HomeEntries();
         } catch (IOException) {
             // The browser remains usable if its local favorites cannot be read.
         } catch (UnauthorizedAccessException) { }
-        foreach (string page in pages) {
+        foreach (var item in pages) {
+            string page=item.Original;
             var uri = new Uri(page);
             var label = uri.IdnHost + (uri.AbsolutePath == "/" ? "" : uri.AbsolutePath);
-            try {
-                var names=new BookmarkNames(WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-labels-v1"));
-                if(names.Get(page) is {} name)label=name+" · "+uri.IdnHost;
-            }catch(IOException){}catch(UnauthorizedAccessException){}
+            if(item.Name is {} name)label=name+" · "+uri.IdnHost;
             if (label.Length > 48) label = label[..47] + "…";
             var tile = new Button {
-                Text = label, AccessibleName = "Apri preferito: " + label, AccessibleDescription=page,
+                Text = label, UseMnemonic=false, AccessibleName = "Apri preferito: " + label, AccessibleDescription=page,
                 AutoSize = true, MinimumSize = new(108, 38), Enabled = _open.Enabled
             };
             tile.Click += (_, _) => {
@@ -1066,12 +1064,12 @@ internal sealed partial class BrowserTab : UserControl
     private static FavoriteProgress.Store ProgressStore()=>new(
         WindowsAppData.PathFor("saved-sites-v1.txt"),WindowsAppData.PathFor("favorite-progress-v1.json"));
     private void StopReading(){_reading?.Revoke();_reading=null;}
-    private void OpenReadingBookmark(string page,string? anchor)
+    private void OpenReadingBookmark(string page,string? anchor,FavoriteProgress.Entry? expected=null)
     {
         StopReading();
         if(anchor is not null&&!IsPublicAuditTab)try {
             var store=ProgressStore();
-            if(store.Get(anchor) is {} state&&state.Last==page)_reading=new(store,state);
+            if(store.Get(anchor) is {} state&&state.Last==page&&(expected is null||state==expected))_reading=new(store,state);
         }catch(IOException){}catch(UnauthorizedAccessException){}
         // A stale resume never obtains either a reading lease or a silent
         // fallback navigation. The owner can choose the original explicitly.

@@ -10,27 +10,45 @@ internal static class BookmarkNamesTests
         Directory.CreateDirectory(dir);
         try {
             var path=Path.Combine(dir,"saved.txt");var titles=Path.Combine(dir,"labels");
-            var list=new SavedSites(path);var names=new BookmarkNames(path,titles);
-            verify(!names.Set(first,"non salvato")&&names.Get(first)is null&&!Directory.Exists(titles),
-                "optional name cannot create a bookmark or metadata");
-            verify(list.Save(first)&&list.Save(second)&&names.Get(first)is null,
+            var catalog=new FavoriteCatalog(path,titles,Path.Combine(dir,"progress.json"));
+            verify(catalog.Observe(first)is null&&catalog.ReadName(first)is null&&!Directory.Exists(titles),
+                "optional name lookup cannot create a bookmark or metadata");
+            verify(catalog.SaveOrRename(first,null,"")==FavoriteCatalog.Result.Saved&&
+                catalog.SaveOrRename(second,null,"")==FavoriteCatalog.Result.Saved&&catalog.ReadName(first)is null,
                 "ordinary existing bookmarks remain unnamed until explicit rename");
             string original=File.ReadAllText(path);
-            verify(names.Set(first,"  Épisode – Città 🙂  ")&&names.Set(second,"Autre chapitre")&&
-                new BookmarkNames(path,titles).Get(first)=="Épisode – Città 🙂"&&names.Get(second)=="Autre chapitre"&&File.ReadAllText(path)==original,
+            var firstSeen=catalog.Observe(first)!;var secondSeen=catalog.Observe(second)!;
+            verify(catalog.SaveOrRename(first,firstSeen,"  Épisode – Città 🙂  ")==FavoriteCatalog.Result.Saved&&
+                catalog.SaveOrRename(second,secondSeen,"Autre chapitre")==FavoriteCatalog.Result.Saved&&
+                new FavoriteCatalog(path,titles,Path.Combine(dir,"progress.json")).ReadName(first)=="Épisode – Città 🙂"&&
+                catalog.ReadName(second)=="Autre chapitre"&&File.ReadAllText(path)==original,
                 "individual names persist across restart and never alter original TXT");
-            verify(!names.Set(first,"Titolo\nURL")&&!names.Set(first,new string('x',121))&&
-                !names.Set(first,"Titolo\u202E")&&names.Get(first)=="Épisode – Città 🙂",
-                "invalid names and invisible direction controls are refused without overwrite");
-            verify(names.Set(first,"")&&names.Get(first)is null&&names.Get(second)=="Autre chapitre"&&File.ReadAllText(path)==original,
+            var current=catalog.Observe(first)!;
+            verify(catalog.SaveOrRename(first,firstSeen,"stale rename")==FavoriteCatalog.Result.Stale&&
+                catalog.ReadName(first)=="Épisode – Città 🙂",
+                "a rename also rotates generation, stale editor does not overwrite the current name");
+            verify(catalog.SaveOrRename(first,current,"Titolo\nURL")==FavoriteCatalog.Result.Invalid&&
+                catalog.SaveOrRename(first,current,new string('x',121))==FavoriteCatalog.Result.Invalid&&
+                catalog.SaveOrRename(first,current,"Titolo\u202E")==FavoriteCatalog.Result.Invalid&&
+                catalog.SaveOrRename(first,current,"\U000E0001")==FavoriteCatalog.Result.Invalid&&
+                catalog.SaveOrRename(first,current,"name\U000E0020")==FavoriteCatalog.Result.Invalid&&
+                catalog.SaveOrRename(first,current,"\uD800")==FavoriteCatalog.Result.Invalid&&
+                catalog.ReadName(first)=="Épisode – Città 🙂",
+                "Unicode scalar format characters including supplementary U+E0001, invalid UTF16 and invalid names refused");
+            verify(catalog.SaveOrRename(first,current,"")==FavoriteCatalog.Result.Saved&&
+                catalog.ReadName(first)is null&&catalog.ReadName(second)=="Autre chapitre"&&File.ReadAllText(path)==original,
                 "empty title restores default label without changing bookmark");
-            verify(names.Set(first,"old name")&&list.Remove(first)&&names.Get(first)is null,
+            var beforeRemove=catalog.Observe(first)!;
+            verify(catalog.SaveOrRename(first,beforeRemove,"old name")==FavoriteCatalog.Result.Saved&&
+                catalog.Remove(catalog.Observe(first)!)==FavoriteCatalog.Result.Removed&&catalog.ReadName(first)is null,
                 "removed bookmark never displays old title");
-            names.Clear(first);
-            verify(list.Save(first)&&names.Get(first)is null&&names.Get(second)=="Autre chapitre",
-                "explicit re-add after clearing does not revive old title or change another site");
-            verify(!names.Set(first+"?token=x","bad")&&names.Get(first+"?token=x")is null,
+            verify(catalog.SaveOrRename(first,null,"")==FavoriteCatalog.Result.Saved&&catalog.ReadName(first)is null&&
+                catalog.ReadName(second)=="Autre chapitre"&&catalog.SaveOrRename(first,beforeRemove,"old name")==FavoriteCatalog.Result.Stale,
+                "explicit re-add does not revive old title or change another site; stale revision rejected");
+            verify(catalog.SaveOrRename(first+"?token=x",null,"bad")==FavoriteCatalog.Result.Invalid&&catalog.ReadName(first+"?token=x")is null,
                 "title metadata does not admit sensitive or noncanonical address");
+            verify(BookmarkNames.Normalize("AT&T")=="AT&T"&&BookmarkNames.Normalize("🙂")=="🙂",
+                "literal ampersand and legitimate supplementary Unicode remain accepted");
         } finally {Directory.Delete(dir,true);}
     }
 }

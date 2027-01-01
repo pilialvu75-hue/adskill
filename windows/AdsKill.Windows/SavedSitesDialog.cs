@@ -17,32 +17,26 @@ internal sealed class SavedSitesDialog : Form
         Controls.Add(root);
         root.Controls.Add(new Label { Text = "Salva pagine HTTPS senza parametri o dati di accesso.", Width = 520 });
         var current = SavedSites.Page(currentPage);
-        SavedSites sites;
-        FavoriteProgress.Store progress;
-        BookmarkNames labels;
+        FavoriteCatalog catalog;
         try {
             string favorites=WindowsAppData.PathFor("saved-sites-v1.txt");
-            sites=new SavedSites(favorites);
-            progress=new FavoriteProgress.Store(favorites,WindowsAppData.PathFor("favorite-progress-v1.json"));
-            labels=new BookmarkNames(favorites,WindowsAppData.PathFor("favorite-labels-v1"));
+            catalog=new FavoriteCatalog(favorites,WindowsAppData.PathFor("favorite-labels-v1"),
+                WindowsAppData.PathFor("favorite-progress-v1.json"));
         } catch(IOException) {
             root.Controls.Add(new Label {Text="Profilo Windows non disponibile.",AutoSize=true});return;
         }
         // Exact bookmark first, otherwise only one opted-in same-series item.
         string? candidate=current;
-        try {if(current is not null)candidate=progress.AnchorFor(current)??current;}
+        try {if(current is not null)candidate=catalog.Resolve(current).Original;}
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
         var input = new TextBox {
             Width = 515, PlaceholderText = "https://esempio.it/articolo",
             AccessibleName = "Indirizzo del preferito", Text = candidate ?? "", ReadOnly = candidate is not null
         };
         var list = new ListBox { Width = 515, Height = 225, HorizontalScrollbar=true };
-        List<string> pages=[];
-        string? SelectedOriginal(){int index=list.SelectedIndex;return index>=0&&index<pages.Count?pages[index]:null;}
-        string Display(string page) {
-            try {if(labels.Get(page) is {} name)return name+" — "+page;}catch(IOException){}catch(UnauthorizedAccessException){}
-            return page;
-        }
+        IReadOnlyList<FavoriteCatalog.Snapshot> pages=[];
+        FavoriteCatalog.Snapshot? SelectedEntry(){int index=list.SelectedIndex;return index>=0&&index<pages.Count?pages[index]:null;}
+        string Display(FavoriteCatalog.Snapshot saved)=>saved.Name is {} name?name+" — "+saved.Original:saved.Original;
         var status = new Label { Width = 520, Height=36 };
         root.Controls.Add(input); root.Controls.Add(list);
         var bar = new FlowLayoutPanel { Width = 515, Height = 40 };
@@ -54,7 +48,7 @@ internal sealed class SavedSitesDialog : Form
         var originalButton=new Button{Text="Apri originale",AutoSize=true,Enabled=false};
         reading.Controls.AddRange([remember,resume,reset,originalButton]);
         root.Controls.Add(reading);
-        var readingStatus=new Label{Width=515,Height=34,AccessibleName="Stato avanzamento lettura"};
+        var readingStatus=new Label{Width=515,Height=34,UseMnemonic=false};
         root.Controls.Add(readingStatus);root.Controls.Add(status);
         void Run(Action operation) {
             try { operation(); }
@@ -65,9 +59,9 @@ internal sealed class SavedSitesDialog : Form
         void RefreshReading() {
             remember.Enabled=resume.Enabled=reset.Enabled=originalButton.Enabled=false;remember.Text="Ricorda avanzamento";
             readingStatus.Text="I preferiti normali non memorizzano avanzamento.";
-            if(SelectedOriginal() is not string original||!FavoriteProgress.Supported(original))return;
+            if(SelectedEntry() is not {} saved||!FavoriteProgress.Supported(saved.Original))return;
             try {
-                var state=progress.Get(original);
+                if(!catalog.TryProgress(saved,out var state)){readingStatus.Text="Il preferito è cambiato. Riapri l'elenco.";return;}
                 remember.Enabled=true;
                 if(state is null) {readingStatus.Text="Avanzamento capitoli disattivato.";return;}
                 remember.Text="Disattiva avanzamento";resume.Enabled=reset.Enabled=originalButton.Enabled=true;
@@ -79,19 +73,21 @@ internal sealed class SavedSitesDialog : Form
         }
         void Reload(string? select=null) {
             list.Items.Clear();
-            pages=sites.Read();
+            pages=catalog.ReadEntries();
             list.Items.AddRange(pages.Select(page=>(object)Display(page)).ToArray());
             var target=select??candidate;
-            if (target is not null) list.SelectedIndex = pages.IndexOf(target);
+            if (target is not null) list.SelectedIndex = Array.FindIndex(pages.ToArray(),item=>item.Original==target);
             RefreshReading();
         }
         list.SelectedIndexChanged+=(_,_)=>RefreshReading();
         bool Confirm(string message)=>MessageBox.Show(this,message,"Avanzamento lettura",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
-        void OpenSelected(string original,bool useProgress) {
-            var state=useProgress?progress.Get(original):null;
+        void Stale(){status.Text="Il preferito è cambiato. Selezionalo di nuovo.";Reload();}
+        void OpenSelected(FavoriteCatalog.Snapshot saved,bool useProgress) {
+            if(!catalog.TryProgress(saved,out var point)){Stale();return;}
+            var state=useProgress?point:null;
             SelectedProgressAnchor=state?.Original;
-            SelectedPage=SavedSites.Page(state?.Last??original);
+            SelectedPage=SavedSites.Page(state?.Last??saved.Original);
             if(SelectedPage is null){status.Text="Questa pagina non è apribile nella navigazione protetta.";return;}
             DialogResult=DialogResult.OK;
         }
@@ -102,50 +98,50 @@ internal sealed class SavedSitesDialog : Form
         }
         Add("Salva sito", () => {
             var page=SavedSites.Page(input.Text);
-            // A re-added original may never inherit an old progress grant.
-            if(page is not null&&!sites.Read().Contains(page,StringComparer.Ordinal)){
-                labels.Clear(page);progress.Disable(page);
-            }
-            bool saved=sites.Save(input.Text);
+            bool saved=page is not null&&catalog.SaveOrRename(page,null,"")==FavoriteCatalog.Result.Saved;
             status.Text=saved?"Pagina salvata.":"Indirizzo non valido, già salvato o elenco pieno.";
             Reload(saved?page:null);
         });
         if (current is null) Add("Apri pagina", () => {
-            if (SelectedOriginal() is string page) OpenSelected(page,true);
+            if (SelectedEntry() is {} saved) OpenSelected(saved,true);
         });
         originalButton.Click+=(_,_)=>Run(()=>{
-            if(SelectedOriginal() is string page)OpenSelected(page,false);
+            if(SelectedEntry() is {} saved)OpenSelected(saved,false);
         });
-        Add("Copia indirizzo", () => { if (SelectedOriginal() is string page) { Clipboard.SetText(page); status.Text = "Indirizzo copiato."; } });
+        Add("Copia indirizzo", () => {
+            if(SelectedEntry() is not {} saved)return;
+            if(!catalog.IsCurrent(saved)){Stale();return;}
+            Clipboard.SetText(saved.Original);status.Text="Indirizzo copiato.";
+        });
         Add("Rimuovi sito", () => {
-            if(SelectedOriginal() is string page) {
-                // Invalidate consent first; removal must not leave a reusable
-                // reading identity behind if the exact URL is later re-added.
-                progress.Disable(page);
-                if(sites.Remove(page)){
-                    Reload();labels.Clear(page);status.Text="Sito rimosso.";
-                }
-            }
+            if(SelectedEntry() is not {} saved)return;
+            var result=catalog.Remove(saved);
+            if(result==FavoriteCatalog.Result.Removed){Reload();status.Text="Sito rimosso.";}
+            else if(result==FavoriteCatalog.Result.Stale)Stale();
         });
         remember.Click+=(_,_)=>Run(()=>{
-            if(SelectedOriginal() is not string original||!FavoriteProgress.Supported(original))return;
-            if(progress.Get(original) is not null) {
+            if(SelectedEntry() is not {} saved||!FavoriteProgress.Supported(saved.Original))return;
+            if(!catalog.TryProgress(saved,out var point)){Stale();return;}
+            if(point is not null) {
                 if(!Confirm("Disattivare il ricordo del capitolo per questo preferito? Il suo indirizzo originale resta salvato."))return;
-                progress.Disable(original);ActivatedCurrentAnchor=null;
+                if(!catalog.ChangeProgress(saved,point,FavoriteCatalog.ProgressAction.Disable,out _)){Stale();return;}
+                ActivatedCurrentAnchor=null;
             } else {
                 if(!Confirm("Ricordare localmente l'avanzamento solo per questa serie e questo sito? Il preferito originale resta invariato. Si registra soltanto un capitolo successivo aperto deliberatamente e caricato con successo."))return;
-                if(progress.Enable(original) is not {} state)return;
-                if(current==state.Last)ActivatedCurrentAnchor=state.Original;
+                if(!catalog.ChangeProgress(saved,null,FavoriteCatalog.ProgressAction.Enable,out var state)){Stale();return;}
+                if(state is not null&&current==state.Last)ActivatedCurrentAnchor=state.Original;
             }
             RefreshReading();
         });
         resume.Click+=(_,_)=>Run(()=>{
-            if(SelectedOriginal() is string page&&progress.Get(page) is not null)OpenSelected(page,true);
+            if(SelectedEntry() is {} saved)OpenSelected(saved,true);
         });
         reset.Click+=(_,_)=>Run(()=>{
-            if(SelectedOriginal() is not string page||progress.Get(page) is null)return;
-            if(!Confirm("Azzera il punto di lettura e torna al capitolo originale? Il ricordo rimane attivo."))return;
-            progress.Reset(page);ActivatedCurrentAnchor=null;RefreshReading();
+            if(SelectedEntry() is not {} saved)return;
+            if(!catalog.TryProgress(saved,out var point)){Stale();return;}
+            if(point is null||!Confirm("Azzera il punto di lettura e torna al capitolo originale? Il ricordo rimane attivo."))return;
+            if(!catalog.ChangeProgress(saved,point,FavoriteCatalog.ProgressAction.Reset,out _)){Stale();return;}
+            ActivatedCurrentAnchor=null;RefreshReading();
         });
         Run(()=>Reload());
         if (candidate is not null) {
