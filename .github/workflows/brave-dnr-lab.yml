@@ -27,7 +27,7 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           dotnet build prototypes/brave-dnr-qa/Brave.Dnr.Qa.csproj -c Release
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - name: Diagnostic only: fresh profile inventory count and InPrivate flag (no installation)
+      - name: Diagnostic only - fresh profile inventory count and InPrivate flag (no installation)
         shell: pwsh
         timeout-minutes: 2
         run: ./prototypes/brave-dnr-qa/run-hosted.ps1
