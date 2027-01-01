@@ -52,6 +52,25 @@ public static class SavedSitesSmoke {
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h,out Rect rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr h,int index);
+    public static IntPtr Popup(uint pid,IntPtr browser) {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h,IntPtr _) {
+            uint owner;
+            GetWindowThreadProcessId(h,out owner);
+            if(h==browser||owner!=pid||!IsWindowVisible(h)||(GetWindowLong(h,-16)&unchecked((int)0x80000000))==0) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if(!cls.ToString().StartsWith("WindowsForms10.Window",StringComparison.Ordinal)) return true;
+            found=h; return false;
+        },IntPtr.Zero);
+        return found;
+    }
+    public static bool FitsParent(IntPtr h) {
+        Rect child,parent;
+        return h!=IntPtr.Zero && GetWindowRect(h,out child) && GetWindowRect(GetParent(h),out parent) &&
+            child.Left>=parent.Left && child.Right<=parent.Right && child.Top>=parent.Top && child.Bottom<=parent.Bottom;
+    }
     public static bool Resize(IntPtr h,int width,int height) { return SetWindowPos(h,IntPtr.Zero,0,0,width,height,0x0016); }
     public static bool AddressLayout(IntPtr edit,IntPtr clear,IntPtr star,IntPtr plus) {
         if(edit==IntPtr.Zero||clear==IntPtr.Zero||star==IntPtr.Zero||plus==IntPtr.Zero) return false;
@@ -250,6 +269,7 @@ Add-Type -TypeDefinition $native
     if ($productVersion -cmatch '^(\d+\.\d+\.\d+)(?:-beta([1-9]\d*))?$') {
         $versionLabel = if ($Matches[2]) { $Matches[1] + ' beta ' + $Matches[2] } else { $Matches[1] }
     } else { throw 'Unexpected packaged binary version' }
+    $themeFile = Join-Path $data "appearance-v1.txt"
     $first = 'https://example.net/read/1'
     $p = Start-Process -FilePath $exe -PassThru
     # Full native Nexus interaction, with blank synthetic tabs only.
@@ -271,6 +291,78 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $browser '×'
     $null=Wait-Until { [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star) } 'in-field clear empties draft without favoriting it'
     Mark 'NATIVE_COMPACT_ADDRESS_CHROME'
+    function Open-Appearance {
+        $menu = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','⋮') } 'compact main menu'
+        $menuNode=[System.Windows.Automation.AutomationElement]::FromHandle($menu)
+        if ($menuNode.Current.Name -cne 'Menu principale' -or !$menuNode.Current.IsKeyboardFocusable -or
+            ![SavedSitesSmoke]::FitsParent($menu)) { throw 'Main menu must be reachable and accessible' }
+        # A posted parent BN_CLICKED did not enter the real menu focus loop
+        # in the synthetic session. Focus the actual keyboard-accessible
+        # button and press Space, then anchor UIA on its visible popup HWND.
+        $null=Wait-Until {
+            try {
+                $menuNode.SetFocus()
+                $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+                $focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $menu
+            } catch [System.Windows.Automation.ElementNotAvailableException] { $false }
+        } 'keyboard focus on main menu'
+        [System.Windows.Forms.SendKeys]::SendWait(' ')
+        $popup=Wait-Until { [SavedSitesSmoke]::Popup($p.Id,$browser) } 'real native menu popup'
+        $nameCond=[System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty,'Aspetto')
+        $popupNode=[System.Windows.Automation.AutomationElement]::FromHandle($popup)
+        $item=$popupNode.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCond)
+        $names=@($popupNode.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name })
+        Mark ('APPEARANCE_POPUP_UIA ' + ($names -join '|'))
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}')
+        $null=Wait-Until {
+            $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+            ($focused -and $focused.Current.ProcessId -eq $p.Id -and $focused.Current.Name -ceq 'Aspetto') -or
+                ($item -and $item.Current.Name -ceq 'Aspetto' -and $item.Current.HasKeyboardFocus)
+        } 'actual accessible Aspetto menu focus'
+        Mark 'APPEARANCE_MENU_FOCUS Aspetto'
+        # Enter must invoke the real first menu item and present its dialog.
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        return Window 'Aspetto'
+    }
+    function Theme-Radio([IntPtr]$dialog,[string]$name) {
+        $radio=Wait-Until { [SavedSitesSmoke]::Child($dialog,'BUTTON',$name) } ('theme ' + $name)
+        $node=[System.Windows.Automation.AutomationElement]::FromHandle($radio)
+        if ($node.Current.ControlType -ne [System.Windows.Automation.ControlType]::RadioButton) {
+            throw ('Appearance choice is not an accessible radio button: ' + $name)
+        }
+        # .NET 10 RadioButtonAccessibleObject.SelectionItem maps IsSelected
+        # directly to the managed Checked property; BM_GETCHECK is not this.
+        return [System.Windows.Automation.SelectionItemPattern]$node.GetCurrentPattern(
+            [System.Windows.Automation.SelectionItemPattern]::Pattern)
+    }
+    function Expect-Theme([IntPtr]$dialog,[string]$name) {
+        $radio=Theme-Radio $dialog $name
+        $others=@('Sistema','Chiaro','Scuro') | Where-Object { $_ -cne $name } |
+            ForEach-Object { Theme-Radio $dialog $_ }
+        $null=Wait-Until {
+            $radio.Current.IsSelected -and @($others | Where-Object { $_.Current.IsSelected }).Count -eq 0
+        } ('exact mutually exclusive selected theme ' + $name)
+    }
+    function Save-Theme([IntPtr]$dialog,[string]$name,[string]$value) {
+        $radio=Theme-Radio $dialog $name
+        $radio.Select()
+        Expect-Theme $dialog $name
+        Invoke-Ui $dialog 'Salva tema'
+        $null=Wait-Until {
+            (Test-Path -LiteralPath $themeFile) -and (Get-Content -LiteralPath $themeFile -Raw) -ceq $value
+        } ('persisted theme ' + $name)
+    }
+    $appearance=Open-Appearance
+    Expect-Theme $appearance 'Sistema'
+    $null=Wait-Until { [SavedSitesSmoke]::Child($appearance,'STATIC','Preferenza applicata all''avvio: Sistema') } 'native default system preference'
+    Save-Theme $appearance 'Chiaro' 'light'
+    Save-Theme $appearance 'Scuro' 'dark'
+    $null=Wait-Until { [SavedSitesSmoke]::Child($appearance,'STATIC','Tema salvato. Riapri ADS Kill per applicare la scelta.') } 'no forced restart notice'
+    Invoke-Ui $appearance 'Chiudi'
+    $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Aspetto') -eq [IntPtr]::Zero } 'appearance closed; process remains'
+    Mark 'APPEARANCE_MENU_DEFAULT_AND_PERSISTED_CHOICES'
     if (![SavedSitesSmoke]::Resize($browser,1050,750)) { throw 'Cannot restore test browser' }
     Invoke-Ui $browser '+'
     $tabsNative = Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native browser tab control'
@@ -458,6 +550,14 @@ Add-Type -TypeDefinition $native
     if (!$p.WaitForExit(6000)) { throw 'Candidate did not stop' }
     $p = Start-Process -FilePath $exe -PassThru
     $browser = Window 'ADS Kill — Navigazione HTTPS'
+    $appearance=Open-Appearance
+    Expect-Theme $appearance 'Scuro'
+    $null=Wait-Until { [SavedSitesSmoke]::Child($appearance,'STATIC','Preferenza applicata all''avvio: Scuro') } 'dark choice restored at startup'
+    $null=Wait-Until { [SavedSitesSmoke]::Child($appearance,'STATIC','Tema nativo all''avvio: Scuro') } 'native dark mode active'
+    Save-Theme $appearance 'Sistema' 'system'
+    Invoke-Ui $appearance 'Chiudi'
+    $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Aspetto') -eq [IntPtr]::Zero } 'appearance return to dark browser'
+    Mark 'APPEARANCE_NATIVE_DARK_RELAUNCH_AND_SYSTEM_RESTORE'
     $null = Wait-Until {
         $tile = [SavedSitesSmoke]::Child($browser,'BUTTON','example.net/read/1')
         [SavedSitesSmoke]::Enabled($tile)
