@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AdsKill.Windows;
@@ -46,12 +47,13 @@ internal static class FavoriteProgress
     // A renderer path alone may only nominate the immediately following
     // whole chapter from the exact committed bare chapter; no split/jump
     // exceptions here. A later real document receipt is still mandatory.
-    private static bool NextWholeChapterRoute(string from,string to) {
+    internal static bool NextWholeChapterRoute(string from,string to) {
         var a=Parse(from);var b=Parse(to);
         return Same(a,b)&&a!.Part==0&&b!.Part==0&&b.Chapter==a.Chapter+1;
     }
 
-    internal sealed record Entry(string Original,string Last,string Revision);
+    internal sealed record Entry(string Original,string Last,string Revision,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Manual=false);
     internal sealed class Store(string savedPath,string pointPath)
     {
         private const int MaxBytes=65536, MaxRecords=40;
@@ -95,7 +97,7 @@ internal static class FavoriteProgress
             try {File.WriteAllBytes(temporary,bytes);File.Move(temporary,pointPath,overwrite:true);}
             finally {if(File.Exists(temporary))File.Delete(temporary);}
         }
-        private static Entry New(string original,string last)=>new(original,last,Guid.NewGuid().ToString("N"));
+        private static Entry New(string original,string last,bool manual=false)=>new(original,last,Guid.NewGuid().ToString("N"),manual);
         internal Entry? Enable(string original)
         {
             if(!Supported(original))return null;
@@ -119,13 +121,16 @@ internal static class FavoriteProgress
             var values=ReadAll();
             if(values.Remove(original))Write(values);
         }
-        internal Entry? Advance(Entry expected,string next)
+        internal Entry? Advance(Entry expected,string next)=>Update(expected,next,false);
+        // Explicit local address marker only; no document receipt is inferred.
+        internal Entry? MarkAddress(Entry expected,string next)=>Update(expected,next,true);
+        private Entry? Update(Entry expected,string next,bool manual)
         {
             using var hold=Lock();
-            if(!Exists(expected.Original)||!Next(expected.Last,next))return null;
+            if(!Exists(expected.Original)||!(manual?NextWholeChapterRoute(expected.Last,next):Next(expected.Last,next)))return null;
             var values=ReadAll();
             if(!values.TryGetValue(expected.Original,out var current)||current!=expected)return null;
-            var advanced=New(expected.Original,next);values[expected.Original]=advanced;
+            var advanced=New(expected.Original,next,manual);values[expected.Original]=advanced;
             Write(values);return advanced;
         }
         // An exact saved chapter wins; only a single opted-in same-series
@@ -151,7 +156,7 @@ internal static class FavoriteProgress
         InitialMismatch, NoUserGesture, SourceMismatch, NotNext,
         DeniedReported, DeniedBackground, NativeNavigation, SameDocumentRoute,
         SameDocumentFragment, SameDocumentQuery, SameDocumentPath, SameDocumentOrigin, SameDocumentOther,
-        SameDocumentPathCandidate, SameDocumentPathExpired, OwnerVerificationRequested, CandidateFullAwaitingOwner, OwnerVerificationExpired,
+        SameDocumentPathCandidate, SameDocumentPathExpired, OwnerVerificationRequested, CandidateFullAwaitingOwner, OwnerVerificationExpired, OwnerMarkedAddress,
         RequestEventUnavailable, ChildMatches, WrongRequestSource, WrongMethod,
         DuplicateGet, NoMatchingGet, ErrorPage, MissingContent, MissingDom,
         NotFull, ActualMismatch, CompletionNotBound, AdvanceRefused
@@ -379,3 +384,21 @@ internal static class FavoriteProgress
         }
     }
 }
+
+// Native chrome eligibility for an explicitly saved *address*, not a page
+// receipt. Only successful normal completion (including exact known history)
+// may nominate an address. Failed/partial/error/renderer-only routes never
+// nominate one. This object cannot authorize navigation or audit access.
+internal sealed record ManualChapterDocument(ulong NavigationId,string Address)
+{
+    private static bool ExactApproved(string? page,string? origin)=>
+        page is not null&&origin is not null&&FavoriteProgress.Supported(page)&&
+        BrowserAddress.TryAddress(page,out var uri)&&uri!.AbsoluteUri==page&&BrowserAddress.Origin(uri)==origin;
+    internal static ManualChapterDocument? Capture(ulong id,string actual,string? origin,bool succeeded,
+        BrowserNormalDocument.Evidence evidence,bool errorPage=false)=>
+        succeeded&&!errorPage&&(evidence is BrowserNormalDocument.Evidence.FullHttp or BrowserNormalDocument.Evidence.KnownHistory)&&
+        ExactApproved(actual,origin)?new(id,actual):null;
+    internal bool Current(ulong? id,string displayed,string actual,string? origin,bool visible,bool ordinary)=>
+        visible&&ordinary&&id==NavigationId&&displayed==Address&&actual==Address&&ExactApproved(actual,origin);
+}
+
