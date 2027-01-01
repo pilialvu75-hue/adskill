@@ -25,10 +25,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - name: Verify diagnostic status preservation
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/labs/android-preflight-diag/test_diag.sh"
       - name: Install authentic source builds in sequence with a disposable signing key
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/labs/android-preflight-diag/diag.sh"
+          QA_DIAG_ENABLED=0
+          if [[ "$QA_BROWSER" == classic ]]; then QA_DIAG_ENABLED=1; fi
+          qa_diag_state="$RUNNER_TEMP/ads-android-diag-classic.json"
           source "$GITHUB_WORKSPACE/labs/gecko-trusted-request/fixture/historic_settings_qa.sh"
           qa_settings_predecessor=36
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
@@ -91,9 +98,12 @@ jobs:
           if [[ ! -s "$ANDROID_AVD_HOME/singlefeed.ini" && -s "$HOME/.android/avd/singlefeed.ini" ]]; then
             cp "$HOME/.android/avd/singlefeed.ini" "$ANDROID_AVD_HOME/singlefeed.ini"
           fi
+          qa_diag_before emulator_start
           emulator -avd singlefeed -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >"$d/emu.log" 2>&1 &
           pid=$!
-          trap 'qa_exit=$?; qa_historic_settings_report "$qa_exit" "$qa_settings_predecessor" "$QA_BROWSER";kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"' EXIT
+          qa_emulator_pid=$pid
+          trap 'qa_exit=$?; qa_diag_exit "$qa_exit"; qa_historic_settings_report "$qa_exit" "$qa_settings_predecessor" "$QA_BROWSER";kill "$pid" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; tail -n 25 "$d/emu.log"; if [[ "$QA_DIAG_ENABLED" == 1 ]]; then rm -f "$qa_diag_state"; fi; exit "$qa_exit"' EXIT
+          qa_diag_after
           keytool -genkeypair -keystore "$d/ephemeral.p12" -storepass android -keypass android -alias qa -keyalg RSA -dname 'CN=Disposable QA' -validity 2
           "$bt/apksigner" sign --ks "$d/ephemeral.p12" --ks-key-alias qa --ks-pass pass:android --key-pass pass:android --out "$d/disposable.apk" "$input"
           "$bt/apksigner" verify --print-certs "$d/disposable.apk" > "$d/old-certs"
@@ -220,16 +230,30 @@ jobs:
           echo 'French Favorites page has no inert paging shortcuts.'
           # Reproduce opening a non-root HTTPS bookmark through the full list and
           # its Open action, not merely through a home tile.
+          qa_diag_before tap_1
           tap_from "$d/favorites.xml" 'Lecture QA' row
+          qa_diag_after
+          qa_diag_before dump_2
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_diag_after
+          qa_diag_before copy_3
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/actions.xml"
+          qa_diag_after
+          qa_diag_before tap_4
           tap_from "$d/actions.xml" 'Ouvrir en navigation protégée' row
+          qa_diag_after
           for try in {1..5}; do
+            qa_diag_before dump_5
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            qa_diag_after
+            qa_diag_before copy_6
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/list-opened.xml"
+            qa_diag_after
             if grep -Fq 'https://example.net/read/1' "$d/list-opened.xml"; then break; fi
           done
+          qa_diag_before focus_7
           adb -s emulator-5554 shell dumpsys activity activities | grep -E "topResumedActivity.*$expected"
+          qa_diag_after
           python3 - "$d/list-opened.xml" <<'PYLIST'
           import sys, xml.etree.ElementTree as ET
           assert any(n.get("content-desc") == "Rechercher ou saisir une adresse"
@@ -237,29 +261,61 @@ jobs:
                      for n in ET.parse(sys.argv[1]).iter("node")), "Saved page not passed to the address field"
           PYLIST
           echo 'Opening from the full Favorites list submitted the exact saved HTTPS subpage.'
+          qa_diag_before tap_8
           tap_from "$d/list-opened.xml" 'Nouvel onglet'
+          qa_diag_after
+          qa_diag_before dump_9
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_diag_after
+          qa_diag_before copy_10
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/back.xml"
+          qa_diag_after
+          qa_diag_before tap_11
           tap_from "$d/back.xml" 'Rechercher ou saisir une adresse'
+          qa_diag_after
+          qa_diag_before input_12
           adb -s emulator-5554 shell input text 'https://example.org/'
+          qa_diag_after
+          qa_diag_before dump_13
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_diag_after
+          qa_diag_before copy_14
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/focused.xml"
+          qa_diag_after
           grep -Fq 'Effacer l’adresse' "$d/focused.xml" || { echo 'Missing clear action'; exit 1; }
           echo 'French clear action shown in the address field.'
+          qa_diag_before enter_15
           adb -s emulator-5554 shell input keyevent KEYCODE_ENTER
+          qa_diag_after
+          qa_diag_before dump_16
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_diag_after
+          qa_diag_before copy_17
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/navigated.xml"
+          qa_diag_after
           grep -Fq 'https://example.org/' "$d/navigated.xml" || { echo 'Enter did not submit the exact HTTPS URL'; exit 1; }
           echo 'Physical Enter submitted the address.'
+          qa_diag_before tap_18
           tap_from "$d/navigated.xml" 'Nouvel onglet'
+          qa_diag_after
           for try in {1..5}; do
+            qa_diag_before dump_19
             adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+            qa_diag_after
+            qa_diag_before copy_20
             adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/shortcut.xml"
+            qa_diag_after
             if grep -Fq 'content-desc="Lecture QA"' "$d/shortcut.xml"; then break; fi
           done
+          qa_diag_before tap_21
           tap_from "$d/shortcut.xml" 'Lecture QA'
+          qa_diag_after
+          qa_diag_before dump_22
           adb -s emulator-5554 shell uiautomator dump /sdcard/adskill.xml >/dev/null
+          qa_diag_after
+          qa_diag_before copy_23
           adb -s emulator-5554 exec-out cat /sdcard/adskill.xml > "$d/opened.xml"
+          qa_diag_after
           grep -Fq 'https://example.net/read/1' "$d/opened.xml"
           qa_historic_settings_roundtrip
           # Install a disposable, offline IME to exercise the editor action via the

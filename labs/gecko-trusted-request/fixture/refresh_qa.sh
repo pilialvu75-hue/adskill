@@ -5,6 +5,13 @@ export ANDROID_USER_HOME="$d/android" ANDROID_AVD_HOME="$d/android/avd"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 root="$(git rev-parse --show-toplevel)"
 test -z "${ADS_KILL_KEYSTORE_PATH:-}"
+if [[ "${QA_ANDROID_BETA29_DIAG:-0}" == 1 ]]; then
+  source "$root/labs/android-preflight-diag/diag.sh"
+  QA_DIAG_ENABLED=1
+  qa_diag_state="$RUNNER_TEMP/ads-android-diag-boot.json"
+else
+  qa_diag_before() { :; }; qa_diag_after() { :; }; qa_diag_exit() { :; }
+fi
 # The Classic Favorites leg uses the packaged fallback, with fixture-only HTTPS trust
 # in its disposable checkout. All other tests retain Gecko's x86_64 binary.
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
@@ -109,11 +116,15 @@ git -C "$root" show "$fixture:labs/gecko-trusted-request/fixture/tab_coords.py" 
 if [[ "${QA_CLASSIC_RESOURCE_DIAG:-0}" == 1 && "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == classic ]]; then
   timeout --kill-after=1s 2s python3 -B favorite_resource_diag.py before-emulator || true
 fi
+qa_diag_before emulator_start
 python3 refresh_proxy.py "$d/server.pem" "$d/server.key" > "$d/pixels.log" &
 pp=$!
 emulator -avd gecko-probe -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emulator.log" 2>&1 &
 ep=$!
-trap 'if [[ "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == gecko ]]; then adb -s "${serial:-emulator-5554}" logcat -d -s FavoriteMethod:D 2>/dev/null | grep -E "FavoriteMethod: [A-Z_]+$" || true; fi; kill "$pp" "$ep" 2>/dev/null || true; rm -f "$d/ephemeral.p12"' EXIT
+qa_emulator_pid="$ep"
+trap 'qa_exit=$?; qa_diag_exit "$qa_exit"; if [[ "${QA_FAVORITE_RESUME:-0}" == 1 && "${QA_FAVORITE_ENGINE:-}" == gecko ]]; then adb -s "${serial:-emulator-5554}" logcat -d -s FavoriteMethod:D 2>/dev/null | grep -E "FavoriteMethod: [A-Z_]+$" || true; fi; kill "$pp" "$ep" 2>/dev/null || true; rm -f "$d/ephemeral.p12"; if [[ "${QA_ANDROID_BETA29_DIAG:-0}" == 1 ]]; then rm -f "$qa_diag_state"; fi; exit "$qa_exit"' EXIT
+qa_diag_after
+qa_diag_before boot_completed
 test -n "$ep"
 serial=emulator-5554
 for i in {1..90}; do
@@ -122,6 +133,7 @@ for i in {1..90}; do
   sleep 3
 done
 test "$(adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" = 1
+qa_diag_after
 # Focus-sensitive screenshot, toolbar and Nexus legs request this stricter preflight.
 # Boot-completed alone is not proof the actual launcher window is responsive.
 focus_ready() {
@@ -222,11 +234,17 @@ broadcast_idle_ready() {
   return 1
 }
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then
+  qa_diag_before wake_fixture
   wake_fixture
+  qa_diag_after
   # The AOSP shell exposes a read-only wait for the boot broadcast backlog.
   # A timeout/failure is a preflight failure, never an excuse to skip the UI.
+  qa_diag_before broadcast_idle
   broadcast_idle_ready
+  qa_diag_after
+  qa_diag_before before_initial_size
   focus_ready launcher before-initial-size
+  qa_diag_after
 fi
 if [[ "${QA_FAVORITE_ENGINE:-gecko}" == classic ]]; then
   adb -s "$serial" shell wm size 540x1280 # 360dp, same fixture density
@@ -234,11 +252,15 @@ else
   adb -s "$serial" shell wm size 720x1280
 fi
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then
+  qa_diag_before after_initial_size
   focus_ready launcher after-initial-size
+  qa_diag_after
 fi
 adb -s "$serial" shell wm density 240
 if [[ "${QA_FOCUSED_BOOT_READY:-0}" == 1 ]]; then
+  qa_diag_before after_initial_density
   focus_ready launcher after-initial-density
+  qa_diag_after
 else
   wake_fixture
 fi

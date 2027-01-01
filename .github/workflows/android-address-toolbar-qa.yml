@@ -57,12 +57,17 @@ jobs:
             cp "$HOME/.android/avd/gecko-probe.ini" "$ANDROID_AVD_HOME/gecko-probe.ini"
           fi
           test -s "$ANDROID_AVD_HOME/gecko-probe.ini"
+      - name: Verify diagnostic status preservation and original boot parser
+        run: |
+          bash "$GITHUB_WORKSPACE/labs/android-preflight-diag/test_diag.sh"
+          python3 -B -m unittest test_focused_boot_probe.py
       - name: Verify Home, site panel, overflow and keyboard in Gecko
         env:
           QA_FAVORITE_RESUME: '1'
           QA_RELEASE_BETA22: '1'
           QA_FOCUSED_BOOT_READY: '1'
           QA_FOCUSED_BOOT_BROADCAST_EXTENDED: '1'
+          QA_ANDROID_BETA29_DIAG: '1'
         run: |
           # Reuse the closed TLS emulator setup, selecting only the toolbar scenario.
           cp address_toolbar_qa.sh favorite_resume_qa.sh
