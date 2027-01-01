@@ -190,3 +190,32 @@ transport. Existing full archive, focused TXT, and native public inventory
 workflows are preserved. Windows native UI and Gemini/Gru physical exchange
 still require a real test; the current candidate only proves local contracts
 and Windows cross-compilation.
+
+## Discussion orchestration contract (local foundation, not a connected group)
+
+This candidate adds a bounded in-memory discussion engine; no new native
+button, automatic browser transfer, provider API or authenticated account is
+connected by the engine itself. A future modeless host must supply exact
+live-recipient authority and revoke when any selected recipient changes.
+
+The owner chooses 2–4 distinct local participants, one common question and one
+synthesizer. A repository is optional: selecting a separately verified ZIP and
+explicitly approved shared ranges indexes the local source but never claims
+that a provider sees all of it. One immutable range selection (8,000 UTF-8
+bytes including framing) is sent only in exact explicitly reviewed packets.
+No repository selection is needed for an ordinary question.
+
+The engine schedules one independent answer per participant with no prior
+reply context, then one critique per participant using the same full set of
+independent replies (but no early critique), then one synthesis request
+containing all initial replies and critiques. Exactly 2N+1 turns maximum (5–9).
+Each turn requires exact clipboard readback, explicit owner declaration of
+transfer, then explicit owner import of the reply to its exact packet. The
+result records participant, phase, turn, and packet SHA-256; it remains
+owner-attributed and unverified. Oversized or invalid data is refused rather
+than omitted. Input limits are explicit (question 2,000 raw/3,000 JSON bytes;
+reply 1,536 raw/2,304 JSON bytes; whole packet 32,768 bytes). Stop or loss of
+live authority clears the case, invalidates the packet and cannot revive it.
+No background relay, automatic submission, account identity or verdict is
+claimed. Integrating this contract into the browser workflow and verifying
+official provider transport are separate subsequent gates.

@@ -79,6 +79,7 @@ internal static class NexusLocalContextArchiveTests
             offline.ReadPreview("README.md")=="hello\n"&&!offline.NativeTreeAnchor&&
             anchored.NativeTreeAnchor&&anchored.SelectedCount==2&&anchored.ReviewZipSha256==offline.ReviewZipSha256,
             "Nexus local archive: independent manifest and trusted native tree both verify selected bytes");
+        NexusDiscussionCaseTests.Run(offline,verify);
         // Detached lease is not a provider/account capability. A reviewed
         // independent manifest needs no native tab; a reviewed native archive
         // must retain the precise original live ticket across normal tab use.
