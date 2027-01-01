@@ -440,6 +440,7 @@ Verify(navigationStatus.Complete(11, false, "OperationCanceled") is null,
 // Ordinary local bookmark/reopen presentation never converts a failed
 // transport, renderer route, or unverified cache hit to an audit receipt.
 FavoriteProgressTests.Run(Verify);
+BookmarkNamesTests.Run(Verify);
 var normalDoc = new BrowserNormalDocument();
 const string normalOrigin = "https://example.net";
 const string normalPage = "https://example.net/chapter/954";
