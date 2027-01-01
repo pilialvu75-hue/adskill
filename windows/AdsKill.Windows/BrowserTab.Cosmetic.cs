@@ -182,6 +182,7 @@ internal sealed partial class BrowserTab
         foreach(int delay in new[]{0,500,1500,3000}) {
             if(delay!=0)await Task.Delay(delay);
             if(!CurrentCosmetic(d) || _cosmeticBusy || _cosmeticHidden)return;
+            try {if(CosmeticStore().Get(d.Origin)!=rule)return;}catch{return;}
             _cosmeticBusy=true;RefreshCosmeticControls();
             BrowserCosmeticPanels.Receipt? result;
             try {result=await CosmeticCommand(d,"recall",rule);}

@@ -73,7 +73,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     && node.style.getPropertyPriority('display') === 'important';
   const makeState = selected => {
     const state = {page:expected,node:selected.node,key:selected.proof.key,phase:'preview',
-      prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false};
+      prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false,active:true};
     const restore = () => {
       if (state.prior && owns(state.node)) {
         const [value,priority] = state.prior;
@@ -83,6 +83,8 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       state.prior = null;
     };
     state.cleanup = () => {
+      if (!state.active) return;
+      state.active = false;
       restore();
       state.outline?.remove(); state.outline = null;
       state.observer?.disconnect();
@@ -93,6 +95,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       if (window[stateKey] === state) delete window[stateKey];
     };
     state.hide = () => {
+      if (!state.active || window[stateKey] !== state) return false;
       state.outline?.remove(); state.outline = null;
       state.prior = [state.node.style.getPropertyValue('display'),state.node.style.getPropertyPriority('display')];
       state.node.style.setProperty('display','none','important');
@@ -103,6 +106,8 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       return true;
     };
     const check = () => {
+      if (!state.active || window[stateKey] !== state) return;
+      if (state.debounce !== null) clearTimeout(state.debounce);
       state.debounce = null;
       if (location.href !== expected) { state.cleanup(); return; }
       if (!visible() || state.phase !== 'hidden') return;
@@ -127,7 +132,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const observe = () => {
       state.observer?.disconnect();
       state.observer = new MutationObserver(()=>{
-        if (state.debounce === null) state.debounce = setTimeout(check,180);
+        if (state.active && window[stateKey] === state && state.debounce === null) state.debounce = setTimeout(check,180);
       });
       state.observer.observe(document.body,{childList:true});
       const parent = state.node.parentElement;

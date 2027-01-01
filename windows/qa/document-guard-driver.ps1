@@ -176,6 +176,18 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public static IntPtr ChildStartsWith(IntPtr window, string type, string name) {
+        IntPtr found=IntPtr.Zero;
+        EnumChildWindows(window,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if (cls.ToString().IndexOf(type,StringComparison.OrdinalIgnoreCase)<0 ||
+                !Caption(h).StartsWith(name,StringComparison.Ordinal)) return true;
+            found=h; return false;
+        },IntPtr.Zero);
+        return found;
+    }
     public static bool Click(IntPtr button) {
         // BN_CLICKED to the WinForms parent; unlike synchronous Invoke it does not wait on a modal dialog.
         return Post(GetParent(button),0x0111,(IntPtr)(GetDlgCtrlID(button)&0xffff),button);
@@ -233,6 +245,17 @@ Add-Type -TypeDefinition $native
                 $focused = [Windows.Automation.AutomationElement]::FocusedElement
                 return ($focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $address)
             } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+              catch [System.InvalidOperationException] { return $false }
+              catch [System.Management.Automation.MethodInvocationException] {
+                # UIA may see a new HWND before TabPage activation has settled.
+                # Retry only the transient focus/availability condition; the
+                # same bounded loop still requires exact focused handle.
+                $cause=$_.Exception.InnerException
+                if ($cause -is [System.InvalidOperationException] -or
+                    $cause -is [Windows.Automation.ElementNotAvailableException] -or
+                    $cause -is [Windows.Automation.ElementNotEnabledException]) { return $false }
+                throw
+            }
         } 'confirmed focus on the active browser address'
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
@@ -462,6 +485,23 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Text($edit) -ceq 'https://example.net/chapter' -and
             [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
     } 'same-site chapter committed'
+    # Explicit native Back/Forward/Reload abandons an earlier cleared
+    # or unsubmitted field; eligible actual pages retain their star.
+    Set-Url $browser ''
+    Invoke-Ui $browser '‹'
+    Expect-Document 'https://example.net/landing' 'native Back restores current address despite cleared field'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★')) } 'known landing favorite restored'
+    Set-Url $browser 'deliberately unsent draft'
+    Invoke-Ui $browser '›'
+    Expect-Document 'https://example.net/chapter' 'native Forward restores current address despite draft'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'chapter favorite restored'
+    $reloadBefore=@((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq 'APPROVED /chapter'}).Count
+    Set-Url $browser ''
+    Invoke-Ui $browser '↻'
+    $null=Wait-Until { @((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq 'APPROVED /chapter'}).Count -eq ($reloadBefore+1) } 'explicit chapter reload reached fixture'
+    Expect-Document 'https://example.net/chapter' 'native Reload restores current address despite cleared field'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) } 'reloaded chapter favorite restored'
+    Mark 'NATIVE_HISTORY_AND_RELOAD_RESTORE_ADDRESS_AND_STAR'
     $beforeReopen = @((Get-Content (Join-Path $Root 'fixture.log')) |
         Where-Object { $_ -ceq 'APPROVED /chapter' }).Count
     Invoke-Ui $browser 'Chiudi scheda'
@@ -552,6 +592,69 @@ Add-Type -TypeDefinition $native
         throw 'Private redirect was offered or fetched'
     }
     Mark 'PRIVATE_REDIRECT_NO_OFFER_NO_HTTP'
+    # A true 2xx document can intentionally stop further loading after
+    # its actual DOM is available. If WebView2 reports ConnectionAborted,
+    # keep exact visible public page chrome, label partial, never full success.
+    # Isolate this added scenario in a temporary tab so the pre-existing
+    # delayed-navigation suite resumes its original tab and history.
+    $partialTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tabs before partial scenario'
+    $partialBefore=[SavedSitesSmoke]::TabCount($partialTabs)
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq ($partialBefore+1) -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq '' -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero
+    } 'temporary normal partial tab initialized'
+    Set-Url $browser 'https://example.net/partial-main'
+    Invoke-Ui $browser 'Apri'
+    function Expect-PartialPage {
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/partial-main' -and
+            [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS visibile; caricamento incompleto.') -ne [IntPtr]::Zero -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))
+        } 'confirmed visible partial HTTP page has native address and favorite'
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $marker=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,'Fixture late frame attempted')
+        $null=Wait-Until {
+            $found=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$marker)
+            return [bool]($found -and !$found.Current.IsOffscreen)
+        } 'actual rendered late frame marker'
+        Start-Sleep -Milliseconds 500
+        if ([SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS visibile; caricamento incompleto.') -eq [IntPtr]::Zero -or
+            (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'DEST /partial-frame') {
+            throw 'Rejected child frame changed main page status or escaped'
+        }
+    }
+    Expect-PartialPage
+    Mark 'VISIBLE_PARTIAL_HTTP_HAS_ADDRESS_STAR_AND_FRAME_STATUS_ISOLATED'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶')) } 'partial verified public page available for explicit reopen'
+    Invoke-Ui $browser '↶'
+    Expect-PartialPage
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
+        throw 'Partial reopen must consume the single in-memory entry'
+    }
+    Mark 'VISIBLE_PARTIAL_HTTP_REOPEN_EXACT'
+    # A new unsuccessful main navigation must drop the previous local
+    # favorite/reopen candidate, even if an old page was previously visible.
+    Set-Url $browser 'https://example.net/partial-error'
+    Invoke-Ui $browser 'Apri'
+    $null=Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'PARTIAL_ERROR_503' -and
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
+    } 'actual 503 completion is not visible partial HTTP evidence'
+    No-Star 'unsuccessful new navigation did not keep old favorite'
+    Invoke-Ui $browser 'Chiudi scheda'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq $partialBefore -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/private-start' -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'original private-redirect tab and history restored after partial scenario'
+    if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
+        throw 'Failed new navigation preserved prior reopen candidate'
+    }
+    Mark 'FAILED_NEW_DOCUMENT_HAS_NO_FAVORITE_OR_REOPEN'
     # Native address editing must survive a genuinely late NavigationCompleted.
     # A fresh tab has never yet reached "Pagina HTTPS"; its status proves
     # completion rather than simply seeing a buffered or partially loaded page.
@@ -562,7 +665,9 @@ Add-Type -TypeDefinition $native
             [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
     } 'fresh tab for delayed address fixture'
     Set-Url $browser 'https://example.net/slow-address'
-    Submit-Address
+    # This gate tests late completion and draft ownership, not OS keyboard
+    # delivery (covered earlier). Invoke the actual native Apri command.
+    Invoke-Ui $browser 'Apri'
     $null = Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'SLOW_WAIT /slow-address'
     } 'first document received but held by fixture'
@@ -585,7 +690,7 @@ Add-Type -TypeDefinition $native
         throw 'Unsent address caused HTTP transport'
     }
     Mark 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR'
-    Submit-Address
+    Invoke-Ui $browser 'Apri'
     Expect-Document $draft 'explicit submit of preserved address'
     $null = Wait-Until {
         @((Get-Content (Join-Path $Root 'fixture.log')) |

@@ -42,7 +42,7 @@ function fixture(url='https://manhuaplus.com/read/954'){
     document:{body,head,visibilityState:'visible',createElement:t=>new Node(t),querySelectorAll:s=>{
       const all=[];const walk=n=>{for(const child of n.children){if(child.matches(s))all.push(child);walk(child);}};
       walk(head);walk(body);return all;
-    }},MutationObserver:class{observe(){}disconnect(){}},
+    }},MutationObserver:class{constructor(fn){context.mutation=fn;}observe(){}disconnect(){}},
     setInterval:fn=>{context.tick=fn;return 1;},clearInterval(){},
     setTimeout:fn=>{context.debounce=fn;return 2;},clearTimeout(){},
     addEventListener(){},removeEventListener(){}};
@@ -88,6 +88,16 @@ const rule={kind:'adskeeper',tag:'DIV',slot:'868490'};
   assert.equal(correct.getClientRects().length,0);
   assert.equal(wrong.getClientRects().length,1);
   f.act('undo');
+}
+{
+  const f=fixture();f.loader();const ad=f.ad();
+  assert.equal(f.act('recall',rule).status,'hidden');
+  ad.remove();const replacement=f.ad();
+  f.context.mutation();
+  const late=f.context.debounce; // callbacks may already be queued when Undo runs
+  assert.equal(f.act('undo').status,'restored');
+  late();
+  assert.equal(replacement.getClientRects().length,1,'revoked callback must not re-hide a replacement');
 }
 for (const setup of [
   f=>f.ad(), // no vendor loader

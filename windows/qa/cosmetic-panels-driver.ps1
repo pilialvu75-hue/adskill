@@ -311,7 +311,7 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_955_HIDDEN' 3
     Invoke-Ui $browser 'Ripristina'
     Feedback 'Ripristino completato; memoria rimossa.'
-    if(([string](Get-Content $store -Raw)).Trim()){throw 'Remembered rule still present after undo'}
+    if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Remembered rule still present after undo'}
     Open-Page '/read/956'
     Proof 'COSMETIC_proof_956_VISIBLE'
     Start-Sleep -Milliseconds 1000
@@ -319,7 +319,7 @@ Add-Type -TypeDefinition $native
     Mark 'COSMETIC_NATIVE_PROTECTED_AND_FORGET'
     exit 0
 } catch {
-    Mark ('FAIL: '+$_.Exception.Message)
+    Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)
     exit 1
 } finally {
     if($p -and !$p.HasExited) {Stop-Process -Id $p.Id -Force -ErrorAction Continue}
