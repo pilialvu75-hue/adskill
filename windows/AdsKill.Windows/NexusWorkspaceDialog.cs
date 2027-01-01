@@ -12,7 +12,9 @@ internal sealed class NexusWorkspaceDialog : Form
     private readonly Func<int, bool> _open;
     private readonly Func<NexusGitHubFile.Source?>? _fileSource;
     private readonly Func<NexusInventorySource?>? _inventorySource;
+    private readonly Func<int,NexusSharedAuditRecipient?>? _sharedRecipient;
     internal NexusGitHubFile.Request? RequestedPublicFileLink { get; private set; }
+    internal NexusSharedAuditSession? RequestedSharedAuditCase { get; private set; }
     private readonly CheckedListBox _tabs = new() { Width = 650, Height = 85, CheckOnClick = true, AccessibleName = "Schede del gruppo" };
     private readonly ListBox _member = VisibleMemberChoice("Scheda partecipante");
     private readonly ComboBox _source = Choice("Fonte indicata da te");
@@ -30,9 +32,11 @@ internal sealed class NexusWorkspaceDialog : Form
     private const string Warning = "Solo contenuto scelto da te. Non inserire credenziali o dati privati. Il copia usa gli appunti di sistema: nessun invio o incollaggio automatico.";
 
     internal NexusWorkspaceDialog(NexusGroup group, Func<IReadOnlyList<int>> live, Func<int,bool> open,
-        Func<NexusGitHubFile.Source?>? fileSource = null,Func<NexusInventorySource?>? inventorySource=null)
+        Func<NexusGitHubFile.Source?>? fileSource = null,Func<NexusInventorySource?>? inventorySource=null,
+        Func<int,NexusSharedAuditRecipient?>? sharedRecipient=null)
     {
         _group = group; _live = live; _open = open; _fileSource=fileSource;_inventorySource=inventorySource;
+        _sharedRecipient=sharedRecipient;
         Text = "AIVEXUS Nexus"; Width = 735; Height = 760; MinimumSize = new(700,500);
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
@@ -254,13 +258,22 @@ internal sealed class NexusWorkspaceDialog : Form
         StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false
     };
     private void OpenLocalContextArchive() {
-        var anchor=_group.PrepareIndexedBrowsePage(0,null,0,_live());
+        var group=_group;var live=_live;var sharedRecipient=_sharedRecipient;
+        var anchor=group.PrepareIndexedBrowsePage(0,null,0,live());
+        var recipient=anchor is null?null:sharedRecipient?.Invoke(anchor.Ticket.Recipient);
+        // Retain the exact ticket and recipient container/origin epoch, not
+        // the modal workspace. Normal unrelated tab switches are harmless;
+        // replacing the recipient tab or changing its origin is not.
         NexusLocalContextArchive.Identity? CurrentAnchor() {
-            if(anchor is null||IsDisposed||Disposing)return null;
-            var summary=_group.PrepareIndexedInventorySummary(anchor.Ticket,_live());
+            if(anchor is null||recipient is null||
+                !recipient.Matches(sharedRecipient?.Invoke(anchor.Ticket.Recipient)))return null;
+            var summary=group.PrepareIndexedInventorySummary(anchor.Ticket,live());
             return summary is null?null:new(summary.Repository,summary.Commit,summary.TreeSha);
         }
-        NexusLocalContextDialog.Open(this,CurrentAnchor,_repo.Text);
+        if(NexusLocalContextDialog.Open(this,CurrentAnchor,_repo.Text) is {} session) {
+            RequestedSharedAuditCase=session;
+            Close();
+        }
     }
     private void OpenRepositoryInventory() {
         var source=_inventorySource?.Invoke();

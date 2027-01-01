@@ -335,6 +335,70 @@ namespace AdsKill.Windows
             System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()=>GetEnumerator();
         }
 
+        // Exercise the product anchor callback against a real group and the
+        // existing synthetic native receipt issuer (not a product test seam).
+        internal static void VerifySharedWindowForTests(NexusLocalContextArchive archive,Action<bool,string> verify) {
+            var id=archive.Snapshot;
+            var candidates=archive.Entries.Where(x=>x.Selected)
+                .Select(x=>new NexusGitHubTreeIndex.Entry(x.Path,x.BlobSha,x.Bytes)).ToArray();
+            // The archive fixture has two text files, one excluded icon and one directory.
+            var index=new NexusGitHubTreeIndex.Index(id.Repository,id.Commit,id.TreeSha,candidates,4,1,0,1,0);
+            var group=new NexusGroup();
+            int[] live=[1,2,3];
+            using var cancel=new CancellationTokenSource();
+            verify(group.Select([1,2],live)&&group.ReplaceIntents(2,id.Repository,[NexusGroup.Scope.AuditRead],live),
+                "Shared case: exact group and local recipient consent");
+            NexusGroup.RepositoryIndexTicket Attach(int source) {
+                var ticket=group.PrepareRepositoryIndex(source,2,id.Repository,id.Commit,true,live)!;
+                var receipt=IssueInventoryReceipt(ticket,index,cancel.Token);
+                if(receipt is null||!group.AttachRepositoryIndex(ticket,receipt,live))
+                    throw new InvalidOperationException("Could not attach synthetic inventory");
+                return ticket;
+            }
+            var original=Attach(1);
+            var currentRecipient=new NexusSharedAuditRecipient(2,new object(),new object());
+            NexusSharedAuditSession OpenSession(NexusGroup.RepositoryIndexTicket ticket) {
+                var recipient=currentRecipient;
+                NexusLocalContextArchive.Identity? Anchor() {
+                    if(!recipient.Matches(currentRecipient))return null;
+                    var summary=group.PrepareIndexedInventorySummary(ticket,live);
+                    return summary is null?null:new(summary.Repository,summary.Commit,summary.TreeSha);
+                }
+                return NexusSharedAuditSession.Create(archive,true,Anchor)!;
+            }
+            var session=OpenSession(original);
+            verify(session.TryOpen(),"Shared case: exact attached ticket opens");
+            var audit=new NexusRepositoryAuditCase(session.Archive,"audit modeless",true);
+            var ranges=audit.Browse("README.md");
+            var first=audit.Prepare(NexusRepositoryAuditCase.Reviewer.Gemini,[ranges.Single().Id],[],true);
+            verify(first is not null&&audit.Current(first),"Shared case: exact packet available while source tabs open");
+            live=[1,2,3,4]; // unrelated tab opens while the shared window stays alive
+            verify(session.Current()&&audit.RefreshAuthority(session.Archive,"audit modeless",true)&&audit.Current(first),
+                "Shared case: an ordinary tab opening does not invalidate the current packet");
+            group.Forget(1);live=[2,3,4]; // consumed inventory survives source rotation
+            verify(session.Current(),"Shared case: verified local snapshot survives source tab rotation");
+            verify(group.Select([2,3],live)&&group.ClearIndexedInventory(original,true,live),
+                "Shared case: original exact inventory explicitly discarded");
+            var replacement=Attach(3);
+            verify(replacement!=null&&!ReferenceEquals(replacement,original)&&
+                group.PrepareIndexedInventorySummary(replacement,live) is not null&& !session.Current(),
+                "Shared case: a new exact ticket with the same identity cannot revive an old session");
+
+            var newCase=OpenSession(replacement);
+            verify(newCase.TryOpen(),"Shared case: only new consent can open replacement ticket");
+            currentRecipient=currentRecipient with{OriginEpoch=new object()};
+            verify(!newCase.Current(),"Shared case: recipient origin change invalidates its bound case");
+            var originCase=OpenSession(replacement);
+            verify(originCase.TryOpen(),"Shared case: recipient with new origin requires a new review");
+            currentRecipient=currentRecipient with{Instance=new object()};
+            verify(!originCase.Current(),"Shared case: replacing browser container with same serial revokes access");
+            var replacementCase=OpenSession(replacement);
+            verify(replacementCase.TryOpen(),"Shared case: replacement tab explicitly reviewed");
+            group.Forget(2);live=[3,4];
+            verify(!replacementCase.Current()&&!replacementCase.TryOpen(),"Shared case: recipient tab removal revokes access");
+            verify(!session.Current()&&!newCase.Current()&&!originCase.Current(),"Shared case: revoked old cases stay revoked");
+        }
+
         internal static void VerifyReceiptRevocationForTests(NexusGitHubTreeIndex.Index inventory,Action<bool,string> verify) {
             int[] live=[1,2];
             NexusGroup Fresh(out NexusGroup.RepositoryIndexTicket ticket) {
