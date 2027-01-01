@@ -47,18 +47,29 @@ internal static class BrowserAddress
         if (!userInitiated || redirected || !newDocument || approvedOrigin is null ||
             !TryAddress(page, out var from) || Origin(from!) != approvedOrigin ||
             SavedSites.Page(from!.GetLeftPart(UriPartial.Path)) is null) return null;
-        // The resolver emits precisely this search URL. Do not accept arbitrary
-        // query-bearing sources (which may be authentication/session pages).
-        if (from.Query.Length != 0 &&
-            !(from.IdnHost == "duckduckgo.com" && from.AbsolutePath == "/" &&
-              from.Query.StartsWith("?q=", StringComparison.Ordinal) &&
-              TrySubmit(Uri.UnescapeDataString(from.Query[3..]), out var search) &&
-              search!.AbsoluteUri == from.AbsoluteUri)) return null;
+        // A completed DDG web-search page may append exactly ia=web to the
+        // canonical resolver URL. Do not accept arbitrary query-bearing sources
+        // (which may be authentication/session pages) or alternate search modes.
+        if (from.Query.Length != 0 && !IsPublicSearchPage(from)) return null;
         var target = ConfirmedDirectPage(candidate);
         if (target is null || !TryAddress(target, out var to) || Origin(to!) == approvedOrigin) return null;
         // A redirect-like URL is an ambiguous destination, even without a query.
         if (IsRedirectLikePath(to!)) return null;
         return target;
+    }
+
+    private static bool IsPublicSearchPage(Uri page)
+    {
+        if (page.IdnHost != "duckduckgo.com" || page.AbsolutePath != "/" ||
+            !page.Query.StartsWith("?q=", StringComparison.Ordinal)) return false;
+        const string webMode = "&ia=web";
+        bool web = page.Query.EndsWith(webMode, StringComparison.Ordinal);
+        string encoded = web ? page.Query[3..^webMode.Length] : page.Query[3..];
+        // Re-run the existing native resolver rather than interpreting any
+        // additional query, duplicate keys, alternate encoding or URL syntax.
+        if (!TrySubmit(Uri.UnescapeDataString(encoded), out var search)) return false;
+        return search!.IdnHost == "duckduckgo.com" && search.AbsolutePath == "/" &&
+            search.AbsoluteUri + (web ? webMode : "") == page.AbsoluteUri;
     }
 
     // Popup requests never receive a renderer window. Only the exact loaded
@@ -73,16 +84,21 @@ internal static class BrowserAddress
 
     // This is a one-shot explicit native navigation, not a saved/reopenable
     // locator. Preserve the existing restrictive SavedSites contract. The only
-    // query exception is the public, fixed-shape YouTube watch identifier.
+    // query exceptions are the public, fixed-shape YouTube watch identifier
+    // and Gemini's public root with a single bounded language parameter.
     internal static string? ConfirmedDirectPage(string? candidate)
     {
         if (candidate is null || candidate.Length > 256) return null;
         if (SavedSites.Page(candidate) is { } publicPage) return publicPage;
-        if (!TryAddress(candidate, out var video) ||
-            !Regex.IsMatch(candidate, @"\Ahttps://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}\z",
-                RegexOptions.CultureInvariant) ||
-            video!.AbsoluteUri != candidate) return null;
-        return video!.AbsoluteUri;
+        if (!TryAddress(candidate, out var page) || page!.AbsoluteUri != candidate) return null;
+        if (Regex.IsMatch(candidate, @"\Ahttps://(?:www\.)?youtube\.com/watch\?v=[A-Za-z0-9_-]{11}\z",
+                RegexOptions.CultureInvariant)) return page.AbsoluteUri;
+        // Exact public Gemini root, no query forwarding or normalization. The
+        // locale is only a two-letter lowercase language or optional uppercase
+        // region (e.g. it, en-US). Authentication paths/hosts remain forbidden.
+        if (Regex.IsMatch(candidate, @"\Ahttps://gemini\.google\.com/\?hl=[a-z]{2}(?:-[A-Z]{2})?\z",
+                RegexOptions.CultureInvariant)) return page.AbsoluteUri;
+        return null;
     }
 
     // Keep the existing guard strict. The distinction is diagnostic only;

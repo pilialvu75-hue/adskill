@@ -8,7 +8,7 @@ $account = $server = $child = $cert = $null
 New-Item $temp -ItemType Directory | Out-Null
 try {
     $certTool = 'C:\Program Files\Git\usr\bin\openssl.exe'
-    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:www.youtube.com,DNS:api.github.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
+    & $certTool req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=example.net' -addext 'subjectAltName=DNS:example.net,DNS:example.org,DNS:duckduckgo.com,DNS:gemini.google.com,DNS:www.youtube.com,DNS:api.github.com' -addext 'extendedKeyUsage=serverAuth' -keyout "$temp/leaf.key" -out "$temp/leaf.pem"
     if ($LASTEXITCODE) { throw 'Fixture certificate generation failed' }
 
     & $certTool x509 -in "$temp/leaf.pem" -outform DER -out "$temp/leaf.cer"
@@ -139,6 +139,15 @@ try {
         @($hits | Where-Object { $_ -ceq 'NEXUS_FILE_PATH_B' }).Count -ne 2 -or
         $hits -cnotcontains 'APPROVED /handoff' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or @($hits | Where-Object { $_ -clike 'DEST *' }).Count -ne 0) {
         throw 'Unexpected document boundary receipt'
+    }
+    foreach ($marker in @('DDG_WEB_EXTRA_QUERY_NO_OFFER_NO_HTTP',
+        'DDG_WEB_LOCALE_DEFAULT_NO_ZERO_BEFORE_CONSENT','DDG_WEB_LOCALE_ONE_AFTER_CONSENT')) {
+        if ($lines -cnotcontains $marker) { throw 'Missing exact DDG/Gemini locale native UI receipt' }
+    }
+    if (@($hits | Where-Object {$_ -ceq 'SEARCH_WEB /?q=fixture%20navigation&ia=web'}).Count -ne 1 -or
+        @($hits | Where-Object {$_ -ceq 'GEMINI_LOCALE /?hl=it'}).Count -ne 1 -or
+        $hits -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
+        throw 'Unexpected DDG/Gemini locale loopback transport receipts'
     }
     $expectedIndexUiMarkers=@(
         'NEXUS_UI_INDEX_WRONG_SOURCE_NO_GET',

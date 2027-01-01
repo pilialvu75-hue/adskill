@@ -36,7 +36,7 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
 
     # Process-only synthetic routing; there are no external browser endpoints.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--host-resolver-rules="MAP duckduckgo.com 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP example.net 127.0.0.1, MAP example.org 127.0.0.1, MAP www.youtube.com 127.0.0.1, MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND" --no-proxy-server'
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'
     $env:HTTP_PROXY = $env:HTTPS_PROXY
     $env:ALL_PROXY = $env:HTTPS_PROXY
@@ -401,6 +401,51 @@ Add-Type -TypeDefinition $native
         throw 'Timer, popup, or embedded frame escaped its guard'
     }
     Mark 'SCRIPT_POPUP_FRAME_DENIED_WITHOUT_PROMPT'
+    # Reproduce the exact DDG web-mode shape and Gemini locale root without
+    # a real provider request, account, tracker or network access.
+    Set-Url $browser 'https://duckduckgo.com/?q=fixture%20navigation&ia=web'
+    Submit-Address
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'completed synthetic web-mode results'
+    function Locale-Count {
+        return @((Get-Content (Join-Path $Root 'fixture.log')) |
+            Where-Object { $_ -ceq 'GEMINI_LOCALE /?hl=it' }).Count
+    }
+    No-Star 'web-mode query results'
+    Hit-Link 'Fixture rejected extra locale field'
+    # Denied document leaves source unchanged and even a user click may not
+    # propose a URI carrying the unknown extra field.
+    $null = Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo bloccato. Per cambiare sito, digita il suo URL HTTPS.') -ne [IntPtr]::Zero
+    } 'extra query denied'
+    if ([SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -ne [IntPtr]::Zero -or
+        (Locale-Count) -ne 0 -or
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'GEMINI_UNAPPROVED_REQUEST') {
+        throw 'Extra locale field reached transport or native confirmation'
+    }
+    Mark 'DDG_WEB_EXTRA_QUERY_NO_OFFER_NO_HTTP'
+    $dialog = Click-ProposedLink 'Fixture public locale root' 'https://gemini.google.com/?hl=it'
+    if (![SavedSitesSmoke]::DefaultsNo($dialog) -or (Locale-Count) -ne 0) {
+        throw 'Locale root native default or transport before approval failed'
+    }
+    if (![SavedSitesSmoke]::Choose($dialog,7)) { throw 'Locale root decline not delivered' }
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Window($p.Id,'Apri link verso un altro sito') -eq [IntPtr]::Zero
+    } 'locale root decline dismissed'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'decline kept exact search'
+    if ((Locale-Count) -ne 0) { throw 'Declined locale fetched' }
+    Mark 'DDG_WEB_LOCALE_DEFAULT_NO_ZERO_BEFORE_CONSENT'
+    Start-Sleep -Milliseconds 1000
+    $dialog = Click-ProposedLink 'Fixture public locale root' 'https://gemini.google.com/?hl=it'
+    if ((Locale-Count) -ne 0) { throw 'Locale before second consent' }
+    if (![SavedSitesSmoke]::Choose($dialog,6)) { throw 'Locale root approval not delivered' }
+    Expect-Document 'https://gemini.google.com/?hl=it' 'exact approved locale root committed'
+    if ((Locale-Count) -ne 1 -or [SavedSitesSmoke]::Child($browser,'STATIC','Schede: 2/8') -eq [IntPtr]::Zero) {
+        throw 'Expected one request and one independent tab'
+    }
+    No-Star 'public query locale root'
+    Invoke-Ui $browser 'Chiudi scheda'
+    Expect-Document 'https://duckduckgo.com/?q=fixture%20navigation&ia=web' 'source retained after locale tab close'
+    Mark 'DDG_WEB_LOCALE_ONE_AFTER_CONSENT'
     Set-Url $browser 'https://example.org/address-entry'
     Submit-Address
     Expect-Document 'https://example.org/address-entry' 'explicit HTTPS address approved a different origin'
