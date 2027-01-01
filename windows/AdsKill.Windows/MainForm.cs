@@ -25,6 +25,7 @@ public sealed class MainForm : Form
     private bool _hostsBusy;
 
     internal string? PendingSavedPage { get; private set; }
+    internal string? PendingSavedProgressAnchor { get; private set; }
 
     public MainForm(bool fromBrowser = false)
     {
@@ -121,9 +122,10 @@ public sealed class MainForm : Form
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedPage is not { } page) return;
             if (fromBrowser) {
                 PendingSavedPage = page;
+                PendingSavedProgressAnchor = dialog.SelectedProgressAnchor;
                 Close();
             } else {
-                OpenBrowser(page);
+                OpenBrowser(page,dialog.SelectedProgressAnchor);
             }
         };
         outer.Controls.Add(savedLinks);
@@ -181,13 +183,13 @@ public sealed class MainForm : Form
     }
 
 
-    private void OpenBrowser(string? savedPage = null)
+    private void OpenBrowser(string? savedPage = null,string? progressAnchor=null)
     {
         if (HostsElevation.IsElevated()) {
             MessageBox.Show(this, "Chiudi e riapri ADS Kill senza Esegui come amministratore.");
             return;
         }
-        using var window = new BrowserForm(savedPage);
+        using var window = new BrowserForm(savedPage,progressAnchor);
         window.ShowDialog(this);
     }
 

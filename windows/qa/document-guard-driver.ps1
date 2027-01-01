@@ -1546,6 +1546,80 @@ Add-Type -TypeDefinition $native
     Mark 'NEXUS_UI_INDEX_NO_REPLACEMENT'
     [Windows.Forms.Clipboard]::Clear()
 
+    # Separate local reader proof after all existing Nexus receipts. Same
+    # installed app and unchanged local bookmark list, no external host.
+    Invoke-Ui $nexus 'Chiudi'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'ordinary tab ready for reader'
+    $readerBase='https://example.net/manga/demon-magic-emperor01/chapter-'
+    $ch954=$readerBase+'954/'
+    $ch955=$readerBase+'955/'
+    $points=Join-Path $data 'favorite-progress-v1.json'
+    if(Test-Path $points){throw 'No reading progress should exist before explicit opt-in'}
+    Set-Url $browser $ch954
+    Invoke-Ui $browser 'Apri'
+    Expect-Document $ch954 'reader original fully committed'
+    Invoke-Ui $browser '☆'
+    $fav=Window 'Siti salvati'
+    Invoke-Ui $fav 'Salva sito'
+    $null=Wait-Until { (Get-Content $favoritesFile) -ccontains $ch954 } 'exact original bookmark saved'
+    if(Test-Path $points){throw 'Ordinary save did not need a progress grant'}
+    Invoke-Ui $fav 'Ricorda avanzamento'
+    $consent=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($consent) -or ![SavedSitesSmoke]::Choose($consent,6)){
+        throw 'Reader progress explicit default-No consent failed'
+    }
+    function Reading-Last([string]$original) {
+        if(!(Test-Path $points)){return $null}
+        $entries=@(Get-Content $points -Raw|ConvertFrom-Json)
+        $entry=@($entries|Where-Object {$_.Original -ceq $original})
+        if($entry.Count -ne 1){return $null}
+        return $entry[0].Last
+    }
+    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
+    if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Siti salvati') -eq [IntPtr]::Zero} 'retained current reader lease'
+    Hit-Link 'Fixture capitolo successivo'
+    Expect-Document $ch955 'actual deliberate next chapter fully committed'
+    $null=Wait-Until {
+        (Reading-Last $ch954) -ceq $ch955 -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))
+    } 'reading point advanced and original star resolves'
+    if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
+       (Get-Content $favoritesFile) -ccontains $ch955) {throw 'Original bookmark was rewritten'}
+    Mark 'READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED'
+    Hit-Link 'Fixture capitolo non disponibile'
+    $null=Wait-Until {
+        (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'READING_ERROR_956' -and
+        [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
+    } 'next chapter HTTP error reached but not verified'
+    if((Reading-Last $ch954) -cne $ch955){throw 'Failed chapter changed progress point'}
+    No-Star 'unsuccessful reader chapter'
+    Mark 'READING_FAILED_956_DID_NOT_ADVANCE'
+    Stop-Process -Id $p.Id
+    if(!$p.WaitForExit(6000)){throw 'Reader app did not stop'}
+    $p=Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
+    $browser=Window 'ADS Kill — Navigazione HTTPS'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'fresh normal app initialized'
+    $uri=[Uri]$ch954
+    $label=$uri.IdnHost+$uri.AbsolutePath
+    if($label.Length -gt 48){$label=$label.Substring(0,47)+'…'}
+    Invoke-Ui $browser $label
+    Expect-Document $ch955 'cold home bookmark resumes 955 rather than original 954'
+    Mark 'READING_COLD_HOME_RESUME_955'
+    Invoke-Ui $browser '★'
+    $fav=Window 'Siti salvati'
+    Invoke-Ui $fav 'Azzera avanzamento'
+    $resetConfirm=Window 'Avanzamento lettura'
+    if(![SavedSitesSmoke]::DefaultsNo($resetConfirm) -or ![SavedSitesSmoke]::Choose($resetConfirm,6)){
+        throw 'Reader reset explicit default-No confirmation failed'
+    }
+    $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit reset returned point to original'
+    Invoke-Ui $fav 'Riprendi lettura'
+    Expect-Document $ch954 'reset resume reopens original 954'
+    if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
+       (Get-Content $favoritesFile) -ccontains $ch955){throw 'Reset rewrote original bookmark'}
+    Mark 'READING_RESET_RESUME_ORIGINAL_954'
+
 
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)

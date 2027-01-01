@@ -135,7 +135,11 @@ jobs:
               public static bool SelectOnlyItem(IntPtr list) {
                   UIntPtr n;
                   if (Number(list,0x018B,UIntPtr.Zero,IntPtr.Zero,2,500,out n)==IntPtr.Zero || n.ToUInt64()!=1) return false;
-                  return Number(list,0x0186,UIntPtr.Zero,IntPtr.Zero,2,500,out n)!=IntPtr.Zero && n.ToUInt64()==0;
+                  if (Number(list,0x0186,UIntPtr.Zero,IntPtr.Zero,2,500,out n)==IntPtr.Zero || n.ToUInt64()!=0) return false;
+                  // LB_SETCURSEL does not produce LBN_SELCHANGE. Emit the same native
+                  // selection notification that a real list item click sends to its parent.
+                  // WinForms uses it to invalidate SelectedItems before the remove click.
+                  return Number(GetParent(list),0x0111,(UIntPtr)(1u<<16|(uint)(GetDlgCtrlID(list)&0xffff)),list,2,500,out n)!=IntPtr.Zero;
               }
           }
           '@
