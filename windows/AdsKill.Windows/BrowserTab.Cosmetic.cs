@@ -208,7 +208,7 @@ internal sealed partial class BrowserTab
 
     private async Task CosmeticConfirm(CosmeticDocument d,BrowserCosmeticPanels.Rule rule)
     {
-            bool manual=rule.Kind=="adskeeper-manual";
+            bool manual=BrowserCosmeticPanels.IsManualKind(rule.Kind);
             if(!CurrentCosmetic(d)||manual&&BrowserCosmeticPanels.ManualScope(d.Page) is null)return;
             var choice=MessageBox.Show(FindForm(),
                 manual?"Il riquadro pubblicitario selezionato è evidenziato.\nSì: nascondi e ricorda solo per questa serie.\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.":

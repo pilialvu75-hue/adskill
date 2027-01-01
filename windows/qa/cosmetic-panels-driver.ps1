@@ -617,6 +617,7 @@ Add-Type -TypeDefinition $native
     try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/shadowreader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
     $expected='https://manhuaplus.com|'+$digest+'|adskeeper-shadow|DIV|868490'
     $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate scoped shadow rule'
+    if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Shadow confirmation touched strict origin store'}
     # All actual native negative pages use the same remembered slot; none
     # may hide through a different origin/series or unproven shadow shape.
     foreach($page in @(968,969,970,971,972,973,974,975,976,977)){
@@ -640,6 +641,7 @@ Add-Type -TypeDefinition $native
     Feedback 'Ripristino completato; memoria rimossa.'
     Proof 'COSMETIC_proof_967_VISIBLE' ($visibleBefore+1)
     if((Get-Item $manualStore).Length -ne 0){throw 'Shadow memory not forgotten'}
+    if((Get-Item -LiteralPath $store).Length -ne 0){throw 'Shadow Undo touched strict origin store'}
     Mark 'COSMETIC_NATIVE_OPEN_SHADOW_POINTER_SCOPE_UNDO'
     exit 0
 } catch {
