@@ -703,8 +703,7 @@ internal sealed partial class BrowserTab : UserControl
                 // renderer route, redirect or background target is tracked.
                 if (!IsPublicAuditTab && _reading is {} reading &&
                     !reading.Begin(e.NavigationId,
-                        string.Equals(_completedDocument,_address.Text,StringComparison.Ordinal)&&
-                            string.Equals(_completedDocument,core.Source,StringComparison.Ordinal)?_completedDocument:null,
+                        reading.SourceForNext(_completedDocument,_address.Text,core.Source),
                         e.Uri,e.IsUserInitiated,e.IsRedirected,
                         e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
                     StopReading();
@@ -790,8 +789,19 @@ internal sealed partial class BrowserTab : UserControl
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
+                // A verified bare chapter may keep only its local reading
+                // lease through an exact same-document fragment. Every normal,
+                // external and Nexus receipt is still cleared below. No route
+                // can itself supply a chapter commit or a new origin approval.
+                if (!IsPublicAuditTab && _reading is {} reading) {
+                    if(!e.IsNewDocument &&
+                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof)) {
+                        if(!reading.ObserveSameDocument(_completedDocument,_address.Text,core.Source,Visible))
+                            StopReading();
+                    } else if(e.IsNewDocument&&reading.HasFragmentProof)
+                        StopReading(FavoriteProgress.Stage.SameDocumentOther);
+                }
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
-                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading(FavoriteProgress.Stage.SameDocumentRoute);
                     _completedDocument = null;
                     _gitHubFileDocument = null;
                     _externalOffer = null;

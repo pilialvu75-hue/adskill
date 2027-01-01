@@ -160,17 +160,19 @@ try {
         $hits -ccontains 'DEST /partial-frame') {
         throw 'Unexpected partial document or blocked child wire receipts'
     }
-    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
+    foreach ($marker in @('BOOKMARK_COMPACT_FINE_NAME_CANCEL_NO_DUPLICATE','BOOKMARK_TITLE_COLD_HOME_PRESERVED','BOOKMARK_COMPACT_REMOVE_READD_NO_STALE_NAME','BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY','BOOKMARK_COMPACT_STALE_ROUTE_REFUSED','BOOKMARK_LITERAL_AMPERSAND_UIA_NO_MNEMONIC','BOOKMARK_ACCESSIBLE_ORIGINAL_AND_STALE_STATUS')) {
         if ($lines -cnotcontains $marker) { throw 'Missing compact bookmark receipt' }
     }
     if($hits -ccontains 'BOOKMARK_STALE_UNEXPECTED_HTTP'){throw 'Renderer route was fetched as a document'}
     foreach ($marker in @('READING_954_TO_955_LOCAL_OPT_IN_ORIGINAL_UNCHANGED','READING_DIAGNOSTIC_NATIVE_PRIVATE',
-        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954')) {
+        'READING_FAILED_956_DID_NOT_ADVANCE','READING_COLD_HOME_RESUME_955','READING_RESET_RESUME_ORIGINAL_954',
+        'READING_FRAGMENT_LINK_AND_PUSHSTATE_NEXT_FULL','READING_QUERY_PUSHSTATE_REVOKED','READING_PATH_PUSHSTATE_REVOKED')) {
         if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
     }
-    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 2 -or
-        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 2 -or
-        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1) {
+    if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 3 -or
+        @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 4 -or
+        @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1 -or
+        $hits -ccontains 'READING_ROUTE_UNEXPECTED_HTTP') {
         throw 'Unexpected reading wire receipts'
     }
     $expectedIndexUiMarkers=@(

@@ -1603,6 +1603,15 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {(Reading-Last $ch954) -ceq $ch954} 'explicit original progress identity'
     if(![SavedSitesSmoke]::Close($fav)){throw 'Closing reader favorite dialog failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'retained current reader lease'
+    Hit-Link 'Fixture frammento di lettura'
+    $null=Wait-Until {
+        $star=[SavedSitesSmoke]::Child($browser,'BUTTON','☆')
+        $star -ne [IntPtr]::Zero -and ![SavedSitesSmoke]::Enabled($star)
+    } 'same-document fragment invalidates favorite and general receipts'
+    No-Star 'fragment is not a new favorite or full document'
+    if((Reading-Last $ch954) -cne $ch954){throw 'Fragment itself advanced reading'}
+    Hit-Link 'Fixture route frammento'
+    if((Reading-Last $ch954) -cne $ch954){throw 'Fragment pushState advanced reading'}
     Hit-Link 'Fixture capitolo successivo'
     Expect-Document $ch955 'actual deliberate next chapter fully committed'
     $null=Wait-Until {
@@ -1618,10 +1627,11 @@ Add-Type -TypeDefinition $native
     $diag=Window 'Diagnostica lettura'
     $diagLabel=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($diag,'STATIC','Motivo: ')} 'native reading diagnostic receipt'
     $diagText=[SavedSitesSmoke]::Text($diagLabel)
-    foreach($stage in @('Attached','NextBegin','MatchingGet','Content','Dom','Advanced')){
+    foreach($stage in @('Attached','SameDocumentFragment','NextBegin','MatchingGet','Content','Dom','Advanced')){
         if($diagText -cnotmatch ('\b'+$stage+'\b')){throw ('Missing finite reading diagnostic stage: '+$stage)}
     }
-    if($diagText -cnotmatch 'Motivo: nessun rifiuto' -or $diagText -match 'https|example\.net|chapter-|/manga/'){
+    if(([regex]::Matches($diagText,'\bSameDocumentFragment\b')).Count -lt 2){throw 'Fragment link and pushState were not both observed'}
+    if($diagText -cnotmatch 'Motivo: nessun rifiuto' -or $diagText -match 'https|example\.net|chapter-|/manga/|reader-two'){
         throw 'Diagnostic did not preserve the expected privacy-safe successful result'
     }
     # This is a read-only receipt, not a consent prompt. Use the same native
@@ -1633,6 +1643,7 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'closed diagnostic editor'
     if((Reading-Last $ch954) -cne $ch955){throw 'Reading diagnostic altered saved chapter'}
     Mark 'READING_DIAGNOSTIC_NATIVE_PRIVATE'
+    Mark 'READING_FRAGMENT_LINK_AND_PUSHSTATE_NEXT_FULL'
     Hit-Link 'Fixture capitolo non disponibile'
     $null=Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'READING_ERROR_956' -and
@@ -1696,18 +1707,85 @@ Add-Type -TypeDefinition $native
     if((Get-Content $favoritesFile) -cnotcontains $ch954 -or
        (Get-Content $favoritesFile) -ccontains $ch955){throw 'Reset rewrote original bookmark'}
     Mark 'READING_RESET_RESUME_ORIGINAL_954'
+    function Refused-Route([string]$link,[string]$route,[string]$reason) {
+        Hit-Link $link
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq $route -and
+            [SavedSitesSmoke]::Child($browser,'BUTTON','☆') -ne [IntPtr]::Zero
+        } 'actual native same-document route visible'
+        No-Star 'same-document path/query never a favorite'
+        if((Reading-Last $ch954) -cne $ch954){throw 'Renderer route advanced stored point'}
+        Hit-Link 'Fixture capitolo successivo'
+        Expect-Document $ch955 'real next after revoked renderer route'
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))} 'reader diagnostic star'
+        if((Reading-Last $ch954) -cne $ch954){throw 'Revoked route lease advanced subsequent real chapter'}
+        Invoke-Ui $browser '★'
+        $editor=Window 'Preferito'
+        Invoke-Ui $editor 'Diagnostica lettura'
+        $receipt=Window 'Diagnostica lettura'
+        $label=Wait-Until {[SavedSitesSmoke]::ChildStartsWith($receipt,'STATIC','Motivo: ')} 'finite native route reason'
+        $receiptText=[SavedSitesSmoke]::Text($label)
+        if($receiptText -cnotmatch ('Motivo: '+$reason+'\b') -or $receiptText -match 'https|example\.net|chapter-|reader=1'){
+            throw 'Unexpected route reason or diagnostic content leakage'
+        }
+        if(![SavedSitesSmoke]::Close($receipt)){throw 'Closing route diagnostic failed'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Diagnostica lettura') -eq [IntPtr]::Zero} 'route diagnostic closed'
+        return $editor
+    }
+    $editor=Refused-Route 'Fixture route query' ($ch954+'?reader=1') 'SameDocumentQuery'
+    Mark 'READING_QUERY_PUSHSTATE_REVOKED'
+    Invoke-Ui $editor 'Riprendi lettura'
+    Expect-Document $ch954 'explicit resume after query refusal'
+    $editor=Refused-Route 'Fixture route path' ($readerBase+'957/') 'SameDocumentPath'
+    Mark 'READING_PATH_PUSHSTATE_REVOKED'
+    if(![SavedSitesSmoke]::Close($editor)){throw 'Closing route favorite editor failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'route favorite editor closed'
     # Actual native removal and re-add may not revive the old local name.
     Set-Url $browser 'https://example.net/landing'
     Invoke-Ui $browser 'Apri'
     Expect-Document 'https://example.net/landing' 'named saved fixture'
+    # An address edit and an earlier status alone are not document evidence.
+    # Require the actual unique rendered landing link and the enabled star.
+    $landingLink=[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty,'Fixture same-site chapter')
+    $null=Wait-Until {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $link=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$landingLink)
+        $link -and !$link.Current.IsOffscreen -and
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','★'))
+    } 'actual rendered landing document and eligible saved star'
     Invoke-Ui $browser '★'
     $fav=Window 'Preferito'
+    $removeUrl=Wait-Until {[SavedSitesSmoke]::Child($fav,'STATIC','https://example.net/landing')} 'exact original before compact removal'
+    if([Windows.Automation.AutomationElement]::FromHandle($removeUrl).Current.Name -cne
+        'Indirizzo originale del preferito: https://example.net/landing'){
+        throw 'Removal editor was not bound to exact landing original'
+    }
+    $removeName=Wait-Until {[SavedSitesSmoke]::Child($fav,'EDIT','')} 'exact named editor before removal'
+    if([SavedSitesSmoke]::Text($removeName) -cne 'AT&T fixture'){throw 'Removal editor did not retain named landing favorite'}
+    Mark 'BOOKMARK_REMOVE_EXACT_NATIVE_IDENTITY'
     Invoke-Ui $fav 'Rimuovi'
-    $null=Wait-Until {
-        (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
-        !(Test-Path $labelFile) -and
-        [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
-    } 'compact remove clears original and title'
+    try {
+        $null=Wait-Until {
+            (Get-Content $favoritesFile) -cnotcontains 'https://example.net/landing' -and
+            !(Test-Path $labelFile) -and
+            [SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero
+        } 'compact remove clears original and title'
+    } catch {
+        $openEditor=[SavedSitesSmoke]::Window($p.Id,'Preferito')
+        $reason='NoneOrOther'
+        if($openEditor -ne [IntPtr]::Zero){
+            foreach($known in @(
+                @('StaleDocument','La pagina è cambiata. Riapri la stellina.'),
+                @('StaleFavorite','Il preferito è cambiato. Riapri la stellina.'),
+                @('StorageFailure','Operazione locale non riuscita.'))){
+                if([SavedSitesSmoke]::Child($openEditor,'STATIC',$known[1]) -ne [IntPtr]::Zero){$reason=$known[0]}
+            }
+        }
+        Mark ('BOOKMARK_REMOVE_REFUSAL landingPresent='+((Get-Content $favoritesFile) -ccontains 'https://example.net/landing')+
+            ' namePresent='+(Test-Path $labelFile)+' editorOpen='+($openEditor -ne [IntPtr]::Zero)+' reason='+$reason)
+        throw
+    }
     $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆'))} 'star becomes empty after remove'
     Invoke-Ui $browser '☆'
     $fav=Window 'Preferito'
