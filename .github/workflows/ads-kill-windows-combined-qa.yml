@@ -72,6 +72,10 @@ jobs:
           [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $exe) 'SHA256SUMS.txt'),$digest + "`r`n",[Text.Encoding]::ASCII)
 
       - name: Qualify closed native Nexus inventory on image baseline (not product activation)
+        id: baseline_inventory
+        # The final required assertion below rejects a failed baseline.
+        # Continue only to obtain independent modern-runtime evidence.
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/nexus-inventory-native-smoke.ps1
@@ -112,6 +116,18 @@ jobs:
         run: ./windows/qa/document-guard-smoke.ps1
 
       - name: Qualify closed native Nexus inventory on supported Evergreen (not product activation)
+        id: modern_inventory
         shell: pwsh
         timeout-minutes: 4
         run: ./windows/qa/nexus-inventory-native-smoke.ps1
+
+      - name: Require both strict inventory receipts
+        if: always()
+        shell: pwsh
+        env:
+          BASELINE_INVENTORY: ${{ steps.baseline_inventory.outcome }}
+          MODERN_INVENTORY: ${{ steps.modern_inventory.outcome }}
+        run: |
+          if ($env:BASELINE_INVENTORY -cne 'success' -or $env:MODERN_INVENTORY -cne 'success') {
+            throw 'Both independent exact native inventory gates must pass'
+          }

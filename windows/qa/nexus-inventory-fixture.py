@@ -1,4 +1,4 @@
-import http.server, json, ssl, sys, threading, time
+import http.server, io, json, ssl, sys, threading, time
 from pathlib import Path
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -37,22 +37,23 @@ _TRACE_CODES={"TLS_BEGIN","TLS_OK","TLS_EOF","TLS_RESET","TLS_TIMEOUT","TLS_NON_
     "TLS_SSL_TLSV1_ALERT_DECODE_ERROR","TLS_SSL_WRONG_VERSION_NUMBER","TLS_SSL_HTTP_REQUEST",
     "TLS_SSL_NO_SHARED_CIPHER","TLS_SSL_UNSUPPORTED_PROTOCOL","TLS_SSL_NO_SUITABLE_KEY_SHARE",
     "HTTP_normal_seed","HTTP_normal_echo","HTTP_metadata","HTTP_commit","HTTP_tree",
-    "HTTP_rejected_metadata","HTTP_revoked_metadata"}
+    "HTTP_rejected_metadata","HTTP_revoked_metadata","HTTP_EMPTY_TIMEOUT","HTTP_PARTIAL_OR_UNKNOWN_TIMEOUT"}
 _trace_file=None
 _trace_start=time.monotonic()
 _trace_count=0
 _trace_lock=threading.Lock()
 def trace(attempt,code):
     global _trace_count
-    if _trace_file is None or code not in _TRACE_CODES:return
+    if _trace_file is None or code not in _TRACE_CODES:return False
     with _trace_lock:
-        if _trace_count>=64:return
+        if _trace_count>=64:return False
         _trace_count+=1
         elapsed=min(600000, int((time.monotonic()-_trace_start)*1000))
         try:
             with _trace_file.open("a",encoding="ascii") as out:
                 out.write(f"NEXUS_INDEX_TLS_TRACE {elapsed} {min(attempt,64)} {code}\n")
-        except OSError:pass # This does not change the strict receipt.
+            return True
+        except OSError:return False # Missing proof cannot excuse a timeout.
 def tls_trace_reason(error):
     reason=tls_reason(error)
     if reason!="TLS_OTHER":return reason
@@ -76,13 +77,45 @@ def tls_reason(error):
     if isinstance(error,TimeoutError):return "TLS_TIMEOUT"
     return "TLS_OTHER"
 
+class CountedRequestStream(io.RawIOBase):
+    """Count plaintext bytes before buffering, including partial lines."""
+    def __init__(self,raw):
+        super().__init__()
+        self.raw=raw
+        self.bytes_read=0
+    def readable(self):return True
+    def readinto(self,target):
+        count=self.raw.readinto(target)
+        if count is not None and count>0:self.bytes_read+=count
+        return count
+    def close(self):
+        if not self.closed:
+            try:self.raw.close()
+            finally:super().close()
+
 class Fixture(http.server.BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        # The default buffered reader is empty at setup. Reuse its exact
+        # socket raw stream and same default buffering; no bytes are discarded.
+        self._qa_reader=CountedRequestStream(self.rfile.detach())
+        self.rfile=io.BufferedReader(self._qa_reader)
     def log_message(self, *_):
         pass
     def log_error(self, format, *args):
         # A partial request that times out must not disappear from the receipt.
         # send_error already marks its own failures; do not duplicate them.
         if format == "Request timed out: %r":
+            reader=getattr(self,'_qa_reader',None)
+            attempt=getattr(getattr(self,'connection',None),'_qa_attempt',0)
+            # Speculative browser sockets can finish TLS and then remain idle.
+            # Zero plaintext bytes on this exact established connection are
+            # not an HTTP request. Record proof; fail closed if any bytes
+            # arrived, if instrumentation is absent, or if proof cannot persist.
+            if (isinstance(reader,CountedRequestStream) and attempt>0 and reader.bytes_read==0 and
+                    getattr(self.connection,"_qa_tls_proven",False) is True):
+                if trace(attempt,"HTTP_EMPTY_TIMEOUT"):return
+            trace(attempt,"HTTP_PARTIAL_OR_UNKNOWN_TIMEOUT")
             unexpected("HTTP_READ_TIMEOUT")
     def send_error(self, code, message=None, explain=None, *, reason=None):
         # BaseHTTPRequestHandler dispatches malformed lines and unsupported
@@ -139,7 +172,7 @@ class ClosedFixtureServer(http.server.ThreadingHTTPServer):
             raw.settimeout(3)
             wrapped=self.tls_context.wrap_socket(raw,server_side=True)
             wrapped._qa_attempt=attempt
-            trace(attempt,"TLS_OK")
+            wrapped._qa_tls_proven=trace(attempt,"TLS_OK")
             return wrapped,address
         except OSError as error:
             trace(attempt,tls_trace_reason(error))
