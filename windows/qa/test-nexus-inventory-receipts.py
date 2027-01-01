@@ -1,5 +1,5 @@
-"""Offline HTTP dispatch and exact receipt regressions, no network sockets."""
-import contextlib, http.server, io, runpy, ssl, unittest
+"""Offline HTTP dispatch and exact receipt regressions; no network connections."""
+import contextlib, http.server, io, runpy, socket, ssl, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -88,6 +88,90 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(captured.getvalue().splitlines(),["NEXUS_INDEX_UNEXPECTED"])
         self.assertEqual(reason.getvalue().splitlines(),["NEXUS_INDEX_REASON HTTP_READ_TIMEOUT"])
         self.assertTrue(handler.close_connection)
+
+    def test_timeout_observation_with_buffered_socketio(self):
+        # Exercise the actual SSLSocket.makefile -> SocketIO -> BufferedReader
+        # path on an unconnected disposable socket. Only the lowest SSL read
+        # is scripted; the subclass, buffering and HTTP handler are real.
+        class TimedOutOutput(io.BytesIO):
+            def __init__(self,phase):
+                super().__init__()
+                self.phase=phase
+            def write(self,data):
+                if self.phase=="RESPONSE":raise TimeoutError("synthetic response")
+                return super().write(data)
+            def flush(self):
+                if self.phase=="FLUSH":raise TimeoutError("synthetic flush")
+                return super().flush()
+        timeout=TimeoutError("synthetic incomplete read")
+        cases=[
+            ("REQUEST_LINE_ZERO",[timeout],None),
+            ("REQUEST_LINE_SOME",[b"GET /",timeout],None),
+            ("HEADERS_SOME",[b"GET / HTTP/1.1\r\nHost: api.",timeout],None),
+            ("RESPONSE",[request("GET")],"RESPONSE"),
+            ("FLUSH",[request("GET")],"FLUSH"),
+        ]
+        for stage,chunks,write_phase in cases:
+            with self.subTest(stage=stage):
+                context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.sslsocket_class=FIXTURE["ObservedSSLSocket"]
+                scripted=iter(chunks)
+                def ssl_read(buffer,*args,**kwargs):
+                    value=next(scripted)
+                    if isinstance(value,Exception):raise value
+                    buffer[:len(value)]=value
+                    return len(value)
+                with socket.socket() as raw, \
+                        context.wrap_socket(raw,server_side=True,do_handshake_on_connect=False) as tls, \
+                        tls.makefile("rb") as buffered, \
+                        mock.patch.object(ssl.SSLSocket,"recv_into",side_effect=ssl_read):
+                    handler=FIXTURE["Fixture"].__new__(FIXTURE["Fixture"])
+                    handler.request=tls
+                    handler.rfile=buffered
+                    handler.wfile=TimedOutOutput(write_phase)
+                    handler.close_connection=True
+                    handler.client_address=("127.0.0.1",1)
+                    trace=mock.Mock()
+                    trace.open=mock.mock_open()
+                    with mock.patch.dict(FIXTURE["unexpected"].__globals__,{
+                                "_reason_count":0,"_timeout_count":0,"_timeout_path":trace}), \
+                            contextlib.redirect_stdout(io.StringIO()) as captured, \
+                            contextlib.redirect_stderr(io.StringIO()) as reason:
+                        handler.handle_one_request()
+                    self.assertEqual(reason.getvalue().splitlines(),["NEXUS_INDEX_REASON HTTP_READ_TIMEOUT"])
+                    expected=[RECEIPTS["EXPECTED"][2]] if write_phase else []
+                    self.assertEqual(captured.getvalue().splitlines(),expected+["NEXUS_INDEX_UNEXPECTED"])
+                    self.assertTrue(handler.close_connection)
+                    trace.open.assert_called_once_with("a",encoding="ascii")
+                    trace.open.return_value.write.assert_called_once_with("NEXUS_INDEX_TIMEOUT "+stage+"\n")
+                    self.assertEqual(tls.application_seen,stage!="REQUEST_LINE_ZERO")
+
+    def test_timeout_diagnostic_is_never_qualification(self):
+        expected=["NEXUS_INDEX_FIXTURE_READY",*RECEIPTS["EXPECTED"],"NEXUS_INDEX_FIXTURE_STOPPED"]
+        good="\n".join(expected)+"\n"
+        native="NEXUS_INDEX_NATIVE_PASS\n"
+        check=RECEIPTS["diagnose_timeouts"]
+        self.assertTrue(RECEIPTS["verify"](good,native))
+        self.assertEqual(check(("Observed",good),("Missing",""),("Missing","")),
+                         "NEXUS_INDEX_TIMEOUTS state=Missing stages=0:0:0:0:0:0")
+        for i,stage in enumerate(FIXTURE["TIMEOUT_STAGES"]):
+            with self.subTest(stage=stage):
+                lines=expected.copy()
+                lines.insert(2,"NEXUS_INDEX_UNEXPECTED")
+                bad="\n".join(lines)+"\n"
+                reason=("Observed","NEXUS_INDEX_REASON HTTP_READ_TIMEOUT\n")
+                trace=("Observed","NEXUS_INDEX_TIMEOUT "+stage+"\n")
+                counts=["0"]*6
+                counts[i]="1"
+                self.assertEqual(check(("Observed",bad),reason,trace),
+                                 "NEXUS_INDEX_TIMEOUTS state=Observed stages="+":".join(counts))
+                self.assertFalse(RECEIPTS["verify"](bad,native))
+                for invalid in (("Missing",""),("Observed",trace[1]*2),("Observed","private payload\n")):
+                    self.assertEqual(check(("Observed",bad),reason,invalid),
+                                     "NEXUS_INDEX_TIMEOUTS state=Invalid stages=0:0:0:0:0:0")
+        self.assertEqual(check(("Observed",good),("Missing",""),
+                               ("Observed","NEXUS_INDEX_TIMEOUT REQUEST_LINE_ZERO\n")),
+                         "NEXUS_INDEX_TIMEOUTS state=Invalid stages=0:0:0:0:0:0")
 
     def test_unexpected_reason_taxonomy_keeps_strict_marker(self):
         for raw,reason in (
