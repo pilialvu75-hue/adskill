@@ -1790,11 +1790,17 @@ Add-Type -TypeDefinition $native
     # Reproduce the actual PowerShell filesystem content-reader behavior
     # without touching product files or timing a polling race. GetReader
     # returns the provider used by Get-Content and holds it until Close.
-    $moveOld=Join-Path $Root 'reading-move-probe-old.txt'
-    $moveNew=Join-Path $Root 'reading-move-probe-new.txt'
-    [IO.File]::WriteAllText($moveOld,'old')
-    [IO.File]::WriteAllText($moveNew,'new')
+    # The fixture root is intentionally non-writable for new files by
+    # the standard account. Use its already established synthetic Temp.
+    $moveProbe=Join-Path $env:TEMP ('AdsKillMoveProbe-'+[Guid]::NewGuid().ToString('N'))
+    if(!$moveProbe.StartsWith(($profile+'\'),[StringComparison]::OrdinalIgnoreCase) -or
+       (Test-Path -LiteralPath $moveProbe)){throw 'Unexpected synthetic probe directory'}
+    [IO.Directory]::CreateDirectory($moveProbe) | Out-Null
+    $moveOld=Join-Path $moveProbe 'old.txt'
+    $moveNew=Join-Path $moveProbe 'new.txt'
     try {
+        [IO.File]::WriteAllText($moveOld,'old')
+        [IO.File]::WriteAllText($moveNew,'new')
         $providerReaders=$ExecutionContext.SessionState.InvokeProvider.Content.GetReader($moveOld)
         if($providerReaders -is [System.Management.Automation.Provider.IContentReader]){$providerReader=$providerReaders}
         else {
@@ -1818,7 +1824,10 @@ Add-Type -TypeDefinition $native
             throw 'Atomic replacement after PowerShell content reader close did not succeed exactly'
         }
         Mark 'READING_POWERSHELL_PROVIDER_HELD_READER_REFUSAL_AND_CLOSED_SUCCESS'
-    } finally {Remove-Item -LiteralPath $moveOld,$moveNew -Force -ErrorAction SilentlyContinue}
+    } finally {
+        Remove-Item -LiteralPath $moveOld,$moveNew -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $moveProbe -Force
+    }
     function Wait-GrantUI([IntPtr]$editor) {
         $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($editor,'BUTTON','Disattiva avanzamento'))} 'native grant UI committed'
     }
