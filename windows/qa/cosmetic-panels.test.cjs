@@ -11,10 +11,11 @@ class Style {
 }
 class Node {
   constructor(tag,attrs={},css={},rect={left:0,top:500,right:300,bottom:580,width:300,height:80}){
-    this.tagName=tag.toUpperCase();this.attrs=attrs;this.id=attrs.id||'';this.className=attrs.class||'';
+    this.tagName=tag.toUpperCase();this.localName=tag.toLowerCase();this.namespaceURI=['svg','path','line'].includes(this.localName)?'http://www.w3.org/2000/svg':'http://www.w3.org/1999/xhtml';this.attrs=attrs;this.id=attrs.id||'';this.className=attrs.class||'';
     this.style=new Style();this.css={position:'fixed',display:'block',visibility:'visible',opacity:'1',...css};
     this.rect=rect;this.children=[];this.parentElement=null;this.textContent='';
   }
+  get attributes(){return Object.entries(this.attrs).map(([name,value])=>({name,value}));}
   get childNodes(){return [...this.children,...(this.textContent?[{nodeType:3,textContent:this.textContent}]:[])];}
   contains(n){return n===this||this.children.some(c=>c.contains(n));}
   get isConnected(){return this.tagName==='BODY'||this.tagName==='HEAD'||!!this.parentElement?.isConnected;}
@@ -39,9 +40,9 @@ class Node {
 }
 function fixture(url='https://manhuaplus.com/read/954'){
   const body=new Node('BODY'),head=new Node('HEAD');
-  const context={URL,window:null,location:{href:url,hostname:new URL(url).hostname,protocol:'https:'},innerWidth:1000,innerHeight:700,
+  const context={URL,window:null,location:{href:url,hostname:new URL(url).hostname,pathname:new URL(url).pathname,protocol:'https:'},innerWidth:1000,innerHeight:700,
     getComputedStyle:n=>({...n.css,display:n.style.getPropertyValue('display')||n.css.display}),
-    document:{body,head,visibilityState:'visible',createElement:t=>new Node(t),querySelectorAll:s=>{
+    document:{body,head,visibilityState:'visible',elementFromPoint:()=>context.pickHit||null,createElement:t=>new Node(t),querySelectorAll:s=>{
       const all=[];const walk=n=>{for(const child of n.children){if(child.matches(s))all.push(child);walk(child);}};
       walk(head);walk(body);return all;
     }},MutationObserver:class{constructor(fn){context.mutation=fn;}observe(){}disconnect(){}},
@@ -289,3 +290,57 @@ for (const alter of [
  assert.equal(f.act('preview').status,'none');assert.equal(w.box.getClientRects().length,1);
 }
 console.log('PASS: grouped triplet vendor links; reject disjoint group, unknown link/branch, overflow, geometry and non-close text.');
+
+const manualRule={...rule,kind:'adskeeper-manual'};
+const manualFixture=()=>fixture('https://manhuaplus.com/manga/synthetic/chapter-954/');
+function manualShape(f){
+ const w=multi(f);
+ const heading=new Node('H3');heading.textContent='Synthetic headline';w.headline.append(heading);
+ const svg=new Node('svg',{'aria-hidden':'true','viewBox':'0 0 16 16'}),line=new Node('line',{x1:'1',y1:'1',x2:'15',y2:'15',stroke:'black'});
+ w.close.append(svg);svg.append(line);
+ f.context.pickHit=heading;
+ return {...w,heading,svg,line};
+}
+const pick={x:.25,y:.35};
+{
+ const f=manualFixture(),w=manualShape(f);
+ assert.equal(f.act('preview').status,'none','strict path cannot inherit manual presentation');
+ const d=f.act('diagnose');assert.equal(d.rows[0].wrapper,'tag');assert.equal(d.rows[0].manualWrapper,'shape_ok');
+ assert.equal(f.act('recall',wrapRule).status,'none','old strict memory not promoted');
+ assert.deepEqual(f.act('pick',pick),{status:'preview',rule:manualRule});assert.equal(w.box.getClientRects().length,1);
+ f.act('cancel');assert.equal(w.box.getClientRects().length,1);
+ assert.equal(f.act('pick',pick).status,'preview');assert.equal(f.act('hide',manualRule).status,'hidden');
+ assert.equal(w.box.getClientRects().length,0);f.act('undo');assert.equal(w.box.getClientRects().length,1);
+ assert.equal(f.act('recall',manualRule).status,'hidden');w.svg.attrs.href='https://ordinary.example';f.context.tick();
+ assert.equal(w.box.getClientRects().length,1,'restore on new unsafe SVG attribute');
+}
+for(const alter of [
+ (f,w)=>{f.context.pickHit=w.outside;},
+ (f,w)=>{f.context.pickHit=w.close;},
+ (f,w)=>{w.svg.append(new Node('foreignObject'));},
+ (f,w)=>{w.svg.attrs.href='https://ordinary.example';},
+ (f,w)=>{w.heading.attrs.onclick='bad';},
+ (f,w)=>{const sibling=new Node('P');sibling.textContent='not an advertisement';w.mid.append(sibling);},
+ (f,w)=>{w.mid.append(new Node('IFRAME'));},
+ (f,w)=>{w.mid.append(new Node('DIV',{role:'alert'}));},
+ (f,w)=>{f.ad('868490');},
+ (f,w)=>{w.credit.attrs.href='https://ordinary.example';},
+ (f,w)=>{f.context.location.pathname='/login';}
+]){
+ const f=manualFixture(),w=manualShape(f);alter(f,w);
+ assert.ok(['none','ambiguous'].includes(f.act('pick',pick).status));
+ assert.equal(w.box.getClientRects().length,1);
+}
+{
+ const f=manualFixture(),w=manualShape(f);
+ assert.equal(f.act('pick',{x:-1,y:0}).status,'none');
+ assert.equal(f.act('pick',pick).status,'preview');
+ w.headline.remove();f.context.tick();
+ assert.equal(f.act('hide',manualRule).status,'changed');assert.equal(w.box.getClientRects().length,1);
+}
+{
+ const f=manualFixture(),w=manualShape(f);assert.equal(f.act('pick',pick).status,'preview');
+ w.box.rect={left:300,top:200,right:640,bottom:390,width:340,height:190};
+ assert.equal(f.act('hide',manualRule).status,'changed');assert.equal(w.box.getClientRects().length,1);
+}
+console.log('PASS: explicit pick hit on verified vendor anchor, inert typography/close SVG only, legacy nonmigration, cancel/undo/recall, wrong point and protected/unknown/mutation/geometry refusal.');

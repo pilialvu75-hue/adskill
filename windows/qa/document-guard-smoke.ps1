@@ -40,7 +40,7 @@ try {
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\document-guard-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
-    $finished = $child.WaitForExit(200000)
+    $finished = $child.WaitForExit(235000)
     $lines = Get-Content "$root\result.txt"
     $lines | Write-Host
     $hits = Get-Content "$root\fixture.log"
@@ -188,6 +188,18 @@ try {
         'READING_FRAGMENT_LINK_AND_PUSHSTATE_NEXT_FULL','READING_QUERY_PUSHSTATE_REVOKED','READING_PATH_PUSHSTATE_REVOKED')) {
         if ($lines -cnotcontains $marker) { throw 'Missing native reading progression/consent receipt' }
     }
+    foreach ($marker in @('READING_JSON_TWO_RECORDS_SCALAR_EXACT','SPA_INDEPENDENT_GRANT_EXACT_ORIGINAL_LAST_REVISION',
+        'SPA_EXACT_NEXT_PATH_ALONE_NO_WRITE_NO_HTTP',
+        'SPA_EXPLICIT_CTA_ONE_GET_ADVANCE_ORIGINAL_UNCHANGED','SPA_TIMER_FULL_GET_NO_WRITE',
+        'SPA_TIMER_THEN_EXPLICIT_CTA_ONE_GET_ADVANCE','SPA_PAGE_CLICK_FULL_GET_NO_WRITE','SPA_CHANGED_QUERY_CANDIDATE_FULL_GET_NO_WRITE',
+        'SPA_READING_FAIL_ARMED','SPA_FAILED_FULL_TARGET_NO_WRITE',
+        'SPA_LAB_CLEANUP_ORIGINAL_OTHER_FAVORITES_PRESERVED')) {
+        if (@($lines|Where-Object {$_ -ceq $marker}).Count -ne 1) {throw 'Missing exact SPA reading proof'}
+    }
+    if (@($hits|Where-Object {$_ -ceq 'SPA_READING_954_WIRE'}).Count -ne 6 -or
+        @($hits|Where-Object {$_ -ceq 'SPA_READING_955_WIRE'}).Count -ne 5 -or
+        @($hits|Where-Object {$_ -ceq 'SPA_READING_955_ERROR'}).Count -ne 1 -or
+        $hits -ccontains 'SPA_READING_UNAPPROVED_HTTP') {throw 'Unexpected SPA reading wire receipts'}
     if (@($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-954/'}).Count -ne 3 -or
         @($hits | Where-Object {$_ -ceq 'APPROVED /manga/demon-magic-emperor01/chapter-955/'}).Count -ne 4 -or
         @($hits | Where-Object {$_ -ceq 'READING_ERROR_956'}).Count -ne 1 -or
