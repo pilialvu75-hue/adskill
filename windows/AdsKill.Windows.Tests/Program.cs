@@ -808,6 +808,63 @@ foreach (var unavailable in new[] { "https://duckduckgo.com/login", "https://acc
     Verify(BrowserAddress.DirectLinkProposal(unavailable, proposalTarget,
         new Uri(unavailable).GetLeftPart(UriPartial.Authority), true, false, true) is null,
         "authentication-like or non-resolver query pages cannot propose links");
+// Real observed public search shape: DDG appends a single web-mode
+// parameter. The destination remains canceled until explicit native approval.
+const string ddgWebSearch = "https://duckduckgo.com/?q=gemini&ia=web";
+const string geminiLocaleRoot = "https://gemini.google.com/?hl=it";
+Verify(BrowserAddress.DirectLinkProposal(ddgWebSearch, proposalTarget, proposalOrigin, true, false, true) == proposalTarget &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, false, true) == geminiLocaleRoot &&
+    BrowserAddress.DirectLinkProposal(proposalSource, geminiLocaleRoot, proposalOrigin, true, false, true) == geminiLocaleRoot,
+    "DDG web-mode source and bounded Gemini locale destination preserve exact proposal");
+Verify(BrowserAddress.ConfirmedDirectPage("https://gemini.google.com/?hl=en-US") == "https://gemini.google.com/?hl=en-US" &&
+    SavedSites.Page(geminiLocaleRoot) is null && BrowserAddress.PublicRedirectPage(geminiLocaleRoot) is null &&
+    BrowserAddress.RedirectProposal(proposalTarget, geminiLocaleRoot, "https://example.net") is null &&
+    BrowserAddress.NavigationDenial(geminiLocaleRoot, proposalOrigin, false) is not null,
+    "locale root is not a bookmark, redirect permit, or existing navigation grant");
+Verify(BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, ddgWebSearch,12,12) == geminiLocaleRoot &&
+    BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, proposalSource,12,12) is null &&
+    BrowserAddress.PopupLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, ddgWebSearch,12,13) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, false, false, true) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, true, true) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, proposalOrigin, true, false, false) is null &&
+    BrowserAddress.DirectLinkProposal(ddgWebSearch, geminiLocaleRoot, "https://example.org", true, false, true) is null,
+    "Gemini locale exception does not bypass gesture, frame, new-document or origin guards");
+foreach (var badSearch in new[]{
+    "https://duckduckgo.com/?q=gemini&ia=web&token=x",
+    "https://duckduckgo.com/?q=gemini&q=other&ia=web",
+    "https://duckduckgo.com/?q=gemini&ia=web&ia=web",
+    "https://duckduckgo.com/?q=gemini&ia=images",
+    "https://duckduckgo.com/?ia=web&q=gemini",
+    "https://duckduckgo.com/?q=gemini%26ia%3Dweb",
+    "https://duckduckgo.com/?q=https%3A%2F%2Fexample.org&ia=web",
+    "https://duckduckgo.com/signin?q=gemini&ia=web",
+    "https://duckduckgo.com.evil.example.net/?q=gemini&ia=web",
+    "https://example.net/?q=gemini&ia=web"})
+    Verify(BrowserAddress.DirectLinkProposal(badSearch,geminiLocaleRoot,
+        new Uri(badSearch).GetLeftPart(UriPartial.Authority), true,false,true) is null,
+        "DDG search-mode exception rejects other query, origin, mode, encoding and path");
+foreach (var badDestination in new[]{
+    "https://gemini.google.com/?hl=it&hl=en",
+    "https://gemini.google.com/?hl=it&token=x",
+    "https://gemini.google.com/?hl=it&continue=https%3A%2F%2Fexample.net",
+    "https://gemini.google.com/?hl=it&",
+    "https://gemini.google.com/?hl=%69t",
+    "https://gemini.google.com/?hl=it#fragment",
+    "https://gemini.google.com/?hl=italian",
+    "https://gemini.google.com/?hl=IT",
+    "https://gemini.google.com:443/?hl=it",
+    "https://name@gemini.google.com/?hl=it",
+    "https://gemini.google.com/out?hl=it",
+    "https://gemini.google.com/login?hl=it",
+    "https://gemini.google.com.evil.example.net/?hl=it",
+    "https://example.net/?hl=it",
+    "https://accounts.google.com/?hl=it",
+    "https://accounts.google.com/signin"})
+    Verify(BrowserAddress.DirectLinkProposal(ddgWebSearch,badDestination,proposalOrigin,true,false,true) is null,
+        "locale exception refuses nonroot/non-Gemini, mixed query, credential, noncanonical and login destinations");
+Verify(BrowserAddress.NavigationDenial("https://accounts.google.com/signin",geminiOriginFixture,true)==googleLoginDenial,
+    "Google embedded sign-in still blocked; the system-browser diagnostic stays unchanged");
+
 const string publicVideo = "https://www.youtube.com/watch?v=QwErTyUiOp1";
 Verify(BrowserAddress.DirectLinkProposal(proposalSource, publicVideo, proposalOrigin, true, false, true) == publicVideo,
     "only the exact public YouTube watch ID can be proposed");

@@ -92,6 +92,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 <a href="https://www.youtube.com/watch?v=QwErTyUiOp1">Fixture video watch result</a>
 <a href="https://www.youtube.com/watch?v=QwErTyUiOp2" target="_blank" rel="noopener">Fixture video new tab result</a>
 <a href="/script-guard">Fixture script guard</a>"""
+        elif host == "duckduckgo.com" and self.path == "/?q=fixture%20navigation&ia=web":
+            print("SEARCH_WEB " + self.path, flush=True)
+            html = """<!doctype html><title>Synthetic search web mode</title>
+<style>body{font:24px sans-serif} a{display:block;height:45px}</style>
+<a href="https://gemini.google.com/?hl=it&amp;token=fixture">Fixture rejected extra locale field</a>
+<a href="https://gemini.google.com/?hl=it">Fixture public locale root</a>"""
+        elif host == "gemini.google.com":
+            # Closed loopback page, not an actual provider or sign-in.
+            if self.path != "/?hl=it":
+                print("GEMINI_UNAPPROVED_REQUEST", flush=True)
+                self.send_error(409)
+                return
+            print("GEMINI_LOCALE /?hl=it", flush=True)
+            html = "<!doctype html><title>Synthetic public language root</title><p>Closed locale fixture; no account or provider.</p>"
         elif host == "duckduckgo.com" and self.path == "/local-result":
             print("RESULT " + self.path, flush=True)
             html = "<!doctype html><title>Synthetic published result</title><p>Fixture local result</p>"
