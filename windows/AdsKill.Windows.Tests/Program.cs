@@ -9,6 +9,8 @@ static void Verify(bool ok, string reason)
 
 if(args.Length>0) {FavoriteCatalogRaceTests.Worker(args);return;}
 
+BrowserChromePaletteTests.Run(Verify);
+
 string original = "# original entry\r\n127.0.0.1 localhost\r\n";
 string protectedHosts = HostsSections.Enable(original);
 Verify(HostsSections.IsEnabled(protectedHosts), "enable protection");
