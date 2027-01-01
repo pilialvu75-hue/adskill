@@ -1,0 +1,199 @@
+using Microsoft.Web.WebView2.Core;
+using System.Text.Json;
+
+namespace AdsKill.Windows;
+
+internal sealed partial class BrowserTab
+{
+    private readonly Button _cosmeticButton = new() {
+        Text="ADS Kill", AccessibleName="Chiudi pubblicità ADS Kill",
+        Dock=DockStyle.Right,Width=100,Enabled=false
+    };
+    private readonly Button _cosmeticRestore = new() {
+        Text="Ripristina",AccessibleName="Ripristina e dimentica pubblicità ADS Kill",
+        Dock=DockStyle.Right,Width=100,Enabled=false
+    };
+    private readonly Label _cosmeticFeedback = new() {
+        Dock=DockStyle.Fill,AutoEllipsis=true,AccessibleName="Esito pubblicità ADS Kill",
+        TextAlign=ContentAlignment.MiddleLeft
+    };
+    private readonly string _cosmeticStateKey=Guid.NewGuid().ToString("N");
+    private object _cosmeticEpoch=new();
+    private bool _cosmeticBusy,_cosmeticHidden;
+    private static readonly Lazy<string> CosmeticScript = new(()=>{
+        using var stream=typeof(BrowserTab).Assembly.GetManifestResourceStream("AdsKill.Windows.BrowserCosmeticPanels.js")
+            ?? throw new InvalidOperationException("Bundled cosmetic control missing");
+        using var reader=new StreamReader(stream);
+        return reader.ReadToEnd();
+    });
+    private static BrowserCosmeticPanels.Store CosmeticStore()=>new(WindowsAppData.PathFor("cosmetic-panels-v1.txt"));
+    private sealed record CosmeticDocument(CoreWebView2 Core,string Page,string Origin,ulong NavigationId,object Epoch);
+
+    private void MountCosmeticControls()
+    {
+        if (IsPublicAuditTab) return;
+        var footer=new Panel {Dock=DockStyle.Bottom,Height=34};
+        footer.Controls.Add(_cosmeticFeedback);
+        footer.Controls.Add(_cosmeticRestore);
+        footer.Controls.Add(_cosmeticButton);
+        // Keep the existing navigation status as a separate, unchanged line.
+        int index=Controls.GetChildIndex(_status);
+        Controls.Add(footer);
+        Controls.SetChildIndex(footer,index);
+        _cosmeticButton.Click+=async (_,_)=>await CosmeticPreview();
+        _cosmeticRestore.Click+=async (_,_)=>await CosmeticUndo();
+        _address.TextChanged+=(_,_)=>RefreshCosmeticControls();
+        VisibleChanged+=(_,_)=>{
+            if (!Visible) _cosmeticEpoch=new();
+            RefreshCosmeticControls();
+            if (Visible) _=CosmeticRecall();
+        };
+    }
+
+    private CosmeticDocument? CurrentCosmetic()
+    {
+        try {
+        if (IsPublicAuditTab || IsDisposed || Disposing || !Visible || _isBlank ||
+            _view.CoreWebView2 is not { } core || _completedDocument is not { } page ||
+            _lastTopLevelNavigation is not { } nav || !HasApprovedDocument(core) ||
+            !string.Equals(core.Source,page,StringComparison.Ordinal) ||
+            !string.Equals(_address.Text,page,StringComparison.Ordinal) ||
+            BrowserCosmeticPanels.EligibleOrigin(page) is not { } origin ||
+            core.Profile.IsInPrivateModeEnabled) return null;
+        return new(core,page,origin,nav,_cosmeticEpoch);
+        } catch {return null;}
+    }
+
+    private bool CurrentCosmetic(CosmeticDocument context)
+    {
+        try {
+            return CurrentCosmetic() is { } current &&
+                ReferenceEquals(current.Core,context.Core) && ReferenceEquals(current.Epoch,context.Epoch) &&
+                current.NavigationId==context.NavigationId && current.Page==context.Page;
+        } catch {return false;}
+    }
+
+    private void RefreshCosmeticControls()
+    {
+        if (IsPublicAuditTab || IsDisposed || Disposing) return;
+        string? origin=null;
+        try {origin=CurrentCosmetic()?.Origin;}catch {}
+        _cosmeticButton.Enabled=origin is not null && !_cosmeticBusy && !_cosmeticHidden;
+        bool remembered=false;
+        if(origin is not null) try { remembered=CosmeticStore().Get(origin) is not null; } catch {}
+        _cosmeticRestore.Enabled=origin is not null && !_cosmeticBusy && (_cosmeticHidden || remembered);
+        if(origin is null) _cosmeticFeedback.Text="";
+    }
+
+    private void BindCosmeticCore(CoreWebView2 core)
+    {
+        // Called after the real navigation policy/status handlers are installed.
+        // E.g. a denied navigation must not authorize script on its destination.
+        if (IsPublicAuditTab) return;
+        void Revoke() { _cosmeticEpoch=new(); _cosmeticHidden=false; _cosmeticFeedback.Text=""; RefreshCosmeticControls(); }
+        core.NavigationStarting+=(_,e)=>{if(!e.Cancel)Revoke();};
+        core.SourceChanged+=(_,e)=>{if(_completedDocument!=core.Source)Revoke();};
+        core.NavigationCompleted+=(_,e)=>{
+            RefreshCosmeticControls();
+            if(e.IsSuccess && e.HttpStatusCode is >=200 and <300) _=CosmeticRecall();
+        };
+    }
+
+    private async Task<BrowserCosmeticPanels.Receipt?> CosmeticCommand(CosmeticDocument d,string command,
+        BrowserCosmeticPanels.Rule? rule=null)
+    {
+        if (!CurrentCosmetic(d)) return null;
+        try {
+            // Fixed packaged function and JSON literals only. Never enable web
+            // messaging, host objects, DevTools or page-provided code.
+            string arguments=string.Join(",",new[]{
+                JsonSerializer.Serialize(d.Page),JsonSerializer.Serialize(_cosmeticStateKey),
+                JsonSerializer.Serialize(command),JsonSerializer.Serialize(rule,BrowserCosmeticPanels.Json)
+            });
+            string result=await d.Core.ExecuteScriptAsync("("+CosmeticScript.Value+")("+arguments+")");
+            return CurrentCosmetic(d)?BrowserCosmeticPanels.Parse(result):null;
+        } catch {return null;}
+    }
+
+    private async Task CosmeticPreview()
+    {
+        if(_cosmeticBusy)return;
+        _cosmeticEpoch=new(); // native action supersedes a pending automatic recall
+        if(CurrentCosmetic() is not { } d)return;
+        _cosmeticBusy=true;
+        RefreshCosmeticControls();
+        try {
+            var result=await CosmeticCommand(d,"preview");
+            if(!CurrentCosmetic(d))return;
+            if(result?.Status!="preview" || result.Rule is not { } rule) {
+                _cosmeticFeedback.Text=result?.Status=="ambiguous"?"Più riquadri: nessuno nascosto.":"Nessun riquadro pubblicitario idoneo.";
+                return;
+            }
+            var choice=MessageBox.Show(FindForm(),
+                "Il riquadro pubblicitario riconosciuto è evidenziato.\nSì: nascondi e ricorda su questo sito (anche nei prossimi capitoli).\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.",
+                "ADS Kill – Conferma pubblicità",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
+            if(!CurrentCosmetic(d))return;
+            if(choice is not (DialogResult.Yes or DialogResult.No)) {
+                await CosmeticCommand(d,"cancel");
+                return;
+            }
+            var hidden=await CosmeticCommand(d,"hide",rule);
+            if(!CurrentCosmetic(d))return;
+            if(hidden?.Status!="hidden" || hidden.Rule!=rule) {
+                _cosmeticFeedback.Text="Il riquadro è cambiato: nessuno nascosto.";
+                return;
+            }
+            _cosmeticHidden=true;
+            bool remember=false;
+            if(choice==DialogResult.Yes) try {remember=CosmeticStore().Set(d.Origin,rule);} catch {}
+            _cosmeticFeedback.Text=remember?"Pubblicità nascosta e ricordata.":
+                choice==DialogResult.Yes?"Pubblicità nascosta; memoria non salvata.":"Pubblicità nascosta in questa pagina.";
+        } catch {if(CurrentCosmetic(d))_cosmeticFeedback.Text="Nessuna modifica confermata.";}
+        finally { _cosmeticBusy=false; RefreshCosmeticControls(); }
+    }
+
+    private async Task CosmeticUndo()
+    {
+        if(_cosmeticBusy)return;
+        _cosmeticEpoch=new();
+        if(CurrentCosmetic() is not { } d)return;
+        _cosmeticBusy=true;
+        RefreshCosmeticControls();
+        try {
+            bool forgotten=false;
+            try {forgotten=CosmeticStore().Set(d.Origin,null);} catch {}
+            var result=await CosmeticCommand(d,"undo");
+            if(!CurrentCosmetic(d))return;
+            if(result?.Status=="restored") {
+                _cosmeticHidden=false;
+                _cosmeticFeedback.Text=forgotten?"Ripristino completato; memoria rimossa.":"Ripristino completato; memoria non rimossa.";
+            } else _cosmeticFeedback.Text="Ripristino non confermato.";
+        } finally {_cosmeticBusy=false; RefreshCosmeticControls();}
+    }
+
+    private async Task CosmeticRecall()
+    {
+        if(_cosmeticBusy || _cosmeticHidden || CurrentCosmetic() is not { } d)return;
+        BrowserCosmeticPanels.Rule? rule;
+        try {rule=CosmeticStore().Get(d.Origin);}catch{return;}
+        if(rule is null)return;
+        // A widget can load a little after NavigationCompleted. Bounded attempts
+        // only for the already explicitly saved exact slot, never a new match.
+        foreach(int delay in new[]{0,500,1500,3000}) {
+            if(delay!=0)await Task.Delay(delay);
+            if(!CurrentCosmetic(d) || _cosmeticBusy || _cosmeticHidden)return;
+            try {if(CosmeticStore().Get(d.Origin)!=rule)return;}catch{return;}
+            _cosmeticBusy=true;RefreshCosmeticControls();
+            BrowserCosmeticPanels.Receipt? result;
+            try {result=await CosmeticCommand(d,"recall",rule);}
+            finally {_cosmeticBusy=false;RefreshCosmeticControls();}
+            if(!CurrentCosmetic(d))return;
+            if(result?.Status=="hidden" && result.Rule==rule) {
+                _cosmeticHidden=true;
+                _cosmeticFeedback.Text="Pubblicità ricordata e nascosta.";
+                RefreshCosmeticControls();return;
+            }
+            if(result?.Status!="none")return;
+        }
+    }
+}
