@@ -133,14 +133,11 @@ internal sealed class BrowserForm : Form
             int Scale(int value)=>Math.Max(1,(int)Math.Round(value*_tabs.DeviceDpi/96.0));
             int width=_tabs.ClientSize.Width, count=prospectiveCount??_tabs.TabCount;
             int buttonWidth=Scale(32), gap=Scale(4), reserve=Scale(14);
-            int desired=Scale(84);
-            foreach(TabPage page in _tabs.TabPages)
-                desired=Math.Max(desired,TextRenderer.MeasureText(page.Text,_tabs.Font,Size.Empty,
-                    TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width+Scale(20));
-            if(prospectiveCount is not null)
-                desired=Math.Max(desired,TextRenderer.MeasureText("Nuova scheda",_tabs.Font,Size.Empty,
-                    TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width+Scale(20));
-            desired=Math.Min(desired,Scale(180));
+            // Stable browser-tab width, capped by available space/count.
+            // Do not change ItemSize for a page's title: WinForms briefly
+            // resizes the native TabControl when ItemSize is set, which can
+            // resize a live WebView and invalidate its cosmetic state.
+            int desired=Scale(164);
             int itemWidth=Math.Max(1,Math.Min(desired,(width-buttonWidth-reserve)/count));
             int height=Math.Max(Scale(24),TextRenderer.MeasureText("Hg",_tabs.Font).Height+Scale(5));
             Rectangle last=Rectangle.Empty;
@@ -194,7 +191,6 @@ internal sealed class BrowserForm : Form
                 page.Text = value;
                 page.ToolTipText = value;
                 page.AccessibleName = value;
-                LayoutTabStrip();
             }
         };
         page.Controls.Add(browser);

@@ -2513,6 +2513,41 @@ Add-Type -TypeDefinition $native
     }
     Invoke-Ui $fav 'Annulla'
     Mark 'BOOKMARK_COMPACT_STALE_ROUTE_REFUSED'
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'Preferito') -eq [IntPtr]::Zero} 'stale bookmark editor closed'
+    # Independent title/viewport proof. A normal document title update must
+    # not recalculate ItemSize or resize the active WebView. The page itself
+    # observes resize events after the actual physical title-change click.
+    Set-Url $browser 'https://example.net/tab-title-resize'
+    Invoke-Ui $browser 'Apri'
+    Expect-Document 'https://example.net/tab-title-resize' 'title-only fixture fully committed'
+    $titleTabs=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native strip for title fixture'
+    function Native-Title([string]$name) {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($titleTabs)
+        $nameCond=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,$name)
+        $typeCond=[Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+        $match=$rootNode.FindFirst([Windows.Automation.TreeScope]::Children,
+            [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($nameCond,$typeCond)))
+        return [bool]($match -and !$match.Current.IsOffscreen)
+    }
+    $null=Wait-Until {Native-Title 'A'} 'short native tab title before change'
+    $titlePlus=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','+')} 'actual native header + before title change'
+    $beforePlus=[Windows.Automation.AutomationElement]::FromHandle($titlePlus).Current.BoundingRectangle
+    Hit-Link 'Fixture change document title only'
+    $null=Wait-Until {
+        if(Visible-RouteMarker 'Fixture title caused viewport resize'){throw 'Document title changed active WebView viewport'}
+        (Native-Title 'A much longer document title') -and
+            (Visible-RouteMarker 'Fixture title changed without viewport resize')
+    } 'actual native title update without viewport resize'
+    $afterPlus=[Windows.Automation.AutomationElement]::FromHandle($titlePlus).Current.BoundingRectangle
+    if($beforePlus.X -ne $afterPlus.X -or $beforePlus.Y -ne $afterPlus.Y -or
+       $beforePlus.Width -ne $afterPlus.Width -or $beforePlus.Height -ne $afterPlus.Height -or
+       (Exact-Wire 'APPROVED /tab-title-resize') -ne 1){
+        throw 'Title update moved header + or caused additional document HTTP'
+    }
+    Mark 'NATIVE_TITLE_CHANGE_NO_VIEWPORT_RESIZE_PLUS_STABLE'
+
 
 
 } catch {
