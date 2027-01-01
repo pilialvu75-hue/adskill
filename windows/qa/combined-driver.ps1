@@ -260,8 +260,8 @@ Add-Type -TypeDefinition $native
     $clear = Named-Control $browser 'Cancella indirizzo'
     $star = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','☆') } 'visible empty favorite'
     $plus = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','+') } 'compact new tab'
-    if ((Named-Control $browser 'Nuova scheda') -ne $plus) { throw 'New tab button lost its accessible name' }
     $plusNode=[System.Windows.Automation.AutomationElement]::FromHandle($plus)
+    if ($plusNode.Current.Name -cne 'Nuova scheda') { throw 'New tab button lost its accessible name' }
     if (!$plusNode.Current.IsKeyboardFocusable) { throw 'New tab button is not keyboard focusable' }
     if ([SavedSitesSmoke]::Enabled($star)) { throw 'Empty home must not be a favorite candidate' }
     if ([SavedSitesSmoke]::Child($browser,'BUTTON','Nuova scheda') -ne [IntPtr]::Zero) { throw 'Old textual new tab button remains' }
