@@ -392,6 +392,9 @@ internal sealed partial class BrowserTab : UserControl
     private ulong? _lastTopLevelNavigation;
     private readonly BrowserNavigationStatus _navigationStatus = new();
     private readonly BrowserNormalDocument _normalDocument = new();
+    private readonly BrowserOwnerHistory _ownerHistory = new();
+    // Ordinary public link source only, not the pinned/Nexus receipt.
+    private string? _ordinaryLinkDocument;
     private readonly ExplicitRedirectNavigation _redirectNavigation = new();
     private bool _confirmingRedirect;
     private sealed record ExternalOffer(string Source, string Destination, ulong? NavigationId);
@@ -528,7 +531,10 @@ internal sealed partial class BrowserTab : UserControl
         _open.Click += (_, _) => OpenAddress();
         _clear.Click += (_, _) => { _address.Clear(); _address.Focus(); };
         _address.TextChanged += (_, _) => {
-            if (!_applyingNavigatedAddress) _addressDisplay.AddressEdited(_address.Text);
+            if (!_applyingNavigatedAddress) {
+                _addressDisplay.AddressEdited(_address.Text);
+                _ownerHistory.Cancel();
+            }
             _clear.Enabled = !IsPublicAuditTab && _address.TextLength != 0;
             _redirectNavigation.InvalidateAddress(_address.Text);
             if (_externalOffer is { } offer &&
@@ -540,13 +546,14 @@ internal sealed partial class BrowserTab : UserControl
             if (!Visible) {
                 StopReading();
                 _externalOffer = null;
+                _ownerHistory.Cancel();
                 _redirectNavigation.Reset();
                 if (IsPublicAuditTab && _publicNavigationSent) AbortPublicCapture(NexusGitHubFile.ReadStage.Stale,NexusGitHubFile.ReadFailureKind.HiddenOrDisposed);
             }
         };
         _favorite.Click += (_, _) => OpenFavorite();
-        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoBack); };
-        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoForward); };
+        _back.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoBack: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoBack,backOrForward:true); };
+        _forward.Click += (_, _) => { if (_view.CoreWebView2 is { CanGoForward: true } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.GoForward,backOrForward:true); };
         _reload.Click += (_, _) => { if (_view.CoreWebView2 is { } core && HasApprovedDocument(core)) BeginNativeHistory(core,core.Reload); };
         _address.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _open.Enabled) { e.SuppressKeyPress = true; OpenAddress(); } };
         if (IsPublicAuditTab) {
@@ -667,6 +674,21 @@ internal sealed partial class BrowserTab : UserControl
                     }
                     _publicNavigationAccepted=true;
                 }
+                // Only a native chrome Back/Forward click can advance this
+                // one-use receipt. WebView's exact prior target must itself be
+                // a previously committed ordinary public document.
+                bool exactOwnerHistory=!IsPublicAuditTab && _ownerHistory.Consume(core.Source,e.Uri,_approvedOrigin,
+                    e.NavigationKind==CoreWebView2NavigationKind.BackOrForward,e.IsRedirected,Visible,Environment.TickCount64);
+                if(exactOwnerHistory && BrowserAddress.TryAddress(e.Uri,out var historyTarget)) {
+                    var historyOrigin=BrowserAddress.Origin(historyTarget!);
+                    if(historyOrigin!=_approvedOrigin) {
+                        StopReading();
+                        _nexusRecipientOriginEpoch=new();
+                        _normalDocument.Reset(forgetKnown:true);
+                        _redirectNavigation.Reset();
+                        _approvedOrigin=historyOrigin;
+                    }
+                }
                 // Keep the existing origin guard and the independent document
                 // request filter authoritative. A gesture only suggests UI.
                 var denial = BrowserAddress.NavigationDenial(e.Uri, _approvedOrigin, e.IsRedirected);
@@ -688,7 +710,7 @@ internal sealed partial class BrowserTab : UserControl
                     StopReading(report?FavoriteProgress.Stage.DeniedReported:FavoriteProgress.Stage.DeniedBackground);
                     if (!_isBlank && Visible && !_confirmingExternal && !_confirmingRedirect && _externalOffer is null &&
                         Environment.TickCount64 >= _nextExternalPrompt &&
-                        _completedDocument is { } page && HasApprovedDocument(core) &&
+                        _ordinaryLinkDocument is { } page && HasApprovedDocument(core) &&
                         string.Equals(page, core.Source, StringComparison.Ordinal) &&
                         string.Equals(page, _address.Text, StringComparison.Ordinal) &&
                         BrowserAddress.DirectLinkProposal(page, e.Uri, _approvedOrigin,
@@ -703,8 +725,7 @@ internal sealed partial class BrowserTab : UserControl
                 // renderer route, redirect or background target is tracked.
                 if (!IsPublicAuditTab && _reading is {} reading &&
                     !reading.Begin(e.NavigationId,
-                        string.Equals(_completedDocument,_address.Text,StringComparison.Ordinal)&&
-                            string.Equals(_completedDocument,core.Source,StringComparison.Ordinal)?_completedDocument:null,
+                        reading.SourceForNext(_completedDocument,_address.Text,core.Source),
                         e.Uri,e.IsUserInitiated,e.IsRedirected,
                         e.NavigationKind==CoreWebView2NavigationKind.NewDocument,Visible))
                     StopReading();
@@ -712,6 +733,7 @@ internal sealed partial class BrowserTab : UserControl
                 // denied attempt that leaves the previous document visible.
                 _addressDisplay.BeginDocument();
                 _completedDocument = null;
+                _ordinaryLinkDocument=null;
                 _externalOffer = null;
                 _reopenCandidate = null;
                 _favoriteDocument = null;
@@ -719,7 +741,8 @@ internal sealed partial class BrowserTab : UserControl
                 _lastTopLevelNavigation = e.NavigationId;
                 if (!IsPublicAuditTab) {
                     _normalDocument.Begin(e.NavigationId,e.Uri,_approvedOrigin,
-                        e.NavigationKind is CoreWebView2NavigationKind.BackOrForward or CoreWebView2NavigationKind.Reload);
+                        e.NavigationKind is CoreWebView2NavigationKind.BackOrForward or CoreWebView2NavigationKind.Reload,
+                        exactOwnerHistory);
                     _status.Text="Caricamento pagina HTTPS…";
                 }
                 if (IsPublicAuditTab && NexusGitHubFile.StartDocument(e.Uri,e.IsRedirected,
@@ -766,7 +789,7 @@ internal sealed partial class BrowserTab : UserControl
                 if (IsPublicAuditTab || !e.IsUserInitiated || _isBlank || !Visible ||
                     _confirmingExternal || _confirmingRedirect || _externalOffer is not null ||
                     Environment.TickCount64 < _nextExternalPrompt ||
-                    _completedDocument is not { } page || !HasApprovedDocument(core) ||
+                    _ordinaryLinkDocument is not { } page || !HasApprovedDocument(core) ||
                     !string.Equals(page, core.Source, StringComparison.Ordinal) ||
                     !string.Equals(page, _address.Text, StringComparison.Ordinal)) return;
                 try {
@@ -790,8 +813,31 @@ internal sealed partial class BrowserTab : UserControl
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
             core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; };
             core.SourceChanged += (_, e) => {
+                _ownerHistory.Cancel();
+                // DDG replaces or adds its canonical public web-mode route
+                // after the full document. Carry only the ordinary link
+                // receipt for an exact same-query variant, never a generic
+                // SPA route or the Nexus/pinned full-document authority.
+                if (!IsPublicAuditTab && !e.IsNewDocument &&
+                    _ordinaryLinkDocument is { } previous &&
+                    BrowserAddress.EquivalentPublicSearch(previous,core.Source) && HasApprovedDocument(core)) {
+                    _ownerHistory.RememberEquivalentSearch(previous,core.Source);
+                    _ordinaryLinkDocument=core.Source;
+                } else if(!string.Equals(_ordinaryLinkDocument,core.Source,StringComparison.Ordinal))
+                    _ordinaryLinkDocument=null;
+                // A verified bare chapter may keep only its local reading
+                // lease through an exact same-document fragment. Every normal,
+                // external and Nexus receipt is still cleared below. No route
+                // can itself supply a chapter commit or a new origin approval.
+                if (!IsPublicAuditTab && _reading is {} reading) {
+                    if(!e.IsNewDocument &&
+                        ((_completedDocument is not null && _completedDocument!=core.Source)||reading.HasFragmentProof)) {
+                        if(!reading.ObserveSameDocument(_completedDocument,_address.Text,core.Source,Visible))
+                            StopReading();
+                    } else if(e.IsNewDocument&&reading.HasFragmentProof)
+                        StopReading(FavoriteProgress.Stage.SameDocumentOther);
+                }
                 if (!string.Equals(_completedDocument, core.Source, StringComparison.Ordinal)) {
-                    if(!e.IsNewDocument&&_completedDocument is not null)StopReading(FavoriteProgress.Stage.SameDocumentRoute);
                     _completedDocument = null;
                     _gitHubFileDocument = null;
                     _externalOffer = null;
@@ -872,9 +918,21 @@ internal sealed partial class BrowserTab : UserControl
                     if (e.IsSuccess && e.HttpStatusCode is >= 200 and < 300) {
                         _addressDisplay.MarkCompleted();
                         _completedDocument = core.Source;
+                        if(!IsPublicAuditTab && BrowserAddress.CommittedPublicHistoryPage(core.Source)==core.Source) {
+                            _ownerHistory.Remember(core.Source);
+                            _ordinaryLinkDocument=core.Source;
+                        }
                         if (e.HttpStatusCode==200 && IsPublicAuditTab && _publicProfileReady && !_publicAuthBlocked && _publicDocumentRequestSeen && _gitHubFileCandidate is { } candidate &&
                             candidate.NavigationId==e.NavigationId && candidate.Request.ApiUrl==core.Source)
                             _gitHubFileDocument=candidate;
+                    }
+                    // An exact owner-approved cached history result can
+                    // restore ordinary link authority only; Nexus still uses
+                    // the separate full HTTP receipt above.
+                    if(!IsPublicAuditTab && normalEvidence==BrowserNormalDocument.Evidence.KnownHistory &&
+                        BrowserAddress.CommittedPublicHistoryPage(core.Source)==core.Source) {
+                        _ownerHistory.Remember(core.Source);
+                        _ordinaryLinkDocument=core.Source;
                     }
                     UpdatePageTitle(core);
                 }
@@ -1149,14 +1207,17 @@ internal sealed partial class BrowserTab : UserControl
         _reload.Enabled = approved;
     }
 
-    private void BeginNativeHistory(CoreWebView2 core,Action navigate)
+    private void BeginNativeHistory(CoreWebView2 core,Action navigate,bool backOrForward=false)
     {
         // A deliberate Back/Forward/Reload is a native navigation choice,
         // not an unsolicited page route. Abandon any earlier unsubmitted
         // text (including a cleared address) before the operation starts.
         if (IsPublicAuditTab || !HasApprovedDocument(core)) return;
         SetNavigatedAddress(core.Source);
-        navigate();
+        _ownerHistory.Cancel();
+        if(backOrForward&&Visible) _ownerHistory.Arm(core.Source,_approvedOrigin,Environment.TickCount64);
+        try { navigate(); }
+        catch { _ownerHistory.Cancel(); throw; }
     }
 
     private void GuardNavigate(object? sender, CoreWebView2NavigationStartingEventArgs e)
@@ -1170,7 +1231,7 @@ internal sealed partial class BrowserTab : UserControl
     }
     private bool IsCurrentOffer(CoreWebView2 core, ExternalOffer offer) =>
         !IsDisposed && !Disposing && Visible && ReferenceEquals(_externalOffer, offer) &&
-        string.Equals(offer.Source, _completedDocument, StringComparison.Ordinal) &&
+        string.Equals(offer.Source, _ordinaryLinkDocument, StringComparison.Ordinal) &&
         string.Equals(offer.Source, core.Source, StringComparison.Ordinal) &&
         string.Equals(offer.Source, _address.Text, StringComparison.Ordinal) &&
         HasApprovedDocument(core);
@@ -1285,6 +1346,8 @@ internal sealed partial class BrowserTab : UserControl
         }
         if(!readingStart)StopReading();
         _completedDocument = null;
+        _ordinaryLinkDocument=null;
+        _ownerHistory.Cancel();
         _externalOffer = null;
         _reopenCandidate = null;
         _favoriteDocument = null;
