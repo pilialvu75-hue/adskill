@@ -2,7 +2,9 @@ import http.server,ssl,sys,re,struct,zlib,json
 # All origins are reserved synthetic example names. No cookies, logs of raw
 # headers/paths, request bodies, remote redirects, media payloads or real sites.
 HOSTS={"base":"reader.example.com","enabled":"reader.example.com","removed":"reader.example.com",
-       "unrelated":"unrelated.example.org","firstparty":"ads.example.net"}
+       "unrelated":"unrelated.example.org","firstparty":"ads.example.net",
+       "base_unrelated":"unrelated.example.org","base_firstparty":"ads.example.net",
+       "removed_unrelated":"unrelated.example.org","removed_firstparty":"ads.example.net"}
 ASSET="ads.example.net"
 def chunk(kind,body):
     return struct.pack(">I",len(body))+kind+body+struct.pack(">I",zlib.crc32(kind+body)&0xffffffff)
@@ -19,7 +21,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         host=self.headers.get("Host","")
         if host not in set(HOSTS.values()):return self.bad()
         if self.path=="/favicon.ico":return self.reply(204,"text/plain")
-        m=re.fullmatch(r"/qa/(base|enabled|unrelated|firstparty|removed)",self.path)
+        m=re.fullmatch(r"/qa/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)",self.path)
         if m and HOSTS[m[1]]==host:
             phase=m[1]; print("DNR_SERVER "+phase+" document",flush=True)
             a=f"https://{ASSET}/fixture/{phase}"
@@ -34,18 +36,18 @@ let media=document.createElement('audio');media.preload='metadata';media.src={j(
 """
             body=("<!doctype html><meta charset=utf-8><title>Closed DNR fixture</title><body><p>Synthetic test</p><script>"+script+"</script></body>").encode()
             return self.reply(200,"text/html; charset=utf-8",body,True)
-        m=re.fullmatch(r"/fixture/(base|enabled|unrelated|firstparty|removed)/(ad\.png|ad\.js|essential\.png|silent\.wav)",self.path)
+        m=re.fullmatch(r"/fixture/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/(ad\.png|ad\.js|essential\.png|silent\.wav)",self.path)
         if m and host==ASSET:
             phase,kind=m.groups();names={"ad.png":"ad_image","ad.js":"ad_script","essential.png":"exception","silent.wav":"media"}
             print("DNR_SERVER "+phase+" "+names[kind],flush=True)
             if kind=="silent.wav":return self.reply(204,"audio/wav")
             if kind=="ad.js":return self.reply(200,"application/javascript",b"window.qaAdRan=true;")
             return self.reply(200,"image/png",PNG)
-        m=re.fullmatch(r"/content/(base|enabled|unrelated|firstparty|removed)/(chapter\.png|content\.js)",self.path)
+        m=re.fullmatch(r"/content/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/(chapter\.png|content\.js)",self.path)
         if m and host==HOSTS[m[1]]:
             phase,kind=m.groups();print("DNR_SERVER "+phase+" "+("content_image" if kind=="chapter.png" else "content_script"),flush=True)
             return self.reply(200,"image/png",PNG) if kind=="chapter.png" else self.reply(200,"application/javascript",b"window.qaContentRan=true;")
-        m=re.fullmatch(r"/legitimate/(base|enabled|unrelated|firstparty|removed)/public\.png",self.path)
+        m=re.fullmatch(r"/legitimate/(base|enabled|unrelated|firstparty|removed|base_unrelated|base_firstparty|removed_unrelated|removed_firstparty)/public\.png",self.path)
         if m and host==ASSET:
             print("DNR_SERVER "+m[1]+" legitimate",flush=True);return self.reply(200,"image/png",PNG)
         return self.bad()
