@@ -1,0 +1,24 @@
+name: Android pinned NDK acquisition only lab
+on:
+  pull_request:
+    paths: ['.github/workflows/android-sdk-acquisition-lab.yml', 'labs/android-sdk-acquisition-qa/**']
+permissions:
+  contents: read
+jobs:
+  ndk-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Synthetic exact retry and metadata checks
+        working-directory: labs/android-sdk-acquisition-qa
+        run: python3 -B -m unittest -v test_acquire.py
+      - name: One toolchain-only proof using existing official manager
+        working-directory: labs/android-sdk-acquisition-qa
+        run: python3 -B acquire.py
