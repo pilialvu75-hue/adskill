@@ -115,6 +115,27 @@ internal sealed partial class BrowserTab
         } catch {return null;}
     }
 
+    private async Task CosmeticDiagnostic(CosmeticDocument d)
+    {
+        if(!CurrentCosmetic(d))return;
+        var consent=MessageBox.Show(FindForm(),
+            "Nessun riquadro è stato nascosto. Vuoi vedere una diagnosi locale della struttura pubblicitaria?\nMostra soltanto categorie tecniche, non URL, testo, identificativi o contenuto dei frame. Nulla viene salvato o inviato.",
+            "ADS Kill – Diagnosi facoltativa",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
+        if(consent!=DialogResult.Yes||!CurrentCosmetic(d))return;
+        BrowserCosmeticPanels.Diagnostic? report=null;
+        try {
+            string arguments=string.Join(",",new[]{
+                JsonSerializer.Serialize(d.Page),JsonSerializer.Serialize(_cosmeticStateKey),
+                JsonSerializer.Serialize("diagnose"),"null"
+            });
+            string result=await d.Core.ExecuteScriptAsync("("+CosmeticScript.Value+")("+arguments+")");
+            if(CurrentCosmetic(d))report=BrowserCosmeticPanels.ParseDiagnostic(result);
+        }catch {}
+        if(!CurrentCosmetic(d))return;
+        MessageBox.Show(FindForm(),report is null?"Diagnosi locale non disponibile; nessuna modifica.":
+            BrowserCosmeticPanels.DiagnosticText(report),"ADS Kill – Diagnosi locale",MessageBoxButtons.OK,MessageBoxIcon.Information);
+    }
+
     private async Task CosmeticPreview()
     {
         if(_cosmeticBusy)return;
@@ -127,6 +148,7 @@ internal sealed partial class BrowserTab
             if(!CurrentCosmetic(d))return;
             if(result?.Status!="preview" || result.Rule is not { } rule) {
                 _cosmeticFeedback.Text=result?.Status=="ambiguous"?"Più riquadri: nessuno nascosto.":"Nessun riquadro pubblicitario idoneo.";
+                await CosmeticDiagnostic(d);
                 return;
             }
             var choice=MessageBox.Show(FindForm(),

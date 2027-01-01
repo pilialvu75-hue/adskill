@@ -8,13 +8,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         if self.path == "/favicon.ico":
             self.send_response(204); self.end_headers(); return
-        if host == "jsc.adskeeper.com" and self.path == "/site/123456.js":
+        if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and self.path in ("/read/954","/read/955","/read/956","/read/957","/login"):
+        elif host == "manhuaplus.com" and self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/login"):
             page=self.path.rsplit("/",1)[1]
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -45,6 +45,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
               }
             },200);
             </script>""".replace("SLOT",slot).replace("PAGE",page)
+            if page=="958":
+                # Failure shape only: vendor marker nested in floating wrapper,
+                # loader query shape, protected iframe + legitimate notice.
+                html=html.replace('/site/123456.js"', '/site/123456.js?PRIVATE_FIXTURE_SECRET"')
+                html=html.replace('#widget{position:fixed;bottom:40px;left:40px;', '#outer{position:fixed;bottom:40px;left:40px;width:240px;height:80px} #widget{position:static;')
+                html=html.replace('<div id="widget"', '<div id="outer"><div id="widget"')
+                html=html.replace('<button aria-label="Close">×</button>\n            </div>', '<button aria-label="Close">×</button><iframe title="PRIVATE_FRAME" style="width:6px;height:6px"></iframe>\n            </div></div>')
             content=html.encode("utf-8");typ="text/html; charset=utf-8"
         else:
             print("UNAPPROVED_REQUEST",flush=True);self.send_error(404);return
