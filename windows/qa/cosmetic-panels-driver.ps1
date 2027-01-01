@@ -378,6 +378,81 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_960_VISIBLE' ($visibleBefore+1)
     if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Wrapper memory not forgotten'}
     Mark 'COSMETIC_NATIVE_WRAPPER_CLOSE_RECALL_RELAUNCH_UNDO'
+
+    function Pick-Point([string]$caption) {
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$caption)
+        for($i=0;$i -lt 100;$i++){
+            $hit=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+            if($hit -and !$hit.Current.IsOffscreen){
+                $r=$hit.Current.BoundingRectangle
+                if(!$r.IsEmpty){return @([int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))}
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Missing synthetic pick target"
+    }
+    function Pick-Manual([int[]]$point) {
+        Invoke-Ui $browser 'ADS Kill'
+        $dialog=Window 'ADS Kill – Selezione manuale'
+        if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Manual pick opt-in dispatch failed'}
+        $overlay=Window 'ADS Kill – Seleziona pubblicità'
+        if(![SavedSitesSmoke]::IsProcessWindow($overlay,$p.Id)){throw 'Unexpected selection overlay'}
+        if(![SavedSitesSmoke]::Pointer($overlay,$point[0],$point[1])){throw 'Native overlay pointer not dispatched'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Seleziona pubblicità') -eq [IntPtr]::Zero} 'manual selection consumed'
+    }
+    Open-Page '/manga/reader/chapter-962/'
+    Proof 'COSMETIC_proof_962_VISIBLE'
+    $manualStore=Join-Path $data 'cosmetic-manual-v1.txt'
+    # Wrong target over independent error: the native overlay must consume
+    # pointer down and up, and no document content may be hidden.
+    $wrong=Pick-Point 'Legitimate error notice'
+    Pick-Manual $wrong
+    $diag=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::Choose($diag,7)){throw 'Wrong-target diagnosis decline failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'wrong target dialog closed'
+    Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+    if((Proof-Count 'COSMETIC_proof_962_HIDDEN') -ne 0 -or (Test-Path $manualStore)){throw 'Wrong target acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,2)){throw 'Manual preview cancel failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'manual preview cancel closed'
+    if((Proof-Count 'COSMETIC_proof_962_HIDDEN') -ne 0 -or (Test-Path $manualStore)){throw 'Manual cancel acquired memory or hid content'}
+    $ad=Pick-Point 'Synthetic marked advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::Choose($dialog,6)){throw 'Manual remember confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'manual remember closed'
+    Feedback 'Pubblicità nascosta e ricordata.'
+    Proof 'COSMETIC_proof_962_HIDDEN'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/reader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    $expected='https://manhuaplus.com|'+$digest+'|adskeeper-manual|DIV|868490'
+    $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate scoped manual rule'
+    Open-Page '/manga/other/chapter-965/'
+    Proof 'COSMETIC_proof_965_VISIBLE'
+    Start-Sleep -Milliseconds 1000
+    if((Proof-Count 'COSMETIC_proof_965_HIDDEN') -ne 0){throw 'Manual memory leaked to other series'}
+    Open-Page '/manga/reader/chapter-964/'
+    Proof 'COSMETIC_proof_964_VISIBLE'
+    Start-Sleep -Milliseconds 5500
+    if((Proof-Count 'COSMETIC_proof_964_HIDDEN') -ne 0){throw 'Manual recall hid protected sibling'}
+    Open-Page '/manga/reader/chapter-963/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_963_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Manual scoped memory cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/manga/reader/chapter-963/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_963_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_963_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_963_VISIBLE' ($visibleBefore+1)
+    if(!(Test-Path -LiteralPath $manualStore -PathType Leaf) -or (Get-Item -LiteralPath $manualStore).Length -ne 0){throw 'Manual memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_MANUAL_POINTER_SCOPE_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

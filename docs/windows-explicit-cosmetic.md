@@ -43,3 +43,31 @@ Live revalidation and Undo remain mandatory. The optional local diagnostic
 reports one additional bounded wrapper-reason enum, never a URL, text, slot,
 selector or DOM fragment. The closed native fixture models this exact observed
 topology; physical success still requires the live page to satisfy it.
+
+
+### Explicit manual picker fallback, Classic interaction restored
+
+On canonical public `/manga/<series>/chapter-<number>/` only, a failed strict
+preview can offer an explicit manual picker (default Cancel). A real owned
+modal native overlay confines input to the WebView, with uniform nonzero alpha,
+no click-through transparency, no screenshot and no synthetic page click.
+It consumes pointer down/up and waits through the double-click interval. Only
+ephemeral normalized coordinates go to the bundled page function. The picked
+point must hit an existing exact vendor creative link inside the positive
+unique widget/fixed wrapper proof. The user sees the exact outline and confirms
+or cancels. Unknown branches, unrelated links, protected elements, media and
+frames remain denied. Only audited inert typography inside the verified link
+and static SVG/path/line decoration inside the independent close can be
+considered by the manual path; no script, external references, event handlers,
+foreignObject, arbitrary SVG or unrecognized elements. Every recall rechecks
+all constraints. The separate `adskeeper-manual` type and hashed exact
+canonical chapter-series scope are stored in `cosmetic-manual-v1.txt`, not the
+legacy origin-wide store; no coordinates, page text or selectors persist.
+Undo restores and forgets the current selected scope. The additional finite
+strict/manual refusal categories report no raw DOM or tracking data.
+
+Closed native gates use actual pointer input at a synthetic advertising link
+and a wrong target, independently count any document pointer event or link
+click as INVALID, prove Cancel no hide, explicit remember, same series and
+cold reopen, different series/protected sibling refusal, and Undo. This
+models known presentation shapes, not a confirmed real ManhuaPlus DOM fill.

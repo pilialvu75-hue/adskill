@@ -20,6 +20,7 @@ internal sealed partial class BrowserTab
     private readonly string _cosmeticStateKey=Guid.NewGuid().ToString("N");
     private object _cosmeticEpoch=new();
     private bool _cosmeticBusy,_cosmeticHidden;
+    private BrowserCosmeticPanels.Rule? _cosmeticActiveRule;
     private static readonly Lazy<string> CosmeticScript = new(()=>{
         using var stream=typeof(BrowserTab).Assembly.GetManifestResourceStream("AdsKill.Windows.BrowserCosmeticPanels.js")
             ?? throw new InvalidOperationException("Bundled cosmetic control missing");
@@ -27,6 +28,7 @@ internal sealed partial class BrowserTab
         return reader.ReadToEnd();
     });
     private static BrowserCosmeticPanels.Store CosmeticStore()=>new(WindowsAppData.PathFor("cosmetic-panels-v1.txt"));
+    private static BrowserCosmeticPanels.ManualStore ManualCosmeticStore()=>new(WindowsAppData.PathFor("cosmetic-manual-v1.txt"));
     private sealed record CosmeticDocument(CoreWebView2 Core,string Page,string Origin,ulong NavigationId,object Epoch);
 
     private void MountCosmeticControls()
@@ -76,11 +78,12 @@ internal sealed partial class BrowserTab
     private void RefreshCosmeticControls()
     {
         if (IsPublicAuditTab || IsDisposed || Disposing) return;
-        string? origin=null;
-        try {origin=CurrentCosmetic()?.Origin;}catch {}
+        CosmeticDocument? context=null;
+        try {context=CurrentCosmetic();}catch {}
+        string? origin=context?.Origin;
         _cosmeticButton.Enabled=origin is not null && !_cosmeticBusy && !_cosmeticHidden;
         bool remembered=false;
-        if(origin is not null) try { remembered=CosmeticStore().Get(origin) is not null; } catch {}
+        if(context is not null) try { remembered=CosmeticStore().Get(context.Origin) is not null || ManualCosmeticStore().Get(context.Page) is not null; } catch {}
         _cosmeticRestore.Enabled=origin is not null && !_cosmeticBusy && (_cosmeticHidden || remembered);
         if(origin is null) _cosmeticFeedback.Text="";
     }
@@ -90,7 +93,7 @@ internal sealed partial class BrowserTab
         // Called after the real navigation policy/status handlers are installed.
         // E.g. a denied navigation must not authorize script on its destination.
         if (IsPublicAuditTab) return;
-        void Revoke() { _cosmeticEpoch=new(); _cosmeticHidden=false; _cosmeticFeedback.Text=""; RefreshCosmeticControls(); }
+        void Revoke() { _cosmeticEpoch=new(); _cosmeticHidden=false; _cosmeticActiveRule=null; _cosmeticFeedback.Text=""; RefreshCosmeticControls(); }
         core.NavigationStarting+=(_,e)=>{if(!e.Cancel)Revoke();};
         core.SourceChanged+=(_,e)=>{if(_completedDocument!=core.Source)Revoke();};
         core.NavigationCompleted+=(_,e)=>{
@@ -100,7 +103,7 @@ internal sealed partial class BrowserTab
     }
 
     private async Task<BrowserCosmeticPanels.Receipt?> CosmeticCommand(CosmeticDocument d,string command,
-        BrowserCosmeticPanels.Rule? rule=null)
+        object? rule=null)
     {
         if (!CurrentCosmetic(d)) return null;
         try {
@@ -146,12 +149,49 @@ internal sealed partial class BrowserTab
         try {
             var result=await CosmeticCommand(d,"preview");
             if(!CurrentCosmetic(d))return;
-            if(result?.Status!="preview" || result.Rule is not { } rule) {
+            if(result?.Status!="preview" || result.Rule is not { } rule || rule.Kind=="adskeeper-manual") {
                 _cosmeticFeedback.Text=result?.Status=="ambiguous"?"Più riquadri: nessuno nascosto.":"Nessun riquadro pubblicitario idoneo.";
-                await CosmeticDiagnostic(d);
+                if((result?.Status is "none" or "ambiguous") && BrowserCosmeticPanels.ManualScope(d.Page) is not null) {
+                    var manual=MessageBox.Show(FindForm(),
+                        "Riconoscimento automatico non riuscito.\nSì: seleziona l'immagine o il titolo della pubblicità.\nNo: diagnosi locale facoltativa.\nAnnulla: nessuna modifica.",
+                        "ADS Kill – Selezione manuale",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
+                    if(!CurrentCosmetic(d))return;
+                    if(manual==DialogResult.Yes){await CosmeticManualPick(d);return;}
+                    if(manual==DialogResult.No)await CosmeticDiagnostic(d);
+                }else await CosmeticDiagnostic(d);
                 return;
             }
+            await CosmeticConfirm(d,rule);
+        } catch {if(CurrentCosmetic(d))_cosmeticFeedback.Text="Nessuna modifica confermata.";}
+        finally { _cosmeticBusy=false; RefreshCosmeticControls(); }
+    }
+
+    private async Task CosmeticManualPick(CosmeticDocument d)
+    {
+        if(!CurrentCosmetic(d)||BrowserCosmeticPanels.ManualScope(d.Page) is null||FindForm() is not { } owner)return;
+        var bounds=_view.RectangleToScreen(_view.ClientRectangle);
+        if(bounds.Width<100||bounds.Height<100)return;
+        BrowserCosmeticPickWindow.PointFraction? point;
+        using(var picker=new BrowserCosmeticPickWindow(bounds)){
+            if(picker.ShowDialog(owner)!=DialogResult.OK)return;
+            point=picker.Selected;
+        }
+        if(point is null||!CurrentCosmetic(d)||_view.RectangleToScreen(_view.ClientRectangle)!=bounds)return;
+        var result=await CosmeticCommand(d,"pick",point);
+        if(!CurrentCosmetic(d))return;
+        if(result?.Status!="preview"||result.Rule is not {Kind:"adskeeper-manual"} rule){
+            _cosmeticFeedback.Text="Selezione non idonea: nessun riquadro nascosto.";
+            await CosmeticDiagnostic(d);return;
+        }
+        await CosmeticConfirm(d,rule);
+    }
+
+    private async Task CosmeticConfirm(CosmeticDocument d,BrowserCosmeticPanels.Rule rule)
+    {
+            bool manual=rule.Kind=="adskeeper-manual";
+            if(!CurrentCosmetic(d)||manual&&BrowserCosmeticPanels.ManualScope(d.Page) is null)return;
             var choice=MessageBox.Show(FindForm(),
+                manual?"Il riquadro pubblicitario selezionato è evidenziato.\nSì: nascondi e ricorda solo per questa serie.\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.":
                 "Il riquadro pubblicitario riconosciuto è evidenziato.\nSì: nascondi e ricorda su questo sito (anche nei prossimi capitoli).\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.",
                 "ADS Kill – Conferma pubblicità",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
             if(!CurrentCosmetic(d))return;
@@ -165,13 +205,11 @@ internal sealed partial class BrowserTab
                 _cosmeticFeedback.Text="Il riquadro è cambiato: nessuno nascosto.";
                 return;
             }
-            _cosmeticHidden=true;
+            _cosmeticHidden=true;_cosmeticActiveRule=rule;
             bool remember=false;
-            if(choice==DialogResult.Yes) try {remember=CosmeticStore().Set(d.Origin,rule);} catch {}
+            if(choice==DialogResult.Yes) try {remember=manual?ManualCosmeticStore().Set(d.Page,rule):CosmeticStore().Set(d.Origin,rule);} catch {}
             _cosmeticFeedback.Text=remember?"Pubblicità nascosta e ricordata.":
                 choice==DialogResult.Yes?"Pubblicità nascosta; memoria non salvata.":"Pubblicità nascosta in questa pagina.";
-        } catch {if(CurrentCosmetic(d))_cosmeticFeedback.Text="Nessuna modifica confermata.";}
-        finally { _cosmeticBusy=false; RefreshCosmeticControls(); }
     }
 
     private async Task CosmeticUndo()
@@ -183,11 +221,14 @@ internal sealed partial class BrowserTab
         RefreshCosmeticControls();
         try {
             bool forgotten=false;
-            try {forgotten=CosmeticStore().Set(d.Origin,null);} catch {}
+            try {
+                bool manual=_cosmeticActiveRule?.Kind=="adskeeper-manual" || (_cosmeticActiveRule is null&&ManualCosmeticStore().Get(d.Page) is not null);
+                forgotten=manual?ManualCosmeticStore().Set(d.Page,null):CosmeticStore().Set(d.Origin,null);
+            } catch {}
             var result=await CosmeticCommand(d,"undo");
             if(!CurrentCosmetic(d))return;
             if(result?.Status=="restored") {
-                _cosmeticHidden=false;
+                _cosmeticHidden=false;_cosmeticActiveRule=null;
                 _cosmeticFeedback.Text=forgotten?"Ripristino completato; memoria rimossa.":"Ripristino completato; memoria non rimossa.";
             } else _cosmeticFeedback.Text="Ripristino non confermato.";
         } finally {_cosmeticBusy=false; RefreshCosmeticControls();}
@@ -197,21 +238,21 @@ internal sealed partial class BrowserTab
     {
         if(_cosmeticBusy || _cosmeticHidden || CurrentCosmetic() is not { } d)return;
         BrowserCosmeticPanels.Rule? rule;
-        try {rule=CosmeticStore().Get(d.Origin);}catch{return;}
+        try {rule=ManualCosmeticStore().Get(d.Page)??CosmeticStore().Get(d.Origin);}catch{return;}
         if(rule is null)return;
         // A widget can load a little after NavigationCompleted. Bounded attempts
         // only for the already explicitly saved exact slot, never a new match.
         foreach(int delay in new[]{0,500,1500,3000}) {
             if(delay!=0)await Task.Delay(delay);
             if(!CurrentCosmetic(d) || _cosmeticBusy || _cosmeticHidden)return;
-            try {if(CosmeticStore().Get(d.Origin)!=rule)return;}catch{return;}
+            try {if((ManualCosmeticStore().Get(d.Page)??CosmeticStore().Get(d.Origin))!=rule)return;}catch{return;}
             _cosmeticBusy=true;RefreshCosmeticControls();
             BrowserCosmeticPanels.Receipt? result;
             try {result=await CosmeticCommand(d,"recall",rule);}
             finally {_cosmeticBusy=false;RefreshCosmeticControls();}
             if(!CurrentCosmetic(d))return;
             if(result?.Status=="hidden" && result.Rule==rule) {
-                _cosmeticHidden=true;
+                _cosmeticHidden=true;_cosmeticActiveRule=rule;
                 _cosmeticFeedback.Text="Pubblicità ricordata e nascosta.";
                 RefreshCosmeticControls();return;
             }

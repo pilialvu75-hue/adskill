@@ -11,11 +11,11 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|login)/(VISIBLE|HIDDEN|INVALID)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login"):
-            page=self.path.rsplit("/",1)[1]
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path)):
+            page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
             <script src="https://jsc.adskeeper.com/site/123456.js"></script>
@@ -52,7 +52,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 html=html.replace('#widget{position:fixed;bottom:40px;left:40px;', '#outer{position:fixed;bottom:40px;left:40px;width:240px;height:80px} #widget{position:static;')
                 html=html.replace('<div id="widget"', '<div id="outer"><div id="widget"')
                 html=html.replace('<button aria-label="Close">×</button>\n            </div>', '<button aria-label="Close">×</button><iframe title="PRIVATE_FRAME" style="width:6px;height:6px"></iframe>\n            </div></div>')
-            if page in ("959","960","961"):
+            if page in ("959","960","961","962","963","964","965"):
                 # The reported offscreen marker, relative/many -> fixed/one.
                 # Independent synthetic vendor-host link is never followed.
                 # The actual visible widget is the fixed box, not the marker.
@@ -76,7 +76,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 </div></div></div></div>'''+html[end:]
                 html=html.replace("widget.querySelector('button').addEventListener('click',()=>clicks++);", "widget.querySelectorAll('button,a').forEach(n=>n.addEventListener('click',()=>clicks++));")
                 html=html.replace("const state=valid && w>0 && c>0?'VISIBLE':valid && w===0 && c===0?'HIDDEN':'INVALID';", "const h=document.getElementById('headline').getClientRects().length, k=document.getElementById('credit').getClientRects().length; const state=valid && w>0 && c>0 && h>0 && k>0?'VISIBLE':valid && w===0 && c===0 && h===0 && k===0?'HIDDEN':'INVALID';")
-                if page=="961":
+                if page in ("962","963","964","965"):
+                    # Parsed presentation elements that strictly refuse but can
+                    # be positively picked; independently detect any page input.
+                    html=html.replace(">Headline</a>","><h3 style=\"margin:0;font:inherit\">Headline</h3></a>").replace(">×</button>","><svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><line x1=\"1\" y1=\"1\" x2=\"15\" y2=\"15\" stroke=\"black\"/></svg></button>")
+                    html=html.replace("let old=\x27\x27,clicks=0;", "let old=\x27\x27,clicks=0; document.addEventListener(\x27pointerdown\x27,()=>clicks++,true); document.addEventListener(\x27pointerup\x27,()=>clicks++,true);")
+                if page in ("961","964"):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
             content=html.encode("utf-8");typ="text/html; charset=utf-8"

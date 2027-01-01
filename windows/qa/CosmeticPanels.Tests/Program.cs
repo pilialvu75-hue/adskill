@@ -11,12 +11,13 @@ foreach(var address in new[]{origin+"/login",origin+"/account",origin+"/checkout
     Verify(BrowserCosmeticPanels.EligibleOrigin(address) is null,"no protected/unrelated/noncanonical address");
 Verify(BrowserCosmeticPanels.Valid(rule),"exact public vendor marker");
 var wrapper=rule with{Kind="adskeeper-wrapper"};
+var manual=rule with{Kind="adskeeper-manual"};
 Verify(BrowserCosmeticPanels.Valid(wrapper)&&wrapper!=rule&&!BrowserCosmeticPanels.Valid(wrapper with{Tag="SECTION"}),"separate typed wrapper identity");
 Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmeticPanels.Valid(rule with{Tag="IFRAME"})&&!BrowserCosmeticPanels.Valid(rule with{Kind="unknown"}),"reject malformed slot/frame/kind");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
-const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology"}]}""";
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
 Verify(report is not null,"typed read-only diagnostic");
 var detail=BrowserCosmeticPanels.DiagnosticText(report!);
@@ -31,9 +32,18 @@ Verify(BrowserCosmeticPanels.Parse(diagnostic) is null,"diagnosis cannot become 
 var root=Path.Combine(Path.GetTempPath(),"adskill-cosmetic-"+Guid.NewGuid().ToString("N"));
 try {
     var file=Path.Combine(root,"memory.txt");
+    const string page="https://manhuaplus.com/manga/synthetic/chapter-954/",next="https://manhuaplus.com/manga/synthetic/chapter-955/",other="https://manhuaplus.com/manga/other/chapter-955/";
+    var scope=BrowserCosmeticPanels.ManualScope(page);
+    Verify(scope is not null&&scope==BrowserCosmeticPanels.ManualScope(next)&&scope!=BrowserCosmeticPanels.ManualScope(other)&&!scope.Contains("synthetic"),"manual scope hashes only canonical chapter series");
+    Verify(BrowserCosmeticPanels.ManualScope(page+"?token=private") is null&&BrowserCosmeticPanels.ManualScope(origin+"/login") is null&&BrowserCosmeticPanels.ManualScope("https://manhuaplus.com:444/manga/synthetic/chapter-954/") is null,"manual scope excludes query/login/nonstandard origin");
+    var manualFile=Path.Combine(root,"manual.txt");var picked=new BrowserCosmeticPanels.ManualStore(manualFile);
+    Verify(!picked.Set(page,rule)&&picked.Get(page) is null,"manual store refuses direct legacy type");
+    Verify(picked.Set(page,manual)&&new BrowserCosmeticPanels.ManualStore(manualFile).Get(next)==manual&&picked.Get(other) is null,"manual rule same series only");
+    Verify(File.ReadAllText(manualFile).Trim()==scope+"|adskeeper-manual|DIV|868490"&&!File.ReadAllText(manualFile).Contains("chapter-"),"manual store has only digest and typed widget identity");
+    Verify(picked.Set(next,null)&&picked.Get(page) is null,"forget manual within exact series");
     var store=new BrowserCosmeticPanels.Store(file);
     Verify(store.Get(origin) is null,"memory absent by default");
-    Verify(!store.Set("https://example.net",rule),"foreign origin denied");
+    Verify(!store.Set("https://example.net",rule)&&!store.Set(origin,manual),"foreign origin and manual-to-legacy migration denied");
     Verify(store.Set(origin,rule),"explicit remember");
     Verify(File.ReadAllLines(file).SequenceEqual(new[]{origin+"|adskeeper|DIV|868490"}),"only exact origin and numeric public widget identity stored");
     Verify(new BrowserCosmeticPanels.Store(file).Get(origin)==rule,"fresh store recalls persisted rule");
