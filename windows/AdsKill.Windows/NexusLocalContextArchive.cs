@@ -346,13 +346,19 @@ internal sealed class NexusLocalContextArchive
     internal NexusRepositoryAuditLedger OpenRepositoryAudit(string brief,bool ownerConfirmed,
         CancellationToken cancel=default) =>
         new(this,brief,ownerConfirmed,cancel);
+    // A separate local plan fits single ranges into the discussion's exact
+    // serialized evidence envelope; normal sequential audit remains 20 KB.
+    internal NexusRepositoryAuditLedger OpenDiscussionAudit(string brief,bool ownerConfirmed,
+        CancellationToken cancel=default) =>
+        new(this,brief,ownerConfirmed,cancel,discussion:true);
     // Only the verified archive determines exact UTF-8 segment boundaries.
     // Return a copy, never expose mutable backing arrays or a new transport.
-    internal byte[] ReadVerifiedAuditSegment(string path,int offset) {
+    internal byte[] ReadVerifiedAuditSegment(string path,int offset,int maxBytes=NexusRepositoryAuditLedger.MaxSegmentBytes) {
+        Need(maxBytes is >=1 and <= NexusRepositoryAuditLedger.MaxSegmentBytes,"Budget segmento non valido.");
         if(path is null||!_selected.TryGetValue(path,out var data))throw new Rejected("File non verificato.");
         Need(offset>=0&&(offset<data.Length||offset==0&&data.Length==0)&&
             (offset==data.Length||(data[offset]&0xc0)!=0x80),"Confine UTF-8 non valido.");
-        int end=Math.Min(offset+NexusRepositoryAuditLedger.MaxSegmentBytes,data.Length);
+        int end=Math.Min(offset+maxBytes,data.Length);
         while(end<data.Length&&(data[end]&0xc0)==0x80)end--;
         Need(end>offset||data.Length==0,"Confine UTF-8 non valido.");
         return data.AsSpan(offset,end-offset).ToArray();

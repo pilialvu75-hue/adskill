@@ -86,10 +86,13 @@ internal static class NexusDiscussionCaseTests
         verify(NexusDiscussionCase.Create("Inspect source",[1,2],1,true,()=>true,archive) is null&&
             NexusDiscussionCase.Create("Inspect source",[1,2],1,true,()=>true,null,true) is null,
             "Discussion optional repository requires its separate explicit confirmation");
-        var wrongLedger=archive.OpenRepositoryAudit("Wrong question",true);
+        var wrongLedger=archive.OpenDiscussionAudit("Wrong question",true);
         verify(NexusDiscussionCase.FromPreparedLedger("Inspect source",[1,2],1,true,()=>authorized,archive,wrongLedger,true) is null&&
             wrongLedger.Status() is null,"Discussion host rejects an off-thread ledger for a different question");
-        var preparedLedger=archive.OpenRepositoryAudit("Inspect source",true);
+        var normalLedger=archive.OpenRepositoryAudit("Inspect source",true);
+        verify(NexusDiscussionCase.FromPreparedLedger("Inspect source",[1,2],1,true,()=>authorized,archive,normalLedger,true) is null&&
+            normalLedger.Status() is null,"Discussion refuses a normal sequential-audit plan");
+        var preparedLedger=archive.OpenDiscussionAudit("Inspect source",true);
         var repo=NexusDiscussionCase.FromPreparedLedger("Inspect source",[1,2],1,true,()=>authorized,archive,preparedLedger,true)!;
         var source=repo.BrowseEvidence("README.md").Single();
         verify(repo.Prepare(true) is null&&!repo.SelectCommonEvidence([source.Id],false)&&
