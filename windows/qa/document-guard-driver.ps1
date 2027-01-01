@@ -595,8 +595,18 @@ Add-Type -TypeDefinition $native
     # A true 2xx document can intentionally stop further loading after
     # its actual DOM is available. If WebView2 reports ConnectionAborted,
     # keep exact visible public page chrome, label partial, never full success.
+    # Isolate this added scenario in a temporary tab so the pre-existing
+    # delayed-navigation suite resumes its original tab and history.
+    $partialTabs=Wait-Until { [SavedSitesSmoke]::Child($browser,'SysTabControl32','') } 'native tabs before partial scenario'
+    $partialBefore=[SavedSitesSmoke]::TabCount($partialTabs)
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq ($partialBefore+1) -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq '' -and
+        [SavedSitesSmoke]::Child($browser,'STATIC','HTTPS. Per aprire un altro sito, inseriscilo nella barra.') -ne [IntPtr]::Zero
+    } 'temporary normal partial tab initialized'
     Set-Url $browser 'https://example.net/partial-main'
-    Submit-Address
+    Invoke-Ui $browser 'Apri'
     function Expect-PartialPage {
         $null=Wait-Until {
             [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/partial-main' -and
@@ -629,14 +639,18 @@ Add-Type -TypeDefinition $native
     # A new unsuccessful main navigation must drop the previous local
     # favorite/reopen candidate, even if an old page was previously visible.
     Set-Url $browser 'https://example.net/partial-error'
-    Submit-Address
+    Invoke-Ui $browser 'Apri'
     $null=Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'PARTIAL_ERROR_503' -and
         [SavedSitesSmoke]::ChildStartsWith($browser,'STATIC','Navigazione non completata (') -ne [IntPtr]::Zero
     } 'actual 503 completion is not visible partial HTTP evidence'
     No-Star 'unsuccessful new navigation did not keep old favorite'
     Invoke-Ui $browser 'Chiudi scheda'
-    $null=Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) } 'next browser tab exists after failed page'
+    $null=Wait-Until {
+        [SavedSitesSmoke]::TabCount($partialTabs) -eq $partialBefore -and
+        [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq 'https://example.net/private-start' -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
+    } 'original private-redirect tab and history restored after partial scenario'
     if ([SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','↶'))) {
         throw 'Failed new navigation preserved prior reopen candidate'
     }
@@ -651,7 +665,9 @@ Add-Type -TypeDefinition $native
             [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))
     } 'fresh tab for delayed address fixture'
     Set-Url $browser 'https://example.net/slow-address'
-    Submit-Address
+    # This gate tests late completion and draft ownership, not OS keyboard
+    # delivery (covered earlier). Invoke the actual native Apri command.
+    Invoke-Ui $browser 'Apri'
     $null = Wait-Until {
         (Get-Content (Join-Path $Root 'fixture.log')) -ccontains 'SLOW_WAIT /slow-address'
     } 'first document received but held by fixture'
@@ -674,7 +690,7 @@ Add-Type -TypeDefinition $native
         throw 'Unsent address caused HTTP transport'
     }
     Mark 'DRAFT_SURVIVES_LATE_DOCUMENT_NO_HTTP_NO_STAR'
-    Submit-Address
+    Invoke-Ui $browser 'Apri'
     Expect-Document $draft 'explicit submit of preserved address'
     $null = Wait-Until {
         @((Get-Content (Join-Path $Root 'fixture.log')) |
