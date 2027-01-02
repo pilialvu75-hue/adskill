@@ -207,9 +207,38 @@ internal static class NexusLocalContextArchiveTests
             var ticket=discussion.PrepareAttachments(true,Fresh())!;
             verify(discussion.DeclareAttachments(ticket,true,Fresh()),"Discussion transcript fresh per-turn attachment");
             var packet=discussion.Prepare(true,Fresh())!;hashes.Add(packet.Sha256);
-            verify(discussion.AuthorizeClipboard(packet,true,Fresh())&&discussion.RecordClipboard(packet,packet.Text,true)&&
-                discussion.DeclareTransfer(packet,true,Fresh())&&discussion.ImportReply(packet,reply,true,Fresh()),
-                "Discussion transcript actual exact local turn");
+            bool first=hashes.Count==1;
+            string simulatedClipboard="previous-owner-clipboard";int writes=0;
+            string? Copy(string text){writes++;simulatedClipboard=text;return simulatedClipboard;}
+            if(first)verify(!discussion.CanRecopy(packet)&&!discussion.RecopyPending(packet,true,Fresh(),Copy)&&
+                writes==0&&simulatedClipboard=="previous-owner-clipboard","Discussion recopy rejects only prepared turn before clipboard access");
+            verify(discussion.AuthorizeClipboard(packet,true,Fresh())&&discussion.RecordClipboard(packet,packet.Text,true),
+                "Discussion transcript actual exact local handoff");
+            if(first) {
+                var other=NexusDiscussionCase.Create("Audit: café\r\nline two",[5,9],5,true,()=>true)!;
+                var otherPacket=other.Prepare(true)!;
+                var stale=Fresh();var currentCheck=Fresh();
+                verify(discussion.CanRecopy(packet)&&!discussion.RecopyPending(packet,false,currentCheck,Copy)&&
+                    !discussion.RecopyPending(otherPacket,true,currentCheck,Copy)&&
+                    !discussion.RecopyPending(packet with{},true,currentCheck,Copy)&&
+                    !discussion.RecopyPending(packet,true,stale,Copy)&&writes==0&&simulatedClipboard=="previous-owner-clipboard",
+                    "Discussion recopy preflight rejects no consent, foreign/clone packet and stale receipt without clipboard access");
+                verify(discussion.RecopyPending(packet,true,currentCheck,Copy)&&writes==1&&simulatedClipboard==packet.Text&&
+                    discussion.Status().ImportedReplies==0&&discussion.Status().AwaitingTransfer&&
+                    !discussion.RecopyPending(packet,true,currentCheck,Copy)&&writes==1,
+                    "Discussion recopy exact pending packet, same recipient, one-use receipt, no advance");
+                simulatedClipboard="owner-replaced";
+                verify(!discussion.RecopyPending(packet,true,Fresh(),_=>null)&&
+                    discussion.Status().AwaitingTransfer&&discussion.Status().ImportedReplies==0&&simulatedClipboard=="owner-replaced",
+                    "Discussion recopy readback failure does not alter receipt or advance");
+            }
+            verify(discussion.DeclareTransfer(packet,true,Fresh()),"Discussion transcript owner declaration");
+            if(first) {
+                simulatedClipboard="owner-after-declaration";
+                verify(!discussion.CanRecopy(packet)&&!discussion.RecopyPending(packet,true,Fresh(),Copy)&&
+                    writes==1&&simulatedClipboard=="owner-after-declaration","Discussion recopy rejects already declared transfer before clipboard access");
+            }
+            verify(discussion.ImportReply(packet,reply,true,Fresh()),"Discussion transcript actual exact local turn");
         }
         verify(discussion.CompletedTranscript(false,Fresh()) is null&&discussion.CompletedTranscript(true) is null,
             "Discussion transcript requires owner and fresh recheck");
@@ -241,6 +270,9 @@ internal static class NexusLocalContextArchiveTests
         catch(NexusLocalContextArchive.Rejected){refused=true;}
         verify(refused&&Directory.GetFileSystemEntries(sync).Length==0,"Discussion transcript known sync folder refused");
         current=false;
+        int revokedWrites=0;
+        verify(!discussion.RecopyPending(null,true,null,_=>{revokedWrites++;return "invalid";})&&revokedWrites==0,
+            "Discussion recopy revoked case refuses any clipboard call");
         verify(discussion.CompletedTranscript(true,null) is null&&scope.BeginCheck() is null,
             "Discussion transcript revoked case stays closed");
         refused=false;

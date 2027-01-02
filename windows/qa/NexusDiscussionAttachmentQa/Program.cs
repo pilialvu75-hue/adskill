@@ -57,7 +57,7 @@ internal static class NativeDiscussionAttachmentQa {
             && !value.Contains('\r') && !value.Contains('\n'),"receipt-format");
         File.AppendAllText(ReceiptPath,value+Environment.NewLine,Encoding.ASCII);
     }
-    private enum PromptKind { ExportConfirm, ExportAcknowledgement, AttachmentChoice, StartDiscussion, OpenReceipt, DeclareReceipt, CopyTurn, TransferTurn, ImportReply, SaveTranscript }
+    private enum PromptKind { ExportConfirm, ExportAcknowledgement, AttachmentChoice, StartDiscussion, OpenReceipt, DeclareReceipt, CopyTurn, TransferTurn, ImportReply, SaveTranscript, RecopyTurn }
     private sealed class ExpectedPrompt(PromptKind kind,string stage,string text,int id) {
         internal PromptKind Kind {get;}=kind;
         internal string Stage {get;}=stage;
@@ -116,6 +116,7 @@ internal static class NativeDiscussionAttachmentQa {
             PromptKind.TransferTurn=>("Dichiari di aver trasferito",6),
             PromptKind.ImportReply=>("Attribuire questa risposta",6),
             PromptKind.SaveTranscript=>("Salvare domanda, evidenza comune",6),
+            PromptKind.RecopyTurn=>("Ricopiare lo stesso turno",6),
             _=>throw new InvalidOperationException("prompt-kind")
         };
         Confirmations.Enqueue(new(kind,Stage,fragment,id));
@@ -321,7 +322,9 @@ internal static class NativeDiscussionAttachmentQa {
         await Wait(()=>prepare.Enabled,"declaration-not-ready");
         Stage="first-preview";prepare.PerformClick();
         var copy=Button(discussion,"Conferma copia e apri scheda");
+        var recopy=Button(discussion,"Ricopia turno in attesa");
         await Wait(()=>copy.Enabled,"preview-not-ready");
+        Need(!recopy.Enabled,"recopy-before-handoff");
         string packet=preview.Text;
         Need(receipt.Files.All(x=>packet.Contains(x.Name)&&packet.Contains(x.Sha256))&&!packet.Contains(receipt.DirectoryPath)&&
             !packet.Contains(new string('a',100))&&packet.Contains("not externally verified")&&packet.Contains("Turn 1/5"),"first-manifest");
@@ -329,9 +332,21 @@ internal static class NativeDiscussionAttachmentQa {
         var transfer=Button(discussion,"Dichiaro lotto trasferito");
         await Wait(()=>transfer.Enabled,"copy-not-ready");
         Need(Clipboard.GetText(TextDataFormat.UnicodeText)==packet&&opened.SequenceEqual(new[]{1,1}),"copy-exact-tab");
+        Stage="first-recopy";Need(recopy.Enabled,"recopy-pending-enabled");
+        Clipboard.SetText("synthetic manually replaced clipboard",TextDataFormat.UnicodeText);
+        var preRecopyProgress=progress.Text;
+        Expect(PromptKind.RecopyTurn);recopy.PerformClick();
+        await Wait(()=>recopy.Enabled&&status.Text.StartsWith("Stesso turno ricopiato e verificato",StringComparison.Ordinal),"recopy-receipt");
+        Need(Clipboard.GetText(TextDataFormat.UnicodeText)==packet&&progress.Text==preRecopyProgress&&
+            transfer.Enabled&&opened.SequenceEqual(new[]{1,1})&&NexusLocalContextShell.Paths.Count==pathsBefore+1,
+            "recopy-exact-no-new-turn-or-open");
         Stage="first-transfer";Expect(PromptKind.TransferTurn);transfer.PerformClick();
         var import=Button(discussion,"Importa risposta attribuita");
         await Wait(()=>import.Enabled,"transfer-not-ready");
+        Clipboard.SetText("synthetic after declaration",TextDataFormat.UnicodeText);
+        Need(!recopy.Enabled,"recopy-after-transfer");recopy.PerformClick();
+        Need(Clipboard.GetText(TextDataFormat.UnicodeText)=="synthetic after declaration","recopy-declared-clipboard-unchanged");
+        Receipt("NEXUS_ATTACHMENT_UI_RECOPY_EXACT_PENDING");
         Stage="first-import";Paste(reply,"Synthetic reply, evidence not verified.");
         Expect(PromptKind.ImportReply);import.PerformClick();
         await Wait(()=>open.Enabled&&progress.Text.Contains("1/5"),"import-not-ready");
@@ -353,7 +368,7 @@ internal static class NativeDiscussionAttachmentQa {
             Expect(PromptKind.CopyTurn);copy.PerformClick();
         } else group.RevokeIntents(2,id.Repository,live);
         await Wait(()=>status.Text.Contains("revocata",StringComparison.OrdinalIgnoreCase),"revocation-not-observed");
-        Need(history.Text==""&&preview.Text==""&&!copy.Enabled&&!open.Enabled&&!prepare.Enabled&&
+        Need(history.Text==""&&preview.Text==""&&!copy.Enabled&&!recopy.Enabled&&!open.Enabled&&!prepare.Enabled&&
             opened.Count==opens&&NexusLocalContextShell.Paths.Count==folders&&
             Clipboard.GetText(TextDataFormat.UnicodeText)==originalClipboard,"revocation-no-advance");
         Receipt(mutate?"NEXUS_ATTACHMENT_UI_TAMPER_REVOKED":"NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED");
