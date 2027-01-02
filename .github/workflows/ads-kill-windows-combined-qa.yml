@@ -69,6 +69,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
+          $tokens=$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/qa/nexus-inventory-native-smoke.ps1).Path,[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw 'Synthetic wrapper parsing failed'}
+          python -B windows/qa/nexus-inventory-causal-lab.py --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B windows/qa/test-nexus-inventory-receipts.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "./windows/qa/test-nexus-inventory-native-digest.ps1"
@@ -76,7 +81,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoLogo -NoProfile -NonInteractive -File windows/qa/test-nexus-inventory-native-process.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet publish windows/qa/NexusInventoryNativeQa/NexusInventoryNativeQa.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false --output nexus-inventory-qa-dist
+          dotnet publish windows/qa/NexusInventoryNativeQa/NexusInventoryNativeQa.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false -p:DefineConstants=CAUSAL_LAB --output nexus-inventory-qa-dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $exe = Join-Path (Resolve-Path nexus-inventory-qa-dist) 'NexusInventoryNativeQa.exe'
           if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing isolated native inventory QA executable' }
@@ -87,4 +92,4 @@ jobs:
       - name: Qualify closed native Nexus inventory receipts (not product activation)
         shell: pwsh
         timeout-minutes: 4
-        run: ./windows/qa/nexus-inventory-native-smoke.ps1
+        run: ./windows/qa/nexus-inventory-native-smoke.ps1 -CausalLab
