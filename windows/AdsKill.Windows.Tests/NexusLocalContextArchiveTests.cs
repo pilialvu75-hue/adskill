@@ -191,6 +191,63 @@ internal static class NexusLocalContextArchiveTests
         }
     }
 
+    private static void CompletedDiscussionTranscript(string root,Action<bool,string> verify) {
+        var archive=Read(Make(),false);
+        var receipt=archive.ExportAuditPackReceipt(root,true);
+        var scope=NexusDiscussionAttachmentScope.TryCreate(archive,receipt,true)!;
+        var session=NexusSharedAuditSession.Create(archive,true,null,scope)!;
+        verify(session.TryOpen(),"Discussion transcript exact attachment session opened");
+        bool current=true;
+        var discussion=NexusDiscussionCase.CreateWithAttachments("Audit: café\r\nline two",[5,9],5,true,()=>current,session,true)!;
+        NexusDiscussionAttachmentScope.VerifiedCheck Fresh()=>scope.Verify(scope.BeginCheck()!)!;
+        verify(discussion.CompletedTranscript(true,Fresh()) is null,"Discussion transcript unavailable before conclusion");
+        string[] replies=["A: line1\r\nline2","B: é","A critique","B critique","Synthesis \"quoted\""];
+        var hashes=new List<string>();
+        foreach(string reply in replies) {
+            var ticket=discussion.PrepareAttachments(true,Fresh())!;
+            verify(discussion.DeclareAttachments(ticket,true,Fresh()),"Discussion transcript fresh per-turn attachment");
+            var packet=discussion.Prepare(true,Fresh())!;hashes.Add(packet.Sha256);
+            verify(discussion.AuthorizeClipboard(packet,true,Fresh())&&discussion.RecordClipboard(packet,packet.Text,true)&&
+                discussion.DeclareTransfer(packet,true,Fresh())&&discussion.ImportReply(packet,reply,true,Fresh()),
+                "Discussion transcript actual exact local turn");
+        }
+        verify(discussion.CompletedTranscript(false,Fresh()) is null&&discussion.CompletedTranscript(true) is null,
+            "Discussion transcript requires owner and fresh recheck");
+        var token=Fresh();
+        var transcript=discussion.CompletedTranscript(true,token)!;
+        verify(transcript is not null&&discussion.CompletedTranscript(true,token) is null,
+            "Discussion transcript consumes check once");
+        using var doc=JsonDocument.Parse(transcript);
+        var json=doc.RootElement;
+        var rows=json.GetProperty("replies").EnumerateArray().ToArray();
+        verify(json.GetProperty("question").GetString()=="Audit: café\r\nline two"&&
+            json.GetProperty("common_evidence").GetString()==scope.Manifest&&
+            !Encoding.UTF8.GetString(transcript).Contains(receipt.DirectoryPath)&&
+            !json.GetProperty("external_delivery_verified").GetBoolean()&&!json.GetProperty("external_read_verified").GetBoolean()&&
+            !json.GetProperty("reply_identity_verified").GetBoolean()&&!json.GetProperty("upload_authorized").GetBoolean()&&
+            rows.Select(r=>r.GetProperty("owner_attributed_text").GetString()).SequenceEqual(replies)&&
+            rows.Select(r=>r.GetProperty("packet_sha256").GetString()).SequenceEqual(hashes)&&
+            rows.Select(r=>r.GetProperty("reviewer").GetInt32()).SequenceEqual(new[]{1,2,1,2,1})&&
+            rows.All(r=>r.GetProperty("attachment_availability").GetString()=="owner_declared_for_turn"),
+            "Discussion transcript exact question, common manifest, all ordered owner-attributed replies and hashes; no external claims");
+        string path=NexusLocalContextArchive.ExportDiscussionTranscript(root,transcript,true,()=>current);
+        verify(File.ReadAllBytes(path).SequenceEqual(transcript)&&!Directory.Exists(Path.GetDirectoryName(path)+".incomplete"),
+            "Discussion transcript actual local export reread exact");
+        string next=NexusLocalContextArchive.ExportDiscussionTranscript(root,transcript,true,()=>current);
+        verify(next!=path&&File.ReadAllBytes(path).SequenceEqual(transcript),"Discussion transcript fresh unique destination, no overwrite");
+        string sync=Path.Combine(root,"Dropbox");Directory.CreateDirectory(sync);
+        bool refused=false;
+        try {NexusLocalContextArchive.ExportDiscussionTranscript(sync,transcript,true,()=>current);}
+        catch(NexusLocalContextArchive.Rejected){refused=true;}
+        verify(refused&&Directory.GetFileSystemEntries(sync).Length==0,"Discussion transcript known sync folder refused");
+        current=false;
+        verify(discussion.CompletedTranscript(true,null) is null&&scope.BeginCheck() is null,
+            "Discussion transcript revoked case stays closed");
+        refused=false;
+        try {NexusLocalContextArchive.ExportDiscussionTranscript(root,transcript,true,()=>current);}
+        catch(NexusLocalContextArchive.Rejected){refused=true;}
+        verify(refused,"Discussion transcript stale writer refused");
+    }
     internal static void Run(Action<bool,string> verify) {
         var fixture=Make();
         var offline=Read(fixture,false);
@@ -637,6 +694,7 @@ internal static class NexusLocalContextArchiveTests
                 "Nexus focused TXT refused consent, budget and cancellation create no directory");
             string[] requested=["docs/note.txt"];
             DiscussionAttachments(root,verify);
+            CompletedDiscussionTranscript(root,verify);
             var focusedReceipt=offline.ExportFocusedAuditPackReceipt(root,requested,true,true);
             requested[0]="README.md";
             NexusLocalContextArchive.VerifyAuditExportReceipt(focusedReceipt);

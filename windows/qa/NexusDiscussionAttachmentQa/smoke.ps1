@@ -34,13 +34,14 @@ try {
     $childStarted=$child.StartTime.ToUniversalTime()
     if (!$child.WaitForExit(115000)) { throw 'Synthetic attachment QA driver watchdog' }
     $lines=@(Get-Content -LiteralPath $out)
-    $diagnostics=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_DIAG case-[12] [a-z0-9-]+ [A-Za-z0-9-]+$' } | Select-Object -First 120)
+    $diagnostics=@($lines | Where-Object { $_ -cmatch '^NEXUS_ATTACHMENT_UI_DIAG case-[123] [a-z0-9-]+ [A-Za-z0-9-]+$' } | Select-Object -First 120)
     foreach($line in $diagnostics){Write-Host $line}
     $allowedReceipts=@(
         'NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only',
         'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs',
         'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED',
         'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED',
+        'NEXUS_ATTACHMENT_UI_TRANSCRIPT_EXACT_LOCAL',
         'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider'
     )
     $partialReceipts=@($lines | Where-Object { $allowedReceipts -ccontains $_ })
@@ -72,6 +73,7 @@ try {
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs' }).Count -ne 2 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED' }).Count -ne 1 -or
+        @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TRANSCRIPT_EXACT_LOCAL' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -clike 'NEXUS_ATTACHMENT_UI_FAILURE*' }).Count -ne 0 -or
         ($closures -join '|') -cne ($expectedClosures -join '|')) {

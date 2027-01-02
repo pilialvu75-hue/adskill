@@ -57,7 +57,7 @@ internal static class NativeDiscussionAttachmentQa {
             && !value.Contains('\r') && !value.Contains('\n'),"receipt-format");
         File.AppendAllText(ReceiptPath,value+Environment.NewLine,Encoding.ASCII);
     }
-    private enum PromptKind { ExportConfirm, ExportAcknowledgement, AttachmentChoice, StartDiscussion, OpenReceipt, DeclareReceipt, CopyTurn, TransferTurn, ImportReply }
+    private enum PromptKind { ExportConfirm, ExportAcknowledgement, AttachmentChoice, StartDiscussion, OpenReceipt, DeclareReceipt, CopyTurn, TransferTurn, ImportReply, SaveTranscript }
     private sealed class ExpectedPrompt(PromptKind kind,string stage,string text,int id) {
         internal PromptKind Kind {get;}=kind;
         internal string Stage {get;}=stage;
@@ -115,6 +115,7 @@ internal static class NativeDiscussionAttachmentQa {
             PromptKind.CopyTurn=>("Copiare esattamente il turno",6),
             PromptKind.TransferTurn=>("Dichiari di aver trasferito",6),
             PromptKind.ImportReply=>("Attribuire questa risposta",6),
+            PromptKind.SaveTranscript=>("Salvare domanda, evidenza comune",6),
             _=>throw new InvalidOperationException("prompt-kind")
         };
         Confirmations.Enqueue(new(kind,Stage,fragment,id));
@@ -363,6 +364,59 @@ internal static class NativeDiscussionAttachmentQa {
         } // Deliberately dispose again, as the original using declaration did.
         Receipt($"NEXUS_ATTACHMENT_UI_CLOSE case-{CaseNumber} after-dispose");
     }
+    private static async Task ExerciseTranscript(Form host,string root) {
+        CaseNumber++;Stage="transcript-start";
+        bool current=true;
+        var request=new NexusDiscussionRequest([new(5,"Reviewer A"),new(9,"Reviewer B")],null,()=>current,_=>current);
+        using var discussion=NexusDiscussionDialog.Create(request,()=>!host.IsDisposed)??throw new InvalidOperationException("transcript-create");
+        discussion.Show(host);
+        var status=Label(discussion,"Stato discussione");
+        var progress=Label(discussion,"Fase e turno discussione");
+        var save=Button(discussion,"Salva discussione conclusa in locale");
+        var question=Find<TextBox>(discussion,x=>x.AccessibleName=="Domanda unica del gruppo");
+        var reply=Find<TextBox>(discussion,x=>x.AccessibleName=="Incolla risposta attribuita (max 1536 byte UTF-8)");
+        var preview=Find<TextBox>(discussion,x=>x.AccessibleName=="Anteprima esatta del turno");
+        Need(!save.Enabled&&!Directory.EnumerateDirectories(root,"Nexus-discussione-*").Any(),"transcript-before-start");
+        Paste(question,"Synthetic completed audit question");
+        Find<ComboBox>(discussion,x=>x.AccessibleName=="Revisore per la sintesi").SelectedIndex=0;
+        Expect(PromptKind.StartDiscussion);Click(discussion,"Avvia discussione");
+        var prepare=Button(discussion,"Prepara prossimo turno");
+        var copy=Button(discussion,"Conferma copia e apri scheda");
+        var transfer=Button(discussion,"Dichiaro lotto trasferito");
+        var import=Button(discussion,"Importa risposta attribuita");
+        var hashes=new List<string>();
+        for(int i=1;i<=5;i++) {
+            Stage="transcript-turn-"+i;
+            await Wait(()=>prepare.Enabled,"transcript-prepare");
+            Need(!save.Enabled,"transcript-premature-save");
+            prepare.PerformClick();await Wait(()=>copy.Enabled,"transcript-preview");
+            hashes.Add(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(preview.Text))).ToLowerInvariant());
+            Expect(PromptKind.CopyTurn);copy.PerformClick();await Wait(()=>transfer.Enabled,"transcript-copy");
+            Expect(PromptKind.TransferTurn);transfer.PerformClick();await Wait(()=>import.Enabled,"transcript-transfer");
+            Paste(reply,"Synthetic attributed reply "+i);
+            Expect(PromptKind.ImportReply);import.PerformClick();
+            await Wait(()=>progress.Text.Contains(i+"/5"),"transcript-import");
+        }
+        Stage="transcript-save";await Wait(()=>save.Enabled,"transcript-complete");
+        Need(!Directory.EnumerateDirectories(root,"Nexus-discussione-*").Any(),"transcript-not-automatic");
+        string clipboard=Clipboard.GetText(TextDataFormat.UnicodeText);
+        Expect(PromptKind.SaveTranscript);save.PerformClick();
+        await Wait(()=>status.Text.StartsWith("Discussione locale salvata e riletta:",StringComparison.Ordinal),"transcript-save-receipt");
+        var file=Directory.GetFiles(Directory.EnumerateDirectories(root,"Nexus-discussione-*").Single()).Single();
+        using var doc=JsonDocument.Parse(File.ReadAllBytes(file));
+        var json=doc.RootElement;
+        var rows=json.GetProperty("replies").EnumerateArray().ToArray();
+        Need(json.GetProperty("question").GetString()=="Synthetic completed audit question"&&rows.Length==5&&
+            rows.Select(r=>r.GetProperty("owner_attributed_text").GetString()).SequenceEqual(Enumerable.Range(1,5).Select(i=>"Synthetic attributed reply "+i))&&
+            rows.Select(r=>r.GetProperty("packet_sha256").GetString()).SequenceEqual(hashes)&&
+            !json.GetProperty("external_read_verified").GetBoolean()&&json.GetProperty("common_evidence").ValueKind==JsonValueKind.Null&&
+            Clipboard.GetText(TextDataFormat.UnicodeText)==clipboard,"transcript-exact-local-record");
+        current=false;
+        await Wait(()=>!save.Enabled&&status.Text.Contains("revocata"),"transcript-revoked");
+        Need(Directory.EnumerateDirectories(root,"Nexus-discussione-*").Count()==1,"transcript-no-extra-output");
+        discussion.Close();Need(discussion.IsDisposed,"transcript-close");
+        Receipt("NEXUS_ATTACHMENT_UI_TRANSCRIPT_EXACT_LOCAL");
+    }
     [STAThread]
     private static int Main() {
         try{return Run();}
@@ -404,9 +458,9 @@ internal static class NativeDiscussionAttachmentQa {
         host.Shown+=async (_,_)=>{
             native.Start();
             try {
-                await Exercise(host,id,true);await Exercise(host,id,false);
+                await Exercise(host,id,true);await Exercise(host,id,false);await ExerciseTranscript(host,root);
                 ObserveClosedPrompt();
-                Need(FixturePicker.ZipChoices==2&&FixturePicker.FolderChoices==2&&Confirmations.Count==0,"fixture-picker-or-confirmation");
+                Need(FixturePicker.ZipChoices==2&&FixturePicker.FolderChoices==3&&Confirmations.Count==0,"fixture-picker-or-confirmation");
                 Receipt("NEXUS_ATTACHMENT_UI_PASS real dialogs/receipts/clipboard; local picker and shell fixtures; no provider");
                 result=0;
             } catch(Exception ex){Receipt("NEXUS_ATTACHMENT_UI_FAILURE "+Stage+" "+(Regex.IsMatch(ex.Message,@"\A[a-z0-9-]+\z")?ex.Message:ex.GetType().Name));}

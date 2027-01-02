@@ -75,6 +75,7 @@ internal static class NexusDiscussionDialog
         var import=Button("Importa risposta attribuita");panel.Controls.Add(import);
         var history=Box("Cronologia attribuita e sintesi (non verificata)",int.MaxValue,160);
         history.ReadOnly=true;panel.Controls.Add(history);
+        var saveTranscript=Button("Salva discussione conclusa in locale");panel.Controls.Add(saveTranscript);
         var stop=Button("Stop / revoca discussione");var close=Button("Chiudi");close.Click+=(_,_)=>form.Close();
         form.CancelButton=close;panel.Controls.Add(Row(stop,close));
 
@@ -121,11 +122,14 @@ internal static class NexusDiscussionDialog
             declared.Enabled=running&&pending is not null&&state!.AwaitingTransfer;
             response.Enabled=import.Enabled=running&&pending is not null&&state!.AwaitingReply;
             filter.Enabled=sources.Enabled=selectEvidence.Enabled=running&&archive is not null&&attachments is null&&!sourceFrozen;
+            saveTranscript.Enabled=active&&!busy&&state?.Phase==NexusDiscussionCase.Phase.Completed;
             stop.Enabled=active&&(busy||discussion is not null)&&state?.Phase!=NexusDiscussionCase.Phase.Revoked;
             progress.Text=state is null?"":PhaseName(state.Phase)+" · "+state.ImportedReplies+"/"+state.TotalTurns+
                 " risposte attribuite"+(state.NextRecipient is int id?" · prossimo: "+NameOf(id):"")+
                 (state.AwaitingTransfer?" · copia locale, consegna non dichiarata":state.AwaitingReply?" · consegna dichiarata; risposta da importare":"");
-            if(state?.Phase==NexusDiscussionCase.Phase.Completed)status.Text="Sintesi importata come risposta attribuita, non verificata. Nessun altro turno.";
+            if(state?.Phase==NexusDiscussionCase.Phase.Completed&&status.Text=="Risposta attribuita importata. Prepara il prossimo turno.")
+                status.Text="Sintesi importata come risposta attribuita, non verificata. Nessun altro turno.";
+            if(state?.Phase==NexusDiscussionCase.Phase.Completed)stop.Enabled=active&&!busy;
         }
         void ClearRevoked(string reason) {
             monitor.Stop();revoked=true;request.Revoke();discussion?.Stop();discussion=null;
@@ -280,6 +284,24 @@ internal static class NexusDiscussionDialog
                     status.Text="Risposta attribuita importata. Prepara il prossimo turno.";
                 } else status.Text="Risposta non valida: controlla limite, contenuto e trasferimento.";
                 Refresh();
+            });
+        };
+        saveTranscript.Click+=async (_,_)=>{
+            if(!ReviewReady()||busy||discussion!.Status().Phase!=NexusDiscussionCase.Phase.Completed)return;
+            using var folder=new FolderBrowserDialog{Description="Scegli cartella locale NON sincronizzata per la discussione conclusa",ShowNewFolderButton=false};
+            if(folder.ShowDialog(form)!=DialogResult.OK||!ReviewReady())return;
+            string parent=folder.SelectedPath;
+            if(!Confirm(form,"Salvare domanda, evidenza comune e tutte le risposte attribuite nella nuova cartella locale scelta? "+
+                "Revisori numerati nell’ordine iniziale; nomi e account non esportati. Nessun invio o ripresa automatica. Il file rimane sul disco anche se revochi o chiudi la discussione; "+
+                "non dimostra lettura, identità o consegna esterna."))return;
+            await WithReceipt(check=>{
+                if(!ReviewReady()||discussion!.CompletedTranscript(true,check) is not {} bytes) {
+                    status.Text="Discussione non più valida o oltre il limite; nessun salvataggio.";return;
+                }
+                try {
+                    string path=NexusLocalContextArchive.ExportDiscussionTranscript(parent,bytes,true,ReviewReady);
+                    status.Text="Discussione locale salvata e riletta: "+path;
+                } catch {status.Text="Salvataggio locale non completato. Verifica la cartella scelta; un tentativo interrotto può lasciare una cartella .incomplete.";}
             });
         };
         stop.Click+=(_,_)=>{
