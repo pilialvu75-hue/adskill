@@ -134,32 +134,7 @@ try {
         $trace=Join-Path $temp 'causal.trace'
         if(Test-Path -LiteralPath $trace){
             $lines=@(Get-Content -LiteralPath $trace)
-            $grammar='^NEXUS_CAUSAL_CONNECTION n=([1-9]|[12][0-9]|3[0-2]) owner=(RuntimeLineage|RuntimeSidOnly|Native|OtherSid|OtherImage|Unknown) phase=(BeforeEnvironment|EnvironmentReady|BeforeController|ControllerReady|BeforeSeed|SeedNavigation|SeedRequest|SeedCompleted|BeforeEcho|EchoNavigation|EchoRequest|EchoCompleted|Strict|Unknown) terminal=(REQUEST_LINE_ZERO|REQUEST_LINE_SOME|HEADERS_SOME|RESPONSE|FLUSH|UNKNOWN|Http|Finished)
-            $certPath="Cert:\LocalMachine\Root\"+$cert.Thumbprint
-            if (Test-Path $certPath) { Remove-Item -LiteralPath $certPath -Force }
-            if (Test-Path $certPath) { throw 'Ephemeral certificate still present' }
-        }
-    } catch { $cleanupFailed=$true }
-    if ($account) {
-        try {
-            # Wait for the own disposable profile, never kill another process.
-            for ($n=0;$n -lt 10;$n++) {
-                $own=Get-CimInstance Win32_UserProfile -Filter ("SID='"+$account.SID.Value+"'")
-                if (!$own -or !$own.Loaded) { break }
-                Start-Sleep -Seconds 1
-            }
-            if ($own -and $own.Loaded) { throw 'Synthetic profile still loaded' }
-            if ($own) { $own | Remove-CimInstance }
-        } catch { $cleanupFailed=$true }
-        try { Remove-LocalUser -SID $account.SID } catch { $cleanupFailed=$true }
-    }
-    try { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } } catch { $cleanupFailed=$true }
-    try { if (Test-Path $temp) { Remove-Item -LiteralPath $temp -Recurse -Force } } catch { $cleanupFailed=$true }
-    if ($cleanupFailed) { throw 'Synthetic inventory fixture cleanup incomplete' }
-}
-if (!$verified) { throw 'Closed inventory verification absent' }
-Write-Host 'NEXUS_INDEX_RECEIPTS_PASS'
-
+            $grammar='^NEXUS_CAUSAL_CONNECTION n=([1-9]|[12][0-9]|3[0-2]) owner=(RuntimeLineage|RuntimeSidOnly|Native|OtherSid|OtherImage|Unknown) phase=(BeforeEnvironment|EnvironmentReady|BeforeController|ControllerReady|BeforeSeed|SeedNavigation|SeedRequest|SeedCompleted|BeforeEcho|EchoNavigation|EchoRequest|EchoCompleted|Strict|Unknown) terminal=(REQUEST_LINE_ZERO|REQUEST_LINE_SOME|HEADERS_SOME|RESPONSE|FLUSH|UNKNOWN|Http|Finished)$'
             if($lines.Count -eq 0 -or $lines.Count -gt 32 -or @($lines|Where-Object {$_ -cnotmatch $grammar}).Count -ne 0){Write-Host 'NEXUS_CAUSAL_TRACE_INVALID'}else{$lines|Write-Host}
         }else{Write-Host 'NEXUS_CAUSAL_TRACE_MISSING'}
     }

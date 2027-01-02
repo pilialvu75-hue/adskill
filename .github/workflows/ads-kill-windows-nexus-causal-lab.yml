@@ -23,6 +23,9 @@ jobs:
       - name: Verify finite correlation and unmodified strict receipts offline
         shell: pwsh
         run: |
+          $tokens=$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/qa/nexus-inventory-native-smoke.ps1).Path,[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw 'Synthetic wrapper parsing failed'}
           python -B windows/qa/nexus-inventory-causal-lab.py --self-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B windows/qa/test-nexus-inventory-receipts.py -v
