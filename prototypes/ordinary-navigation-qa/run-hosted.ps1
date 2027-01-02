@@ -21,7 +21,11 @@ try {
     if(!(Test-Path ("Cert:\LocalMachine\Root\"+$cert.Thumbprint))){throw 'Fixture trust receipt absent'}
     $server=Start-Process python -ArgumentList '-u','prototypes/ordinary-navigation-qa/fixture.py',"$temp/leaf.pem","$temp/leaf.key" -PassThru -RedirectStandardOutput "$temp/server.log" -RedirectStandardError "$temp/server.err"
     for($i=0;$i -lt 20;$i++){
-        if($server.HasExited){throw 'Closed loopback server exited'}
+        if($server.HasExited){
+            $finite=@(Get-Content "$temp/server.log" -ErrorAction SilentlyContinue|Where-Object {$_ -cin @('NAV_FIXTURE_STARTUP_HTTP_BIND','NAV_FIXTURE_STARTUP_HTTPS_BIND','NAV_FIXTURE_STARTUP_TLS')})
+            if($finite.Count -eq 1){Write-Host $finite[0]}else{Write-Host 'NAV_FIXTURE_STARTUP_UNKNOWN'}
+            throw 'Closed loopback server exited'
+        }
         if((Test-Path "$temp/server.log") -and (Select-String -Quiet -SimpleMatch 'NAV_FIXTURE_READY' "$temp/server.log")){break}
         Start-Sleep -Seconds 1
     }

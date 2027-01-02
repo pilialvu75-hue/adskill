@@ -50,9 +50,18 @@ class HttpDeny(http.server.BaseHTTPRequestHandler):
     def log_message(self,*_):pass
     def do_GET(self):
         mark("NAV_UNSAFE_HTTP_WIRE");self.send_response(403);self.end_headers()
-httpd=http.server.ThreadingHTTPServer(("127.0.0.1",80),HttpDeny)
+try:
+    httpd=http.server.ThreadingHTTPServer(("127.0.0.1",18080),HttpDeny)
+except Exception:
+    mark("NAV_FIXTURE_STARTUP_HTTP_BIND");sys.exit(1)
 threading.Thread(target=httpd.serve_forever,daemon=True).start()
-server=http.server.ThreadingHTTPServer(("127.0.0.1",443),Fixture)
-ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-ctx.load_cert_chain(sys.argv[1],sys.argv[2]);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+try:
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",443),Fixture)
+except Exception:
+    mark("NAV_FIXTURE_STARTUP_HTTPS_BIND");sys.exit(1)
+try:
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(sys.argv[1],sys.argv[2]);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+except Exception:
+    mark("NAV_FIXTURE_STARTUP_TLS");sys.exit(1)
 mark("NAV_FIXTURE_READY");server.serve_forever()

@@ -16,7 +16,7 @@ sealed class Lab(string profile,string receipt):Form {
         ["strict_start"]="https://reader.example.com/strict",
         ["strict_denied"]="https://identity.example.net/strict-final",
         ["popup"]="https://end.example.org/popup",
-        ["unsafe"]="http://end.example.org/unsafe"
+        ["unsafe"]="http://end.example.org:18080/unsafe"
     };
     string? pending;ulong? nav;
     bool strict,frameSeen,popupSeen,wireDenied,metadataMissing,history,unsafeSeen;
@@ -111,7 +111,7 @@ sealed class Lab(string profile,string receipt):Form {
         c.GoForward();Check(await completion.Task.WaitAsync(TimeSpan.FromSeconds(15)),"history forward failure");
         Check(Name(c.Source)=="link"&&Wire("link") is 1 or 2,"history forward identity");
         history=false;Console.WriteLine("NAV_HISTORY_PASS");
-        _ = c.ExecuteScriptAsync("location.href='http://end.example.org/unsafe'");
+        _ = c.ExecuteScriptAsync("location.href='http://end.example.org:18080/unsafe'");
         var unsafeUntil=DateTime.UtcNow.AddSeconds(5);
         while(!unsafeSeen&&DateTime.UtcNow<unsafeUntil)await Task.Delay(50);
         Check(unsafeSeen,"unsafe path not exercised");
