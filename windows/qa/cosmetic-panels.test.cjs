@@ -685,3 +685,32 @@ console.log('PASS: replaced retained script identity or invalid source disarms a
    assert.equal(f.act('pick',shadowPoint).status,'none');assert.equal(f.act('recall',creativeRule).status,'none');assert.equal(w.hidden(),false);
  }
  console.log('PASS: bounded creative card independent of retained shell geometry, exact adjacent X hit, residual rollback and protected/partial/unbounded refusals.');
+
+ // Missing top-document loader is one refusal, not evidence of deeper failure.
+ // The local read-only receipt observes the light and shadow shapes independently.
+ for(const [alter,expected] of [
+   [(f,w)=>{}, {lightShape:'close_marker_init',closeShape:'exact',bootstrapShape:'exact',rootShape:'known_metadata',cardShape:'known_type_w',contextShape:'known_endpoint',anchorShape:'known_vendor',headerShape:'adchoices_marker',cardVisibility:'bounded'}],
+   [(f,w)=>{w.init.remove();}, {lightShape:'close_marker',bootstrapShape:'missing'}],
+   [(f,w)=>{w.close.attrs.onclick="PRIVATE_HANDLER";}, {closeShape:'other'}],
+   [(f,w)=>{w.init.textContent='PRIVATE_BOOT';}, {bootstrapShape:'other'}],
+   [(f,w)=>{w.markerNode.shadowRoot=null;}, {rootShape:'missing_or_closed',cardShape:'not_applicable'}],
+   [(f,w)=>{w.container.id='PRIVATE_CONTAINER';}, {rootShape:'container_identity'}],
+   [(f,w)=>{w.styles[0].id='PRIVATE_STYLE';}, {rootShape:'style_other',cardShape:'known_type_w'}],
+   [(f,w)=>{w.remote.attrs.src='https://private.example/PRIVATE_CONTEXT';}, {contextShape:'other_endpoint'}],
+   [(f,w)=>{w.anchors[0].attrs.href='https://private.example/PRIVATE_ANCHOR';}, {anchorShape:'foreign'}],
+   [(f,w)=>{w.image.append(new Node('FORM'));}, {anchorShape:'protected_or_interactive'}],
+   [(f,w)=>{for(let i=0;i<129;i++)w.image.append(new Node('DIV'));}, {anchorShape:'limit'}],
+   [(f,w)=>{w.card.rect=mockRect(-1,230,320,200);}, {cardVisibility:'offscreen'}]
+ ]){
+   const f=manualFixture(),w=creativeShape(f);w.loader.remove();alter(f,w);
+   const diag=f.act('diagnose'),row=diag.rows[0];
+   assert.equal(diag.loader,'none');assert.equal(row.reject,'loader');
+   assert.equal(row.wrapper,'topology');assert.equal(row.manualWrapper,'topology');assert.equal(row.shadowWrapper,'shadow_topology');assert.equal(row.creativeWrapper,'shadow_topology');
+   for(const [key,value] of Object.entries(expected))assert.equal(row[key],value,key);
+   assert.ok(!/https:\/\/|868490|ab123|logo,adchoices|synthetic|PRIVATE/.test(JSON.stringify(diag)));
+   assert.ok(JSON.stringify(diag).length<=4096);
+   assert.equal(f.context[f.stateKey],undefined);assert.equal(w.hidden(),false);
+   assert.equal(f.act('preview').status,'none');assert.equal(f.act('pick',shadowPoint).status,'none');
+   assert.equal(f.act('recall',creativeRule).status,'none');assert.equal(w.hidden(),false);
+ }
+ console.log('PASS: independent missing-loader light, exact close/init, author-root metadata, card variant, bounded anchors and visibility observations; all refusals/memory preserved.');

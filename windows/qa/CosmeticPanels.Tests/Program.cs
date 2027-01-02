@@ -23,7 +23,7 @@ Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmetic
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
-const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable","creativeWrapper":"shadow_topology"}]}""";
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable","creativeWrapper":"shadow_topology","lightShape":"close_marker_init","closeShape":"exact","bootstrapShape":"exact","rootShape":"known_metadata","cardShape":"known_type_w","contextShape":"known_endpoint","anchorShape":"known_vendor","headerShape":"adchoices_marker","cardVisibility":"bounded"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
 Verify(BrowserCosmeticPanels.ParseDiagnostic(diagnostic.Replace("\"creativeWrapper\":\"shadow_topology\"","\"creativeWrapper\":\"card_geometry\"")) is { } geometryReport && BrowserCosmeticPanels.DiagnosticText(geometryReport).Contains("creative=card_geometry"),"bounded creative card geometry diagnostic");
 Verify(report is not null,"typed read-only diagnostic");
@@ -35,7 +35,19 @@ foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private
     new string('x',4097)})
     Verify(BrowserCosmeticPanels.ParseDiagnostic(malicious) is null,"malformed diagnostic rejected without rendering raw data");
 Verify(BrowserCosmeticPanels.ParseDiagnostic("""{"status":"diagnostic","loader":"multiple","count":96,"truncated":true,"rows":[]}""") is not null,"bounded diagnostic overflow receipt");
+var diagnosticRow=diagnostic[(diagnostic.IndexOf("\"rows\":[",StringComparison.Ordinal)+8)..^2];
+var diagnosticAncestor=diagnosticRow[(diagnosticRow.IndexOf("\"ancestors\":[",StringComparison.Ordinal)+13)..diagnosticRow.IndexOf("],\"wrapper\"",StringComparison.Ordinal)];
+diagnosticRow=diagnosticRow.Replace(diagnosticAncestor,string.Join(",",Enumerable.Repeat(diagnosticAncestor,4)));
+var fourRows=diagnostic[..diagnostic.IndexOf("\"rows\":[",StringComparison.Ordinal)].Replace("\"count\":1","\"count\":4")+
+    "\"rows\":["+string.Join(",",Enumerable.Repeat(diagnosticRow,4))+"]}";
+Verify(fourRows.Length<=4096&&BrowserCosmeticPanels.ParseDiagnostic(fourRows)?.Rows.Length==4,"diagnostic remains bounded for four finite rows");
+
 Verify(BrowserCosmeticPanels.Parse(diagnostic) is null,"diagnosis cannot become hide or memory rule");
+Verify(detail.Contains("light=close_marker_init; close=exact; bootstrap=exact")&&detail.Contains("root=known_metadata; card=known_type_w; context=known_endpoint")&&detail.Contains("anchors=known_vendor; header=adchoices_marker; card_visibility=bounded"),"independent finite loader/shadow structure diagnostic");
+foreach(var token in new[]{"close_marker_init","known_metadata","known_type_w","known_endpoint","known_vendor","adchoices_marker"})
+    Verify(BrowserCosmeticPanels.ParseDiagnostic(diagnostic.Replace(token,"PRIVATE_RAW_VALUE")) is null,"refuse raw structural diagnostic field");
+Verify(BrowserCosmeticPanels.ParseDiagnostic(diagnostic.Replace("\"marker\":\"widget\"","\"marker\":\"labeled\"")) is null,"refuse shadow detail on unrelated marker");
+
 
 const string metaPrivate="PRIVATE_TOKEN_ABC";
 var metaDiagnostic=diagnostic.Replace("\"shadowWrapper\":\"shadow_topology\",\"shadowMetadata\":\"not_applicable\"","\"shadowWrapper\":\"shadow_metadata\",\"shadowMetadata\":\"style2_class\"");

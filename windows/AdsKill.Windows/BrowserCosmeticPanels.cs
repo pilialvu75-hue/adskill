@@ -54,7 +54,9 @@ internal static class BrowserCosmeticPanels
     // Separate read-only response; never pass diagnostic strings into rules or storage.
     internal sealed record DiagnosticAncestor(string Tag,string Position,bool Neutral,string Children,string Protection);
     internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
-        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata,string CreativeWrapper);
+        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata,string CreativeWrapper,
+        string LightShape,string CloseShape,string BootstrapShape,string RootShape,string CardShape,string ContextShape,
+        string AnchorShape,string HeaderShape,string CardVisibility);
     internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
     private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -65,6 +67,14 @@ internal static class BrowserCosmeticPanels
     private static bool DiagnosticProtection(string? s)=>s is "none" or "marker" or "frame" or "media" or "form" or "semantic" or "uninspected";
     private static bool WrapperReason(string? s)=>s is "not_applicable" or "topology" or "protected" or "limit" or "unknown" or "creative" or "close" or "marker_geometry" or "outer_geometry" or "card_geometry" or "creative_geometry" or "close_geometry" or "shape_ok" or "tag" or "extra_button" or "branch" or "foreign_image" or "text_limit" or "close_text" or "outside_text" or "presentation" or "shadow_topology" or "shadow_close" or "shadow_bootstrap" or "shadow_root" or "shadow_metadata" or "shadow_tag" or "shadow_interactive" or "shadow_branch" or "shadow_visual";
     private static bool MetadataReason(string? s)=>s is "not_applicable" or "changed" or "style0_tag" or "style0_attrs" or "style0_id" or "style0_class" or "style0_type" or "style0_rect" or "style0_display" or "style1_tag" or "style1_attrs" or "style1_id" or "style1_class" or "style1_type" or "style1_rect" or "style1_display" or "style2_tag" or "style2_attrs" or "style2_id" or "style2_class" or "style2_type" or "style2_rect" or "style2_display" or "script_tag" or "script_attrs" or "script_type" or "script_charset" or "script_async" or "script_source_scheme" or "script_source_host" or "script_source_path" or "script_source_length" or "script_source_query" or "script_source_digits_over" or "script_text" or "script_rect" or "script_display";
+    private static bool LightReason(string? s)=>s is "not_applicable" or "limit" or "full_exact_loader" or "full_other_loader" or "close_marker_init" or "close_marker" or "marker_only" or "other";
+    private static bool CloseBootstrapReason(string? s)=>s is "not_applicable" or "exact" or "other" or "missing";
+    private static bool RootReason(string? s)=>s is "not_applicable" or "missing_or_closed" or "root_children" or "container_identity" or "container_children" or "known_metadata" or "style_other";
+    private static bool CardReason(string? s)=>s is "not_applicable" or "contents" or "group" or "teaser" or "card" or "image_text" or "known_type_w" or "known_teaser" or "other_variant";
+    private static bool ContextReason(string? s)=>s is "not_applicable" or "script_shape" or "known_endpoint" or "other_endpoint";
+    private static bool AnchorReason(string? s)=>s is "not_applicable" or "limit" or "protected_or_interactive" or "known_vendor" or "foreign" or "other";
+    private static bool HeaderReason(string? s)=>s is "not_applicable" or "empty" or "adchoices_marker" or "other";
+    private static bool CardVisibilityReason(string? s)=>s is "not_applicable" or "hidden" or "small" or "offscreen" or "large" or "bounded";
     internal static Diagnostic? ParseDiagnostic(string? json)
     {
         if(json is null || json.Length>4096)return null;
@@ -83,6 +93,12 @@ internal static class BrowserCosmeticPanels
                        or "hidden" or "small" or "offscreen" or "large" or "shape_ok")
                    || !WrapperReason(r.Wrapper) || !WrapperReason(r.ManualWrapper) || !WrapperReason(r.ShadowWrapper) || !WrapperReason(r.CreativeWrapper)
                    || !MetadataReason(r.ShadowMetadata) || (r.ShadowWrapper=="shadow_metadata")!=(r.ShadowMetadata!="not_applicable")
+                   || !LightReason(r.LightShape) || !CloseBootstrapReason(r.CloseShape) || !CloseBootstrapReason(r.BootstrapShape)
+                   || !RootReason(r.RootShape) || !CardReason(r.CardShape) || !ContextReason(r.ContextShape)
+                   || !AnchorReason(r.AnchorShape) || !HeaderReason(r.HeaderShape) || !CardVisibilityReason(r.CardVisibility)
+                   || (r.Marker!="widget"&&(r.LightShape!="not_applicable"||r.CloseShape!="not_applicable"||r.BootstrapShape!="not_applicable"||
+                     r.RootShape!="not_applicable"||r.CardShape!="not_applicable"||r.ContextShape!="not_applicable"||
+                     r.AnchorShape!="not_applicable"||r.HeaderShape!="not_applicable"||r.CardVisibility!="not_applicable"))
                    || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
                 foreach(var n in r.Ancestors)
                     if(n is null || !DiagnosticTag(n.Tag) || !DiagnosticPosition(n.Position) ||
@@ -104,6 +120,7 @@ internal static class BrowserCosmeticPanels
             b.Append($"wrapper={r.Wrapper}; manual={r.ManualWrapper}; shadow={r.ShadowWrapper}\n");
             b.Append($"creative={r.CreativeWrapper}\n");
             if(r.ShadowWrapper=="shadow_metadata")b.Append($"metadata={r.ShadowMetadata}\n");
+            if(r.Marker=="widget")b.Append($"light={r.LightShape}; close={r.CloseShape}; bootstrap={r.BootstrapShape}\nroot={r.RootShape}; card={r.CardShape}; context={r.ContextShape}\nanchors={r.AnchorShape}; header={r.HeaderShape}; card_visibility={r.CardVisibility}\n");
             b.Append("parents: ");
             b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
             b.Append('\n');

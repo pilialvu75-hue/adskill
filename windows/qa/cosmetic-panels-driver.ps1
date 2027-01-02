@@ -827,6 +827,33 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_996_VISIBLE' ($visibleBefore+1)
     if((Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Overflow memory not forgotten'}
     Mark 'COSMETIC_NATIVE_CREATIVE_RETAINED_SHELL_BOUNDARY_UNDO'
+    # Existing real no-loader refusal: diagnostics must still describe the
+    # independently present shadow fixture; no state or learned rule changes.
+    Open-Page '/manga/overflowreader/chapter-1001/'
+    Proof 'COSMETIC_proof_1001_VISIBLE'
+    Invoke-Ui $browser 'ADS Kill'
+    $prompt=Window 'ADS Kill – Selezione manuale'
+    if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Missing loader diagnostic path failed'}
+    $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Missing loader diagnostic opt-in failed'}
+    $diag=Window 'ADS Kill – Diagnosi locale'
+    foreach($required in @('loader=none','reject=loader','creative=shadow_topology','light=close_marker_init; close=exact; bootstrap=exact','root=known_metadata; card=known_type_w; context=known_endpoint','anchors=known_vendor; header=adchoices_marker; card_visibility=bounded')){
+       if(![SavedSitesSmoke]::ContainsCaption($diag,$required)){throw ('Missing finite no-loader category: '+$required)}
+    }
+    foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices')){
+       if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in missing loader diagnostic'}
+    }
+    if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact missing loader diagnostic'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'missing loader diagnostic dismissed'
+    if((Proof-Count 'COSMETIC_proof_1001_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_1001_INVALID') -ne 0 -or (Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Missing loader diagnosis modified state'}
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+    if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,7)){throw 'Missing loader manual pick not refused'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'missing loader manual refusal closed'
+    Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+    if((Proof-Count 'COSMETIC_proof_1001_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_1001_INVALID') -ne 0 -or (Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Missing loader pick changed state'}
+    Mark 'COSMETIC_NATIVE_MISSING_LOADER_INDEPENDENT_DIAGNOSTIC'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

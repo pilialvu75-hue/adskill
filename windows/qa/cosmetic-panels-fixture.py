@@ -11,10 +11,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|995|996|997|998|999|1000|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|995|996|997|998|999|1000|1001|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path) or re.fullmatch(r"/manga/overflowreader/chapter-(995|996|997|998|999|1000)/",self.path)):
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path) or re.fullmatch(r"/manga/overflowreader/chapter-(995|996|997|998|999|1000|1001)/",self.path)):
             page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -85,7 +85,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
 
-            if page in tuple(str(n) for n in range(966,1001)):
+            if page in tuple(str(n) for n in range(966,1002)):
                 # Shadow-specific observed topology. Official loader is mapped
                 # to the local INERT comment fixture. The inner shadow script
                 # is created by innerHTML (inert, no execution or request);
@@ -108,6 +108,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                   <div id="offscreen" data-type="_mgwidget" data-widget-id="868490" data-uid="ab123"></div>
                   <script>'''+bootstrap+'''</script>
                 </div></div></div></div>'''+html[end:]
+                if page=="1001":
+                    # Exact no-loader fixture: keep existing local init and rendered
+                    # shadow creative, but the vendor loader element is absent.
+                    html=html.replace('<script src="https://jsc.adskeeper.com/site/123456.js" async></script>','')
                 extra=''
                 if page=="968":extra='<div role="alert" id="innernotice">Legitimate error</div>'
                 if page=="973":extra='<a href="https://ordinary.example/">Other link</a>'
