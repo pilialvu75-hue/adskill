@@ -56,7 +56,7 @@ internal static class BrowserCosmeticPanels
     internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
         string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata,string CreativeWrapper,
         string LightShape,string CloseShape,string BootstrapShape,string RootShape,string CardShape,string ContextShape,
-        string AnchorShape,string HeaderShape,string CardVisibility);
+        string AnchorShape,string HeaderShape,string CardVisibility,string LocalLoaderShape);
     internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
     private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -72,9 +72,10 @@ internal static class BrowserCosmeticPanels
     private static bool RootReason(string? s)=>s is "not_applicable" or "missing_or_closed" or "root_children" or "container_identity" or "container_children" or "known_metadata" or "style_other";
     private static bool CardReason(string? s)=>s is "not_applicable" or "contents" or "group" or "teaser" or "card" or "image_text" or "known_type_w" or "known_teaser" or "other_variant";
     private static bool ContextReason(string? s)=>s is "not_applicable" or "script_shape" or "known_endpoint" or "other_endpoint";
-    private static bool AnchorReason(string? s)=>s is "not_applicable" or "limit" or "protected_or_interactive" or "known_vendor" or "foreign" or "other";
+    private static bool AnchorReason(string? s)=>s is "not_applicable" or "limit" or "protected_or_interactive" or "known_vendor" or "idealmedia_endpoint" or "foreign" or "other";
     private static bool HeaderReason(string? s)=>s is "not_applicable" or "empty" or "adchoices_marker" or "other";
     private static bool CardVisibilityReason(string? s)=>s is "not_applicable" or "hidden" or "small" or "offscreen" or "large" or "bounded";
+    private static bool LocalLoaderReason(string? s)=>s is "not_applicable" or "limit" or "absent" or "multiple" or "invalid" or "exact" or "same_loader_host" or "context_endpoint" or "other_https" or "other";
     internal static Diagnostic? ParseDiagnostic(string? json)
     {
         if(json is null || json.Length>4096)return null;
@@ -95,10 +96,10 @@ internal static class BrowserCosmeticPanels
                    || !MetadataReason(r.ShadowMetadata) || (r.ShadowWrapper=="shadow_metadata")!=(r.ShadowMetadata!="not_applicable")
                    || !LightReason(r.LightShape) || !CloseBootstrapReason(r.CloseShape) || !CloseBootstrapReason(r.BootstrapShape)
                    || !RootReason(r.RootShape) || !CardReason(r.CardShape) || !ContextReason(r.ContextShape)
-                   || !AnchorReason(r.AnchorShape) || !HeaderReason(r.HeaderShape) || !CardVisibilityReason(r.CardVisibility)
+                   || !AnchorReason(r.AnchorShape) || !HeaderReason(r.HeaderShape) || !CardVisibilityReason(r.CardVisibility) || !LocalLoaderReason(r.LocalLoaderShape)
                    || (r.Marker!="widget"&&(r.LightShape!="not_applicable"||r.CloseShape!="not_applicable"||r.BootstrapShape!="not_applicable"||
                      r.RootShape!="not_applicable"||r.CardShape!="not_applicable"||r.ContextShape!="not_applicable"||
-                     r.AnchorShape!="not_applicable"||r.HeaderShape!="not_applicable"||r.CardVisibility!="not_applicable"))
+                     r.AnchorShape!="not_applicable"||r.HeaderShape!="not_applicable"||r.CardVisibility!="not_applicable"||r.LocalLoaderShape!="not_applicable"))
                    || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
                 foreach(var n in r.Ancestors)
                     if(n is null || !DiagnosticTag(n.Tag) || !DiagnosticPosition(n.Position) ||
@@ -120,10 +121,10 @@ internal static class BrowserCosmeticPanels
             b.Append($"wrapper={r.Wrapper}; manual={r.ManualWrapper}; shadow={r.ShadowWrapper}\n");
             b.Append($"creative={r.CreativeWrapper}\n");
             if(r.ShadowWrapper=="shadow_metadata")b.Append($"metadata={r.ShadowMetadata}\n");
-            if(r.Marker=="widget")b.Append($"light={r.LightShape}; close={r.CloseShape}; bootstrap={r.BootstrapShape}\nroot={r.RootShape}; card={r.CardShape}; context={r.ContextShape}\nanchors={r.AnchorShape}; header={r.HeaderShape}; card_visibility={r.CardVisibility}\n");
             b.Append("parents: ");
             b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
             b.Append('\n');
+            if(r.Marker=="widget")b.Append($"light={r.LightShape}; close={r.CloseShape}; bootstrap={r.BootstrapShape}; local_loader={r.LocalLoaderShape}\nroot={r.RootShape}; card={r.CardShape}; context={r.ContextShape}\nanchors={r.AnchorShape}; header={r.HeaderShape}; card_visibility={r.CardVisibility}\n");
         }
         return b.ToString();
     }

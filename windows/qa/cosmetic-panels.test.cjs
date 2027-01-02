@@ -689,7 +689,17 @@ console.log('PASS: replaced retained script identity or invalid source disarms a
  // Missing top-document loader is one refusal, not evidence of deeper failure.
  // The local read-only receipt observes the light and shadow shapes independently.
  for(const [alter,expected] of [
-   [(f,w)=>{}, {lightShape:'close_marker_init',closeShape:'exact',bootstrapShape:'exact',rootShape:'known_metadata',cardShape:'known_type_w',contextShape:'known_endpoint',anchorShape:'known_vendor',headerShape:'adchoices_marker',cardVisibility:'bounded'}],
+   [(f,w)=>{}, {lightShape:'close_marker_init',closeShape:'exact',bootstrapShape:'exact',localLoaderShape:'absent',rootShape:'known_metadata',cardShape:'known_type_w',contextShape:'known_endpoint',anchorShape:'known_vendor',headerShape:'adchoices_marker',cardVisibility:'bounded'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://clck.idealmedia.io/ghits/PRIVATE_A/PRIVATE_B?opaque=PRIVATE';}, {anchorShape:'idealmedia_endpoint'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://clck.idealmedia.io.evil.example/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://clck.idealmedia.io/other/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://name:pw@clck.idealmedia.io/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://clck.idealmedia.io:444/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='https://clck.idealmedia.io:443/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{for(const e of w.anchors)e.attrs.href='http://clck.idealmedia.io/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{w.anchors[0].attrs.href='https://clck.idealmedia.io/ghits/PRIVATE';}, {anchorShape:'foreign'}],
+   [(f,w)=>{const alternate=new Node('SCRIPT',{src:'https://other.example/PRIVATE'});w.inner.append(alternate);}, {localLoaderShape:'other_https'}],
+   [(f,w)=>{const alternate=new Node('SCRIPT',{src:'https://cm.adskeeper.com/i.js?PRIVATE'});w.inner.append(alternate);}, {localLoaderShape:'context_endpoint'}],
    [(f,w)=>{w.init.remove();}, {lightShape:'close_marker',bootstrapShape:'missing'}],
    [(f,w)=>{w.close.attrs.onclick="PRIVATE_HANDLER";}, {closeShape:'other'}],
    [(f,w)=>{w.init.textContent='PRIVATE_BOOT';}, {bootstrapShape:'other'}],
@@ -707,7 +717,7 @@ console.log('PASS: replaced retained script identity or invalid source disarms a
    assert.equal(diag.loader,'none');assert.equal(row.reject,'loader');
    assert.equal(row.wrapper,'topology');assert.equal(row.manualWrapper,'topology');assert.equal(row.shadowWrapper,'shadow_topology');assert.equal(row.creativeWrapper,'shadow_topology');
    for(const [key,value] of Object.entries(expected))assert.equal(row[key],value,key);
-   assert.ok(!/https:\/\/|868490|ab123|logo,adchoices|synthetic|PRIVATE/.test(JSON.stringify(diag)));
+   assert.ok(!/https:\/\/|868490|ab123|logo,adchoices|synthetic|PRIVATE|clck\.idealmedia\.io|\/ghits\//.test(JSON.stringify(diag)));
    assert.ok(JSON.stringify(diag).length<=4096);
    assert.equal(f.context[f.stateKey],undefined);assert.equal(w.hidden(),false);
    assert.equal(f.act('preview').status,'none');assert.equal(f.act('pick',shadowPoint).status,'none');

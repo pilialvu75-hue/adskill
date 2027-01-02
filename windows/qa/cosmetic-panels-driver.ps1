@@ -109,6 +109,28 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    // Only the exact synthetic process's informational diagnostic can use
+    // the full bounded receipt. No text is returned/logged by this helper.
+    public static bool DiagnosticContainsCaption(IntPtr dialog,uint process,string value) {
+        if (!IsProcessWindow(dialog,process) || Caption(dialog)!="ADS Kill – Diagnosi locale") return false;
+        bool found=false,valid=true;
+        EnumChildWindows(dialog,delegate(IntPtr h, IntPtr _) {
+            if (!IsWindowVisible(h)) return true;
+            var cls=new StringBuilder(200);
+            GetClassName(h,cls,cls.Capacity);
+            if (!cls.ToString().Equals("Static",StringComparison.OrdinalIgnoreCase)) return true;
+            UIntPtr length,read;
+            if (QueryMessage(h,0x000E,UIntPtr.Zero,IntPtr.Zero,2,500,out length)==IntPtr.Zero || length.ToUInt64()>4096UL) {valid=false;return false;}
+            int count=(int)length.ToUInt64(); 
+            var b=new StringBuilder(count+1);
+            if (TextOut(h,0x000D,(UIntPtr)(uint)(count+1),b,2,500,out read)==IntPtr.Zero ||
+                read.ToUInt64()!=(ulong)count || b.Length!=count) {valid=false;return false;}
+            if(b.ToString().IndexOf(value,StringComparison.Ordinal)>=0)found=true;
+            return true;
+        },IntPtr.Zero);
+        if(!valid)throw new InvalidOperationException("Bounded diagnostic receipt could not be read exactly");
+        return found;
+    }
     public static IntPtr Foreground(uint process) {
         var h=GetForegroundWindow();uint pid;GetWindowThreadProcessId(h,out pid);
         return pid==process?h:IntPtr.Zero;
@@ -363,10 +385,10 @@ Add-Type -TypeDefinition $native
     if(![SavedSitesSmoke]::Choose($prompt,6)){throw 'Diagnostic explicit opt-in failed'}
     $diag=Window 'ADS Kill – Diagnosi locale'
     foreach($wanted in @('loader=query','widget DIV/static','DIV/fixed','protection=frame','reject=loader')){
-        if(![SavedSitesSmoke]::ContainsCaption($diag,$wanted)){throw "Missing bounded native receipt $wanted"}
+        if(![SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$wanted)){throw "Missing bounded native receipt $wanted"}
     }
     foreach($forbidden in @('PRIVATE_FIXTURE_SECRET','PRIVATE_FRAME','https://','868490','123456')){
-        if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw data reached native diagnostic'}
+        if([SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$forbidden)){throw 'Raw data reached native diagnostic'}
     }
     # Read-only informational dialog: close its exact verified native window (X/WM_CLOSE).
     # Unlike a consent choice this needs no button focus; its dismissal cannot grant anything.
@@ -635,10 +657,10 @@ Add-Type -TypeDefinition $native
             $diag=Window 'ADS Kill – Diagnosi locale'
             $wanted=if($page -eq 978){'metadata=style0_class'}elseif($page -eq 981){'metadata=script_source_digits_over'}else{'metadata=style2_id'}
             foreach($caption in @('shadow=shadow_metadata',$wanted)){
-                if(![SavedSitesSmoke]::ContainsCaption($diag,$caption)){throw 'Missing bounded metadata diagnostic label'}
+                if(![SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$caption)){throw 'Missing bounded metadata diagnostic label'}
             }
             foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','AdskeeperC','12345678901234567890123')){
-                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw metadata reached native diagnostic'}
+                if([SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$forbidden)){throw 'Raw metadata reached native diagnostic'}
             }
             if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact metadata diagnostic'}
             $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'metadata diagnosis dismissed'
@@ -721,9 +743,9 @@ Add-Type -TypeDefinition $native
             $prompt=Window 'ADS Kill – Diagnosi facoltativa'
             if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Creative diagnostic opt-in failed'}
             $diag=Window 'ADS Kill – Diagnosi locale'
-            if(![SavedSitesSmoke]::ContainsCaption($diag,'creative=shadow_branch')){throw 'Missing finite creative refusal'}
+            if(![SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,'creative=shadow_branch')){throw 'Missing finite creative refusal'}
             foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices','onmouseover')){
-                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in creative diagnosis'}
+                if([SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$forbidden)){throw 'Raw content in creative diagnosis'}
             }
             if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact creative diagnostic'}
             $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'creative diagnostic dismissed'
@@ -802,9 +824,9 @@ Add-Type -TypeDefinition $native
             $prompt=Window 'ADS Kill – Diagnosi facoltativa'
             if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Partial card diagnostic opt-in failed'}
             $diag=Window 'ADS Kill – Diagnosi locale'
-            if(![SavedSitesSmoke]::ContainsCaption($diag,'creative=card_geometry')){throw 'Missing finite card geometry refusal'}
+            if(![SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,'creative=card_geometry')){throw 'Missing finite card geometry refusal'}
             foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices')){
-                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in card diagnostic'}
+                if([SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$forbidden)){throw 'Raw content in card diagnostic'}
             }
             if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact card diagnostic'}
             $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'card diagnostic dismissed'
@@ -837,11 +859,11 @@ Add-Type -TypeDefinition $native
     $prompt=Window 'ADS Kill – Diagnosi facoltativa'
     if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Missing loader diagnostic opt-in failed'}
     $diag=Window 'ADS Kill – Diagnosi locale'
-    foreach($required in @('loader=none','reject=loader','creative=shadow_topology','light=close_marker_init; close=exact; bootstrap=exact','root=known_metadata; card=known_type_w; context=known_endpoint','anchors=known_vendor; header=adchoices_marker; card_visibility=bounded')){
-       if(![SavedSitesSmoke]::ContainsCaption($diag,$required)){throw ('Missing finite no-loader category: '+$required)}
+    foreach($required in @('loader=none','reject=loader','creative=shadow_topology','light=close_marker_init; close=exact; bootstrap=exact; local_loader=absent','root=known_metadata; card=known_type_w; context=known_endpoint','anchors=idealmedia_endpoint; header=adchoices_marker; card_visibility=bounded')){
+       if(![SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$required)){throw ('Missing finite no-loader category: '+$required)}
     }
-    foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices')){
-       if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in missing loader diagnostic'}
+    foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices','clck.idealmedia.io','/ghits/','PRIVATE_TEST')){
+       if([SavedSitesSmoke]::DiagnosticContainsCaption($diag,$p.Id,$forbidden)){throw 'Raw content in missing loader diagnostic'}
     }
     if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact missing loader diagnostic'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'missing loader diagnostic dismissed'

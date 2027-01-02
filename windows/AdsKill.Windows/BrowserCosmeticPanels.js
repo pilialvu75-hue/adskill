@@ -643,7 +643,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     // refusal must not prevent a finite description of the retained DOM.
     // These categories never participate in a selector, rule or mutation.
     const unavailableShape=()=>({lightShape:'not_applicable',closeShape:'not_applicable',bootstrapShape:'not_applicable',
-      rootShape:'not_applicable',cardShape:'not_applicable',contextShape:'not_applicable',
+      rootShape:'not_applicable',cardShape:'not_applicable',contextShape:'not_applicable',localLoaderShape:'not_applicable',
       anchorShape:'not_applicable',headerShape:'not_applicable',cardVisibility:'not_applicable'});
     const observeShape=n=>{
       const result=unavailableShape(),key=keyOf(n),inner=n.parentElement;
@@ -653,9 +653,19 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       const whitespace=e=>e.childNodes.length<=32&&[...e.childNodes].every(c=>c.nodeType!==3||c.textContent.length<=256&&!c.textContent.trim());
       const closeGrammar=/^\s*this\.parentNode\.parentNode\.style\.display\s*=\s*(['"])none\1\s*;?\s*$/;
       const bootGrammar=/^\s*\(function\s*\(w\s*,\s*q\)\s*\{\s*w\[q\]\s*=\s*w\[q\]\s*\|\|\s*\[\]\s*;\s*w\[q\]\.push\s*\(\s*\[\s*(['"])_mgc\.load\1\s*\]\s*\)\s*;?\s*\}\s*\)\s*\(\s*window\s*,\s*(['"])_mgq\2\s*\)\s*;?\s*$/;
-      if(inner.children.length>8)result.lightShape='limit';
+      if(inner.children.length>8){result.lightShape='limit';result.localLoaderShape='limit';}
       else{
         const ch=[...inner.children],close=ch[0],last=ch[ch.length-1];
+        const srcScripts=ch.filter(e=>e.tagName==='SCRIPT'&&e.hasAttribute('src'));
+        const classifySource=e=>{
+          const src=e.getAttribute('src')||'';
+          if(!src||src.length>4096)return 'invalid';
+          if(/^https:\/\/jsc\.adskeeper\.com\/site\/\d{1,12}\.js$/.test(src))return 'exact';
+          try{const u=new URL(src);if(u.protocol!=='https:'||u.port||u.username||u.password)return 'other';
+            return u.hostname==='jsc.adskeeper.com'?'same_loader_host':u.hostname==='cm.adskeeper.com'&&u.pathname==='/i.js'?'context_endpoint':'other_https';
+          }catch{return 'other';}
+        };
+        result.localLoaderShape=!srcScripts.length?'absent':srcScripts.length>1?'multiple':classifySource(srcScripts[0]);
         const full=ch.length===4&&close.tagName==='BUTTON'&&ch[1].tagName==='SCRIPT'&&ch[2]===n&&last.tagName==='SCRIPT';
         const withoutLoader=ch.length===3&&close.tagName==='BUTTON'&&ch[1]===n&&last.tagName==='SCRIPT';
         const markerOnly=ch.length===2&&close.tagName==='BUTTON'&&ch[1]===n;
@@ -718,7 +728,15 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       if(queue.length){result.anchorShape='limit';return result;}
       if(unsafe){result.anchorShape='protected_or_interactive';return result;}
       if(!anchors.length||anchors.length>6||!anchors.some(e=>img.contains(e))||!anchors.some(e=>txt.contains(e))){result.anchorShape='other';return result;}
-      result.anchorShape=anchors.every(e=>{try{const href=e.getAttribute('href')||'';if(href.length>4096)return false;const u=new URL(href);return u.protocol==='https:'&&u.hostname==='clck.adskeeper.com'&&!u.port&&!u.username&&!u.password;}catch{return false;}})?'known_vendor':'foreign';
+      const classifyAnchor=e=>{try{const href=e.getAttribute('href')||'';if(href.length>4096)return 'foreign';const u=new URL(href);
+        if(u.protocol!=='https:'||u.port||u.username||u.password)return 'foreign';
+        if(u.hostname==='clck.adskeeper.com')return 'known_vendor';
+        // Physical AX showed this exact endpoint, not independently verified
+        // vendor identity. Never interpreted by the normal matcher.
+        if(href.startsWith('https://clck.idealmedia.io/ghits/')&&u.hostname==='clck.idealmedia.io'&&u.pathname.startsWith('/ghits/'))return 'idealmedia_endpoint';
+      }catch{}return 'foreign';};
+      const categories=anchors.map(classifyAnchor);
+      result.anchorShape=categories.every(x=>x==='known_vendor')?'known_vendor':categories.every(x=>x==='idealmedia_endpoint')?'idealmedia_endpoint':'foreign';
       return result;
     };
     const rows=[...all].slice(0,4).map(n=>{

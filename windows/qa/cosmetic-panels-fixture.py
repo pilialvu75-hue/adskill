@@ -172,6 +172,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     shadow_markup=shadow_markup.replace('.mgheader{display:none}', '.mgheader{display:block} .mglogo-link{display:block;width:71px;height:16px}')
                     shadow_markup=shadow_markup.replace('<div class="mgheader" data-template-type="header"></div>',branding).replace('class="mgline teaser"','class="mgline type-w"')
                     shadow_markup=shadow_markup.replace('Synthetic shadow advertisement','Synthetic creative advertisement')
+                    if page=="1001":shadow_markup=shadow_markup.replace('https://clck.adskeeper.com/', 'https://clck.idealmedia.io/ghits/PRIVATE_TEST/')
                     if page=="987":shadow_markup=shadow_markup.replace('https://clck.adskeeper.com/headline','https://ordinary.example/headline')
                     if page=="989":shadow_markup=shadow_markup.replace('>Credit</a></div>','>Credit</a><div>Independent visual content</div></div>')
                 # JSON escaping the script closing token prevents it ending the
@@ -195,7 +196,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     # card-only hide while native X and the header remain.
                     html=html.replace("const state=valid && w>0 && c>0 && h>0 && k>0?'VISIBLE':valid && w===0 && c===0 && h===0 && k===0?'HIDDEN':'INVALID';",
                       "const card=root.querySelector('.image-with-text'), brand=root.querySelector('.mglogo'), header=root.querySelector('.mgheader'), close=widget.querySelector('button'); const controls=retainedScript.isConnected && root.querySelector('script')===retainedScript && retainedScript.getAttribute('src')===retainedScriptSource && close.getClientRects().length>0 && header.isConnected && brand.isConnected && root.querySelector('.mglogo-link').isConnected && !widget.style.display; const logo=root.querySelector('.mglogo-link'), lr=logo.getBoundingClientRect(); const exposed=getComputedStyle(brand).display!=='none' && brand.getClientRects().length>0 && lr.width>0 && lr.height>0 && logo.contains(root.elementFromPoint(lr.left+lr.width/2,lr.top+lr.height/2)); const state=valid && controls && c>0 && h>0 && k>0?(exposed?'RETAINED':'VISIBLE'):valid && controls && c===0 && h===0 && k===0 && card.getClientRects().length===0 && (widget.getBoundingClientRect().height<=1||exposed)?'HIDDEN':'INVALID';")
-                    html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://widgets.adskeeper.com/')||r.name.startsWith('https://clck.adskeeper.com/'))")
+                    html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://widgets.adskeeper.com/')||r.name.startsWith('https://clck.adskeeper.com/')||r.name.startsWith('https://clck.idealmedia.io/'))")
                     if page in ("988","1000"):html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("extra-consent").getClientRects().length>0')
 
             content=html.encode("utf-8");typ="text/html; charset=utf-8"
