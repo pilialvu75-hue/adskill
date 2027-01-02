@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$Root)
+﻿param([Parameter(Mandatory=$true)][string]$Root,[switch]$OrdinaryOnly)
 $ErrorActionPreference = 'Stop'
 if ($Root -notmatch '^C:\\Users\\Public\\Documents\\AdsKillBrowserQA[a-f0-9]{8}$') { throw 'Unexpected disposable fixture pathname' }
 $result = Join-Path $Root 'result.txt'
@@ -271,6 +271,186 @@ Add-Type -TypeDefinition $native
     $p = Start-Process -FilePath (Join-Path $Root 'AdsKill.Windows.exe') -PassThru
     $browser = Window 'ADS Kill — Navigazione HTTPS'
     $null = Wait-Until { [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) } 'normal browser ready'
+    if($OrdinaryOnly) {
+        function Lane-Expect([string]$url,[string]$stage) {
+            $null=Wait-Until {
+                [SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -ceq $url -and
+                    [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
+            } $stage
+        }
+        function Lane-Wire([string]$marker) {
+            return @((Get-Content (Join-Path $Root 'fixture.log'))|Where-Object {$_ -ceq $marker}).Count
+        }
+        $protected=$browser
+        Set-Url $protected 'https://example.net/ordinary-protected-seed'
+        Invoke-Ui $protected 'Apri'
+        Lane-Expect 'https://example.net/ordinary-protected-seed' 'protected cookie seed committed'
+        function Lane-Find([IntPtr]$owner,[string]$name) {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($owner)
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
+            return $rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        }
+        function Lane-Focus([IntPtr]$owner,[string]$name) {
+            $null=Wait-Until {
+                try {
+                    $node=Lane-Find $owner $name
+                    if(!$node -or !$node.Current.IsEnabled){return $false}
+                    $node.SetFocus()
+                    if($node.Current.HasKeyboardFocus){return $true}
+                    $focus=[Windows.Automation.AutomationElement]::FocusedElement
+                    for($depth=0;$focus -and $depth -lt 8;$depth++){
+                        if($node.Current.NativeWindowHandle -ne 0 -and $focus.Current.NativeWindowHandle -eq $node.Current.NativeWindowHandle){return $true}
+                        $focus=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($focus)
+                    }
+                    return $false
+                } catch {return $false}
+            } $name
+            return (Lane-Find $owner $name)
+        }
+        # The typed address and old status alone do not prove a new document.
+        $null=Wait-Until { $node=Lane-Find $protected 'Protected seed';return [bool]($node -and !$node.Current.IsOffscreen) } 'unique protected seed rendered'
+        Lane-Expect 'https://example.net/ordinary-protected-seed' 'protected cookie seed committed after rendering'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE protected seed') -ne 1){throw 'Protected seed wire count'}
+        Invoke-Ui $protected 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $null=Lane-Focus $nw 'Schede del gruppo'
+        [Windows.Forms.SendKeys]::SendWait('{HOME} ')
+        Invoke-Ui $nw 'Applica gruppo'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'protected group applied'
+        $member=Lane-Focus $nw 'Scheda partecipante'
+        $memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        [Windows.Forms.SendKeys]::SendWait('{HOME}')
+        $null=Wait-Until {[SavedSitesSmoke]::ListCount($memberHandle) -eq 1 -and [SavedSitesSmoke]::ListIndex($memberHandle) -eq 0} 'protected exact member selected'
+        $label=Lane-Find $nw 'Etichetta personalizzata'
+        if(!$label -or ![SavedSitesSmoke]::SetText([IntPtr]$label.Current.NativeWindowHandle,'Protected fixture')){throw 'Protected label input missing'}
+        Invoke-Ui $nw 'Salva nome personalizzato'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'protected local label saved'
+        $member=Lane-Find $nw 'Scheda partecipante';$memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        $expectedMember=[SavedSitesSmoke]::ListText($memberHandle,0)
+        if(!$expectedMember.EndsWith(' · Protected fixture')){throw 'Protected member label not exact'}
+        Invoke-Ui $nw 'Chiudi'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'protected workspace closed'
+        function Lane-Menu([IntPtr]$owner,[string]$choice) {
+            # Real product menu, not a QA executable flag or test hook.
+            $menuButton=Wait-Until {[SavedSitesSmoke]::Child($owner,'BUTTON','⋮')} 'native primary menu'
+            [Windows.Automation.AutomationElement]::FromHandle($menuButton).SetFocus()
+            [Windows.Forms.SendKeys]::SendWait(' ')
+            $condition=[Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$choice),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$p.Id)))
+            $null=Wait-Until {
+                $item=[Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                return [bool]($item -and !$item.Current.IsOffscreen)
+            } 'actual compatibility menu item visible'
+            [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
+        }
+        function Lane-OpenOrdinary {
+            Lane-Menu $protected 'Navigazione ordinaria (compatibilità)'
+            return (Window 'ADS Kill — Navigazione ordinaria HTTPS')
+        }
+        # The synthetic owner obstructs only its own new profile path; no
+        # credential/profile content or network access is changed.
+        $ordinaryProfile=Join-Path $data 'browser-ordinary-profile'
+        if(Test-Path -LiteralPath $ordinaryProfile){throw 'Expected fresh ordinary profile'}
+        $null=New-Item -ItemType File -Path $ordinaryProfile
+        $browser=Lane-OpenOrdinary
+        $null=Wait-Until {
+            ![SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
+            ([SavedSitesSmoke]::Child($browser,'STATIC','Impossibile inizializzare il browser WebView2.') -ne [IntPtr]::Zero -or
+             [SavedSitesSmoke]::Child($browser,'STATIC','Profilo ordinario non verificabile: navigazione bloccata.') -ne [IntPtr]::Zero)
+        } 'ordinary profile initialization failure, no fallback'
+        Set-Url $browser 'https://example.net/ordinary-start';Submit-Address
+        if((Lane-Wire 'ORDINARY_LANE_WIRE start GET') -ne 0 -or
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -or
+            !(Test-Path -LiteralPath $ordinaryProfile -PathType Leaf)){throw 'Failed compatibility profile allowed navigation'}
+        if(![SavedSitesSmoke]::Close($browser)){throw 'Failed ordinary window not closed'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill — Navigazione ordinaria HTTPS') -eq [IntPtr]::Zero} 'failed ordinary window closed'
+        Remove-Item -LiteralPath $ordinaryProfile
+        Mark 'ORDINARY_LANE_UI_PROFILE_FAILURE_DENIED'
+        $browser=Lane-OpenOrdinary
+        $null=Wait-Until {
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
+                [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione ordinaria HTTPS · profilo separato da Nexus.') -ne [IntPtr]::Zero
+        } 'ordinary separate profile ready'
+        if($browser -eq $protected -or [SavedSitesSmoke]::Child($browser,'BUTTON','Nexus') -ne [IntPtr]::Zero -or
+            !(Test-Path (Join-Path $data 'browser-profile')) -or !(Test-Path (Join-Path $data 'browser-ordinary-profile'))){
+            throw 'Ordinary profile or protected Nexus boundary not separate'
+        }
+        Mark 'ORDINARY_LANE_UI_SEPARATE_ENTRY'
+        Set-Url $browser 'https://example.net/ordinary-start';Invoke-Ui $browser 'Apri'
+        Lane-Expect 'https://example.org/ordinary-login?state=synthetic' 'cross-origin redirect without approval'
+        Hit-Link 'Fixture normal sign-in'
+        Lane-Expect 'https://example.net/ordinary-home' 'cross-origin synthetic POST and callback'
+        $null=Wait-Until {(Lane-Wire 'ORDINARY_LANE_WIRE frame GET') -ge 1} 'legitimate cross-origin frame'
+        $rootNode=[Windows.Automation.AutomationElement]::FromHandle($browser)
+        $frameName=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Fixture legitimate frame')
+        $null=Wait-Until {
+            $frame=$rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$frameName)
+            return [bool]($frame -and !$frame.Current.IsOffscreen)
+        } 'actual loaded legitimate frame text'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE verify POST') -ne 1 -or
+            (Lane-Wire 'ORDINARY_LANE_WIRE callback GET') -ne 1 -or
+            (Lane-Wire 'ORDINARY_LANE_COOKIE start protected=0 normal=0') -ne 1){
+            throw 'Synthetic cross-origin form or profile identity mismatch'
+        }
+        Mark 'ORDINARY_LANE_UI_AUTH_SHAPED_FRAME_PASS'
+        Hit-Link 'Fixture ordinary cross link'
+        Lane-Expect 'https://example.org/ordinary-link' 'ordinary cross-domain link'
+        Invoke-Ui $browser '‹'
+        Lane-Expect 'https://example.net/ordinary-home' 'ordinary Back'
+        Invoke-Ui $browser '›'
+        Lane-Expect 'https://example.org/ordinary-link' 'ordinary Forward'
+        Hit-Link 'Fixture unsafe private link'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($browser,'STATIC','Indirizzo non consentito: usa un sito HTTPS pubblico.') -ne [IntPtr]::Zero} 'private navigation denied'
+        if([SavedSitesSmoke]::Text([SavedSitesSmoke]::Child($browser,'EDIT','')) -cne 'https://example.org/ordinary-link'){throw 'Denied private destination committed'}
+        Mark 'ORDINARY_LANE_UI_LINK_HISTORY_PRIVATE_DENIED'
+        Set-Url $browser 'https://example.net/ordinary-check';Invoke-Ui $browser 'Apri'
+        Lane-Expect 'https://example.net/ordinary-check' 'ordinary cookie check'
+        if((Lane-Wire 'ORDINARY_LANE_COOKIE check protected=0 normal=1') -ne 1){throw 'Ordinary cookie isolation failed'}
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture normal storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'ordinary storage isolated'
+        Set-Url $browser 'https://example.net/ordinary-js-start';Invoke-Ui $browser 'Apri'
+        Lane-Expect 'https://example.org/ordinary-js-end' 'ordinary script navigation'
+        Mark 'ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS'
+        # Cross-origin ordinary link whose target replaces its route before
+        # NavigationCompleted. The final document is visible but must not
+        # inherit the initial exact candidate's local persistence authority.
+        Hit-Link 'Fixture ordinary fast route'
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture final route rendered';return [bool]($node -and !$node.Current.IsOffscreen) } 'unique fast replaced route rendered'
+        Lane-Expect 'https://example.net/ordinary-route-final' 'actual cross-origin replaced route in address'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE route start GET') -ne 1 -or
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) -or
+            [SavedSitesSmoke]::Child($browser,'BUTTON','★') -ne [IntPtr]::Zero){throw 'Replaced route inherited exact persistence evidence'}
+        Mark 'ORDINARY_LANE_UI_REPLACED_ROUTE_CHROME_ONLY'
+        $ordinaryWindow=$browser
+        Lane-Menu $ordinaryWindow 'Apri browser protetto Nexus'
+        $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $protected } 'protected window foreground after reverse menu'
+        $browser=Lane-OpenOrdinary
+        if($browser -ne $ordinaryWindow){throw 'Ordinary reverse-menu roundtrip reset its window'}
+        $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $ordinaryWindow } 'same ordinary window foreground'
+        Lane-Expect 'https://example.net/ordinary-route-final' 'ordinary route retained after reopening'
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture final route rendered';return [bool]($node -and !$node.Current.IsOffscreen) } 'same ordinary document still rendered'
+        Mark 'ORDINARY_LANE_UI_SWITCH_PRESERVED_WINDOW'
+        if(![SavedSitesSmoke]::Close($browser)){throw 'Ordinary window did not close'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill — Navigazione ordinaria HTTPS') -eq [IntPtr]::Zero} 'ordinary window closed'
+        $browser=$protected
+        Set-Url $browser 'https://example.net/ordinary-protected-check';Invoke-Ui $browser 'Apri'
+        Lane-Expect 'https://example.net/ordinary-protected-check' 'protected profile still accessible'
+        # The old seed still had Pagina HTTPS while asynchronous BN_CLICKED
+        # navigation was queued. Require the new document's unique DOM marker
+        # before checking exact wire evidence or the restored owner controls.
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture protected storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'protected storage isolated in new document'
+        Lane-Expect 'https://example.net/ordinary-protected-check' 'protected profile committed after rendering'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE protected check') -ne 1 -or
+            (Lane-Wire 'ORDINARY_LANE_COOKIE protected protected=1 normal=0') -ne 1){throw 'Protected profile identity changed'}
+        if([SavedSitesSmoke]::Child($browser,'BUTTON','Nexus') -eq [IntPtr]::Zero){throw 'Protected Nexus button missing after committed document'}
+        Invoke-Ui $browser 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $member=Lane-Find $nw 'Scheda partecipante';$memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        if([SavedSitesSmoke]::ListCount($memberHandle) -ne 1 -or [SavedSitesSmoke]::ListText($memberHandle,0) -cne $expectedMember){throw 'Protected group changed after ordinary window closure'}
+        Invoke-Ui $nw 'Chiudi'
+        Mark 'ORDINARY_LANE_UI_PROTECTED_RESTORED'
+        return
+    }
     function Open-Source {
         Set-Url $browser 'https://example.net/landing'
         Invoke-Ui $browser 'Apri'

@@ -13,6 +13,21 @@ La beta 12 porta Nexus Windows alla parità con Android per i nomi dei partecipa
 La candidata beta 14 aggiorna la barra degli indirizzi durante la navigazione HTTPS nello stesso documento, anche dopo un clic e un ritorno nella cronologia. Un testo digitato ma non ancora inviato resta intatto anche se coincide con un indirizzo visitato dalla pagina. Comportamento verificato nel collaudo WebView2 a fixture HTTPS chiusa; non implica un nuovo blocco pubblicitario o un collaudo fisico ASUS.
 La beta 19 aggiunge a Nexus l'inventario GitHub pubblico a commit immutabile, previa autorizzazione esplicita di repository, destinatario locale e rete di sistema dalla scheda normale. Il percorso UI dell'EXE reale è stato verificato in una fixture HTTPS chiusa: tre sole richieste di metadati (repository, commit, albero), nessun cookie o header di autenticazione, nessun file letto, nessuna copia o invio. L'inventario consente selezione contestuale di lotti locali con contatori distinti per lettura verificata, copia e invio dichiarato dall'utente. Non prova l'accesso a un repository pubblico reale, l'analisi di Gemini o l'intero audit automatico. Il collaudo fisico ASUS resta necessario.
 La candidata beta 17 permette di scegliere esplicitamente fino a sei percorsi pubblici GitHub dello stesso repository e commit immutabile. Il piano indica file verificati e non letti, con copertura dell'intero repository sconosciuta; la lettura rimane esplicita per ciascun file e il pacchetto completo (manifest incluso) non supera 32 KiB. La copia richiede conferma; revoca o cambio del destinatario invalidano il piano. I test già qualificati per il comportamento Nexus usano una fixture chiusa, non Gemini reale. Nessun caricamento o invio automatico; non è un audit completo del repository né una nuova integrazione Brave. Il collaudo fisico ASUS resta da eseguire.
+Candidata di compatibilità (non ancora distribuita): dal menu del browser protetto,
+**Navigazione ordinaria (compatibilità)** apre una finestra della stessa app su un
+profilo WebView2 distinto; collegamenti, redirect HTTPS pubblici, moduli e frame
+legittimi non richiedono approvazione per dominio. Nexus e le sue letture isolate
+restano disponibili esclusivamente nella finestra protetta preesistente. Il profilo
+ordinario non importa cookie o credenziali dal profilo protetto. L'accesso Google
+in WebView2 resta non supportato e va effettuato nel browser di sistema. Restano
+i blocchi per schemi non HTTPS, indirizzi IP/locali riconoscibili, popup automatici,
+download e richieste di permessi; TLS non viene alterato. La verifica del nome
+di host è sintattica, non una garanzia contro DNS rebinding. Restano HOSTS e
+rimozione cosmetica esplicita, senza nuove estensioni DNR o promessa di
+blocco pubblicitario universale. Il collaudo di compatibilità è una fixture
+chiusa, non AIVEXUS o un accesso reale a un account. La modalità protetta resta
+il valore iniziale durante questa qualificazione.
+
 La compilazione CI non costituisce pubblicazione.
 
 Portable standalone Windows 11 x64 app migrated from the old `Ai-orchestrator-riserva` repository. Does not depend on AIVEXUS to build or run. This is still **the old 30-domain HOSTS filter**, not the announced full VPN. The separate `browser_adblock/` branch contains a different Chromium request/cosmetic filter, not bundled into this executable yet.

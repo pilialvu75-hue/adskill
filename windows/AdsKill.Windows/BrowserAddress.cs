@@ -185,6 +185,45 @@ internal static class BrowserAddress
     internal static string Origin(Uri u) => u.GetLeftPart(UriPartial.Authority);
 }
 
+// Explicit compatibility lane: URI safety only, not origin permission.
+// This is syntactic public-host validation, not a DNS/IP rebinding defense;
+// the WebView continues to enforce standard TLS and network security.
+internal static class OrdinaryBrowserAddress
+{
+    internal static bool TryAddress(string? text,out Uri? address) {
+        address=null;
+        if(text is null||text.Length>4096||text.Any(c=>char.IsControl(c)||c=='\\'||
+            char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)||
+            !Uri.TryCreate(text.Trim(),UriKind.Absolute,out var uri)||uri.Scheme!="https"||
+            uri.UserInfo.Length!=0||!uri.IsDefaultPort||uri.HostNameType!=UriHostNameType.Dns)return false;
+        string host=uri.IdnHost.ToLowerInvariant();
+        if(!host.Contains('.')||host.EndsWith('.')||System.Net.IPAddress.TryParse(host,out _)||
+            host.Split('.').Any(label=>label.Length==0||label=="localhost"||
+                label.Any(c=>!(char.IsAsciiLetterOrDigit(c)||c=='-'))||label[0]=='-'||label[^1]=='-')||
+            new[]{".onion",".local",".localhost",".internal",".intranet",".test",".invalid",".example",".i2p",".home.arpa"}
+                .Any(suffix=>host.EndsWith(suffix,StringComparison.Ordinal)))return false;
+        address=uri;return true;
+    }
+    internal static string? Denial(string? text) {
+        if(!TryAddress(text,out var uri))return "Indirizzo non consentito: usa un sito HTTPS pubblico.";
+        if(uri!.IdnHost=="accounts.google.com"||uri.IdnHost.EndsWith(".accounts.google.com",StringComparison.Ordinal))
+            return "Accedi a Google nel browser di sistema: l’accesso OAuth non è supportato in WebView2.";
+        return null;
+    }
+    internal static bool TrySubmit(string? input,out Uri? uri) {
+        uri=null;
+        if(input is null||input.Length>2048||input.Any(c=>char.IsControl(c)||c=='\\'||
+            char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format))return false;
+        var text=input.Trim();
+        if(text.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return TryAddress(text,out uri);
+        var authority=text.Split('/','?','#')[0];
+        if(!text.Any(char.IsWhiteSpace)&&Regex.IsMatch(authority,@"\A[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+(?::[0-9]{1,5})?\z"))
+            return TryAddress("https://"+text,out uri);
+        return BrowserAddress.TrySubmit(text,out var ordinary)&&TryAddress(ordinary!.AbsoluteUri,out uri);
+    }
+    internal static bool FrameAllowed(string? text)=>text=="about:blank"||Denial(text) is null;
+}
+
 // Native address text is only presentation. Keep a submitted address or
 // genuinely completed document as the baseline for unsent user drafts.
 // A same-document change can update that baseline but never authorize a page.
@@ -211,7 +250,7 @@ internal sealed class BrowserAddressDisplay
     }
 
     internal string SourceChanged(string displayed, string? source, string? approvedOrigin,
-        bool isNewDocument, bool isBlank)
+        bool isNewDocument, bool isBlank, bool compatibility=false)
     {
         // New-document addresses are still adopted only by the existing
         // latest successful NavigationCompleted path, not this event.
@@ -220,7 +259,9 @@ internal sealed class BrowserAddressDisplay
             return displayed;
         }
         if (!_completedDocument || isBlank ||
-            BrowserAddress.NavigationDenial(source, approvedOrigin, false) is not null)
+            (compatibility? OrdinaryBrowserAddress.Denial(source) is not null ||
+                !OrdinaryBrowserAddress.TryAddress(source,out var uri) || BrowserAddress.Origin(uri!)!=approvedOrigin:
+                BrowserAddress.NavigationDenial(source, approvedOrigin, false) is not null))
             return displayed;
         return SetNavigatedAddress(displayed, source!, preserveDraft: true);
     }
