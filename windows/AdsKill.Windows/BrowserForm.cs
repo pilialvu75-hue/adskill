@@ -38,12 +38,16 @@ internal sealed class BrowserForm : Form
     private readonly Label _count = new() { AutoSize = true, Padding = new(6, 8, 6, 0) };
     private bool _ready;
     private string? _recentClosedPage;
+    private readonly bool _ordinaryBrowsing;
+    private BrowserForm? _alternateBrowser;
 
-    internal BrowserForm(string? selectedPage = null,string? progressAnchor=null)
+    internal BrowserForm(string? selectedPage = null,string? progressAnchor=null,bool ordinaryBrowsing=false)
     {
         if (HostsElevation.IsElevated())
             throw new InvalidOperationException("Il browser non può essere eseguito come amministratore.");
-        Text = "ADS Kill — Navigazione HTTPS";
+        _ordinaryBrowsing=ordinaryBrowsing;
+        Text = ordinaryBrowsing?"ADS Kill — Navigazione ordinaria HTTPS":"ADS Kill — Navigazione HTTPS";
+        _nexus.Visible=!ordinaryBrowsing;
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Width = 1050; Height = 750;
         MinimumSize = new(560, 340);
@@ -86,6 +90,10 @@ internal sealed class BrowserForm : Form
         settingsItem.Click += (_, _) => OpenSettings();
         _browserMenu.Items.Add(appearanceItem);
         _browserMenu.Items.Add(settingsItem);
+        var alternate=new ToolStripMenuItem(ordinaryBrowsing?"Apri browser protetto Nexus":"Navigazione ordinaria (compatibilità)");
+        alternate.AccessibleName=alternate.Text;
+        alternate.Click+=(_,_)=>OpenAlternateBrowser();
+        _browserMenu.Items.Add(alternate);
         // .NET 10 ContextMenuStrip has no owner item on its first opening.
         // Create the accessibility objects before it opens and give the
         // first command keyboard selection instead of leaving focus silent.
@@ -112,6 +120,16 @@ internal sealed class BrowserForm : Form
         _tabs.DpiChangedAfterParent+=(_,_)=>LayoutTabStrip();
         AddTab(selectedPage,progressAnchor:progressAnchor);
         Shown += (_, _) => { _ready = true; ActivateTab(); };
+    }
+
+    private void OpenAlternateBrowser() {
+        if(IsDisposed||Disposing)return;
+        if(Owner is BrowserForm owner&&!owner.IsDisposed&&owner._ordinaryBrowsing!=_ordinaryBrowsing){owner.Activate();return;}
+        if(_alternateBrowser is {IsDisposed:false} existing){if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;existing.Activate();return;}
+        var alternate=new BrowserForm(ordinaryBrowsing:!_ordinaryBrowsing);
+        _alternateBrowser=alternate;
+        alternate.FormClosed+=(_,_)=>{if(ReferenceEquals(_alternateBrowser,alternate))_alternateBrowser=null;};
+        try{alternate.Show(this);}catch{alternate.Dispose();_alternateBrowser=null;}
     }
 
     private void ShowMainMenu(bool keyboard)
@@ -177,7 +195,7 @@ internal sealed class BrowserForm : Form
 
     private void MountTab(TabPage page, string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
-        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile,progressAnchor) { Dock = DockStyle.Fill };
+        var browser = new BrowserTab(savedPage, confirmedExternal, publicFile,progressAnchor,_ordinaryBrowsing) { Dock = DockStyle.Fill };
         browser.OpenConfirmedPage += target => {
             if (_tabs.SelectedTab != page || page.IsDisposed || IsDisposed || Disposing) return;
             if (_tabs.TabCount >= MaxTabs) {
@@ -207,11 +225,12 @@ internal sealed class BrowserForm : Form
     }
 
     private IReadOnlyList<int> LiveNexusTabs() =>
-        _tabs.TabPages.Cast<TabPage>().Where(p => !p.IsDisposed && _nexusIds.ContainsKey(p))
+        _ordinaryBrowsing?[]:_tabs.TabPages.Cast<TabPage>().Where(p => !p.IsDisposed && _nexusIds.ContainsKey(p))
             .Select(p => _nexusIds[p]).ToArray();
 
     private bool OpenNexusTab(int id)
     {
+        if(_ordinaryBrowsing)return false;
         var page = _tabs.TabPages.Cast<TabPage>()
             .FirstOrDefault(p => !p.IsDisposed && _nexusIds.TryGetValue(p,out var serial) && serial == id);
         if (page is null) return false;
@@ -223,7 +242,7 @@ internal sealed class BrowserForm : Form
     // Only the currently selected blank isolated pinned tab is eligible.
     // Consent and recipient are established before its first navigation.
     private NexusGitHubFile.Source? CurrentNexusGitHubSource() {
-        if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
+        if (_ordinaryBrowsing||_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
             !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
             browser.PublicGitHubFileRequest() is not { } request) return null;
         var epoch=_nexusTabEpoch;
@@ -241,7 +260,7 @@ internal sealed class BrowserForm : Form
     }
 
     private NexusInventorySource? CurrentNexusInventorySource() {
-        if (_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
+        if (_ordinaryBrowsing||_tabs.SelectedTab is not { Controls.Count: > 0 } page ||
             !_nexusIds.TryGetValue(page,out var id) || page.Controls[0] is not BrowserTab browser ||
             browser.CurrentInventoryContext() is not { } context) return null;
         var epoch=_nexusTabEpoch;
@@ -284,7 +303,7 @@ internal sealed class BrowserForm : Form
     }
 
     private NexusSharedAuditRecipient? CurrentSharedAuditRecipient(int id) {
-        if(IsDisposed||Disposing)return null;
+        if(_ordinaryBrowsing||IsDisposed||Disposing)return null;
         var page=_tabs.TabPages.Cast<TabPage>().FirstOrDefault(p=>!p.IsDisposed&&
             _nexusIds.TryGetValue(p,out var serial)&&serial==id);
         if(page is null||page.Controls.Count==0||page.Controls[0] is not BrowserTab tab||
@@ -294,6 +313,7 @@ internal sealed class BrowserForm : Form
 
     private void OpenNexus()
     {
+        if(_ordinaryBrowsing){OpenAlternateBrowser();return;}
         // Keep only one shared case per browser. The ordinary tabs remain
         // interactive; the Nexus button brings that case back into view.
         if(_nexusSharedAudit is {IsDisposed:false} existing) {
@@ -472,6 +492,7 @@ internal sealed partial class BrowserTab : UserControl
     private NexusPublicAuditLease.ProfileTicket? _publicProfileTicket;
     private bool _publicInitializing;
     internal bool IsPublicAuditTab => _publicFileRequest is not null;
+    private readonly bool _ordinaryBrowsing;
 
     internal sealed record GitHubFileDocument(NexusGitHubFile.Request Request, ulong NavigationId);
     private ExternalOffer? _externalOffer;
@@ -485,7 +506,7 @@ internal sealed partial class BrowserTab : UserControl
     private CoreWebView2? _normalInventoryCore;
     internal sealed record InventoryContext(CoreWebView2Environment Environment,CoreWebView2 Core,IntPtr Parent);
     internal InventoryContext? CurrentInventoryContext() {
-        if(IsPublicAuditTab||IsDisposed||Disposing||!Visible||!IsHandleCreated||
+        if(_ordinaryBrowsing||IsPublicAuditTab||IsDisposed||Disposing||!Visible||!IsHandleCreated||
             _normalEnvironment is not { } env||_normalInventoryCore is not { } core||
             !ReferenceEquals(_view.CoreWebView2,core))return null;
         try {
@@ -519,8 +540,10 @@ internal sealed partial class BrowserTab : UserControl
         control.Disposed+=(_,_)=>bold.Dispose();
     }
 
-    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
+    internal BrowserTab(string? selectedPage, bool confirmedExternal = false,NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null,bool ordinaryBrowsing=false)
     {
+        if(ordinaryBrowsing&&publicFile is not null)throw new InvalidOperationException("Contesto protetto incompatibile con la navigazione ordinaria.");
+        _ordinaryBrowsing=ordinaryBrowsing;
         _publicFileRequest=publicFile;
         _selectedPage = confirmedExternal
             ? BrowserAddress.ConfirmedDirectPage(selectedPage)
@@ -663,9 +686,11 @@ internal sealed partial class BrowserTab : UserControl
     {
         try {
             _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
-            var folder = WindowsAppData.PathFor("browser-profile");
+            var folder = WindowsAppData.PathFor(_ordinaryBrowsing?"browser-ordinary-profile":"browser-profile");
+            if(_ordinaryBrowsing&&!PrepareOrdinaryProfile(folder)){_status.Text="Profilo ordinario non verificabile: navigazione bloccata.";return;}
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             if (IsDisposed || Disposing) return;
+            if(_ordinaryBrowsing&&!OrdinaryProfileMatches(env,folder)){_status.Text="Profilo ordinario non verificabile: navigazione bloccata.";return;}
             if (IsPublicAuditTab) {
                 var ticket=NexusPublicAuditLease.TryAcquireProfile();
                 if (ticket is null) {
@@ -685,6 +710,12 @@ internal sealed partial class BrowserTab : UserControl
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
             if (!IsPublicAuditTab) BrowserAppearance.ApplyWebView(core);
+            if(_ordinaryBrowsing) {
+                if (!BindOrdinaryCore(core,env)) { _status.Text="Profilo ordinario non verificabile: navigazione bloccata.";return; }
+                BindCosmeticCore(core);
+                _status.Text="Navigazione ordinaria HTTPS · profilo separato da Nexus.";
+                _open.Enabled=true;RefreshHome();OpenExplicitBookmarkWhenVisible();return;
+            }
             if (IsPublicAuditTab) {
                 _publicProfileReady=VerifiedPublicProfile(core);
                 if (!_publicProfileReady) { _status.Text="Profilo isolato non verificabile: audit bloccato.";return; }
@@ -1316,7 +1347,7 @@ internal sealed partial class BrowserTab : UserControl
     }
 
     private bool HasApprovedDocument(CoreWebView2 core) =>
-        _approvedOrigin is not null && BrowserAddress.TryAddress(core.Source, out Uri? uri) &&
+        _approvedOrigin is not null && (_ordinaryBrowsing?OrdinaryBrowserAddress.TryAddress(core.Source,out var uri):BrowserAddress.TryAddress(core.Source,out uri)) &&
         BrowserAddress.Origin(uri!) == _approvedOrigin;
 
     private void UpdateNavigationButtons(CoreWebView2 core)
@@ -1461,9 +1492,10 @@ internal sealed partial class BrowserTab : UserControl
     {
         if (IsPublicAuditTab && (!publicAuditStart || _publicCapture?.CanContinue()!=true || !_publicProfileReady || _publicNavigationSent ||
             _publicFileRequest?.ApiUrl!=_address.Text)) return;
-        if (_view.CoreWebView2 is null || !BrowserAddress.TrySubmit(_address.Text, out Uri? uri)) {
+        if (_view.CoreWebView2 is null || !(_ordinaryBrowsing?OrdinaryBrowserAddress.TrySubmit(_address.Text,out Uri? uri):BrowserAddress.TrySubmit(_address.Text,out uri))) {
             _status.Text = "Inserisci un indirizzo HTTPS valido o un testo da cercare."; return;
         }
+        if(_ordinaryBrowsing&&OrdinaryBrowserAddress.Denial(uri!.AbsoluteUri) is {} ordinaryDenial){_status.Text=ordinaryDenial;return;}
         if(!readingStart)StopReading();
         _completedDocument = null;
         _ordinaryLinkDocument=null;
@@ -1488,7 +1520,7 @@ internal sealed partial class BrowserTab : UserControl
         _home.Visible = false;
         TitleChanged?.Invoke("Caricamento…");
         if (!IsPublicAuditTab) _status.Text="Caricamento pagina HTTPS…";
-        if (allowRedirectOffer) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
+        if (allowRedirectOffer&&!_ordinaryBrowsing) _redirectNavigation.BeginExplicit(uri!.AbsoluteUri);
         if (IsPublicAuditTab) _publicNavigationSent=true;
         _view.CoreWebView2.Navigate(uri!.AbsoluteUri);
     }

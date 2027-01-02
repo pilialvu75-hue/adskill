@@ -4,8 +4,77 @@ from pathlib import Path
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
+    # Separate compatibility-lane qualification. All fixed synthetic paths,
+    # receipt fields and cookie booleans; never log auth or form values.
+    def ordinary_send(self, body, marker, cookie=None):
+        print("ORDINARY_LANE_WIRE " + marker, flush=True)
+        data = body.encode("utf-8")
+        self.send_response(200)
+        if cookie:
+            self.send_header("Set-Cookie", cookie + "=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def ordinary_redirect(self, target, marker, code=302):
+        print("ORDINARY_LANE_WIRE " + marker, flush=True)
+        self.send_response(code)
+        self.send_header("Location", target)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def ordinary_cookies(self, marker):
+        values = self.headers.get("Cookie", "").split("; ")
+        print("ORDINARY_LANE_COOKIE " + marker + " protected=" +
+              str(int("ordinary_protected=1" in values)) + " normal=" +
+              str(int("ordinary_normal=1" in values)), flush=True)
+
+    def do_POST(self):
+        if self.headers.get("Host", "") == "example.org" and self.path == "/ordinary-verify":
+            length = self.headers.get("Content-Length", "")
+            if length.isdigit() and int(length) <= 64 and self.rfile.read(int(length)) == b"fixture=consent":
+                self.ordinary_redirect("https://www.mozilla.org/ordinary-callback?state=synthetic", "verify POST", 303)
+                return
+        print("ORDINARY_LANE_UNEXPECTED", flush=True)
+        self.send_error(404)
+
+    def ordinary_get(self, host):
+        if host == "example.net" and self.path == "/ordinary-protected-seed":
+            self.ordinary_send("<title>Protected synthetic seed</title><p>Protected seed</p>", "protected seed", "ordinary_protected")
+        elif host == "example.net" and self.path == "/ordinary-start":
+            self.ordinary_cookies("start")
+            self.ordinary_redirect("https://example.org/ordinary-login?state=synthetic", "start GET")
+        elif host == "example.org" and self.path == "/ordinary-login?state=synthetic":
+            self.ordinary_send('<title>Fixture login</title><form method="POST" action="/ordinary-verify"><button name="fixture" value="consent">Fixture normal sign-in</button></form>', "login GET")
+        elif host == "www.mozilla.org" and self.path == "/ordinary-callback?state=synthetic":
+            self.ordinary_redirect("https://example.net/ordinary-home", "callback GET")
+        elif host == "example.net" and self.path == "/ordinary-home":
+            self.ordinary_send('<title>Fixture ordinary home</title><p>Fixture ordinary loaded</p><iframe title="Legitimate fixture" src="https://example.org/ordinary-frame"></iframe><a href="https://example.org/ordinary-link">Fixture ordinary cross link</a><script>window.open("https://example.org/ordinary-popup","_blank");</script>', "home GET", "ordinary_normal")
+        elif host == "example.org" and self.path == "/ordinary-frame":
+            self.ordinary_send("<p>Fixture legitimate frame</p>", "frame GET")
+        elif host == "example.org" and self.path == "/ordinary-link":
+            self.ordinary_send('<title>Fixture ordinary link</title><a href="https://127.0.0.1/ordinary-denied">Fixture unsafe private link</a>', "link GET")
+        elif host == "example.net" and self.path == "/ordinary-check":
+            self.ordinary_cookies("check")
+            self.ordinary_send("<title>Fixture ordinary check</title><p>Ordinary profile checked</p>", "check GET")
+        elif host == "example.net" and self.path == "/ordinary-js-start":
+            self.ordinary_send('<title>Fixture script route</title><script>location.replace("https://example.org/ordinary-js-end");</script>', "js start GET")
+        elif host == "example.org" and self.path == "/ordinary-js-end":
+            self.ordinary_send("<title>Fixture script end</title><p>Fixture script navigation</p>", "js end GET")
+        elif host == "example.net" and self.path == "/ordinary-protected-check":
+            self.ordinary_cookies("protected")
+            self.ordinary_send("<title>Protected synthetic check</title><p>Protected profile checked</p>", "protected check")
+        else:
+            print("ORDINARY_LANE_UNEXPECTED", flush=True)
+            self.send_error(404)
+
     def do_GET(self):
         host = self.headers.get("Host", "")
+        if self.path.startswith("/ordinary-"):
+            self.ordinary_get(host)
+            return
         if self.path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()

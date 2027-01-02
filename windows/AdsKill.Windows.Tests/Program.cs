@@ -339,6 +339,19 @@ try {
 }
 finally { Directory.Delete(rollback, true); }
 
+Verify(OrdinaryBrowserAddress.TryAddress("https://identity.example.net/login?state=synthetic#return",out var ordinaryAuth)&&
+    OrdinaryBrowserAddress.Denial(ordinaryAuth!.AbsoluteUri) is null&&OrdinaryBrowserAddress.TrySubmit("reader.example.net/#chapter",out var ordinaryFragment)&&
+    ordinaryFragment!.Fragment=="#chapter"&&OrdinaryBrowserAddress.FrameAllowed("about:blank"),
+    "Ordinary lane permits public HTTPS cross-origin callback, fragment and blank frame");
+foreach(var denied in new[]{"http://example.net/","https://127.0.0.1/","https://[::1]/","https://foo.local/","https://foo.internal/",
+    "https://foo.home.arpa/","https://foo.onion/","https://foo.example/","https://user@example.net/","https://example.net:444/",
+    "file:///C:/Windows/","mailto:qa@example.invalid","data:text/html,test","https://accounts.google.com/login?state=synthetic"}) {
+    Verify(OrdinaryBrowserAddress.Denial(denied) is not null&&!OrdinaryBrowserAddress.FrameAllowed(denied),"Ordinary lane retains unsafe URI and Google embedded OAuth refusal");
+}
+Verify(OrdinaryBrowserAddress.Denial("https://example.org/public?state=synthetic")==null&&
+    BrowserAddress.NavigationDenial("https://example.org/public?state=synthetic","https://example.net",true)!=null&&
+    SavedSites.Page("https://example.org/public?state=synthetic")==null,
+    "Compatibility URI permission does not broaden protected origin or bookmark authority");
 Verify(BrowserAddress.TryAddress("https://example.com/watch?v=fixture", out var video)
     && BrowserAddress.Origin(video!) == "https://example.com", "HTTPS video address and exact origin");
 Verify(!BrowserAddress.TryAddress("HTTP://example.com/", out _), "deny non-TLS");

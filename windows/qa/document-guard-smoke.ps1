@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference='Stop'
+﻿param([switch]$OrdinaryOnly)
+$ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Only run in disposable hosted Actions' }
 $chunk = [guid]::NewGuid().ToString('N').Substring(0,8)
 $user = 'AKWinQA' + $chunk
@@ -39,7 +40,9 @@ try {
     Copy-Item windows/qa/document-guard-driver.ps1 $root
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\document-guard-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
+    $driverArgs=@('-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\document-guard-driver.ps1",'-Root',$root)
+    if($OrdinaryOnly){$driverArgs+='-OrdinaryOnly'}
+    $child = Start-Process $pwsh -ArgumentList $driverArgs -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
     $finished = $child.WaitForExit(235000)
     $lines = Get-Content "$root\result.txt"
     $lines | Write-Host
@@ -48,6 +51,32 @@ try {
     if (!$finished) { throw 'Standard account driver did not finish in time' }
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
 
+    if($OrdinaryOnly) {
+        $markers=@('ORDINARY_LANE_UI_SEPARATE_ENTRY','ORDINARY_LANE_UI_AUTH_SHAPED_FRAME_PASS',
+            'ORDINARY_LANE_UI_LINK_HISTORY_PRIVATE_DENIED','ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS','ORDINARY_LANE_UI_PROTECTED_RESTORED')
+        $actual=@($lines|Where-Object {$_ -clike 'ORDINARY_LANE_UI_*'})
+        if([string]::Join("`n",$actual) -cne [string]::Join("`n",$markers) -or
+            $lines -cnotcontains 'NON_ELEVATED_SYNTHETIC_ENTRY' -or $lines -cnotcontains 'PROFILE_READY_NO_TRUST_CHANGES'){
+            throw 'Missing exact compatibility lane UI markers'
+        }
+        foreach($wire in @('protected seed','start GET','login GET','verify POST','callback GET','check GET','js start GET','js end GET','protected check')){
+            if(@($hits | Where-Object {$_ -ceq "ORDINARY_LANE_WIRE $wire"}).Count -ne 1){throw 'Compatibility lane required wire count'}
+        }
+        foreach($wire in @('home GET','frame GET','link GET')){
+            if(@($hits|Where-Object {$_ -ceq "ORDINARY_LANE_WIRE $wire"}).Count -notin @(1,2)){throw 'Compatibility lane history wire count'}
+        }
+        foreach($cookie in @('start protected=0 normal=0','check protected=0 normal=1','protected protected=1 normal=0')){
+            if(@($hits|Where-Object {$_ -ceq "ORDINARY_LANE_COOKIE $cookie"}).Count -ne 1){throw 'Compatibility lane cookie isolation'}
+        }
+        if($hits -ccontains 'ORDINARY_LANE_UNEXPECTED' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or
+            @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_COOKIE *'}).Count -ne 3 -or
+            @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_WIRE *'}).Count -notin @(12,13,14,15)){
+            throw 'Compatibility lane unexpected transport'
+        }
+        Write-Host 'PASS: actual compatibility UI cross-domain POST/redirect/link/history/script and legitimate frame; popup/private destination absent, isolated cookies and protected Nexus window unchanged.'
+        return
+    }
+    if(@($hits|Where-Object {$_ -clike 'ORDINARY_LANE_*'}).Count -ne 0){throw 'Compatibility fixture leaked into protected gate'}
     if ($lines -cnotcontains 'NON_ELEVATED_SYNTHETIC_ENTRY' -or
         $lines -cnotcontains 'FAVORITE_STAR_ELIGIBLE_DOCUMENT_ONLY_NO_DUPLICATE_OR_TAB_LEAK' -or
         $lines -cnotcontains 'ENTER_SEARCH_RESULT_AND_BACK' -or

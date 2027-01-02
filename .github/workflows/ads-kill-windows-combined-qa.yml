@@ -29,7 +29,7 @@ jobs:
       - name: Build normal package with no test observer or test switches
         shell: pwsh
         run: |
-          $code = Get-Content windows/AdsKill.Windows/BrowserForm.cs,windows/AdsKill.Windows/Program.cs -Raw
+          $code = Get-Content windows/AdsKill.Windows/BrowserForm.cs,windows/AdsKill.Windows/BrowserTab.Ordinary.cs,windows/AdsKill.Windows/Program.cs -Raw
           if (($code -join "") -match '(ADSKILL_UI_SMOKE|--qa-browser|browser-qa\.example\.test|test fixture|--host-resolver-rules)') { throw 'QA code in normal app' }
           dotnet publish windows/AdsKill.Windows/AdsKill.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false --output qa-dist
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -59,6 +59,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: ./windows/qa/document-guard-smoke.ps1
+
+      - name: Verify the separate ordinary compatibility lane through the real packaged UI
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./windows/qa/document-guard-smoke.ps1 -OrdinaryOnly
 
       - name: Build isolated Nexus inventory QA candidate and verify offline receipts
         shell: pwsh
