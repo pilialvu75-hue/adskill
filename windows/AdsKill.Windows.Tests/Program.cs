@@ -149,7 +149,9 @@ Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta32+next") == "0.2.3 beta 3
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta33+next") == "0.2.3 beta 33",
     "installed beta33 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta34+next") == "0.2.3 beta 34",
-    "candidate beta34 visible version matches assembly");
+    "installed beta34 visible version matches assembly");
+Verify(GithubReleaseUpdater.DisplayVersion("0.2.3-beta35+next") == "0.2.3 beta 35",
+    "candidate beta35 visible version matches assembly");
 Verify(GithubReleaseUpdater.DisplayVersion("0.2.3") == "0.2.3",
     "stable product label does not claim a beta");
 Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
@@ -158,7 +160,9 @@ Verify(GithubReleaseUpdater.DisplayVersion(null) == "versione non disponibile"
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1-beta2", "adskill-windows-v0.2.1-beta1"), "detect next beta");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.1", "adskill-windows-v0.2.1-beta1"), "detect stable");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.2-beta1", "adskill-windows-v0.2.1-beta1"), "legacy accepts new build");
-Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta34"), "ignore current beta34");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta35"), "ignore current beta35");
+Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta34"), "never downgrade to beta34");
+Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta35", "adskill-windows-v0.2.3-beta34"), "installed beta34 discovers candidate beta35");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta33"), "never downgrade to beta33");
 Verify(GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta34", "adskill-windows-v0.2.3-beta33"), "installed beta33 discovers candidate beta34");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.3-beta32"), "never downgrade to beta32");
@@ -227,17 +231,17 @@ Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.1.0"), "ignore obsolete
 Verify(!GithubReleaseUpdater.IsNewer("invalid-v99.0.0"), "reject alien tag");
 Verify(!GithubReleaseUpdater.IsNewer("adskill-windows-v0.2.0-beta0"), "reject invalid beta");
 Verify(GithubReleaseUpdater.GetSetupReleasePage()?.AbsoluteUri ==
-    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta34",
-    "Setup opens the official release for the installed version even without an update");
-Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta35")?.AbsoluteUri ==
     "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta35",
+    "Setup opens the official release for the installed version even without an update");
+Verify(GithubReleaseUpdater.GetSetupReleasePage("adskill-windows-v0.2.3-beta36")?.AbsoluteUri ==
+    "https://github.com/pilialvu75-hue/adskill/releases/tag/adskill-windows-v0.2.3-beta36",
     "Setup uses the official release page for a detected update");
 foreach (var invalidSetupTag in new[] { "https://example.net", "adskill-windows-v0.2.3-beta6/../x",
     "adskill-windows-v0.2.3-beta4\n", "adskill-windows-v0.2.3-beta6?x=y", "adskill-windows-v0.2.3-beta0" })
     Verify(GithubReleaseUpdater.GetSetupReleasePage(invalidSetupTag) is null, "reject malformed Setup tag");
 
-const string setupTag = "adskill-windows-v0.2.3-beta35";
-const string setupFilename = "AdsKill-Windows-v0.2.3-beta35-win-x64-Setup.exe";
+const string setupTag = "adskill-windows-v0.2.3-beta36";
+const string setupFilename = "AdsKill-Windows-v0.2.3-beta36-win-x64-Setup.exe";
 const string setupUrl = "https://github.com/pilialvu75-hue/adskill/releases/download/" + setupTag + "/" + setupFilename;
 byte[] setupBytes = [10, 20, 30, 40];
 string setupDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setupBytes)).ToLowerInvariant();
