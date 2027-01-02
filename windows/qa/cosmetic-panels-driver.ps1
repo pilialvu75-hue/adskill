@@ -754,6 +754,79 @@ Add-Type -TypeDefinition $native
     Proof 'COSMETIC_proof_984_VISIBLE' ($visibleBefore+1)
     if((Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Creative memory not forgotten'}
     Mark 'COSMETIC_NATIVE_CREATIVE_ONLY_SCOPE_UNDO'
+
+    # The retained shell's unusual geometry is not the selected card. A
+    # fixed residual is still rolled back before any rule may be remembered.
+    Open-Page '/manga/overflowreader/chapter-997/'
+    Proof 'COSMETIC_proof_997_VISIBLE'
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,6)){throw 'Overflow residual confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'overflow residual closed'
+    Feedback 'Il contenitore resta di ostacolo: nessuna modifica mantenuta.'
+    if((Proof-Count 'COSMETIC_proof_997_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_997_INVALID') -ne 0 -or (Get-Item $manualStore).Length -ne 0){throw 'Overflow residual hidden or remembered'}
+
+    Open-Page '/manga/overflowreader/chapter-995/'
+    Proof 'COSMETIC_proof_995_VISIBLE'
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,6)){throw 'Narrow retained shell confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'narrow shell confirm closed'
+    Feedback 'Creatività nascosta e ricordata; ripristino automatico se cambia la struttura.'
+    Proof 'COSMETIC_proof_995_HIDDEN'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/overflowreader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    $expected='https://manhuaplus.com|'+$digest+'|adskeeper-shadow-creative|DIV|868490'
+    $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'exact overflow scope'
+    if((Get-Item $store).Length -ne 0){throw 'Overflow touched strict store'}
+
+    foreach($page in @(998,999,1000)){
+        Open-Page ('/manga/overflowreader/chapter-'+$page+'/')
+        Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
+        Start-Sleep -Milliseconds 5500
+        if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw 'Overflow negative changed'}
+        if($page -eq 998){
+            $ad=Pick-Point 'Synthetic creative advertisement'
+            Pick-Manual $ad
+            $diag=Window 'ADS Kill – Diagnosi facoltativa'
+            if(![SavedSitesSmoke]::DefaultsNo($diag) -or ![SavedSitesSmoke]::Choose($diag,7)){throw 'Nonadjacent close was accepted'}
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'close refusal dialog closed'
+            Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+        }
+        if($page -eq 999){
+            Invoke-Ui $browser 'ADS Kill'
+            $prompt=Window 'ADS Kill – Selezione manuale'
+            if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Partial card diagnostic failed'}
+            $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+            if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Partial card diagnostic opt-in failed'}
+            $diag=Window 'ADS Kill – Diagnosi locale'
+            if(![SavedSitesSmoke]::ContainsCaption($diag,'creative=card_geometry')){throw 'Missing finite card geometry refusal'}
+            foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices')){
+                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in card diagnostic'}
+            }
+            if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact card diagnostic'}
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'card diagnostic dismissed'
+        }
+        if((Get-Content $manualStore -Raw).Trim() -cne $expected -or (Get-Item $store).Length -ne 0){throw 'Overflow refusal changed memory'}
+    }
+
+    Open-Page '/manga/overflowreader/chapter-996/'
+    Feedback 'Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.'
+    Proof 'COSMETIC_proof_996_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Overflow cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/manga/overflowreader/chapter-996/'
+    Feedback 'Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.'
+    Proof 'COSMETIC_proof_996_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_996_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_996_VISIBLE' ($visibleBefore+1)
+    if((Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Overflow memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_CREATIVE_RETAINED_SHELL_BOUNDARY_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

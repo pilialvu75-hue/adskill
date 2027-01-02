@@ -432,9 +432,31 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   };
   const creativeGeometry=proof=>{
     const rect=boundedRect(proof.target,100,35),outer=boundedRect(proof.outer,100,35),close=boundedRect(proof.close,8,8);
-    if(!outer||!rect||!insideBox(outer,rect)||outer.width*outer.height>innerWidth*innerHeight*.4)return 'outer_geometry';
-    if(!close||close.width>100||close.height>100||close.left<outer.left||close.right>outer.right||
-       close.bottom>outer.bottom||close.top<outer.top-40)return 'close_geometry';
+    // The target card stays fully visible and bounded. Unlike whole-wrapper
+    // routes, the fixed outer shell is retained, not an authority to hide.
+    if(!rect||rect.width*rect.height>innerWidth*innerHeight*.4)return 'card_geometry';
+    if(!close||close.width>100||close.height>100)return 'close_geometry';
+    const normalOuter=outer&&insideBox(outer,rect)&&outer.width*outer.height<=innerWidth*innerHeight*.4;
+    if(normalOuter){
+      // Preserve the previously qualified close geometry.
+      if(close.left<outer.left||close.right>outer.right||close.bottom>outer.bottom||close.top<outer.top-40)return 'close_geometry';
+    }else{
+      // A retained shell may overflow, be wider than the viewport, or have
+      // no layout size. Do not select or mutate it. The exact same positive
+      // card topology, rendered anchors, protected controls and real hit
+      // remain required, and creativePost still rolls back on ANY residual
+      // ancestor obstruction. Reject unbounded/invalid shell geometry.
+      const raw=proof.outer.getBoundingClientRect();
+      if(!['left','right','top','bottom','width','height'].every(k=>Number.isFinite(raw[k]))||
+         raw.width<0||raw.height<0||raw.width>innerWidth*4||raw.height>innerHeight*4||
+         Math.abs(raw.left)>innerWidth*4||Math.abs(raw.right)>innerWidth*4||
+         Math.abs(raw.top)>innerHeight*4||Math.abs(raw.bottom)>innerHeight*4)return 'outer_geometry';
+      // Independently visible, actual hit on the exact retained publisher X,
+      // adjacent to the card's upper right, never inferred from outer bounds.
+      const hit=document.elementFromPoint(close.left+close.width/2,close.top+close.height/2);
+      if(Math.abs(close.right-rect.right)>32||close.bottom<rect.top-40||
+         close.bottom>rect.top+32||close.top<rect.top-72||!hit||!proof.close.contains(hit))return 'close_geometry';
+    }
     if(!independentControls(proof,rect,close))return 'protected';
     let count=0,large=false;
     for(const a of proof.creative){
