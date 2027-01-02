@@ -322,8 +322,22 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until { [SavedSitesSmoke]::AddressLayout($edit,$clear,$star,$plus) } 'compact address chrome remains in bounds'
     if (![SavedSitesSmoke]::SetText($edit,'https://example.net/read/1')) { throw 'Cannot enter synthetic address' }
     if ([SavedSitesSmoke]::Enabled($star)) { throw 'Typed but unvisited URL became favorite eligible' }
-    Invoke-Ui $browser '×'
-    $null=Wait-Until { [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star) } 'in-field clear empties draft without favoriting it'
+    # The tab X and address X intentionally share the familiar glyph. A caption
+    # lookup could close the tab and then mistake its disposed edit for empty.
+    $stripBeforeClear=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native strip before address clear'
+    $tabsBeforeClear=[SavedSitesSmoke]::TabCount($stripBeforeClear)
+    $legacyClear=[SavedSitesSmoke]::Child($browser,'BUTTON','×')
+    if($legacyClear -ne [IntPtr]::Zero){
+        $legacyName=[Windows.Automation.AutomationElement]::FromHandle($legacyClear).Current.Name
+        Mark ('NATIVE_ADDRESS_X_OLD_CAPTION_TARGET '+$legacyName+' sameAddress='+($legacyClear -eq $clear))
+    }
+    if(![SavedSitesSmoke]::Enabled($clear) -or ![SavedSitesSmoke]::Click($clear)){throw 'Exact accessible address clear dispatch failed'}
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $edit -and
+        [SavedSitesSmoke]::TabCount($stripBeforeClear) -eq $tabsBeforeClear -and
+        [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star)
+    } 'in-field clear empties same native draft without closing tab or favoriting it'
+    Mark 'NATIVE_ADDRESS_X_EXACT_SAME_TAB'
     Mark 'NATIVE_COMPACT_ADDRESS_CHROME'
     function Open-Appearance {
         $menu = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','⋮') } 'compact main menu'
@@ -416,7 +430,7 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [SavedSitesSmoke]::ListCount($member) -eq 2 } 'two selected opaque tab serials'
     if ([SavedSitesSmoke]::ListIndex($member) -ne -1) { throw 'Participant selection must default empty' }
     if ([SavedSitesSmoke]::ListText($member,0) -cne 'Scheda 1' -or
-        [SavedSitesSmoke]::ListText($member,1) -cne 'Scheda 2') { throw 'Unexpected tab identities' }
+        [SavedSitesSmoke]::ListText($member,1) -cne 'Scheda 2') { throw ('Unexpected tab identities: '+[SavedSitesSmoke]::ListText($member,0)+' | '+[SavedSitesSmoke]::ListText($member,1)) }
     Mark 'NATIVE_NEXUS_TWO_OPAQUE_TABS'
     $null = Pick-List $nexus 'Scheda partecipante' 0
     $null = Pick-Combo $nexus 'Etichetta locale' 1

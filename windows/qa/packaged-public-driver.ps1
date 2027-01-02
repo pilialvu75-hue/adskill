@@ -137,6 +137,16 @@ public static class SavedSitesSmoke {
         },IntPtr.Zero);
         return found;
     }
+    public static int TabCount(IntPtr tabs) {
+        UIntPtr result;
+        if(Number(tabs,0x1304,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero)return -1;
+        return unchecked((int)result.ToUInt64());
+    }
+    public static int TabIndex(IntPtr tabs) {
+        UIntPtr result;
+        if(Number(tabs,0x130B,UIntPtr.Zero,IntPtr.Zero,2,500,out result)==IntPtr.Zero)return -1;
+        return unchecked((int)result.ToUInt64());
+    }
     public static IntPtr Child(IntPtr window, string type, string name) {
         return FindChild(window,type,name,false);
     }
@@ -220,6 +230,35 @@ Add-Type -TypeDefinition $native
         } $name
         if (![SavedSitesSmoke]::Click($button)) { throw "Button dispatch failed: $name" }
     }
+    function Address-Clear([IntPtr]$browser) {
+        return Wait-Until {
+            try {
+                $root=[Windows.Automation.AutomationElement]::FromHandle($browser)
+                $condition=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::NameProperty,'Cancella indirizzo')
+                $matches=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object{!$_.Current.IsOffscreen -and $_.Current.NativeWindowHandle})
+                if($matches.Count -eq 1){[IntPtr]$matches[0].Current.NativeWindowHandle}
+            }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+        } 'exact native address clear (not tab X)'
+    }
+    function Active-Tab-Close([IntPtr]$browser) {
+        return Wait-Until {
+            try{
+                $strip=[SavedSitesSmoke]::Child($browser,'SysTabControl32','')
+                if(!$strip){return $false}
+                $index=[SavedSitesSmoke]::TabIndex($strip)+1
+                if($index -lt 1){return $false}
+                $root=[Windows.Automation.AutomationElement]::FromHandle($browser)
+                $condition=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+                $prefix='Chiudi scheda '+$index+': '
+                $matches=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object{
+                    !$_.Current.IsOffscreen -and $_.Current.Name.StartsWith($prefix,[StringComparison]::Ordinal) -and $_.Current.NativeWindowHandle
+                })
+                if($matches.Count -eq 1){[IntPtr]$matches[0].Current.NativeWindowHandle}
+            }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+        } 'exact native active tab X'
+    }
     function Set-Url([IntPtr]$window,[string]$url) {
         $input = Wait-Until { [SavedSitesSmoke]::Child($window,'EDIT','') } 'address box'
         if (![SavedSitesSmoke]::SetText($input,$url)) { throw 'Synthetic address was not entered' }
@@ -278,14 +317,23 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [SavedSitesSmoke]::Text($address) -ceq 'x' } 'typing replaced the entire selected address'
     Mark 'CTRL_L_FOCUSED_AND_SELECTED_ADDRESS'
     Set-Url $browser $target
-    Invoke-Ui $browser '×'
+    $beforeClearEdit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    $beforeClearStrip=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native strip before address clear'
+    $beforeClearCount=[SavedSitesSmoke]::TabCount($beforeClearStrip)
+    $beforeClear=Address-Clear $browser
+    $legacyClear=[SavedSitesSmoke]::Child($browser,'BUTTON','×')
+    if($legacyClear -ne [IntPtr]::Zero){
+        $legacyName=[Windows.Automation.AutomationElement]::FromHandle($legacyClear).Current.Name
+        Mark ('NATIVE_ADDRESS_X_OLD_CAPTION_TARGET '+$legacyName+' sameAddress='+($legacyClear -eq $beforeClear))
+    }
+    if(![SavedSitesSmoke]::Enabled($beforeClear) -or ![SavedSitesSmoke]::Click($beforeClear)){throw 'Exact address clear dispatch failed'}
     $null = Wait-Until {
         $edit = [SavedSitesSmoke]::Child($browser,'EDIT','')
-        $clear = [SavedSitesSmoke]::Child($browser,'BUTTON','×')
-        $edit -ne [IntPtr]::Zero -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
-            $clear -ne [IntPtr]::Zero -and ![SavedSitesSmoke]::Enabled($clear) -and
+        $clear = Address-Clear $browser
+        $edit -eq $beforeClearEdit -and [SavedSitesSmoke]::TabCount($beforeClearStrip) -eq $beforeClearCount -and [SavedSitesSmoke]::Text($edit) -ceq '' -and
+            $clear -eq $beforeClear -and ![SavedSitesSmoke]::Enabled($clear) -and
             [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -eq [IntPtr]::Zero
-    } 'address X cleared the input without navigating'
+    } 'address X cleared the same native input without closing its tab or navigating'
     Mark 'ADDRESS_X_CLEARS_WITHOUT_NAVIGATION'
     Set-Url $browser 'example.com'
     Submit-Address
@@ -365,7 +413,7 @@ Add-Type -TypeDefinition $native
             $bgColor=[Drawing.Color]::FromArgb([int]$dominant.Key)
             $bg=Relative-Luminance $bgColor
             $rgb=('{0},{1},{2}' -f $bgColor.R,$bgColor.G,$bgColor.B)
-            $expectedBg=if($part.StartsWith('address')){@('36,36,36')}elseif($part.StartsWith('clear')){@('36,36,36','58,58,58','70,70,70')}else{@('48,48,48','64,64,64','76,76,76')}
+            $expectedBg=if($part.StartsWith('address')){@('36,36,36')}elseif($part.StartsWith('clear') -or $part.StartsWith('tab-close')){@('36,36,36','58,58,58','70,70,70')}else{@('48,48,48','64,64,64','76,76,76')}
             $foreground=0;$peak=1.0
             foreach($item in $counts.GetEnumerator()){
                 $l=Relative-Luminance ([Drawing.Color]::FromArgb([int]$item.Key))
@@ -403,7 +451,7 @@ Add-Type -TypeDefinition $native
     } 'remove address selection and cursor from pixel samples'
     Start-Sleep -Milliseconds 500
     $address=[SavedSitesSmoke]::Child($browser,'EDIT','')
-    $clear=[SavedSitesSmoke]::Child($browser,'BUTTON','×')
+    $clear=(Address-Clear $browser)
     $star=[SavedSitesSmoke]::Child($browser,'BUTTON','☆')
     $plus=[SavedSitesSmoke]::Child($browser,'BUTTON','+')
     if([SavedSitesSmoke]::Text($address) -cne $target -or ![SavedSitesSmoke]::Foreground($browser)){
@@ -417,6 +465,8 @@ Add-Type -TypeDefinition $native
         (Check-NativePixels $clear 'clear-560' $true $true),
         (Check-NativePixels $star 'star-560' $true $true),
         (Check-NativePixels $plus 'plus-560' $true $true))
+    if(!(Check-NativePixels (Active-Tab-Close $browser) 'tab-close-560' $true $true)){throw 'Actual dark tab X glyph contrast insufficient'}
+    Mark 'NATIVE_DARK_TAB_X_GLYPH_CONTRAST_560'
     if(![SavedSitesSmoke]::Resize($browser,[int]$oldBounds.Width,[int]$oldBounds.Height)){throw 'Cannot restore test browser width'}
     Start-Sleep -Milliseconds 500
     $normalBounds=[SavedSitesSmoke]::WindowPixels($browser)
@@ -713,12 +763,14 @@ Add-Type -TypeDefinition $native
        [SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero){
         throw 'Light contrast test must remain a draft, not a new navigation'
     }
-    Check-NativeChromeGeometry $address ([SavedSitesSmoke]::Child($browser,'BUTTON','×')) ([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) ([SavedSitesSmoke]::Child($browser,'BUTTON','+')) 'light-560'
+    Check-NativeChromeGeometry $address ((Address-Clear $browser)) ([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) ([SavedSitesSmoke]::Child($browser,'BUTTON','+')) 'light-560'
     $light=@(
         (Check-NativePixels $address 'address-560' $false $false),
-        (Check-NativePixels ([SavedSitesSmoke]::Child($browser,'BUTTON','×')) 'clear-560' $true $false),
+        (Check-NativePixels ((Address-Clear $browser)) 'clear-560' $true $false),
         (Check-NativePixels ([SavedSitesSmoke]::Child($browser,'BUTTON','+')) 'plus-560' $true $false))
     if($light.Count -ne 3 -or $light -contains $false){throw 'Actual light chrome text or glyph contrast insufficient'}
+    if(!(Check-NativePixels (Active-Tab-Close $browser) 'tab-close-560' $true $false)){throw 'Actual light tab X glyph contrast insufficient'}
+    Mark 'NATIVE_LIGHT_TAB_X_GLYPH_CONTRAST_560'
     Mark 'NATIVE_LIGHT_DRAFT_ADDRESS_AND_GLYPH_CONTRAST_560'
 } catch {
     Mark ('FAIL line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.GetType().Name + ' ' + $_.Exception.Message)
