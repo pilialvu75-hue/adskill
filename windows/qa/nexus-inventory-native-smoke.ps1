@@ -121,6 +121,13 @@ try {
                 Write-Host $timing[0]
             } else { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
         } catch { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
+        try {
+            $normal=@(python -B windows/qa/nexus-inventory-receipts.py --diagnose-normal "$root/native.err" 2>$null)
+            $grammar='^NEXUS_INDEX_NORMAL_DIAG state=(Observed|Missing|Invalid) leg=(None|Setup|Seed|Echo) reason=(None|OptionsException|ControllerException|ProfileException|ProfileMismatch|SettingsException|EventsException|BasicAuth|ClientCert|NewWindow|Frame|Download|Permission|NavigationStart|NavigationComplete|RequestGuard|RequestException|ResponseGuard|ResponseException|NavigateException|WaitException|WaitTimeout|CloseException) nav=[01] request=[01] response=[01] completed=[01] error=(None|Unknown|Dns|Connect|Timeout|Aborted|Certificate|Redirect|Auth|Other) http=(None|Zero|OK|Other)$'
+            if ($LASTEXITCODE -eq 0 -and $normal.Count -eq 1 -and $normal[0] -cmatch $grammar) {
+                Write-Host $normal[0]
+            } else { Write-Host 'NEXUS_INDEX_NORMAL_DIAG_UNAVAILABLE' }
+        } catch { Write-Host 'NEXUS_INDEX_NORMAL_DIAG_UNAVAILABLE' }
     }
     try {
         if ($cert) {
