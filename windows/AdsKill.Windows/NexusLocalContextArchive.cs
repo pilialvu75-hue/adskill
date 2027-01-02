@@ -430,6 +430,33 @@ internal sealed class NexusLocalContextArchive
         return Path.Combine(target,filename);
     }
 
+    // Explicit, completed discussion transcript only. Reuse the same local
+    // destination guards; no existing file is replaced or opened for execution.
+    internal static string ExportDiscussionTranscript(string ownerSelectedParent,byte[] bytes,bool confirmed,
+        Func<bool> current) {
+        Need(confirmed&&bytes is not null&&bytes.Length is >0 and <=NexusDiscussionCase.MaxTranscriptBytes&&current(),
+            "Discussione non confermata o non più valida.");
+        var parent=Path.GetFullPath(ownerSelectedParent);CheckLocalExport(parent);
+        string target=Path.Combine(parent,"Nexus-discussione-"+Guid.NewGuid().ToString("N"));
+        string incomplete=target+".incomplete";
+        Need(!Directory.Exists(target)&&!File.Exists(target)&&!Directory.Exists(incomplete)&&!File.Exists(incomplete),
+            "Destinazione esistente.");
+        Need(current(),"Discussione non più valida.");
+        Directory.CreateDirectory(incomplete);CheckAncestors(incomplete);
+        const string filename="discussione.json";
+        string path=Path.Combine(incomplete,filename);
+        using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+            Need(current(),"Discussione non più valida.");output.Write(bytes);
+        }
+        CheckAncestors(incomplete);
+        Need(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint),"File esportato non regolare.");
+        using(var check=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Need(ReadExactlyBounded(check,bytes.Length,CancellationToken.None).AsSpan().SequenceEqual(bytes),
+                "Controllo rilettura discussione fallito.");
+        Need(current(),"Discussione non più valida.");CheckAncestors(incomplete);Directory.Move(incomplete,target);
+        return Path.Combine(target,filename);
+    }
+
     internal string Export(string ownerSelectedParent,bool ownerConfirmedPreview,CancellationToken cancel=default) {
         Need(ownerConfirmedPreview,"Anteprima non confermata.");
         var parent=Path.GetFullPath(ownerSelectedParent);CheckLocalExport(parent);

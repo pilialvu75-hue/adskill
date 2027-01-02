@@ -170,6 +170,29 @@ internal sealed class NexusDiscussionCase
         return _prepared=new(_replies.Count+1,step.Phase,step.Recipient,packet,bytes.Length,
             Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant());
     }
+    // A completed case can be saved only by an explicit local owner action.
+    // Reviewer ordinals match packet labels, not account identities. The exact
+    // question/common evidence/replies remain JSON strings, never executable.
+    internal const int MaxTranscriptBytes=98_304;
+    internal byte[]? CompletedTranscript(bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check=null) {
+        if(!Current()||!ownerConfirmed||_replies.Count!=_plan.Length||!CheckAttachments(check))return null;
+        int Reviewer(int recipient)=>Array.FindIndex(_plan,s=>s.Recipient==recipient)+1;
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(new {
+            schema=1,kind="aivexus-nexus-local-discussion-transcript",completed=true,
+            external_delivery_verified=false,external_read_verified=false,reply_identity_verified=false,
+            provider_context_persisted=false,upload_authorized=false,
+            question=_question,evidence_kind=_attachments is not null?"owner_declared_attachment_manifest":
+                _ledger is not null?"partial_selected_local_source":"none",
+            common_evidence=_evidence,
+            reviewers=_plan.Where(s=>s.Phase==Phase.Independent).Select(s=>Reviewer(s.Recipient)),
+            replies=_replies.Select(r=>new {turn=r.Turn,stage=r.Phase.ToString(),reviewer=Reviewer(r.Recipient),
+                packet_sha256=r.PacketSha256,transfer="owner_declared",attachment_availability=
+                    _attachments is not null?"owner_declared_for_turn":"not_applicable",
+                owner_attributed_text=r.OwnerAttributedText})
+        });
+        return bytes.Length<=MaxTranscriptBytes&&Current()?bytes:null;
+    }
+
     internal bool IsCurrent(Packet? packet)=>Current()&&packet is not null&&
         ReferenceEquals(packet,_prepared)&&_localHandoff is null;
     // In attachment mode this one-use check is required immediately before
