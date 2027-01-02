@@ -13,6 +13,17 @@ internal static class InventoryNativeQa
     private const string ClosedArgs="--host-resolver-rules=\"MAP api.github.com 127.0.0.1, MAP * ~NOTFOUND\" --no-proxy-server";
     private enum QaPhase { EnvironmentGuard, IdentityGuard, EnvironmentCreate, NormalControl, Inventory, PrivateRefusal, Revocation }
     private static void NoteFailure(QaPhase phase)=>Console.WriteLine("NEXUS_INDEX_NATIVE_FAILURE_"+phase);
+    // Compiled calls exist only in the explicit causal-lab QA executable.
+    [System.Diagnostics.Conditional("CAUSAL_LAB")]
+    private static void MarkCausal(string stage) {
+        try {
+            var cwd=Environment.CurrentDirectory;
+            if(!Regex.IsMatch(cwd,@"\AC:\\Users\\Public\\Documents\\AdsKillInventoryQA[a-f0-9]{8}\z"))return;
+            var target=Path.Combine(cwd,"causal.phase");
+            if(!File.Exists(target)||(File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0)return;
+            File.WriteAllText(target,stage);
+        } catch { } // Diagnostic-only; no qualification decision depends on it.
+    }
     [STAThread]
     private static int Main()
     {
@@ -33,9 +44,12 @@ internal static class InventoryNativeQa
             try {
                 var folder=Path.Combine(Path.GetTempPath(),"AdsKillInventoryQA-"+Guid.NewGuid().ToString("N"));
                 if(Directory.Exists(folder)) throw new InvalidOperationException();
+                MarkCausal("BeforeEnvironment");
                 var env=await CoreWebView2Environment.CreateAsync(userDataFolder:folder);
+                MarkCausal("EnvironmentReady");
                 phase=QaPhase.NormalControl;
                 if(!await RunNormalPositiveControl(env,form.Handle)){NoteFailure(phase);return;}
+                MarkCausal("Strict");
                 phase=QaPhase.Inventory;
                 if(!VerifyReadExact()||!await VerifyBusyFileLease(env,form.Handle)||!await Run(env,form.Handle,"fixture/inventory",true)){NoteFailure(phase);return;}
                 phase=QaPhase.PrivateRefusal;
@@ -61,7 +75,9 @@ internal static class InventoryNativeQa
         var options=env.CreateCoreWebView2ControllerOptions();
         options.ProfileName="AdsKillNexusQaNormal-"+Guid.NewGuid().ToString("N");
         options.IsInPrivateModeEnabled=false;
+        MarkCausal("BeforeController");
         var controller=await env.CreateCoreWebView2ControllerAsync(parent,options);
+        MarkCausal("ControllerReady");
         try {
             controller.IsVisible=false;
             var core=controller.CoreWebView2;
@@ -87,10 +103,11 @@ internal static class InventoryNativeQa
             core.NavigationStarting+=(_,e)=>{
                 if(failed||nav is not null||e.IsRedirected||e.Uri!=expected){e.Cancel=true;Fail();return;}
                 nav=e.NavigationId;
+                MarkCausal(echo?"EchoNavigation":"SeedNavigation");
             };
             core.NavigationCompleted+=(_,e)=>{
                 if(failed||nav!=e.NavigationId||core.Source!=expected||!e.IsSuccess||e.HttpStatusCode!=200||navigationSeen){Fail();return;}
-                navigationSeen=true;Ready();
+                navigationSeen=true;MarkCausal(echo?"EchoCompleted":"SeedCompleted");Ready();
             };
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested+=(_,e)=>{
@@ -98,7 +115,7 @@ internal static class InventoryNativeQa
                     if(!failed&&e.Request.Uri==expected&&nav is not null&&!requestSeen&&e.Request.Method=="GET"&&
                        e.ResourceContext==CoreWebView2WebResourceContext.Document&&
                        !e.Request.Headers.Contains("Authorization")&&!e.Request.Headers.Contains("Proxy-Authorization")&&
-                       (echo||!e.Request.Headers.Contains("Cookie"))){requestSeen=true;return;}
+                       (echo||!e.Request.Headers.Contains("Cookie"))){requestSeen=true;MarkCausal(echo?"EchoRequest":"SeedRequest");return;}
                     if(e.Request.Uri==expected)Fail();
                 }catch{Fail();}
                 e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
@@ -117,6 +134,7 @@ internal static class InventoryNativeQa
                 echo=kind=="echo";expected=prefix+kind;
                 nav=null;requestSeen=false;responseSeen=false;navigationSeen=false;
                 completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                MarkCausal(echo?"BeforeEcho":"BeforeSeed");
                 core.Navigate(expected);
                 try {if(!await completion.Task.WaitAsync(TimeSpan.FromSeconds(10)))return false;}
                 catch(TimeoutException){Fail();return false;}
