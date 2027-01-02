@@ -26,6 +26,9 @@ class Node {
   hasAttribute(k){return Object.hasOwn(this.attrs,k);}
   matches(selector){
     return selector.split(',').some(s=>{
+      if(s.startsWith('.'))return this.classList.contains(s.slice(1));
+      const substring=s.match(/^\[([a-z-]+)\*="([^"]*)" i\]$/);
+      if(substring)return (this.getAttribute(substring[1])||'').toLowerCase().includes(substring[2].toLowerCase());
       const tag=s.match(/^[a-z]+/i)?.[0];if(tag&&tag.toUpperCase()!==this.tagName)return false;
       for(const [,name,op,value] of s.matchAll(/\[([a-z-]+)(?:(\^?=)"?([^"\]]*)"?)*\]/gi)){
         if(!this.hasAttribute(name))return false;
@@ -480,3 +483,103 @@ for(const [expected,alter] of [
  w.markerNode.shadowRoot=null;assert.equal(f.act('diagnose').rows[0].shadowMetadata,'not_applicable');
 }
 console.log('PASS: finite first-failing shadow metadata diagnostics; private values omitted, no mutation or learning, original refusals preserved.');
+
+// Separate creative-only variant: retain the known AdChoices sibling and X.
+// These synthetic layouts model both auto-shrink and fixed residual obstruction.
+const creativeRule={...rule,kind:'adskeeper-shadow-creative'};
+function creativeShape(f,residual=false){
+ const w=shadowShape(f);
+ w.teaser.attrs.class='mgline type-w';
+ w.header.attrs['data-template-placed']='before';
+ const brand=new Node('DIV',{class:'mg_addad868490 mglogo','data-template-macros':'logo,adchoices',style:'display:none!important;'}, {display:'none'});
+ const logo=new Node('A',{class:'mglogo-link',href:'https://widgets.adskeeper.com/?utm_source=synthetic&utm_medium=synthetic&utm_campaign=synthetic&utm_content=synthetic',target:'_blank',rel:'sponsored nofollow noopener'});
+ const svg=new Node('svg',{class:'mglogo-icon',style:'display:block;max-width:71px;max-height:16px;',xmlns:'http://www.w3.org/2000/svg',width:'71',height:'16',viewBox:'0 0 660.69 147.62'});
+ const g1=new Node('g'),g2=new Node('g');g1.namespaceURI=g2.namespaceURI='http://www.w3.org/2000/svg';
+ const path=new Node('path',{fill:'#7f7e7c',d:'M0 0 L1 1 Z'});
+ w.header.append(brand);brand.append(logo);logo.append(svg);svg.append(g1);g1.append(g2);g2.append(path);
+ const retained=[brand,logo,svg,g1,g2,path];
+ for(const n of retained)n.getClientRects=()=>[];
+ w.card.rect=mockRect(210,230,320,200);w.close.rect=mockRect(510,178,25,25);
+ const hidden=()=>w.card.style.getPropertyValue('display')==='none';
+ for(const n of [w.outer,w.inner,w.markerNode,w.container,w.contents,w.group,w.teaser]){
+   const old=n.getClientRects.bind(n);n.getClientRects=()=>hidden()&&!residual?[]:old();
+ }
+ for(const a of w.anchors){const old=a.getClientRects.bind(a);a.getClientRects=()=>hidden()?[]:old();}
+ const normalHit=f.context.document.elementFromPoint;
+ f.context.document.elementFromPoint=(x,y)=>{
+   if(x>=510&&x<=535&&y>=178&&y<=203)return w.close;
+   if(hidden())return residual?w.markerNode:f.body;
+   return normalHit();
+ };
+ return {...w,brand,logo,svg,g1,g2,path,retained,hidden};
+}
+{
+ const f=manualFixture(),w=creativeShape(f);
+ const diagnostic=f.act('diagnose');assert.equal(diagnostic.rows[0].creativeWrapper,'shape_ok');assert.ok(!/https:\/\/|868490|ab123|logo,adchoices|synthetic/.test(JSON.stringify(diagnostic)));assert.equal(f.context[f.stateKey],undefined);
+ assert.equal(f.act('preview').status,'none');
+ assert.equal(f.act('recall',shadowRule).status,'none');
+ assert.deepEqual(f.act('pick',shadowPoint),{status:'preview',rule:creativeRule});
+ f.act('cancel');assert.equal(w.hidden(),false);
+ assert.equal(f.act('pick',shadowPoint).status,'preview');
+ assert.deepEqual(f.act('hide',creativeRule),{status:'hidden',rule:creativeRule});
+ assert.equal(w.hidden(),true);assert.equal(w.outer.style.getPropertyValue('display'),'');
+ assert.equal(w.brand.attrs.style,'display:none!important;');assert.equal(w.logo.attrs.class,'mglogo-link');
+ assert.equal(w.close.getClientRects().length,1);assert.equal(w.header.style.getPropertyValue('display'),'');
+ f.act('undo');assert.equal(w.hidden(),false);
+ assert.equal(f.act('recall',creativeRule).status,'hidden');
+ // A vendor can expose AdChoices later. Disarm and restore the card,
+ // never override the vendor control's new visibility.
+ w.brand.attrs.style='display:block';w.brand.css.display='block';w.brand.getClientRects=()=>[mockRect(210,200,71,16)];
+ f.context.tick();assert.equal(w.hidden(),false);assert.equal(w.brand.attrs.style,'display:block');
+ assert.equal(w.brand.getClientRects().length,1);
+}
+{
+ const f=manualFixture(),w=creativeShape(f,true);
+ assert.equal(f.act('pick',shadowPoint).status,'preview');
+ assert.equal(f.act('hide',creativeRule).status,'obstructed');
+ assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
+ assert.equal(f.act('recall',creativeRule).status,'obstructed');assert.equal(w.hidden(),false);
+}
+for(const alter of [
+ (f,w)=>{w.logo.attrs.href='https://ordinary.example/?utm_source=x&utm_medium=x&utm_campaign=x&utm_content=x';},
+ (f,w)=>{w.logo.attrs.href+='&utm_source=duplicate';},
+ (f,w)=>{w.svg.attrs.onmouseover='bad';},
+ (f,w)=>{w.path.attrs.fill='url(https://ordinary.example/a)';},
+ (f,w)=>{w.g2.append(new Node('foreignObject'));},
+ (f,w)=>{w.teaser.attrs.class='mgline unrelated';},
+ (f,w)=>{w.card.append(new Node('DIV',{role:'alert'}));},
+ (f,w)=>{const a=new Node('DIV',{'data-template-macros':'logo,adchoices'},{display:'none'});w.anchors[0].append(a);},
+ (f,w)=>{w.anchors[0].append(new Node('DIV',{}, {},mockRect(220,240,40,40)));},
+ (f,w)=>{w.anchors[0].attrs.href='https://ordinary.example/';},
+ (f,w)=>{w.close.rect=mockRect(510,145,25,25);},
+ (f,w)=>{f.body.append(new Node('DIV',{role:'dialog'}, {},mockRect(210,230,120,100)));},
+ (f,w)=>{f.context.pickHit=w.close;},
+ (f,w)=>{w.root.elementFromPoint=null;}
+]){
+ const f=manualFixture(),w=creativeShape(f);alter(f,w);
+ assert.ok(['none','ambiguous'].includes(f.act('pick',shadowPoint).status));
+ assert.ok(['none','ambiguous'].includes(f.act('recall',creativeRule).status));
+ assert.equal(w.hidden(),false);
+}
+{
+ const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('pick',shadowPoint).status,'preview');
+ w.card.rect=mockRect(211,240,320,200);assert.equal(f.act('hide',creativeRule).status,'changed');assert.equal(w.hidden(),false);
+}
+{
+ const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('pick',shadowPoint).status,'preview');
+ const prev=f.context.document.elementFromPoint;f.context.document.elementFromPoint=(x,y)=>w.hidden()?w.markerNode:prev(x,y);
+ assert.equal(f.act('hide',creativeRule).status,'obstructed');assert.equal(w.hidden(),false);
+}
+{
+ const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('recall',creativeRule).status,'hidden');
+ f.body.append(new Node('DIV',{role:'dialog'}, {},mockRect(210,230,120,100)));f.context.tick();assert.equal(w.hidden(),false);
+}
+for(const fail of [
+ (f,w)=>{f.context.document.querySelectorAll=()=>{throw Error('query failed');};},
+ (f,w)=>{w.markerNode.getAttribute=()=>{throw Error('proof failed');};},
+ (f,w)=>{f.context.document.elementFromPoint=()=>{throw Error('post failed');};}
+]){
+ const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('recall',creativeRule).status,'hidden');
+ fail(f,w);f.context.tick();assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
+}
+console.log('PASS: creative-only type-w positive/Undo/recall, AdChoices remains and visibility change restores, residual interception rolls back, exact retained/geometry/protected/foreign/unsafe SVG refusals.');

@@ -211,6 +211,7 @@ internal sealed partial class BrowserTab
             bool manual=BrowserCosmeticPanels.IsManualKind(rule.Kind);
             if(!CurrentCosmetic(d)||manual&&BrowserCosmeticPanels.ManualScope(d.Page) is null)return;
             var choice=MessageBox.Show(FindForm(),
+                rule.Kind=="adskeeper-shadow-creative"?"È evidenziata solo la creatività pubblicitaria. AdChoices e il pulsante X resteranno intatti.\nSì: nascondi e ricorda solo per questa serie, se non ostruisce più la pagina.\nNo: prova solo qui.\nAnnulla: non modificare nulla.":
                 manual?"Il riquadro pubblicitario selezionato è evidenziato.\nSì: nascondi e ricorda solo per questa serie.\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.":
                 "Il riquadro pubblicitario riconosciuto è evidenziato.\nSì: nascondi e ricorda su questo sito (anche nei prossimi capitoli).\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.",
                 "ADS Kill – Conferma pubblicità",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
@@ -222,13 +223,16 @@ internal sealed partial class BrowserTab
             var hidden=await CosmeticCommand(d,"hide",rule);
             if(!CurrentCosmetic(d))return;
             if(hidden?.Status!="hidden" || hidden.Rule!=rule) {
-                _cosmeticFeedback.Text="Il riquadro è cambiato: nessuno nascosto.";
+                _cosmeticFeedback.Text=hidden?.Status=="obstructed"?"Il contenitore resta di ostacolo: nessuna modifica mantenuta.":"Il riquadro è cambiato: nessuno nascosto.";
                 return;
             }
             _cosmeticHidden=true;_cosmeticActiveRule=rule;
             bool remember=false;
             if(choice==DialogResult.Yes) try {remember=manual?ManualCosmeticStore().Set(d.Page,rule):CosmeticStore().Set(d.Origin,rule);} catch {}
-            _cosmeticFeedback.Text=remember?"Pubblicità nascosta e ricordata.":
+            _cosmeticFeedback.Text=rule.Kind=="adskeeper-shadow-creative"?
+                (remember?"Creatività nascosta e ricordata; ripristino automatico se cambia la struttura.":
+                  choice==DialogResult.Yes?"Creatività nascosta; memoria non salvata. Ripristino automatico se cambia la struttura.":"Creatività nascosta in questa pagina; ripristino automatico se cambia la struttura."):
+                remember?"Pubblicità nascosta e ricordata.":
                 choice==DialogResult.Yes?"Pubblicità nascosta; memoria non salvata.":"Pubblicità nascosta in questa pagina.";
     }
 
@@ -273,9 +277,10 @@ internal sealed partial class BrowserTab
             if(!CurrentCosmetic(d))return;
             if(result?.Status=="hidden" && result.Rule==rule) {
                 _cosmeticHidden=true;_cosmeticActiveRule=rule;
-                _cosmeticFeedback.Text="Pubblicità ricordata e nascosta.";
+                _cosmeticFeedback.Text=rule.Kind=="adskeeper-shadow-creative"?"Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.":"Pubblicità ricordata e nascosta.";
                 RefreshCosmeticControls();return;
             }
+            if(result?.Status=="obstructed"){_cosmeticFeedback.Text="Il contenitore resta di ostacolo: nessuna modifica mantenuta.";return;}
             if(result?.Status!="none")return;
         }
     }

@@ -1511,14 +1511,53 @@ Add-Type -TypeDefinition $native
         Assert-PlanNoTransfer $before $sentinel
         Invoke-Ui $a 'Leggi questo file (max 8 KiB)'
         $title='Anteprima file → '+$batchRecipient
-        $pv=Wait-Until {
-            $snap=[SavedSitesSmoke]::WindowSnapshot($p.Id,'Anteprima file')
-            if ($snap) {
-                if ($snap.Title -cne $title) {throw 'Unexpected planned file preview title'}
-                return $snap.Handle
+        try {
+            $pv=Wait-Until {
+                $snap=[SavedSitesSmoke]::WindowSnapshot($p.Id,'Anteprima file')
+                if ($snap) {
+                    if ($snap.Title -cne $title) {throw 'Unexpected planned file preview title'}
+                    return $snap.Handle
+                }
+                return $false
+            } 'exact planned file capture preview'
+        } catch {
+            if ($_.Exception.Message -ceq 'Fixture did not reach: exact planned file capture preview') {
+                try {
+                    # Only finite allowlisted dispositions; do not emit label contents.
+                    $category='unavailable'
+                    try {
+                        $statusNode=Find-NexusControl $a 'Esito lettura file pubblico'
+                        if ($statusNode) {
+                            $statusHandle=[IntPtr]$statusNode.Current.NativeWindowHandle
+                            if ($statusHandle -ne [IntPtr]::Zero) {
+                                $category='other'
+                                $readStatus=[SavedSitesSmoke]::Text($statusHandle)
+                                foreach($stage in @('ResponseUnavailable','ResponseMetadata','ResponseSize','ResponseEncoding','Stale','LeaseBusy','Timeout','ReadError','PayloadRejected')) {
+                                    if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$stage)) {$category=$stage}
+                                }
+                                foreach($cause in @('SourceAuthority','PendingAuthority','HiddenOrDisposed','AuthenticationBlocked','ResponseIdentity','ResponseMethod','ResponseStatus','ResponseEvent','NavigationRejected','RequestRejected','CompletionIdentity','NavigationNotSent','CaptureCancelled','ReadAuthority','EventAuthority','PublishIdentity')) {
+                                    if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_Stale_'+$cause)) {$category='Stale_'+$cause}
+                                }
+                                foreach($errorStage in @('ResponseOpenError','ResponseReadError','ResponseReadContinuationError','ResponseEofError','ResponseReadWorkerError','ResponseDisposeError','ReadError','ResponseSize')) {
+                                    foreach($kind in @('Closed','WrongThread','AccessDenied','NoData','ComFail','ComOther','Io','Disposed','InvalidComObject','InvalidOperation','Unsupported','NotImplemented','InvalidArgument','InvalidCast','Unauthorized','Cancelled','External','NullReference','DecoderFallback','InvalidDeclaredLength','InvalidReadCount','ShortBody','ExcessBody','Other')) {
+                                        $finite=$errorStage+'_'+$kind
+                                        if ($readStatus -ceq ('Lettura non disponibile. Nessun dato copiato. NEXUS_READ_'+$finite)) {$category=$finite}
+                                    }
+                                }
+                            }
+                        }
+                    } catch {$category='unavailable'}
+                    $auditVisible=[SavedSitesSmoke]::Window($p.Id,'Audit file GitHub · un solo destinatario') -eq $a
+                    $previewVisible=$null -ne [SavedSitesSmoke]::WindowSnapshot($p.Id,'Anteprima file')
+                    $readEnabled=[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($a,'BUTTON','Leggi questo file (max 8 KiB)'))
+                    $edit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+                    $documentExact=[SavedSitesSmoke]::Text($edit) -ceq ('https://api.github.com/repos/fixture/public-repo/contents/'+$path+'?ref='+$fileCommit)
+                    $https=[SavedSitesSmoke]::Child($browser,'STATIC','Pagina HTTPS') -ne [IntPtr]::Zero
+                    Mark ('NEXUS_PLAN_CAPTURE_TIMEOUT category='+$category+' audit='+[int]$auditVisible+' preview='+[int]$previewVisible+' readEnabled='+[int]$readEnabled+' documentExact='+[int]$documentExact+' https='+[int]$https)
+                } catch {Mark 'NEXUS_PLAN_CAPTURE_DIAGNOSTIC_UNAVAILABLE'}
             }
-            return $false
-        } 'exact planned file capture preview'
+            throw
+        }
         Expect-Document ('https://api.github.com/repos/fixture/public-repo/contents/'+$path+'?ref='+$fileCommit) 'exact planned committed file'
         Expect-ExactLabel $pv $expectedFilePacket 'exact planned file blob and source provenance'
         Assert-PlanNoTransfer ($before+1) $sentinel

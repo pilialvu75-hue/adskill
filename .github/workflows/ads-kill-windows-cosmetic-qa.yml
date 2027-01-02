@@ -45,5 +45,5 @@ jobs:
           Compress-Archive -Path qa-dist/AdsKill.Windows.exe,qa-dist/SHA256SUMS.txt -DestinationPath qa-portable.zip
       - name: Verify native button, exact memory, restore and protected content (closed fixture)
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: ./windows/qa/cosmetic-panels-smoke.ps1

@@ -15,18 +15,21 @@ Verify(BrowserCosmeticPanels.Valid(rule),"exact public vendor marker");
 var wrapper=rule with{Kind="adskeeper-wrapper"};
 var manual=rule with{Kind="adskeeper-manual"};
 var shadow=rule with{Kind="adskeeper-shadow"};
+var creative=rule with{Kind="adskeeper-shadow-creative"};
+Verify(BrowserCosmeticPanels.Valid(creative)&&creative!=shadow&&BrowserCosmeticPanels.IsManualKind(creative.Kind),"separate creative-only manual type");
+Verify(BrowserCosmeticPanels.Parse("""{"status":"obstructed"}""")?.Status=="obstructed"&&BrowserCosmeticPanels.Parse("""{"status":"obstructed","rule":{"kind":"adskeeper-shadow-creative","tag":"DIV","slot":"868490"}}""") is null,"residual obstruction receipt cannot carry learned rule");
 Verify(BrowserCosmeticPanels.Valid(wrapper)&&wrapper!=rule&&!BrowserCosmeticPanels.Valid(wrapper with{Tag="SECTION"}),"separate typed wrapper identity");
 Verify(!BrowserCosmeticPanels.Valid(rule with{Slot="868490x"})&&!BrowserCosmeticPanels.Valid(rule with{Tag="IFRAME"})&&!BrowserCosmeticPanels.Valid(rule with{Kind="unknown"}),"reject malformed slot/frame/kind");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""")?.Rule==rule,"bounded typed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeeper","tag":"DIV","slot":"../private"}}""") is null,"malformed receipt");
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
-const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable"}]}""";
+const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable","creativeWrapper":"shadow_topology"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
 Verify(report is not null,"typed read-only diagnostic");
 var detail=BrowserCosmeticPanels.DiagnosticText(report!);
-Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&!detail.Contains("https://"),"enum-only native presentation");
+Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&detail.Contains("creative=shadow_topology")&&!detail.Contains("https://"),"enum-only native presentation");
 foreach(var malicious in new[]{diagnostic.Replace("\"query\"","\"https://private.example/query\""),diagnostic.Replace("\"frame\"","\"private iframe content\""), diagnostic.Replace("\"wrapper\":\"topology\"","\"wrapper\":\"PRIVATE_TEXT\""),
-    diagnostic.Replace("\"numeric\":true","\"numeric\":true,\"raw\":\"PRIVATE_TEXT\""),diagnostic.Replace("\"count\":1","\"count\":97"),
+    diagnostic.Replace("\"numeric\":true","\"numeric\":true,\"raw\":\"PRIVATE_TEXT\""),diagnostic.Replace("\"count\":1","\"count\":97"),diagnostic.Replace("\"creativeWrapper\":\"shadow_topology\"","\"creativeWrapper\":\"PRIVATE_TEXT\""),
     diagnostic.Replace("\"count\":1","\"count\":2"),diagnostic.Replace("\"position\":\"fixed\"","\"position\":\"evil\""),
     new string('x',4097)})
     Verify(BrowserCosmeticPanels.ParseDiagnostic(malicious) is null,"malformed diagnostic rejected without rendering raw data");
@@ -56,9 +59,11 @@ try {
     Verify(picked.Set(next,null)&&picked.Get(page) is null,"forget manual within exact series");
     Verify(picked.Set(page,shadow)&&picked.Get(next)==shadow&&picked.Get(other) is null,"separate shadow rule same series only");
     Verify(picked.Set(next,null)&&picked.Get(page) is null,"forget shadow within exact series");
+    Verify(picked.Set(page,creative)&&picked.Get(next)==creative&&picked.Get(other) is null,"separate creative rule same series only");
+    Verify(picked.Set(next,null)&&picked.Get(page) is null,"forget creative within exact series");
     var store=new BrowserCosmeticPanels.Store(file);
     Verify(store.Get(origin) is null,"memory absent by default");
-    Verify(!store.Set("https://example.net",rule)&&!store.Set(origin,manual)&&!store.Set(origin,shadow),"foreign origin and manual-to-legacy migration denied");
+    Verify(!store.Set("https://example.net",rule)&&!store.Set(origin,manual)&&!store.Set(origin,shadow)&&!store.Set(origin,creative),"foreign origin and manual-to-legacy migration denied");
     Verify(store.Set(origin,rule),"explicit remember");
     Verify(File.ReadAllLines(file).SequenceEqual(new[]{origin+"|adskeeper|DIV|868490"}),"only exact origin and numeric public widget identity stored");
     Verify(new BrowserCosmeticPanels.Store(file).Get(origin)==rule,"fresh store recalls persisted rule");

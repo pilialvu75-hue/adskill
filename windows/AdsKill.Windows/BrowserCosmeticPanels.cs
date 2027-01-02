@@ -32,10 +32,10 @@ internal static class BrowserCosmeticPanels
         return BrowserAddress.Origin(u);
     }
 
-    internal static bool IsManualKind(string? kind)=>kind is "adskeeper-manual" or "adskeeper-shadow";
+    internal static bool IsManualKind(string? kind)=>kind is "adskeeper-manual" or "adskeeper-shadow" or "adskeeper-shadow-creative";
     internal static bool Valid(Rule? rule) => rule is not null &&
-        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" or "adskeeper-shadow" or "labeled") &&
-        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" or "adskeeper-shadow" ? rule.Tag == "DIV" : rule.Tag is "DIV" or "SECTION" or "ASIDE") &&
+        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" or "adskeeper-shadow" or "adskeeper-shadow-creative" or "labeled") &&
+        (rule.Kind is "adskeeper" or "adskeeper-wrapper" or "adskeeper-manual" or "adskeeper-shadow" or "adskeeper-shadow-creative" ? rule.Tag == "DIV" : rule.Tag is "DIV" or "SECTION" or "ASIDE") &&
         rule.Slot is { Length: >= 1 and <= 12 } && rule.Slot.All(char.IsAsciiDigit);
 
     internal static Receipt? Parse(string? json)
@@ -43,7 +43,7 @@ internal static class BrowserCosmeticPanels
         if (json is null || json.Length > 512) return null;
         try {
             var result = JsonSerializer.Deserialize<Receipt>(json, Json);
-            if (result is null || result.Status is not ("preview" or "hidden" or "none" or "ambiguous" or "unavailable" or "changed" or "restored"))
+            if (result is null || result.Status is not ("preview" or "hidden" or "none" or "ambiguous" or "unavailable" or "changed" or "restored" or "obstructed"))
                 return null;
             return result.Status is "preview" or "hidden"
                 ? Valid(result.Rule) ? result : null
@@ -54,7 +54,7 @@ internal static class BrowserCosmeticPanels
     // Separate read-only response; never pass diagnostic strings into rules or storage.
     internal sealed record DiagnosticAncestor(string Tag,string Position,bool Neutral,string Children,string Protection);
     internal sealed record DiagnosticRow(string Marker,string Tag,string Position,string Geometry,string Reject,
-        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata);
+        string Protection,bool Numeric,bool Duplicate,DiagnosticAncestor[] Ancestors,string Wrapper,string ManualWrapper,string ShadowWrapper,string ShadowMetadata,string CreativeWrapper);
     internal sealed record Diagnostic(string Status,string Loader,int Count,bool Truncated,DiagnosticRow[] Rows);
     private static readonly JsonSerializerOptions DiagnosticJson = new(Json) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -81,7 +81,7 @@ internal static class BrowserCosmeticPanels
                    || r.Reject is not ("marker" or "loader" or "protected_self" or "protected_descendant" or "scan_limit"
                        or "protected_marker" or "protected_attr" or "parent_topology" or "position" or "visibility"
                        or "hidden" or "small" or "offscreen" or "large" or "shape_ok")
-                   || !WrapperReason(r.Wrapper) || !WrapperReason(r.ManualWrapper) || !WrapperReason(r.ShadowWrapper)
+                   || !WrapperReason(r.Wrapper) || !WrapperReason(r.ManualWrapper) || !WrapperReason(r.ShadowWrapper) || !WrapperReason(r.CreativeWrapper)
                    || !MetadataReason(r.ShadowMetadata) || (r.ShadowWrapper=="shadow_metadata")!=(r.ShadowMetadata!="not_applicable")
                    || !DiagnosticProtection(r.Protection) || r.Ancestors is null || r.Ancestors.Length>4)return null;
                 foreach(var n in r.Ancestors)
@@ -102,6 +102,7 @@ internal static class BrowserCosmeticPanels
             b.Append($"\n#{i+1} {r.Marker} {r.Tag}/{r.Position} geometry={r.Geometry}\n");
             b.Append($"reject={r.Reject}; protection={r.Protection}; numeric={(r.Numeric?"si":"no")}; duplicate={(r.Duplicate?"si":"no")}\n");
             b.Append($"wrapper={r.Wrapper}; manual={r.ManualWrapper}; shadow={r.ShadowWrapper}\n");
+            b.Append($"creative={r.CreativeWrapper}\n");
             if(r.ShadowWrapper=="shadow_metadata")b.Append($"metadata={r.ShadowMetadata}\n");
             b.Append("parents: ");
             b.Append(string.Join(" > ",r.Ancestors.Select(n=>$"{n.Tag}/{n.Position}({(n.Neutral?"neutral":"not-neutral")},{n.Children},{n.Protection})")));
