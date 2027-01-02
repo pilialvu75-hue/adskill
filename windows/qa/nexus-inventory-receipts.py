@@ -101,7 +101,38 @@ def diagnose_timeouts(server,sidecar,trace):
     stage_counts=":".join(map(str,counts))
     return f"NEXUS_INDEX_TIMEOUTS state={trace_state} stages={stage_counts}"
 
+# Native normal-control failure only, never consulted by verify(). Reject
+# arbitrary stderr, multiple records, unknown values, and trailing data.
+NORMAL_REASONS=("OptionsException","ControllerException","ProfileException",
+    "ProfileMismatch","SettingsException","EventsException","BasicAuth","ClientCert",
+    "NewWindow","Frame","Download","Permission","NavigationStart","NavigationComplete",
+    "RequestGuard","RequestException","ResponseGuard","ResponseException",
+    "NavigateException","WaitException","WaitTimeout","CloseException")
+NORMAL_ERRORS=("None","Unknown","Dns","Connect","Timeout","Aborted","Certificate","Redirect","Auth","Other")
+NORMAL_HTTP=("None","Zero","OK","Other")
+
+def diagnose_normal(record):
+    state,raw=record
+    fields=("leg","reason","nav","request","response","completed","error","http")
+    choices=(("Setup","Seed","Echo"),NORMAL_REASONS,("0","1"),("0","1"),
+             ("0","1"),("0","1"),NORMAL_ERRORS,NORMAL_HTTP)
+    if state=="Observed":
+        lines=raw.splitlines()
+        if len(lines)==1 and raw in (lines[0],lines[0]+"\n",lines[0]+"\r\n"):
+            parts=lines[0].split(" ")
+            if len(parts)==9 and parts[0]=="NEXUS_INDEX_NORMAL_FAILURE":
+                valid=all(part in {name+"="+value for value in options}
+                          for name,options,part in zip(fields,choices,parts[1:]))
+                if valid:
+                    return "NEXUS_INDEX_NORMAL_DIAG state=Observed "+" ".join(parts[1:])
+        state="Invalid"
+    if state not in ("Missing","Invalid"):state="Invalid"
+    return "NEXUS_INDEX_NORMAL_DIAG state="+state+" leg=None reason=None nav=0 request=0 response=0 completed=0 error=None http=None"
+
 if __name__=="__main__":
+    if len(sys.argv)==3 and sys.argv[1]=="--diagnose-normal":
+        print(diagnose_normal(read_diagnostic(sys.argv[2])))
+        raise SystemExit(0)
     if len(sys.argv)==5 and sys.argv[1]=="--diagnose-timeouts":
         print(diagnose_timeouts(*(read_diagnostic(path) for path in sys.argv[2:])))
         raise SystemExit(0)
