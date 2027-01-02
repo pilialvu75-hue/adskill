@@ -52,7 +52,7 @@ try {
     if ($child.ExitCode -ne 0) { throw ('Standard account driver failed: ' + $child.ExitCode) }
 
     if($OrdinaryOnly) {
-        $markers=@('ORDINARY_LANE_UI_SEPARATE_ENTRY','ORDINARY_LANE_UI_AUTH_SHAPED_FRAME_PASS',
+        $markers=@('ORDINARY_LANE_UI_PROFILE_FAILURE_DENIED','ORDINARY_LANE_UI_SEPARATE_ENTRY','ORDINARY_LANE_UI_AUTH_SHAPED_FRAME_PASS',
             'ORDINARY_LANE_UI_LINK_HISTORY_PRIVATE_DENIED','ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS','ORDINARY_LANE_UI_PROTECTED_RESTORED')
         $actual=@($lines|Where-Object {$_ -clike 'ORDINARY_LANE_UI_*'})
         if([string]::Join("`n",$actual) -cne [string]::Join("`n",$markers) -or
@@ -73,7 +73,7 @@ try {
             @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_WIRE *'}).Count -notin @(12,13,14,15)){
             throw 'Compatibility lane unexpected transport'
         }
-        Write-Host 'PASS: actual compatibility UI cross-domain POST/redirect/link/history/script and legitimate frame; popup/private destination absent, isolated cookies and protected Nexus window unchanged.'
+        Write-Host 'PASS: actual compatibility UI cross-domain POST/redirect/link/history/script and legitimate frame; popup/private destination absent, isolated cookies/storage, profile failure fail-closed and protected Nexus group unchanged.'
         return
     }
     if(@($hits|Where-Object {$_ -clike 'ORDINARY_LANE_*'}).Count -ne 0){throw 'Compatibility fixture leaked into protected gate'}

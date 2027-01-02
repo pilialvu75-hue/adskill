@@ -285,19 +285,82 @@ Add-Type -TypeDefinition $native
         Set-Url $protected 'https://example.net/ordinary-protected-seed'
         Invoke-Ui $protected 'Apri'
         Lane-Expect 'https://example.net/ordinary-protected-seed' 'protected cookie seed committed'
-        # Real product menu, not a QA executable flag or test hook.
-        $menuButton=Wait-Until {[SavedSitesSmoke]::Child($protected,'BUTTON','⋮')} 'native primary menu'
-        [Windows.Automation.AutomationElement]::FromHandle($menuButton).SetFocus()
-        [Windows.Forms.SendKeys]::SendWait(' ')
-        $condition=[Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Navigazione ordinaria (compatibilità)'),
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$p.Id)))
+        function Lane-Find([IntPtr]$owner,[string]$name) {
+            $rootNode=[Windows.Automation.AutomationElement]::FromHandle($owner)
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
+            return $rootNode.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+        }
+        function Lane-Focus([IntPtr]$owner,[string]$name) {
+            $null=Wait-Until {
+                try {
+                    $node=Lane-Find $owner $name
+                    if(!$node -or !$node.Current.IsEnabled){return $false}
+                    $node.SetFocus()
+                    if($node.Current.HasKeyboardFocus){return $true}
+                    $focus=[Windows.Automation.AutomationElement]::FocusedElement
+                    for($depth=0;$focus -and $depth -lt 8;$depth++){
+                        if($node.Current.NativeWindowHandle -ne 0 -and $focus.Current.NativeWindowHandle -eq $node.Current.NativeWindowHandle){return $true}
+                        $focus=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($focus)
+                    }
+                    return $false
+                } catch {return $false}
+            } $name
+            return (Lane-Find $owner $name)
+        }
+        Invoke-Ui $protected 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $null=Lane-Focus $nw 'Schede del gruppo'
+        [Windows.Forms.SendKeys]::SendWait('{HOME} ')
+        Invoke-Ui $nw 'Applica gruppo'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Gruppo locale aggiornato.') -ne [IntPtr]::Zero} 'protected group applied'
+        $member=Lane-Focus $nw 'Scheda partecipante'
+        $memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        [Windows.Forms.SendKeys]::SendWait('{HOME}')
+        $null=Wait-Until {[SavedSitesSmoke]::ListCount($memberHandle) -eq 1 -and [SavedSitesSmoke]::ListIndex($memberHandle) -eq 0} 'protected exact member selected'
+        $label=Lane-Find $nw 'Etichetta personalizzata'
+        if(!$label -or ![SavedSitesSmoke]::SetText([IntPtr]$label.Current.NativeWindowHandle,'Protected fixture')){throw 'Protected label input missing'}
+        Invoke-Ui $nw 'Salva nome personalizzato'
+        $null=Wait-Until {[SavedSitesSmoke]::Child($nw,'STATIC','Nome locale salvato; identità non verificata.') -ne [IntPtr]::Zero} 'protected local label saved'
+        $member=Lane-Find $nw 'Scheda partecipante';$memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        $expectedMember=[SavedSitesSmoke]::ListText($memberHandle,0)
+        if(!$expectedMember.EndsWith(' · Protected fixture')){throw 'Protected member label not exact'}
+        Invoke-Ui $nw 'Chiudi'
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'protected workspace closed'
+        function Lane-OpenOrdinary {
+            # Real product menu, not a QA executable flag or test hook.
+            $menuButton=Wait-Until {[SavedSitesSmoke]::Child($protected,'BUTTON','⋮')} 'native primary menu'
+            [Windows.Automation.AutomationElement]::FromHandle($menuButton).SetFocus()
+            [Windows.Forms.SendKeys]::SendWait(' ')
+            $condition=[Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Navigazione ordinaria (compatibilità)'),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$p.Id)))
+            $null=Wait-Until {
+                $item=[Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                return [bool]($item -and !$item.Current.IsOffscreen)
+            } 'actual compatibility menu item visible'
+            [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
+            return (Window 'ADS Kill — Navigazione ordinaria HTTPS')
+        }
+        # The synthetic owner obstructs only its own new profile path; no
+        # credential/profile content or network access is changed.
+        $ordinaryProfile=Join-Path $data 'browser-ordinary-profile'
+        if(Test-Path -LiteralPath $ordinaryProfile){throw 'Expected fresh ordinary profile'}
+        $null=New-Item -ItemType File -Path $ordinaryProfile
+        $browser=Lane-OpenOrdinary
         $null=Wait-Until {
-            $item=[Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
-            return [bool]($item -and !$item.Current.IsOffscreen)
-        } 'actual compatibility menu item visible'
-        [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
-        $browser=Window 'ADS Kill — Navigazione ordinaria HTTPS'
+            ![SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
+            ([SavedSitesSmoke]::Child($browser,'STATIC','Impossibile inizializzare il browser WebView2.') -ne [IntPtr]::Zero -or
+             [SavedSitesSmoke]::Child($browser,'STATIC','Profilo ordinario non verificabile: navigazione bloccata.') -ne [IntPtr]::Zero)
+        } 'ordinary profile initialization failure, no fallback'
+        Set-Url $browser 'https://example.net/ordinary-start';Submit-Address
+        if((Lane-Wire 'ORDINARY_LANE_WIRE start GET') -ne 0 -or
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -or
+            !(Test-Path -LiteralPath $ordinaryProfile -PathType Leaf)){throw 'Failed compatibility profile allowed navigation'}
+        if(![SavedSitesSmoke]::Close($browser)){throw 'Failed ordinary window not closed'}
+        $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill — Navigazione ordinaria HTTPS') -eq [IntPtr]::Zero} 'failed ordinary window closed'
+        Remove-Item -LiteralPath $ordinaryProfile
+        Mark 'ORDINARY_LANE_UI_PROFILE_FAILURE_DENIED'
+        $browser=Lane-OpenOrdinary
         $null=Wait-Until {
             [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri')) -and
                 [SavedSitesSmoke]::Child($browser,'STATIC','Navigazione ordinaria HTTPS · profilo separato da Nexus.') -ne [IntPtr]::Zero
@@ -337,6 +400,7 @@ Add-Type -TypeDefinition $native
         Set-Url $browser 'https://example.net/ordinary-check';Invoke-Ui $browser 'Apri'
         Lane-Expect 'https://example.net/ordinary-check' 'ordinary cookie check'
         if((Lane-Wire 'ORDINARY_LANE_COOKIE check protected=0 normal=1') -ne 1){throw 'Ordinary cookie isolation failed'}
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture normal storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'ordinary storage isolated'
         Set-Url $browser 'https://example.net/ordinary-js-start';Invoke-Ui $browser 'Apri'
         Lane-Expect 'https://example.org/ordinary-js-end' 'ordinary script navigation'
         Mark 'ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS'
@@ -349,6 +413,12 @@ Add-Type -TypeDefinition $native
             [SavedSitesSmoke]::Child($browser,'BUTTON','Nexus') -eq [IntPtr]::Zero){
             throw 'Protected profile identity or Nexus changed'
         }
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture protected storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'protected storage isolated'
+        Invoke-Ui $browser 'Nexus'
+        $nw=Window 'AIVEXUS Nexus'
+        $member=Lane-Find $nw 'Scheda partecipante';$memberHandle=[IntPtr]$member.Current.NativeWindowHandle
+        if([SavedSitesSmoke]::ListCount($memberHandle) -ne 1 -or [SavedSitesSmoke]::ListText($memberHandle,0) -cne $expectedMember){throw 'Protected group changed after ordinary window closure'}
+        Invoke-Ui $nw 'Chiudi'
         Mark 'ORDINARY_LANE_UI_PROTECTED_RESTORED'
         return
     }

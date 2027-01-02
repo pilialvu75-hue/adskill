@@ -42,7 +42,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
     def ordinary_get(self, host):
         if host == "example.net" and self.path == "/ordinary-protected-seed":
-            self.ordinary_send("<title>Protected synthetic seed</title><p>Protected seed</p>", "protected seed", "ordinary_protected")
+            self.ordinary_send('<title>Protected synthetic seed</title><p>Protected seed</p><script>localStorage.setItem("ordinary_protected","1");</script>', "protected seed", "ordinary_protected")
         elif host == "example.net" and self.path == "/ordinary-start":
             self.ordinary_cookies("start")
             self.ordinary_redirect("https://example.org/ordinary-login?state=synthetic", "start GET")
@@ -51,21 +51,21 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         elif host == "www.mozilla.org" and self.path == "/ordinary-callback?state=synthetic":
             self.ordinary_redirect("https://example.net/ordinary-home", "callback GET")
         elif host == "example.net" and self.path == "/ordinary-home":
-            self.ordinary_send('<title>Fixture ordinary home</title><p>Fixture ordinary loaded</p><iframe title="Legitimate fixture" src="https://example.org/ordinary-frame"></iframe><a href="https://example.org/ordinary-link">Fixture ordinary cross link</a><script>window.open("https://example.org/ordinary-popup","_blank");</script>', "home GET", "ordinary_normal")
+            self.ordinary_send('<title>Fixture ordinary home</title><p>Fixture ordinary loaded</p><iframe title="Legitimate fixture" src="https://example.org/ordinary-frame"></iframe><a href="https://example.org/ordinary-link">Fixture ordinary cross link</a><script>localStorage.setItem("ordinary_normal","1");window.open("https://example.org/ordinary-popup","_blank");</script>', "home GET", "ordinary_normal")
         elif host == "example.org" and self.path == "/ordinary-frame":
             self.ordinary_send("<p>Fixture legitimate frame</p>", "frame GET")
         elif host == "example.org" and self.path == "/ordinary-link":
             self.ordinary_send('<title>Fixture ordinary link</title><a href="https://127.0.0.1/ordinary-denied">Fixture unsafe private link</a>', "link GET")
         elif host == "example.net" and self.path == "/ordinary-check":
             self.ordinary_cookies("check")
-            self.ordinary_send("<title>Fixture ordinary check</title><p>Ordinary profile checked</p>", "check GET")
+            self.ordinary_send('<title>Fixture ordinary check</title><p id="storage">Fixture normal storage mismatch</p><script>if(localStorage.getItem("ordinary_protected")===null&&localStorage.getItem("ordinary_normal")==="1")document.getElementById("storage").textContent="Fixture normal storage isolated";</script>', "check GET")
         elif host == "example.net" and self.path == "/ordinary-js-start":
             self.ordinary_send('<title>Fixture script route</title><script>location.replace("https://example.org/ordinary-js-end");</script>', "js start GET")
         elif host == "example.org" and self.path == "/ordinary-js-end":
             self.ordinary_send("<title>Fixture script end</title><p>Fixture script navigation</p>", "js end GET")
         elif host == "example.net" and self.path == "/ordinary-protected-check":
             self.ordinary_cookies("protected")
-            self.ordinary_send("<title>Protected synthetic check</title><p>Protected profile checked</p>", "protected check")
+            self.ordinary_send('<title>Protected synthetic check</title><p id="storage">Fixture protected storage mismatch</p><script>if(localStorage.getItem("ordinary_protected")==="1"&&localStorage.getItem("ordinary_normal")===null)document.getElementById("storage").textContent="Fixture protected storage isolated";</script>', "protected check")
         else:
             print("ORDINARY_LANE_UNEXPECTED", flush=True)
             self.send_error(404)
