@@ -631,3 +631,23 @@ console.log('PASS: creative-only type-w positive/Undo/recall, AdChoices remains 
  }
  console.log('PASS: creative-only opaque bounded script context, no query authority or retained script mutation, whole wrapper unchanged and malformed/deceptive/protected cases refused.');
 
+
+{
+ const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=longSource;
+ assert.equal(f.act('recall',creativeRule).status,'hidden');
+ const replacement=new Node('SCRIPT',{...w.remote.attrs},{display:'none'});
+ replacement.style.setProperty('display','none','');
+ const index=w.container.children.indexOf(w.remote);w.container.children[index]=replacement;
+ replacement.parentElement=w.container;w.remote.parentElement=null;
+ // Replacement has the same exact accepted metadata; identity alone disarms.
+ f.context.tick();assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
+ assert.equal(replacement.attrs.src,longSource);
+}
+{
+ const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=longSource;
+ assert.equal(f.act('recall',creativeRule).status,'hidden');
+ w.remote.attrs.src='https://cm.adskeeper.com.evil.example/i.js?unknown=opaque';
+ f.context.tick();assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
+ assert.equal(w.remote.attrs.src,'https://cm.adskeeper.com.evil.example/i.js?unknown=opaque');
+}
+console.log('PASS: replaced retained script identity or invalid source disarms and restores the creative without changing script.');
