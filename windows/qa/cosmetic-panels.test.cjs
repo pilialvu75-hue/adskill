@@ -363,7 +363,7 @@ function shadowShape(f){
    elementFromPoint(x,y){return anchors.find(a=>x>=a.rect.left&&x<=a.rect.right&&y>=a.rect.top&&y<=a.rect.bottom)||null;}};
  markerNode.shadowRoot=root;
  const container=new Node('DIV',{id:'mgw868490_ab123'}, {},mockRect(210,230,320,230));container._shadowHost=markerNode;root.children.push(container);
- const styles=['main_','ssp_doubleclick_','new-mvideo-styles_'].map(prefix=>meta('STYLE',{id:prefix+'ab123',class:'AdskeeperC868490',type:'text/css'}));
+ const styles=['main_','ssp_doubleclick_','new-mcvideo-styles_'].map(prefix=>meta('STYLE',{id:prefix+'ab123',class:'AdskeeperC868490',type:'text/css'}));
  for(const st of styles)container.append(st);
  const contents=new Node('DIV'),group=new Node('DIV',{class:'mgbox','data-template-type':'container'}),header=new Node('DIV',{class:'mgheader','data-template-type':'header'}, {},mockRect(210,230,320,0)),teaser=new Node('DIV',{class:'mgline teaser','data-widget':'868490'}),card=new Node('DIV',{class:'image-with-text'}),image=new Node('DIV',{class:'mcimg'}),text=new Node('DIV',{class:'text-elements'});
  container.append(contents);contents.append(group);group.append(header);group.append(teaser);teaser.append(card);card.append(image);card.append(text);
@@ -410,6 +410,10 @@ for(const alter of [
  (f,w)=>{w.styles[2].attrs.class='AdskeeperC999999';},
  (f,w)=>{w.styles[0].attrs.style='display:none';},
  (f,w)=>{w.styles[0].attrs.type='application/javascript';},
+ (f,w)=>{w.styles[2].id='new-mvideo-styles_ab123';},
+ (f,w)=>{w.styles[2].id='new-mcvideo-styles_other';},
+ (f,w)=>{w.styles[0].id='new-mcvideo-styles_ab123';},
+ (f,w)=>{w.styles[2].id='unexpected-styles_ab123';},
  (f,w)=>{w.inner.append(new Node('SCRIPT'));},
  (f,w)=>{w.text.append(new Node('A',{href:'https://ordinary.example/'}));},
  (f,w)=>{for(let i=0;i<4;i++)w.text.append(new Node('A',{href:'https://clck.adskeeper.com/extra'}));},
@@ -437,6 +441,7 @@ for(const [expected,alter] of [
  ['style0_tag',w=>w.styles[0].tagName='DIV'],
  ['style1_attrs',w=>w.styles[1].attrs.secret='PRIVATE_TOKEN'],
  ['style2_id',w=>w.styles[2].id='PRIVATE_ID'],
+ ['style2_id',w=>w.styles[2].id='new-mvideo-styles_ab123'],
  ['style0_class',w=>w.styles[0].attrs.class='PRIVATE_CLASS'],
  ['style1_type',w=>w.styles[1].attrs.type='PRIVATE_TYPE'],
  ['style2_rect',w=>w.styles[2].style.removeProperty('display')],
