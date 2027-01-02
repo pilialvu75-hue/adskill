@@ -22,7 +22,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   };
   const rawSlot = node => node.getAttribute('data-type') === '_mgwidget' ?
     ['adskeeper',node.getAttribute('data-widget-id')] : ['labeled',node.getAttribute('data-ad-slot')];
-  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===(['adskeeper-wrapper','adskeeper-manual','adskeeper-shadow'].includes(key.kind)?'adskeeper':key.kind) && raw[1]===key.slot;};
+  const sameSlot = (node,key) => {const raw=rawSlot(node);return raw[0]===(['adskeeper-wrapper','adskeeper-manual','adskeeper-shadow','adskeeper-shadow-creative'].includes(key.kind)?'adskeeper':key.kind) && raw[1]===key.slot;};
   const keyOf = node => {
     if (node.tagName === 'DIV' && node.getAttribute('data-type') === '_mgwidget' && slot(node.getAttribute('data-widget-id')))
       return {kind:'adskeeper',tag:'DIV',slot:node.getAttribute('data-widget-id')};
@@ -48,8 +48,8 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   // to a parent. The vendor marker is offscreen on the reported reader.
   // A fixed grandparent is eligible only with corroborated creative and
   // close control inside that exact subtree, never by position alone.
-  const manualKind=key=>['adskeeper-manual','adskeeper-shadow'].includes(key?.kind);
-  const modeFor=key=>key?.kind==='adskeeper-shadow'?'shadow':key?.kind==='adskeeper-manual'?'manual':'strict';
+  const manualKind=key=>['adskeeper-manual','adskeeper-shadow','adskeeper-shadow-creative'].includes(key?.kind);
+  const modeFor=key=>key?.kind==='adskeeper-shadow-creative'?'shadow-creative':key?.kind==='adskeeper-shadow'?'shadow':key?.kind==='adskeeper-manual'?'manual':'strict';
   // This fallback does not accept unknown tags. Only inert HTML typography
   // inside the actual vendor anchor and static SVG geometry inside the
   // independent labelled close control can be considered by explicit pick.
@@ -156,7 +156,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   // two direct loader/init siblings; close's exact direct-only handler
   // identifies its fixed grandparent, but is NEVER invoked. The creative
   // lies in a single open author shadow root, not in the light DOM.
-  const shadowProof = (node,diagnostic=false) => {
+  const shadowProof = (node,diagnostic=false,creativeOnly=false) => {
     const key=keyOf(node),inner=node.parentElement,outer=inner?.parentElement;
     if(!key||key.kind!=='adskeeper'||!loader()||!node.isConnected||
        node.tagName!=='DIV'||inner?.tagName!=='DIV'||outer?.tagName!=='DIV'||
@@ -239,18 +239,57 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     if(group.tagName!=='DIV'||!group.classList.contains('mgbox')||group.getAttribute('data-template-type')!=='container'||group.children.length!==2)return {reason:'shadow_topology'};
     const [header,teaser]=[...group.children];
     if(header.tagName!=='DIV'||!header.classList.contains('mgheader')||header.getAttribute('data-template-type')!=='header'||
-       teaser.tagName!=='DIV'||!teaser.classList.contains('mgline')||!teaser.classList.contains('teaser')||
+       teaser.tagName!=='DIV'||!teaser.classList.contains('mgline')||
+       (creativeOnly?(!teaser.classList.contains('type-w')||teaser.classList.contains('teaser')):!teaser.classList.contains('teaser'))||
        teaser.getAttribute('data-widget')!==key.slot||teaser.children.length!==1)return {reason:'shadow_topology'};
     const card=teaser.children[0];
     if(card.tagName!=='DIV'||!card.classList.contains('image-with-text')||card.children.length!==2)return {reason:'shadow_topology'};
     const [image,text]=[...card.children];
     if(image.tagName!=='DIV'||!image.classList.contains('mcimg')||text.tagName!=='DIV'||!text.classList.contains('text-elements'))return {reason:'shadow_topology'};
+    // The independently observed type-w variant includes an AdChoices
+    // sibling. It is never a hide target or pick anchor. Validate its exact
+    // structure only to establish separation from the creative card.
+    let retained=null;
+    if(creativeOnly){
+      const exactAttrs=(n,names)=>n.attributes.length===names.length&&onlyAttrs(n,names);
+      const classes=(n,names)=>{const a=(n.getAttribute('class')||'').trim().split(/\s+/);return a.length===names.length&&names.every(x=>a.includes(x));};
+      const one=(n,tag,ns='http://www.w3.org/1999/xhtml')=>n&&n.localName===tag&&n.namespaceURI===ns&&n.children.length===1;
+      const svgNS='http://www.w3.org/2000/svg';
+      const brand=header.children[0],logo=brand?.children[0],svg=logo?.children[0],g1=svg?.children[0],g2=g1?.children[0],path=g2?.children[0];
+      if(!one(header,'div')||!exactAttrs(header,['class','data-template-type','data-template-placed'])||
+         !classes(header,['mgheader'])||header.getAttribute('data-template-placed')!=='before'||
+         !one(brand,'div')||!exactAttrs(brand,['class','data-template-macros','style'])||
+         !classes(brand,['mg_addad'+key.slot,'mglogo'])||brand.getAttribute('data-template-macros')!=='logo,adchoices'||
+         !/^\s*display\s*:\s*none\s*!important\s*;?\s*$/i.test(brand.getAttribute('style')||'')||
+         getComputedStyle(brand).display!=='none'||!one(logo,'a')||!exactAttrs(logo,['class','href','target','rel'])||
+         !classes(logo,['mglogo-link'])||logo.getAttribute('target')!=='_blank'||
+         logo.getAttribute('rel')!=='sponsored nofollow noopener'||
+         !one(svg,'svg',svgNS)||!exactAttrs(svg,['class','style','xmlns','width','height','viewbox'])||
+         !classes(svg,['mglogo-icon'])||svg.getAttribute('xmlns')!==svgNS||svg.getAttribute('width')!=='71'||
+         svg.getAttribute('height')!=='16'||svg.getAttribute('viewBox')!=='0 0 660.69 147.62'||
+         !/^\s*display\s*:\s*block\s*;\s*max-width\s*:\s*71px\s*;\s*max-height\s*:\s*16px\s*;?\s*$/i.test(svg.getAttribute('style')||'')||
+         !one(g1,'g',svgNS)||g1.attributes.length!==0||!one(g2,'g',svgNS)||g2.attributes.length!==0||
+         path?.localName!=='path'||path.namespaceURI!==svgNS||path.children.length!==0||!exactAttrs(path,['fill','d'])||
+         !/^#[a-fA-F0-9]{6}$/.test(path.getAttribute('fill')||'')||
+         !path.getAttribute('d')||(path.getAttribute('d')||'').length>4096||!/^[MmLlHhVvCcSsQqTtAaZz0-9.eE+\- ,\s]+$/.test(path.getAttribute('d')||''))return {reason:'shadow_branch'};
+      try{
+        const u=new URL(logo.getAttribute('href')||''),names=['utm_source','utm_medium','utm_campaign','utm_content'];
+        if(u.protocol!=='https:'||u.hostname!=='widgets.adskeeper.com'||u.pathname!=='/'||u.port||u.username||u.password||u.hash||
+           [...u.searchParams.keys()].length!==4||!names.every(k=>u.searchParams.getAll(k).length===1&&u.searchParams.get(k).length>0&&u.searchParams.get(k).length<=256&&
+             !/privacy|consent|opt.?out|choices|cookie/i.test(u.searchParams.get(k))))return {reason:'shadow_branch'};
+      }catch{return {reason:'shadow_branch'};}
+      retained=[header,brand,logo,svg,g1,g2,path];
+      if(retained.some(x=>x.shadowRoot||!onlyWhitespace(x)||x.matches(protectedElements)||protectedWords.test(marker(x)))||
+         retained.slice(1).some(x=>x.getClientRects().length!==0))return {reason:'protected'};
+    }
     const nodes=[container],anchors=[];
     let scanned=0;
     for(let i=0;i<nodes.length;i++){
       const n=nodes[i];
       if(n.shadowRoot||n.matches(protectedElements)||protectedWords.test(marker(n)))return {reason:'protected'};
-      if(n.children.length>128-nodes.length)return {reason:'limit'};
+      if(creativeOnly&&n===header)continue; // retained, validated, never selected
+      if(creativeOnly&&/ad[\s_-]*choices|why[\s_-]*this[\s_-]*ad|opt[\s_-]*out|mglogo/i.test(marker(n)+' '+(n.getAttribute('data-template-macros')||'')))return {reason:'protected'};
+      if(n.children.length>128-nodes.length-(creativeOnly?retained.length-1:0))return {reason:'limit'};
       scanned+=n.childNodes.length;if(scanned>256)return {reason:'limit'};
       for(const child of n.children)nodes.push(child);
       if([styleA,styleB,styleC,vendorScript].includes(n))continue;
@@ -272,7 +311,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     // All visual branches must lead to the verified link group. The known
     // empty header is allowed only as an empty/pure neutral branch, not content.
     for(const n of nodes){
-      if([styleA,styleB,styleC,vendorScript].includes(n))continue;
+      if([styleA,styleB,styleC,vendorScript].includes(n)||creativeOnly&&n===header)continue;
       const inAnchor=anchors.some(a=>a.contains(n)),towardsAnchor=anchors.some(a=>n.contains(a));
       const inHeader=header.contains(n);
       const emptyBranch=!n.children.length&&[...n.childNodes].every(c=>c.nodeType!==3||c.textContent.length<=256&&!c.textContent.trim());
@@ -282,19 +321,21 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       for(const c of n.childNodes){
         if(c.nodeType!==3)continue;
         if(c.textContent.length>256)return {reason:'text_limit'};
-        if(protectedWords.test(c.textContent))return {reason:'protected'};
+        if(protectedWords.test(c.textContent)||creativeOnly&&/ad[\s_-]*choices|why[\s_-]*this[\s_-]*ad|opt[\s_-]*out/i.test(c.textContent))return {reason:'protected'};
         if(!inAnchor&&c.textContent.trim())return {reason:'outside_text'};
       }
     }
-    return {reason:'candidate',key:{...key,kind:'adskeeper-shadow'},target:outer,creative:anchors,close,root,marker:node,
-      visualNodes:nodes.filter(n=>![styleA,styleB,styleC,vendorScript].includes(n)),header};
+    return {reason:'candidate',key:{...key,kind:creativeOnly?'adskeeper-shadow-creative':'adskeeper-shadow'},target:creativeOnly?card:outer,creative:anchors,close,root,marker:node,
+      visualNodes:nodes.filter(n=>![styleA,styleB,styleC,vendorScript].includes(n)&&(!creativeOnly||n!==header)),header,
+      ...(creativeOnly?{outer,retained,parents:[outer,inner,node,container,contents,group,teaser]}:{})};
   };
   const resolve = (node,mode='strict') => {
     if(mode==='shadow'){const shadow=shadowProof(node);return shadow.key?shadow:null;}
+    if(mode==='shadow-creative'){const shadow=shadowProof(node,false,true);return shadow.key?shadow:null;}
     if(mode==='strict'){const direct=structural(node);if(direct)return {key:direct,target:node};}
     const wrapped=wrapperProof(node,mode!=='strict');
     if(wrapped.key)return wrapped;
-    if(mode==='pick'){const shadow=shadowProof(node);if(shadow.key)return shadow;}
+    if(mode==='pick'){const shadow=shadowProof(node);if(shadow.key)return shadow;const creative=shadowProof(node,false,true);if(creative.key)return creative;}
     return null;
   };
   const boundedRect = (node,minWidth,minHeight) => {
@@ -346,12 +387,107 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     }
     return 'shape_ok';
   };
+  // No broad outer or pointer-events mutation. This variant can succeed
+  // only if hiding the creative card actually releases its former area.
+  const overlaps=(a,b)=>a&&b&&Math.min(a.right,b.right)>Math.max(a.left,b.left)&&Math.min(a.bottom,b.bottom)>Math.max(a.top,b.top);
+  const insideBox=(a,b)=>a&&b&&b.left>=a.left&&b.top>=a.top&&b.right<=a.right&&b.bottom<=a.bottom;
+  const independentProtected='dialog,[role=dialog],[role=alertdialog],[role=alert],[role=status],[aria-live],[aria-modal=true],form,input,textarea,select,iframe,frame,object,embed,video,audio,canvas,[contenteditable],[data-nosnippet],.qc-cmp2-ui,[id*="consent" i],[class*="consent" i],[id*="cookie" i],[class*="cookie" i]';
+  const visibleBox=n=>{const c=getComputedStyle(n),r=n.getBoundingClientRect();return c.display!=='none'&&c.visibility==='visible'&&Number(c.opacity)>0&&r.width>0&&r.height>0?r:null;};
+  const independentControls=(proof,area,close)=>{
+    const all=document.querySelectorAll(independentProtected);
+    if(all.length>128)return null;
+    const controls=[];
+    for(const n of all){
+      if(proof.outer.contains(n))return null;
+      const r=visibleBox(n);
+      if(r&&(overlaps(r,area)||overlaps(r,close)))return null;
+      controls.push(n);
+    }
+    return controls;
+  };
+  const topAdHit=(proof,anchor,x,y)=>{
+    if(typeof proof.root.elementFromPoint!=='function'||typeof document.elementFromPoint!=='function')return false;
+    const hit=proof.root.elementFromPoint(x,y),top=document.elementFromPoint(x,y);
+    return !!hit&&anchor.contains(hit)&&!!top&&(top===proof.marker||proof.root.contains(top));
+  };
+  const creativeGeometry=proof=>{
+    const rect=boundedRect(proof.target,100,35),outer=boundedRect(proof.outer,100,35),close=boundedRect(proof.close,8,8);
+    if(!outer||!rect||!insideBox(outer,rect)||outer.width*outer.height>innerWidth*innerHeight*.4)return 'outer_geometry';
+    if(!close||close.width>100||close.height>100||close.left<outer.left||close.right>outer.right||
+       close.bottom>outer.bottom||close.top<outer.top-40)return 'close_geometry';
+    if(!independentControls(proof,rect,close))return 'protected';
+    let count=0,large=false;
+    for(const a of proof.creative){
+      const q=visibleBox(a);if(!q)continue;
+      if(!insideBox(rect,boundedRect(a,1,1))||!topAdHit(proof,a,q.left+q.width/2,q.top+q.height/2))return 'shadow_visual';
+      count++;if(q.width>=70&&q.height>=25)large=true;
+    }
+    if(count<1||count>4||!large)return 'creative_geometry';
+    for(const n of proof.visualNodes){
+      if(!visibleBox(n))continue;
+      const inAnchor=proof.creative.some(a=>a!==n&&a.contains(n));
+      const opaqueLeaf=inAnchor&&['DIV','SPAN','P','H1','H2','H3','H4','H5','H6','STRONG','EM','B','I','SMALL'].includes(n.tagName)&&
+        !n.children.length&&[...n.childNodes].every(c=>c.nodeType!==3||!c.textContent.trim());
+      if(opaqueLeaf||!proof.creative.some(a=>a.contains(n)||n.contains(a)))return 'shadow_visual';
+    }
+    return 'shape_ok';
+  };
+  // Snapshot bounded retained identities, attributes and control state, only
+  // in memory. Geometry may shrink, identifiers are never returned or stored.
+  const creativeSnapshot=proof=>{
+    const area=proof.target.getBoundingClientRect(),close=proof.close.getBoundingClientRect();
+    const controls=independentControls(proof,area,close);
+    if(!controls)return null;
+    const watched=[...proof.parents,...proof.retained,proof.close];
+    if(watched.length>160)return null;
+    const values=watched.map(n=>{
+      const attrs=[...n.attributes];
+      if(attrs.length>64||attrs.some(a=>a.name.length>128||a.value.length>4096))return null;
+      return attrs.map(a=>[a.name,a.value]);
+    });
+    if(values.some(v=>!v))return null;
+    const controlStyles=[...proof.retained,proof.close,...controls].map(n=>{const c=getComputedStyle(n);return [c.display,c.visibility,c.opacity];});
+    const controlRects=controls.map(n=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];});
+    const points=[];
+    for(const a of proof.creative){const r=visibleBox(a);if(r)points.push([r.left+r.width/2,r.top+r.height/2]);}
+    for(const x of [.1,.5,.9])for(const y of [.1,.5,.9])points.push([area.left+area.width*x,area.top+area.height*y]);
+    return {area:{left:area.left,top:area.top,right:area.right,bottom:area.bottom},points,watched,values,controlStyles,controlRects,controls};
+  };
+  const creativePreserved=(proof,snap)=>{
+    const controls=independentControls(proof,snap.area,proof.close.getBoundingClientRect());
+    if(!controls||controls.length!==snap.controls.length||controls.some((x,i)=>x!==snap.controls[i]||!x.isConnected))return false;
+    if(controls.some((n,i)=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].some((x,j)=>Math.abs(x-snap.controlRects[i][j])>1);}))return false;
+    const watched=[...proof.parents,...proof.retained,proof.close];
+    if(watched.length!==snap.watched.length||watched.some((x,i)=>x!==snap.watched[i]||!x.isConnected))return false;
+    for(let i=0;i<watched.length;i++){
+      const n=watched[i],attrs=[...n.attributes],prior=snap.values[i];
+      if(attrs.length!==prior.length||attrs.some((a,j)=>a.name!==prior[j][0]||a.value!==prior[j][1]))return false;
+    }
+    const styles=[...proof.retained,proof.close,...controls].map(n=>{const c=getComputedStyle(n);return [c.display,c.visibility,c.opacity];});
+    return styles.length===snap.controlStyles.length&&styles.every((v,i)=>v.every((x,j)=>x===snap.controlStyles[i][j]));
+  };
+  const creativePost=(proof,snap)=>{
+    if(!snap||!creativePreserved(proof,snap)||proof.target.getClientRects().length!==0||
+       proof.creative.some(a=>a.getClientRects().length!==0)||!boundedRect(proof.close,8,8))return false;
+    // Even noninteractive or transparent residual wrappers are refused if
+    // they retain geometry over the former creative area.
+    if(proof.parents.some(n=>[...n.getClientRects()].some(r=>overlaps(r,snap.area))))return false;
+    if(typeof document.elementFromPoint!=='function')return false;
+    for(const [x,y] of snap.points){
+      const hit=document.elementFromPoint(x,y);
+      if(!hit||proof.outer.contains(hit)||proof.root.contains(hit))return false;
+    }
+    // The independently retained close must remain reachable. Never click it.
+    const r=proof.close.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+    return !!hit&&proof.close.contains(hit);
+  };
   const inspect = (node,mode='strict') => {
     const proof=resolve(node,mode);
     if(!proof)return null;
     const {key,target}=proof;
     if(['adskeeper-wrapper','adskeeper-manual'].includes(key.kind)&&wrapperGeometry(node,proof)!=='shape_ok')return null;
     if(key.kind==='adskeeper-shadow'&&shadowGeometry(proof)!=='shape_ok')return null;
+    if(key.kind==='adskeeper-shadow-creative'&&creativeGeometry(proof)!=='shape_ok')return null;
     const css = getComputedStyle(target), rect = target.getBoundingClientRect();
     if (css.display === 'none' || !(Number(css.opacity) > 0) || rect.width < 100 || rect.height < 35 ||
         rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight ||
@@ -475,9 +611,11 @@ function cosmeticPanel(expected, stateKey, command, requested) {
         if(p===document.body)break;
       }
       const shadow=kind==='widget'?shadowProof(n,true):null;
+      const creative=kind==='widget'?shadowProof(n,false,true):null;
       return {marker:kind,tag:tag(n),position:position(n),geometry:geometry(n),reject:reason(n),
         protection:protection(n,true),numeric,duplicate,ancestors,wrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n)):'not_applicable',manualWrapper:kind==='widget'?wrapperGeometry(n,wrapperProof(n,true)):'not_applicable',
-        shadowWrapper:shadow?shadowGeometry(shadow):'not_applicable',shadowMetadata:shadow?.metadataDetail||'not_applicable'};
+        shadowWrapper:shadow?shadowGeometry(shadow):'not_applicable',shadowMetadata:shadow?.metadataDetail||'not_applicable',
+        creativeWrapper:creative?(creative.key?creativeGeometry(creative):creative.reason):'not_applicable'};
     });
     return {status:'diagnostic',loader:loaderState,count:all.length,truncated:all.length>rows.length,rows};
   }
@@ -492,7 +630,10 @@ function cosmeticPanel(expected, stateKey, command, requested) {
   const makeState = selected => {
     const state = {page:expected,node:selected.node,marker:selected.marker,key:selected.proof.key,phase:'preview',
       pickedAnchor:selected.pickedAnchor,previewRect:selected.proof.rect,root:selected.proof.root||null,
-      prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false,active:true};
+      prior:null,outline:null,timer:null,observer:null,debounce:null,replaced:false,active:true,
+      creativeProof:selected.proof.key.kind==='adskeeper-shadow-creative'?selected.proof:null,
+      creativeBefore:null,postFailed:false};
+    if(state.creativeProof)state.creativeBefore=creativeSnapshot(state.creativeProof);
     const restore = () => {
       if (state.prior && owns(state.node)) {
         const [value,priority] = state.prior;
@@ -516,10 +657,21 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     state.hide = () => {
       if (!state.active || window[stateKey] !== state) return false;
       state.outline?.remove(); state.outline = null;
+      if(state.creativeProof&&!state.creativeBefore){state.postFailed=true;state.cleanup();return false;}
       state.prior = [state.node.style.getPropertyValue('display'),state.node.style.getPropertyPriority('display')];
-      state.node.style.setProperty('display','none','important');
-      if (!owns(state.node) || state.node.getClientRects().length !== 0) {
-        state.cleanup(); return false;
+      try{
+        state.node.style.setProperty('display','none','important');
+        if (!owns(state.node) || state.node.getClientRects().length !== 0) {
+          state.cleanup(); return false;
+        }
+      }catch(e){if(!state.creativeProof)throw e;state.postFailed=true;state.cleanup();return false;}
+      if(state.creativeProof){
+        try{
+          const proof=resolve(state.marker,'shadow-creative');
+          if(!proof||proof.target!==state.node||!equal(proof.key,state.key)||!creativePost(proof,state.creativeBefore)){
+            state.postFailed=true;state.cleanup();return false;
+          }
+        }catch{state.postFailed=true;state.cleanup();return false;}
       }
       state.phase = 'hidden';
       return true;
@@ -535,6 +687,15 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       if (all.length > 96 || same.length > 1 || (manualKind(state.key)&&[...all].filter(n=>rawSlot(n)[0]==='adskeeper').length>1) ||
           (state.node.isConnected && (!state.marker.isConnected || resolve(state.marker,modeFor(state.key))?.target!==state.node || !equal(resolve(state.marker,modeFor(state.key))?.key,state.key) || (state.root&&state.marker.shadowRoot!==state.root) || !owns(state.node)))) {
         state.cleanup(); return;
+      }
+      if(state.creativeProof){
+        // No creative-only replacement auto-hide. A changed retained control,
+        // new protected area or residual interception restores the original.
+        try{
+          const proof=resolve(state.marker,'shadow-creative');
+          if(!state.node.isConnected||!proof||proof.target!==state.node||!creativePost(proof,state.creativeBefore))state.cleanup();
+        }catch{state.cleanup();}
+        return;
       }
       if (state.node.isConnected) return;
       // Only a unique newly visible replacement in the same slot can be hidden.
@@ -598,7 +759,10 @@ function cosmeticPanel(expected, stateKey, command, requested) {
         ['left','top','width','height'].some(k=>Math.abs(fresh.proof.rect[k]-previous.previewRect[k])>2)))) {
       previous.cleanup(); return unavailable('changed');
     }
-    return previous.hide() ? {status:'hidden',rule:previous.key} : unavailable('changed');
+    if(previous.creativeProof&&(!previous.creativeBefore||!creativePreserved(fresh.proof,previous.creativeBefore))){
+      previous.cleanup();return unavailable('changed');
+    }
+    return previous.hide() ? {status:'hidden',rule:previous.key} : unavailable(previous.postFailed?'obstructed':'changed');
   }
   if (command === 'recall') {
     if (previous?.page === expected && previous.phase === 'hidden') return {status:'hidden',rule:previous.key};
@@ -606,7 +770,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const choice = select(requested);
     if (!requested || choice.status !== 'selected') return unavailable(choice.status);
     const state = makeState(choice);
-    if (!state.hide()) return unavailable('changed');
+    if (!state.hide()) return unavailable(state.postFailed?'obstructed':'changed');
     state.start();
     return {status:'hidden',rule:state.key};
   }

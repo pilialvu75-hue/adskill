@@ -664,6 +664,86 @@ Add-Type -TypeDefinition $native
     if((Get-Item $manualStore).Length -ne 0){throw 'Shadow memory not forgotten'}
     if((Get-Item -LiteralPath $store).Length -ne 0){throw 'Shadow Undo touched strict origin store'}
     Mark 'COSMETIC_NATIVE_OPEN_SHADOW_POINTER_SCOPE_UNDO'
+
+    # Separate creative-only path, with exact retained AdChoices header and
+    # native close. Confirming a fixed-size residual must restore immediately.
+    Open-Page '/manga/creativereader/chapter-985/'
+    Proof 'COSMETIC_proof_985_VISIBLE'
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,6)){throw 'Creative-only residual confirmation failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'creative residual closed'
+    Feedback 'Il contenitore resta di ostacolo: nessuna modifica mantenuta.'
+    if((Proof-Count 'COSMETIC_proof_985_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_985_INVALID') -ne 0 -or (Get-Item $manualStore).Length -ne 0){throw 'Residual creative was hidden or remembered'}
+    Mark 'COSMETIC_NATIVE_CREATIVE_RESIDUAL_ROLLBACK'
+
+    Open-Page '/manga/creativereader/chapter-983/'
+    Proof 'COSMETIC_proof_983_VISIBLE'
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,2)){throw 'Creative preview cancel failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'creative preview cancel closed'
+    if((Proof-Count 'COSMETIC_proof_983_HIDDEN') -ne 0 -or (Get-Item $manualStore).Length -ne 0){throw 'Creative preview changed memory'}
+    $ad=Pick-Point 'Synthetic creative advertisement'
+    Pick-Manual $ad
+    $dialog=Window 'ADS Kill – Conferma pubblicità'
+    if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,6)){throw 'Creative remember failed'}
+    $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'creative remember closed'
+    Feedback 'Pubblicità nascosta e ricordata.'
+    Proof 'COSMETIC_proof_983_HIDDEN'
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/creativereader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    $expected='https://manhuaplus.com|'+$digest+'|adskeeper-shadow-creative|DIV|868490'
+    $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate creative scope'
+    if((Get-Item $store).Length -ne 0){throw 'Creative touched strict store'}
+
+    foreach($page in @(986,987,988,989,991)){
+        $series=if($page -eq 991){'creativeother'}else{'creativereader'}
+        Open-Page ('/manga/'+$series+'/chapter-'+$page+'/')
+        Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
+        Start-Sleep -Milliseconds 5500
+        if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw "Creative negative changed: $page"}
+        if($page -eq 986){
+            Invoke-Ui $browser 'ADS Kill'
+            $prompt=Window 'ADS Kill – Selezione manuale'
+            if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Creative diagnostic-only path failed'}
+            $prompt=Window 'ADS Kill – Diagnosi facoltativa'
+            if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Creative diagnostic opt-in failed'}
+            $diag=Window 'ADS Kill – Diagnosi locale'
+            if(![SavedSitesSmoke]::ContainsCaption($diag,'creative=shadow_branch')){throw 'Missing finite creative refusal'}
+            foreach($forbidden in @('PRIVATE_VENDOR_QUERY','https://','868490','ab123','logo,adchoices','onmouseover')){
+                if([SavedSitesSmoke]::ContainsCaption($diag,$forbidden)){throw 'Raw content in creative diagnosis'}
+            }
+            if(![SavedSitesSmoke]::IsProcessWindow($diag,$p.Id) -or [SavedSitesSmoke]::Text($diag) -cne 'ADS Kill – Diagnosi locale' -or ![SavedSitesSmoke]::Close($diag)){throw 'Cannot close exact creative diagnostic'}
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi locale') -eq [IntPtr]::Zero} 'creative diagnostic dismissed'
+            if((Proof-Count 'COSMETIC_proof_986_HIDDEN') -ne 0 -or (Proof-Count 'COSMETIC_proof_986_INVALID') -ne 0 -or (Get-Content $manualStore -Raw).Trim() -cne $expected -or (Get-Item $store).Length -ne 0){throw 'Creative diagnosis changed content or memory'}
+            Mark 'COSMETIC_NATIVE_CREATIVE_DIAGNOSTIC_READ_ONLY'
+        }
+    }
+    # Vendor exposure of retained AdChoices disarms and restores the card.
+    Open-Page '/manga/creativereader/chapter-990/'
+    Proof 'COSMETIC_proof_990_HIDDEN'
+    Proof 'COSMETIC_proof_990_RETAINED'
+    if((Proof-Count 'COSMETIC_proof_990_INVALID') -ne 0){throw 'AdChoices exposure interfered with native control'}
+    Mark 'COSMETIC_NATIVE_CREATIVE_ADCHOICES_RETAINED'
+
+    Open-Page '/manga/creativereader/chapter-984/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_984_HIDDEN'
+    if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Creative cold launch prep failed'}
+    $p=$null
+    Launch-Browser
+    Open-Page '/manga/creativereader/chapter-984/'
+    Feedback 'Pubblicità ricordata e nascosta.'
+    Proof 'COSMETIC_proof_984_HIDDEN' 2
+    $visibleBefore=Proof-Count 'COSMETIC_proof_984_VISIBLE'
+    Invoke-Ui $browser 'Ripristina'
+    Feedback 'Ripristino completato; memoria rimossa.'
+    Proof 'COSMETIC_proof_984_VISIBLE' ($visibleBefore+1)
+    if((Get-Item $manualStore).Length -ne 0 -or (Get-Item $store).Length -ne 0){throw 'Creative memory not forgotten'}
+    Mark 'COSMETIC_NATIVE_CREATIVE_ONLY_SCOPE_UNDO'
     exit 0
 } catch {
     Mark ('FAIL line '+$_.InvocationInfo.ScriptLineNumber+': '+$_.Exception.Message)

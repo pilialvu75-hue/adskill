@@ -211,6 +211,7 @@ internal sealed partial class BrowserTab
             bool manual=BrowserCosmeticPanels.IsManualKind(rule.Kind);
             if(!CurrentCosmetic(d)||manual&&BrowserCosmeticPanels.ManualScope(d.Page) is null)return;
             var choice=MessageBox.Show(FindForm(),
+                rule.Kind=="adskeeper-shadow-creative"?"È evidenziata solo la creatività pubblicitaria. AdChoices e il pulsante X resteranno intatti.\nSì: nascondi e ricorda solo per questa serie, se non ostruisce più la pagina.\nNo: prova solo qui.\nAnnulla: non modificare nulla.":
                 manual?"Il riquadro pubblicitario selezionato è evidenziato.\nSì: nascondi e ricorda solo per questa serie.\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.":
                 "Il riquadro pubblicitario riconosciuto è evidenziato.\nSì: nascondi e ricorda su questo sito (anche nei prossimi capitoli).\nNo: nascondi solo in questa pagina.\nAnnulla: non modificare nulla.",
                 "ADS Kill – Conferma pubblicità",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
@@ -222,7 +223,7 @@ internal sealed partial class BrowserTab
             var hidden=await CosmeticCommand(d,"hide",rule);
             if(!CurrentCosmetic(d))return;
             if(hidden?.Status!="hidden" || hidden.Rule!=rule) {
-                _cosmeticFeedback.Text="Il riquadro è cambiato: nessuno nascosto.";
+                _cosmeticFeedback.Text=hidden?.Status=="obstructed"?"Il contenitore resta di ostacolo: nessuna modifica mantenuta.":"Il riquadro è cambiato: nessuno nascosto.";
                 return;
             }
             _cosmeticHidden=true;_cosmeticActiveRule=rule;
@@ -276,6 +277,7 @@ internal sealed partial class BrowserTab
                 _cosmeticFeedback.Text="Pubblicità ricordata e nascosta.";
                 RefreshCosmeticControls();return;
             }
+            if(result?.Status=="obstructed"){_cosmeticFeedback.Text="Il contenitore resta di ostacolo: nessuna modifica mantenuta.";return;}
             if(result?.Status!="none")return;
         }
     }

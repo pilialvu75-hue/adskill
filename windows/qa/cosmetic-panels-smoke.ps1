@@ -40,7 +40,7 @@ try {
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $user),$password)
     $pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $child = Start-Process $pwsh -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-STA','-File',"$root\cosmetic-panels-driver.ps1",'-Root',$root -WorkingDirectory $root -Credential $credential -LoadUserProfile -PassThru
-    $finished = $child.WaitForExit(255000)
+    $finished = $child.WaitForExit(360000)
     $lines = Get-Content "$root\result.txt"
     $lines | Write-Host
     $hits = Get-Content "$root\fixture.log"
