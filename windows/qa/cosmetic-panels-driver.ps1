@@ -620,20 +620,20 @@ Add-Type -TypeDefinition $native
     if(!(Test-Path -LiteralPath $store -PathType Leaf) -or (Get-Item -LiteralPath $store).Length -ne 0){throw 'Shadow confirmation touched strict origin store'}
     # All actual native negative pages use the same remembered slot; none
     # may hide through a different origin/series or unproven shadow shape.
-    foreach($page in @(968,969,970,971,972,973,974,975,976,977,978,979,980,981)){
+    foreach($page in @(968,969,970,971,972,973,974,975,976,977,978,979,980,981,982)){
         $series=if($page -eq 970){'shadowother'}else{'shadowreader'}
         Open-Page ('/manga/'+$series+'/chapter-'+$page+'/')
         Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
         Start-Sleep -Milliseconds 5500
         if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw "Shadow negative page changed: $page"}
-        if($page -in @(978,981)){
+        if($page -in @(978,981,982)){
             Invoke-Ui $browser 'ADS Kill'
             $prompt=Window 'ADS Kill – Selezione manuale'
             if(![SavedSitesSmoke]::Choose($prompt,7)){throw 'Metadata diagnostic-only path failed'}
             $prompt=Window 'ADS Kill – Diagnosi facoltativa'
             if(![SavedSitesSmoke]::DefaultsNo($prompt) -or ![SavedSitesSmoke]::Choose($prompt,6)){throw 'Metadata diagnostic explicit opt-in failed'}
             $diag=Window 'ADS Kill – Diagnosi locale'
-            $wanted=if($page -eq 978){'metadata=style0_class'}else{'metadata=script_source_digits_over'}
+            $wanted=if($page -eq 978){'metadata=style0_class'}elseif($page -eq 981){'metadata=script_source_digits_over'}else{'metadata=style2_id'}
             foreach($caption in @('shadow=shadow_metadata',$wanted)){
                 if(![SavedSitesSmoke]::ContainsCaption($diag,$caption)){throw 'Missing bounded metadata diagnostic label'}
             }

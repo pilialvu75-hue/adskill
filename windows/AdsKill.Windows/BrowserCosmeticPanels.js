@@ -191,7 +191,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     if(container.tagName!=='DIV'||container.id!=='mgw'+key.slot+'_'+uid||!neutral(container)||
        container.children.length!==5||!onlyWhitespace(container))return {reason:'shadow_topology'};
     const [styleA,styleB,styleC,contents,vendorScript]=[...container.children];
-    const expectedStyles=['main_','ssp_doubleclick_','new-mvideo-styles_'];
+    const expectedStyles=['main_','ssp_doubleclick_','new-mcvideo-styles_'];
     if([styleA,styleB,styleC].some((n,i)=>n.tagName!=='STYLE'||!onlyAttrs(n,['id','class','type'])||
         n.id!==expectedStyles[i]+uid||n.getAttribute('class')!=='AdskeeperC'+key.slot||
         n.getAttribute('type')!=='text/css'||!notRendered(n))){
