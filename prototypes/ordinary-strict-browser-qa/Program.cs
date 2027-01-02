@@ -104,8 +104,9 @@ sealed class Lab(string ordinaryDir,string strictDir,string extensionDir,string 
         var c=ordinary.CoreWebView2;NoHostPrivilege(c);
         Check(!c.Profile.IsInPrivateModeEnabled,"ordinary profile required");
         // Only these reserved fixture URLs in this lab; a real browser URL
-        // validation policy is a separate product concern. No ordinary
-        // WebResourceRequested handler or exact origin pinning in this lane.
+        // validation policy is a separate product concern. Ordinary document
+        // transport rejects unsafe URI shapes independently, without origin
+        // pinning or main/frame metadata. Targeted ads remain engine DNR.
         c.NavigationStarting+=(_,e)=>{
             if(ordinaryPages.Contains(e.Uri)){
                 Console.WriteLine("LANE_ORDINARY_START "+RouteLabel(e.Uri)+" redirect="+(e.IsRedirected?1:0));
@@ -117,6 +118,16 @@ sealed class Lab(string ordinaryDir,string strictDir,string extensionDir,string 
         c.NavigationCompleted+=(_,e)=>Console.WriteLine("LANE_ORDINARY_COMPLETE "+RouteLabel(c.Source)+" success="+(e.IsSuccess?1:0)+" http2xx="+(e.HttpStatusCode is >=200 and <300?1:0));
         c.FrameNavigationStarting+=(_,e)=>{if(!ordinaryFrames.Contains(e.Uri)&&e.Uri!="about:blank")e.Cancel=true;};
         c.NewWindowRequested+=(_,e)=>{e.Handled=true;if(e.Uri==C+"/popup"){ordinaryPopup=true;Console.WriteLine("LANE_ORDINARY_POPUP_DENIED");}};
+        c.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.Document,CoreWebView2WebResourceRequestSourceKinds.All);
+        c.WebResourceRequested+=(_,e)=>{
+            // Ordinary public HTTPS fixture documents and legitimate frames
+            // share this safety-only gate. No origin, headers or source-kind
+            // attribution needed; do not let an unsafe URI reach the wire
+            // before NavigationStarting has finished.
+            if(ordinaryPages.Contains(e.Request.Uri)||ordinaryFrames.Contains(e.Request.Uri))return;
+            if(unsafePages.TryGetValue(e.Request.Uri,out var kind))Console.WriteLine("LANE_ORDINARY_TRANSPORT_DENIED "+kind);
+            e.Response=ordinaryEnv.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
+        };
         var baseline=await Snapshot(c);await Task.Delay(250);
         Check(Equal(baseline,await Snapshot(c)),"unstable baseline inventory");
         string expectedId=ExpectedId(extensionDir);Check(!baseline.ContainsKey(expectedId),"fixture ID collision");

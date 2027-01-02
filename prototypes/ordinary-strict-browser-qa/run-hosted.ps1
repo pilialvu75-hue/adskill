@@ -46,7 +46,7 @@ try {
     $serverLines=Get-Content "$temp/server.log"
     $serverLines|Write-Host
     if($proc.ExitCode -ne 0){throw ('Ordinary/strict lab exited '+$proc.ExitCode)}
-    foreach($marker in @('LANE_ORDINARY_EXTENSION_ADDED','LANE_ORDINARY_AUTH_SHAPED_PASS','LANE_ORDINARY_LINK_HISTORY_PASS','LANE_ORDINARY_SCRIPT_PASS','LANE_ORDINARY_POPUP_DENIED','LANE_UNSAFE_DENIED http','LANE_UNSAFE_DENIED private','LANE_UNSAFE_DENIED file','LANE_UNSAFE_DENIED external','LANE_STRICT_ZERO_WIRE_PROFILE_PASS','LANE_EXTENSION_REMOVED_RESTORED_PASS','LANE_LAB_PASS')){
+    foreach($marker in @('LANE_ORDINARY_EXTENSION_ADDED','LANE_ORDINARY_AUTH_SHAPED_PASS','LANE_ORDINARY_LINK_HISTORY_PASS','LANE_ORDINARY_SCRIPT_PASS','LANE_ORDINARY_POPUP_DENIED','LANE_UNSAFE_DENIED http','LANE_UNSAFE_DENIED private','LANE_UNSAFE_DENIED file','LANE_UNSAFE_DENIED external','LANE_ORDINARY_TRANSPORT_DENIED http','LANE_STRICT_ZERO_WIRE_PROFILE_PASS','LANE_EXTENSION_REMOVED_RESTORED_PASS','LANE_LAB_PASS')){
         if($appLines -cnotcontains $marker){throw "Missing $marker"}
     }
     foreach($marker in @('LANE_WIRE baseline GET','LANE_WIRE start GET','LANE_WIRE login GET','LANE_WIRE verify POST','LANE_WIRE callback GET','LANE_WIRE home GET','LANE_WIRE link GET','LANE_WIRE check GET','LANE_COOKIE check present=1','LANE_WIRE js_start GET','LANE_WIRE js_end GET','LANE_WIRE strict_check GET','LANE_COOKIE strict_check present=0','LANE_WIRE strict_start GET','LANE_WIRE restored GET')){
