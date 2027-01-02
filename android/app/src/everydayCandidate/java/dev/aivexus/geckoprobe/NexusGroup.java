@@ -212,14 +212,15 @@ final class NexusGroup {
     // Preparing a packet does not prove it was sent, read or reviewed.
     AuditBrief prepareAuditBrief(long id, String digest, int recipient, Collection<Integer> live) {
         var current = currentAudit(id, digest, live);
-        if (current == null || (recipient != current.a.serial() && recipient != current.b.serial()))
-            return null;
+        if (current == null || (recipient != current.a.serial() && recipient != current.b.serial())
+                || current.reviews.containsKey(recipient)) return null;
         current.prepared.add(recipient);
         return current.brief;
     }
     boolean auditBriefCurrent(long id, String digest, int recipient, Collection<Integer> live) {
         var current = currentAudit(id, digest, live);
-        return current != null && current.prepared.contains(recipient);
+        return current != null && current.prepared.contains(recipient)
+                && !current.reviews.containsKey(recipient);
     }
     // Reopen the local audit after returning from a tab. No individual review
     // text is exposed here, until auditPair establishes both accepted slots.
@@ -236,7 +237,8 @@ final class NexusGroup {
     // does not prove a paste, a send, a read, or an external identity.
     boolean recordAuditCopy(long id, String digest, int recipient, Collection<Integer> live) {
         var current = currentAudit(id, digest, live);
-        if (current == null || !current.prepared.contains(recipient)) return false;
+        if (current == null || !current.prepared.contains(recipient)
+                || current.reviews.containsKey(recipient)) return false;
         current.copied.add(recipient);
         return true;
     }
@@ -250,8 +252,10 @@ final class NexusGroup {
     boolean importAuditReview(long id, String digest, int source, String manual, Collection<Integer> live) {
         var current = currentAudit(id, digest, live);
         String review = auditText(manual);
+        // Every import path requires the exact successful local copy receipt.
+        // Preparation only identifies a preview; it cannot prove clipboard use.
         if (current == null || review == null || !current.prepared.contains(source)
-                || current.reviews.containsKey(source)) return false;
+                || !current.copied.contains(source) || current.reviews.containsKey(source)) return false;
         var member = source == current.a.serial() ? current.a : current.b;
         current.reviews.put(source, new AuditReview(member, review));
         return true;
