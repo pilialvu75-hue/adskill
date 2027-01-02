@@ -800,11 +800,19 @@ Add-Type -TypeDefinition $native
         [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $selectedEdit} 'unselected exact X closes one without switching current browser'
     Expect-TabStrip 7 560 420
     Mark 'NATIVE_TAB_CLOSE_BACKGROUND_PRESERVES_ACTIVE'
-    Pointer-Close 7
-    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 6 -and [SavedSitesSmoke]::TabIndex($strip) -eq 5} 'selected exact X selects preceding tab'
+    [System.Windows.Forms.SendKeys]::SendWait('^+{TAB}')
+    $null=Wait-Until {[SavedSitesSmoke]::TabIndex($strip) -eq 5} 'selected middle native tab'
+    $null=HeaderClose 6 $true
+    [System.Windows.Forms.SendKeys]::SendWait(' ')
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 6 -and [SavedSitesSmoke]::TabIndex($strip) -eq 5 -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $selectedEdit} 'keyboard X closes exact middle and selects original next browser'
     Expect-TabStrip 6 560 420
+    Mark 'NATIVE_TAB_CLOSE_KEYBOARD_MIDDLE_NEXT'
+    Pointer-Close 6
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 5 -and [SavedSitesSmoke]::TabIndex($strip) -eq 4} 'selected exact X selects preceding tab'
+    Expect-TabStrip 5 560 420
     Mark 'NATIVE_TAB_CLOSE_SELECTED_RIGHTMOST'
-    for($count=7;$count -le 8;$count++){
+    for($count=6;$count -le 8;$count++){
         Invoke-Ui $browser '+'
         $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq $count -and [SavedSitesSmoke]::TabIndex($strip) -eq ($count-1)} 'restore native count'
         $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'restored native tab ready'

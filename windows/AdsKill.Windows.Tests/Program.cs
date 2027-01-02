@@ -10,6 +10,7 @@ static void Verify(bool ok, string reason)
 if(args.Length>0) {FavoriteCatalogRaceTests.Worker(args);return;}
 
 BrowserChromePaletteTests.Run(Verify);
+BrowserTabCloseGeometryTests.Run(Verify);
 
 BrowserOwnerHistoryTests.Run(Verify);
 

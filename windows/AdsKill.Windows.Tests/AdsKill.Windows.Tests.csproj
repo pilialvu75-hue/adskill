@@ -18,6 +18,7 @@
     <Compile Include="../AdsKill.Windows/HostsElevation.cs" Link="HostsElevation.cs"/>
     <Compile Include="../AdsKill.Windows/BrowserAddress.cs" Link="BrowserAddress.cs"/>
     <Compile Include="../AdsKill.Windows/BrowserChromePalette.cs" Link="BrowserChromePalette.cs"/>
+    <Compile Include="../AdsKill.Windows/BrowserTabCloseGeometry.cs" Link="BrowserTabCloseGeometry.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGeminiSystemBrowser.cs" Link="NexusGeminiSystemBrowser.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGroup.cs" Link="NexusGroup.cs"/>
     <Compile Include="../AdsKill.Windows/NexusGitHubFile.cs" Link="NexusGitHubFile.cs"/>
