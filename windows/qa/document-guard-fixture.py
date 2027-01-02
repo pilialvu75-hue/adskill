@@ -62,7 +62,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         elif host == "example.net" and self.path == "/ordinary-js-start":
             self.ordinary_send('<title>Fixture script route</title><script>location.replace("https://example.org/ordinary-js-end");</script>', "js start GET")
         elif host == "example.org" and self.path == "/ordinary-js-end":
-            self.ordinary_send("<title>Fixture script end</title><p>Fixture script navigation</p>", "js end GET")
+            self.ordinary_send('<title>Fixture script end</title><p>Fixture script navigation</p><a href="https://example.net/ordinary-route-start">Fixture ordinary fast route</a>', "js end GET")
+        elif host == "example.net" and self.path == "/ordinary-route-start":
+            self.ordinary_send('<title>Fixture route replacement</title><script>history.replaceState(null,"","/ordinary-route-final");</script><p>Fixture final route rendered</p>', "route start GET")
         elif host == "example.net" and self.path == "/ordinary-protected-check":
             self.ordinary_cookies("protected")
             self.ordinary_send('<title>Protected synthetic check</title><p id="storage">Fixture protected storage mismatch</p><script>if(localStorage.getItem("ordinary_protected")==="1"&&localStorage.getItem("ordinary_normal")===null)document.getElementById("storage").textContent="Fixture protected storage isolated";</script>', "protected check")

@@ -330,19 +330,22 @@ Add-Type -TypeDefinition $native
         if(!$expectedMember.EndsWith(' · Protected fixture')){throw 'Protected member label not exact'}
         Invoke-Ui $nw 'Chiudi'
         $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'AIVEXUS Nexus') -eq [IntPtr]::Zero} 'protected workspace closed'
-        function Lane-OpenOrdinary {
+        function Lane-Menu([IntPtr]$owner,[string]$choice) {
             # Real product menu, not a QA executable flag or test hook.
-            $menuButton=Wait-Until {[SavedSitesSmoke]::Child($protected,'BUTTON','⋮')} 'native primary menu'
+            $menuButton=Wait-Until {[SavedSitesSmoke]::Child($owner,'BUTTON','⋮')} 'native primary menu'
             [Windows.Automation.AutomationElement]::FromHandle($menuButton).SetFocus()
             [Windows.Forms.SendKeys]::SendWait(' ')
             $condition=[Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Navigazione ordinaria (compatibilità)'),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$choice),
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$p.Id)))
             $null=Wait-Until {
                 $item=[Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
                 return [bool]($item -and !$item.Current.IsOffscreen)
             } 'actual compatibility menu item visible'
             [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
+        }
+        function Lane-OpenOrdinary {
+            Lane-Menu $protected 'Navigazione ordinaria (compatibilità)'
             return (Window 'ADS Kill — Navigazione ordinaria HTTPS')
         }
         # The synthetic owner obstructs only its own new profile path; no
@@ -408,6 +411,25 @@ Add-Type -TypeDefinition $native
         Set-Url $browser 'https://example.net/ordinary-js-start';Invoke-Ui $browser 'Apri'
         Lane-Expect 'https://example.org/ordinary-js-end' 'ordinary script navigation'
         Mark 'ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS'
+        # Cross-origin ordinary link whose target replaces its route before
+        # NavigationCompleted. The final document is visible but must not
+        # inherit the initial exact candidate's local persistence authority.
+        Hit-Link 'Fixture ordinary fast route'
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture final route rendered';return [bool]($node -and !$node.Current.IsOffscreen) } 'unique fast replaced route rendered'
+        Lane-Expect 'https://example.net/ordinary-route-final' 'actual cross-origin replaced route in address'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE route start GET') -ne 1 -or
+            [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','☆')) -or
+            [SavedSitesSmoke]::Child($browser,'BUTTON','★') -ne [IntPtr]::Zero){throw 'Replaced route inherited exact persistence evidence'}
+        Mark 'ORDINARY_LANE_UI_REPLACED_ROUTE_CHROME_ONLY'
+        $ordinaryWindow=$browser
+        Lane-Menu $ordinaryWindow 'Apri browser protetto Nexus'
+        $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $protected } 'protected window foreground after reverse menu'
+        $browser=Lane-OpenOrdinary
+        if($browser -ne $ordinaryWindow){throw 'Ordinary reverse-menu roundtrip reset its window'}
+        $null=Wait-Until { [SavedSitesSmoke]::Foreground($p.Id) -eq $ordinaryWindow } 'same ordinary window foreground'
+        Lane-Expect 'https://example.net/ordinary-route-final' 'ordinary route retained after reopening'
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture final route rendered';return [bool]($node -and !$node.Current.IsOffscreen) } 'same ordinary document still rendered'
+        Mark 'ORDINARY_LANE_UI_SWITCH_PRESERVED_WINDOW'
         if(![SavedSitesSmoke]::Close($browser)){throw 'Ordinary window did not close'}
         $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill — Navigazione ordinaria HTTPS') -eq [IntPtr]::Zero} 'ordinary window closed'
         $browser=$protected

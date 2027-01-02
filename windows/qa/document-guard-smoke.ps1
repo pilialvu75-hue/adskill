@@ -53,13 +53,14 @@ try {
 
     if($OrdinaryOnly) {
         $markers=@('ORDINARY_LANE_UI_PROFILE_FAILURE_DENIED','ORDINARY_LANE_UI_SEPARATE_ENTRY','ORDINARY_LANE_UI_AUTH_SHAPED_FRAME_PASS',
-            'ORDINARY_LANE_UI_LINK_HISTORY_PRIVATE_DENIED','ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS','ORDINARY_LANE_UI_PROTECTED_RESTORED')
+            'ORDINARY_LANE_UI_LINK_HISTORY_PRIVATE_DENIED','ORDINARY_LANE_UI_SCRIPT_AND_PROFILE_PASS','ORDINARY_LANE_UI_REPLACED_ROUTE_CHROME_ONLY',
+            'ORDINARY_LANE_UI_SWITCH_PRESERVED_WINDOW','ORDINARY_LANE_UI_PROTECTED_RESTORED')
         $actual=@($lines|Where-Object {$_ -clike 'ORDINARY_LANE_UI_*'})
         if([string]::Join("`n",$actual) -cne [string]::Join("`n",$markers) -or
             $lines -cnotcontains 'NON_ELEVATED_SYNTHETIC_ENTRY' -or $lines -cnotcontains 'PROFILE_READY_NO_TRUST_CHANGES'){
             throw 'Missing exact compatibility lane UI markers'
         }
-        foreach($wire in @('protected seed','start GET','login GET','verify POST','callback GET','check GET','js start GET','js end GET','protected check')){
+        foreach($wire in @('protected seed','start GET','login GET','verify POST','callback GET','check GET','js start GET','js end GET','route start GET','protected check')){
             if(@($hits | Where-Object {$_ -ceq "ORDINARY_LANE_WIRE $wire"}).Count -ne 1){throw 'Compatibility lane required wire count'}
         }
         foreach($wire in @('home GET','frame GET','link GET')){
@@ -70,7 +71,7 @@ try {
         }
         if($hits -ccontains 'ORDINARY_LANE_UNEXPECTED' -or $hits -ccontains 'UNAPPROVED_REQUEST' -or
             @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_COOKIE *'}).Count -ne 3 -or
-            @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_WIRE *'}).Count -notin @(12,13,14,15)){
+            @($hits|Where-Object {$_ -clike 'ORDINARY_LANE_WIRE *'}).Count -notin @(13,14,15,16)){
             throw 'Compatibility lane unexpected transport'
         }
         Write-Host 'PASS: actual compatibility UI cross-domain POST/redirect/link/history/script and legitimate frame; popup/private destination absent, isolated cookies/storage, profile failure fail-closed and protected Nexus group unchanged.'
