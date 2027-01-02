@@ -180,6 +180,10 @@ public final class NexusGroupTest {
         check(!group.auditBriefCurrent(id, hash, 3, live));
         check(!group.importAuditReview(id, "wrong", 1, "Bad hash", live));
         check(!group.importAuditReview(id, hash, 3, "Not a reviewer", live));
+        // Preparation is only a preview, never a successful local copy receipt.
+        check(!group.importAuditReview(id, hash, 1, "Prepared only", live));
+        check(group.recordAuditCopy(id, hash, 1, live));
+        check(group.recordAuditCopy(id, hash, 2, live));
         check(!group.importAuditReview(id, hash, 1, "password=secret", live));
         check(!group.importAuditReview(id, hash, 1, "x".repeat(2001), live));
         check(group.importAuditReview(id, hash, 2, "B disagrees", live)); // reverse arrival order
@@ -256,9 +260,17 @@ public final class NexusGroupTest {
         check(!group.recordAuditCopy(id, digest + "x", 1, live));
         check(group.auditBriefCurrent(id, digest, 1, live));
         check(group.recordAuditCopy(id, digest, 1, live));
+        // Re-copy remains possible before an answer is accepted.
+        check(group.prepareAuditBrief(id, digest, 1, live) == packet);
+        check(group.auditBriefCurrent(id, digest, 1, live));
+        check(group.recordAuditCopy(id, digest, 1, live));
         check(group.auditProgress(live).copiedA() && !group.auditProgress(live).copiedB());
         check(group.importCopiedAuditReview(id, digest, 1, "review A", live));
         check(!group.importCopiedAuditReview(id, digest, 1, "duplicate", live));
+        // A stale captured preview must not remain copy-authorized for that slot.
+        check(group.prepareAuditBrief(id, digest, 1, live) == null);
+        check(!group.auditBriefCurrent(id, digest, 1, live));
+        check(!group.recordAuditCopy(id, digest, 1, live));
         check(group.auditPair(id, digest, live) == null);
         check(group.prepareAuditBrief(id, digest, 2, live) == packet);
         check(!group.importCopiedAuditReview(id, digest, 2, "review B", live));
