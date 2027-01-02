@@ -682,20 +682,28 @@ function cosmeticPanel(expected, stateKey, command, requested) {
       state.debounce = null;
       if (location.href !== expected) { state.cleanup(); return; }
       if (!visible() || state.phase !== 'hidden') return;
+      if(state.creativeProof){
+        // The entire new path, including query and structural proof, is
+        // inside the rollback boundary. Never leave a hidden card on exception.
+        // No creative-only replacement auto-hide.
+        try{
+          const all=document.querySelectorAll(selector);
+          const same=all.length<=96?[...all].filter(node=>sameSlot(node,state.key)):[];
+          if(all.length>96||same.length!==1||same[0]!==state.marker||
+             [...all].filter(n=>rawSlot(n)[0]==='adskeeper').length!==1||
+             !state.node.isConnected||!state.marker.isConnected||state.marker.shadowRoot!==state.root||!owns(state.node)){
+            state.cleanup();return;
+          }
+          const proof=resolve(state.marker,'shadow-creative');
+          if(!proof||proof.target!==state.node||!equal(proof.key,state.key)||!creativePost(proof,state.creativeBefore))state.cleanup();
+        }catch{state.cleanup();}
+        return;
+      }
       const all = document.querySelectorAll(selector);
       const same = all.length <= 96 ? [...all].filter(node=>sameSlot(node,state.key)) : [];
       if (all.length > 96 || same.length > 1 || (manualKind(state.key)&&[...all].filter(n=>rawSlot(n)[0]==='adskeeper').length>1) ||
           (state.node.isConnected && (!state.marker.isConnected || resolve(state.marker,modeFor(state.key))?.target!==state.node || !equal(resolve(state.marker,modeFor(state.key))?.key,state.key) || (state.root&&state.marker.shadowRoot!==state.root) || !owns(state.node)))) {
         state.cleanup(); return;
-      }
-      if(state.creativeProof){
-        // No creative-only replacement auto-hide. A changed retained control,
-        // new protected area or residual interception restores the original.
-        try{
-          const proof=resolve(state.marker,'shadow-creative');
-          if(!state.node.isConnected||!proof||proof.target!==state.node||!creativePost(proof,state.creativeBefore))state.cleanup();
-        }catch{state.cleanup();}
-        return;
       }
       if (state.node.isConnected) return;
       // Only a unique newly visible replacement in the same slot can be hidden.

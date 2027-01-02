@@ -691,7 +691,7 @@ Add-Type -TypeDefinition $native
     $dialog=Window 'ADS Kill – Conferma pubblicità'
     if(![SavedSitesSmoke]::ContainsCaption($dialog,'AdChoices') -or ![SavedSitesSmoke]::Choose($dialog,6)){throw 'Creative remember failed'}
     $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Conferma pubblicità') -eq [IntPtr]::Zero} 'creative remember closed'
-    Feedback 'Pubblicità nascosta e ricordata.'
+    Feedback 'Creatività nascosta e ricordata; ripristino automatico se cambia la struttura.'
     Proof 'COSMETIC_proof_983_HIDDEN'
     $sha=[Security.Cryptography.SHA256]::Create()
     try{$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('/manga/creativereader/chapter-*'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
@@ -730,13 +730,13 @@ Add-Type -TypeDefinition $native
     Mark 'COSMETIC_NATIVE_CREATIVE_ADCHOICES_RETAINED'
 
     Open-Page '/manga/creativereader/chapter-984/'
-    Feedback 'Pubblicità ricordata e nascosta.'
+    Feedback 'Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.'
     Proof 'COSMETIC_proof_984_HIDDEN'
     if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Creative cold launch prep failed'}
     $p=$null
     Launch-Browser
     Open-Page '/manga/creativereader/chapter-984/'
-    Feedback 'Pubblicità ricordata e nascosta.'
+    Feedback 'Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.'
     Proof 'COSMETIC_proof_984_HIDDEN' 2
     $visibleBefore=Proof-Count 'COSMETIC_proof_984_VISIBLE'
     Invoke-Ui $browser 'Ripristina'

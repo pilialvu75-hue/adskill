@@ -574,4 +574,12 @@ for(const alter of [
  const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('recall',creativeRule).status,'hidden');
  f.body.append(new Node('DIV',{role:'dialog'}, {},mockRect(210,230,120,100)));f.context.tick();assert.equal(w.hidden(),false);
 }
+for(const fail of [
+ (f,w)=>{f.context.document.querySelectorAll=()=>{throw Error('query failed');};},
+ (f,w)=>{w.markerNode.getAttribute=()=>{throw Error('proof failed');};},
+ (f,w)=>{f.context.document.elementFromPoint=()=>{throw Error('post failed');};}
+]){
+ const f=manualFixture(),w=creativeShape(f);assert.equal(f.act('recall',creativeRule).status,'hidden');
+ fail(f,w);f.context.tick();assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
+}
 console.log('PASS: creative-only type-w positive/Undo/recall, AdChoices remains and visibility change restores, residual interception rolls back, exact retained/geometry/protected/foreign/unsafe SVG refusals.');

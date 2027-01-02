@@ -229,7 +229,10 @@ internal sealed partial class BrowserTab
             _cosmeticHidden=true;_cosmeticActiveRule=rule;
             bool remember=false;
             if(choice==DialogResult.Yes) try {remember=manual?ManualCosmeticStore().Set(d.Page,rule):CosmeticStore().Set(d.Origin,rule);} catch {}
-            _cosmeticFeedback.Text=remember?"Pubblicità nascosta e ricordata.":
+            _cosmeticFeedback.Text=rule.Kind=="adskeeper-shadow-creative"?
+                (remember?"Creatività nascosta e ricordata; ripristino automatico se cambia la struttura.":
+                  choice==DialogResult.Yes?"Creatività nascosta; memoria non salvata. Ripristino automatico se cambia la struttura.":"Creatività nascosta in questa pagina; ripristino automatico se cambia la struttura."):
+                remember?"Pubblicità nascosta e ricordata.":
                 choice==DialogResult.Yes?"Pubblicità nascosta; memoria non salvata.":"Pubblicità nascosta in questa pagina.";
     }
 
@@ -274,7 +277,7 @@ internal sealed partial class BrowserTab
             if(!CurrentCosmetic(d))return;
             if(result?.Status=="hidden" && result.Rule==rule) {
                 _cosmeticHidden=true;_cosmeticActiveRule=rule;
-                _cosmeticFeedback.Text="Pubblicità ricordata e nascosta.";
+                _cosmeticFeedback.Text=rule.Kind=="adskeeper-shadow-creative"?"Creatività ricordata e nascosta; ripristino automatico se cambia la struttura.":"Pubblicità ricordata e nascosta.";
                 RefreshCosmeticControls();return;
             }
             if(result?.Status=="obstructed"){_cosmeticFeedback.Text="Il contenitore resta di ostacolo: nessuna modifica mantenuta.";return;}
