@@ -11,10 +11,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|995|996|997|998|999|1000|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|995|996|997|998|999|1000|1001|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path) or re.fullmatch(r"/manga/overflowreader/chapter-(995|996|997|998|999|1000)/",self.path)):
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path) or re.fullmatch(r"/manga/overflowreader/chapter-(995|996|997|998|999|1000|1001)/",self.path)):
             page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -85,7 +85,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
 
-            if page in tuple(str(n) for n in range(966,1001)):
+            if page in tuple(str(n) for n in range(966,1002)):
                 # Shadow-specific observed topology. Official loader is mapped
                 # to the local INERT comment fixture. The inner shadow script
                 # is created by innerHTML (inert, no execution or request);
@@ -108,6 +108,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                   <div id="offscreen" data-type="_mgwidget" data-widget-id="868490" data-uid="ab123"></div>
                   <script>'''+bootstrap+'''</script>
                 </div></div></div></div>'''+html[end:]
+                if page=="1001":
+                    # Exact no-loader fixture: keep existing local init and rendered
+                    # shadow creative, but the vendor loader element is absent.
+                    html=html.replace('<script src="https://jsc.adskeeper.com/site/123456.js" async></script>','')
                 extra=''
                 if page=="968":extra='<div role="alert" id="innernotice">Legitimate error</div>'
                 if page=="973":extra='<a href="https://ordinary.example/">Other link</a>'
@@ -168,6 +172,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     shadow_markup=shadow_markup.replace('.mgheader{display:none}', '.mgheader{display:block} .mglogo-link{display:block;width:71px;height:16px}')
                     shadow_markup=shadow_markup.replace('<div class="mgheader" data-template-type="header"></div>',branding).replace('class="mgline teaser"','class="mgline type-w"')
                     shadow_markup=shadow_markup.replace('Synthetic shadow advertisement','Synthetic creative advertisement')
+                    if page=="1001":shadow_markup=shadow_markup.replace('https://clck.adskeeper.com/', 'https://clck.idealmedia.io/ghits/PRIVATE_TEST/')
                     if page=="987":shadow_markup=shadow_markup.replace('https://clck.adskeeper.com/headline','https://ordinary.example/headline')
                     if page=="989":shadow_markup=shadow_markup.replace('>Credit</a></div>','>Credit</a><div>Independent visual content</div></div>')
                 # JSON escaping the script closing token prevents it ending the
@@ -191,7 +196,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     # card-only hide while native X and the header remain.
                     html=html.replace("const state=valid && w>0 && c>0 && h>0 && k>0?'VISIBLE':valid && w===0 && c===0 && h===0 && k===0?'HIDDEN':'INVALID';",
                       "const card=root.querySelector('.image-with-text'), brand=root.querySelector('.mglogo'), header=root.querySelector('.mgheader'), close=widget.querySelector('button'); const controls=retainedScript.isConnected && root.querySelector('script')===retainedScript && retainedScript.getAttribute('src')===retainedScriptSource && close.getClientRects().length>0 && header.isConnected && brand.isConnected && root.querySelector('.mglogo-link').isConnected && !widget.style.display; const logo=root.querySelector('.mglogo-link'), lr=logo.getBoundingClientRect(); const exposed=getComputedStyle(brand).display!=='none' && brand.getClientRects().length>0 && lr.width>0 && lr.height>0 && logo.contains(root.elementFromPoint(lr.left+lr.width/2,lr.top+lr.height/2)); const state=valid && controls && c>0 && h>0 && k>0?(exposed?'RETAINED':'VISIBLE'):valid && controls && c===0 && h===0 && k===0 && card.getClientRects().length===0 && (widget.getBoundingClientRect().height<=1||exposed)?'HIDDEN':'INVALID';")
-                    html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://widgets.adskeeper.com/')||r.name.startsWith('https://clck.adskeeper.com/'))")
+                    html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://widgets.adskeeper.com/')||r.name.startsWith('https://clck.adskeeper.com/')||r.name.startsWith('https://clck.idealmedia.io/'))")
                     if page in ("988","1000"):html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("extra-consent").getClientRects().length>0')
 
             content=html.encode("utf-8");typ="text/html; charset=utf-8"
