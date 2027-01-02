@@ -1,0 +1,33 @@
+name: Ordinary navigation isolated capability lab
+on:
+  pull_request:
+    paths:
+      - 'prototypes/ordinary-navigation-qa/**'
+      - '.github/workflows/ordinary-navigation-capability.yml'
+permissions:
+  contents: read
+jobs:
+  ordinary-navigation:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate fixture and build exact current WebView2 SDK
+        shell: pwsh
+        run: |
+          python -B -c "import ast,pathlib; ast.parse(pathlib.Path('prototypes/ordinary-navigation-qa/fixture.py').read_text())"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build prototypes/ordinary-navigation-qa/Ordinary.Navigation.Qa.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Closed HTTPS attribution capability, strict separate lane and cleanup
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./prototypes/ordinary-navigation-qa/run-hosted.ps1
