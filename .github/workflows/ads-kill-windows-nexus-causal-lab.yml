@@ -1,0 +1,44 @@
+name: ADS Kill Windows Nexus causal lab (diagnostic only)
+on:
+  pull_request:
+    paths:
+      - windows/qa/nexus-inventory-causal-lab.py
+      - .github/workflows/ads-kill-windows-nexus-causal-lab.yml
+permissions:
+  contents: read
+jobs:
+  causal-lab:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify finite correlation and unmodified strict receipts offline
+        shell: pwsh
+        run: |
+          $tokens=$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/qa/nexus-inventory-native-smoke.ps1).Path,[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw 'Synthetic wrapper parsing failed'}
+          python -B windows/qa/nexus-inventory-causal-lab.py --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B windows/qa/test-nexus-inventory-receipts.py -v
+      - name: Build isolated hosted causal QA executable
+        shell: pwsh
+        run: |
+          dotnet publish windows/qa/NexusInventoryNativeQa/NexusInventoryNativeQa.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:PublishTrimmed=false -p:DefineConstants=CAUSAL_LAB --output nexus-inventory-qa-dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Join-Path (Resolve-Path nexus-inventory-qa-dist) 'NexusInventoryNativeQa.exe'
+          . ./windows/qa/nexus-inventory-native-digest.ps1
+          $digest = Get-InventorySha256 $exe
+          [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $exe) 'SHA256SUMS.txt'),$digest + "`r`n",[Text.Encoding]::ASCII)
+      - name: Observe closed fixture with strict original verdict
+        shell: pwsh
+        timeout-minutes: 4
+        run: ./windows/qa/nexus-inventory-native-smoke.ps1 -CausalLab

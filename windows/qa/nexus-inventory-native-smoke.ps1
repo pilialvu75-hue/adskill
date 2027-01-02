@@ -1,3 +1,4 @@
+param([switch]$CausalLab)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Only run in disposable hosted Actions' }
 if (@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 443).Count -ne 0) { throw 'Closed fixture port is already in use' }
@@ -62,8 +63,15 @@ try {
     $stagedDigest=Assert-InventoryDigest (Join-Path $root 'NexusInventoryNativeQa.exe') (Join-Path $root 'SHA256SUMS.txt')
     if ($stagedDigest -cne $sourceDigest) { throw 'Staged native QA executable differs from build receipt' }
     $stop=Join-Path $temp 'server.stop'
+    if($CausalLab){
+        New-Item (Join-Path $root 'causal.phase') -ItemType File | Out-Null
+        & icacls (Join-Path $root 'causal.phase') /grant:r ("*"+$sid+":(M)") | Out-Null
+        if ($LASTEXITCODE) { throw 'Synthetic causal phase ACL failed' }
+    }
     $timeoutTrace=Join-Path $temp "fixture.timeout"
-    $server=Start-Process python -ArgumentList '-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop,$timeoutTrace -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
+    $serverArgs=@('-u','windows/qa/nexus-inventory-fixture.py',"$temp/leaf.pem","$temp/leaf.key",$stop,$timeoutTrace)
+    if($CausalLab){$serverArgs[1]='windows/qa/nexus-inventory-causal-lab.py';$serverArgs+=@($sid,(Join-Path $root 'causal.phase'),(Join-Path $root 'NexusInventoryNativeQa.exe'),(Join-Path $temp 'causal.trace'))}
+    $server=Start-Process python -ArgumentList $serverArgs -RedirectStandardOutput "$temp/fixture.log" -RedirectStandardError "$temp/fixture.err" -PassThru
     for ($i=0;$i -lt 20;$i++) {
         if ($server.HasExited) { throw 'Closed TLS fixture exited' }
         if ((Test-Path "$temp/fixture.log") -and (Select-String -Quiet -SimpleMatch 'NEXUS_INDEX_FIXTURE_READY' "$temp/fixture.log")) { break }
@@ -121,6 +129,14 @@ try {
                 Write-Host $timing[0]
             } else { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
         } catch { Write-Host 'NEXUS_INDEX_TIMEOUTS_UNAVAILABLE' }
+    }
+    if($CausalLab){
+        $trace=Join-Path $temp 'causal.trace'
+        if(Test-Path -LiteralPath $trace){
+            $lines=@(Get-Content -LiteralPath $trace)
+            $grammar='^NEXUS_CAUSAL_CONNECTION n=([1-9]|[12][0-9]|3[0-2]) owner=(RuntimeLineage|RuntimeSidOnly|Native|OtherSid|OtherImage|Unknown) phase=(BeforeEnvironment|EnvironmentReady|BeforeController|ControllerReady|BeforeSeed|SeedNavigation|SeedRequest|SeedCompleted|BeforeEcho|EchoNavigation|EchoRequest|EchoCompleted|Strict|Unknown) terminal=(REQUEST_LINE_ZERO|REQUEST_LINE_SOME|HEADERS_SOME|RESPONSE|FLUSH|UNKNOWN|Http|Finished)$'
+            if($lines.Count -eq 0 -or $lines.Count -gt 32 -or @($lines|Where-Object {$_ -cnotmatch $grammar}).Count -ne 0){Write-Host 'NEXUS_CAUSAL_TRACE_INVALID'}else{$lines|Write-Host}
+        }else{Write-Host 'NEXUS_CAUSAL_TRACE_MISSING'}
     }
     try {
         if ($cert) {
