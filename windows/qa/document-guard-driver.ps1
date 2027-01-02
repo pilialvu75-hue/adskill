@@ -307,6 +307,10 @@ Add-Type -TypeDefinition $native
             } $name
             return (Lane-Find $owner $name)
         }
+        # The typed address and old status alone do not prove a new document.
+        $null=Wait-Until { $node=Lane-Find $protected 'Protected seed';return [bool]($node -and !$node.Current.IsOffscreen) } 'unique protected seed rendered'
+        Lane-Expect 'https://example.net/ordinary-protected-seed' 'protected cookie seed committed after rendering'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE protected seed') -ne 1){throw 'Protected seed wire count'}
         Invoke-Ui $protected 'Nexus'
         $nw=Window 'AIVEXUS Nexus'
         $null=Lane-Focus $nw 'Schede del gruppo'
@@ -409,11 +413,14 @@ Add-Type -TypeDefinition $native
         $browser=$protected
         Set-Url $browser 'https://example.net/ordinary-protected-check';Invoke-Ui $browser 'Apri'
         Lane-Expect 'https://example.net/ordinary-protected-check' 'protected profile still accessible'
-        if((Lane-Wire 'ORDINARY_LANE_COOKIE protected protected=1 normal=0') -ne 1 -or
-            [SavedSitesSmoke]::Child($browser,'BUTTON','Nexus') -eq [IntPtr]::Zero){
-            throw 'Protected profile identity or Nexus changed'
-        }
-        $null=Wait-Until { $node=Lane-Find $browser 'Fixture protected storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'protected storage isolated'
+        # The old seed still had Pagina HTTPS while asynchronous BN_CLICKED
+        # navigation was queued. Require the new document's unique DOM marker
+        # before checking exact wire evidence or the restored owner controls.
+        $null=Wait-Until { $node=Lane-Find $browser 'Fixture protected storage isolated';return [bool]($node -and !$node.Current.IsOffscreen) } 'protected storage isolated in new document'
+        Lane-Expect 'https://example.net/ordinary-protected-check' 'protected profile committed after rendering'
+        if((Lane-Wire 'ORDINARY_LANE_WIRE protected check') -ne 1 -or
+            (Lane-Wire 'ORDINARY_LANE_COOKIE protected protected=1 normal=0') -ne 1){throw 'Protected profile identity changed'}
+        if([SavedSitesSmoke]::Child($browser,'BUTTON','Nexus') -eq [IntPtr]::Zero){throw 'Protected Nexus button missing after committed document'}
         Invoke-Ui $browser 'Nexus'
         $nw=Window 'AIVEXUS Nexus'
         $member=Lane-Find $nw 'Scheda partecipante';$memberHandle=[IntPtr]$member.Current.NativeWindowHandle
