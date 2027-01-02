@@ -9,13 +9,18 @@ internal sealed class BrowserForm : Form
     private readonly Panel _tabHost = new() { Dock = DockStyle.Fill };
     private readonly TabControl _tabs = new() {
         Dock = DockStyle.Fill, AccessibleName = "Schede del browser", ShowToolTips = true,
-        SizeMode = TabSizeMode.Fixed, TabIndex=0
+        SizeMode = TabSizeMode.Fixed, DrawMode=TabDrawMode.OwnerDrawFixed, TabIndex=0
     };
     private readonly Button _newTab = new() {
         Text = "+", AccessibleName = "Nuova scheda", AccessibleDescription = "Apri una nuova scheda (Ctrl+T)",
         Width = 32, Visible=false, TabIndex=1
     };
     private bool _layingOutTabStrip;
+    private bool _closingTab;
+    private readonly Dictionary<TabPage,Button> _tabCloseButtons = [];
+    private readonly ToolTip _tabCloseTips = new();
+    private readonly BrowserChromePalette _tabChrome = BrowserChromePalette.Select(
+        BrowserAppearance.NativeDarkAtStartup,BrowserAppearance.HighContrastAtStartup,BrowserChromePalette.System());
     private readonly Button _homeButton = new() { Text = "Home", AutoSize = true };
     private readonly Button _close = new() { Text = "Chiudi scheda", AutoSize = true };
     private readonly Button _reopen = new() {
@@ -57,8 +62,8 @@ internal sealed class BrowserForm : Form
         // existing settings shortcut needs more room.
         actions.Controls.Add(_menuButton);
         actions.Controls.Add(_settings);
-        // One real native button on the existing header. No fake tab page
-        // or owner-drawn hit testing; the WebView/content remains Dock=Fill.
+        // Real native sibling header buttons; drawing only reserves title
+        // space. The native TabControl owns selection/keyboard/accessibility.
         _tabHost.Controls.Add(_tabs);
         _tabHost.Controls.Add(_newTab);
         _newTab.BringToFront();
@@ -104,8 +109,9 @@ internal sealed class BrowserForm : Form
             }
         };
         _nexus.Click += (_, _) => OpenNexus();
-        FormClosed += (_, _) => { _browserMenu.Dispose(); _nexusGroup.Clear(); _nexusIds.Clear(); };
-        _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); ActivateTab(); };
+        FormClosed += (_, _) => { _browserMenu.Dispose(); _tabCloseTips.Dispose(); _tabCloseButtons.Clear(); _nexusGroup.Clear(); _nexusIds.Clear(); };
+        _tabs.DrawItem+=DrawTabHeader;
+        _tabs.SelectedIndexChanged += (_, _) => { _nexusTabEpoch=new(); if(!_closingTab)ActivateTab(); };
         _tabs.HandleCreated+=(_,_)=>LayoutTabStrip();
         _tabs.SizeChanged+=(_,_)=>LayoutTabStrip();
         _tabs.FontChanged+=(_,_)=>LayoutTabStrip();
@@ -151,6 +157,7 @@ internal sealed class BrowserForm : Form
                 if(excess<=0)break;
                 itemWidth=Math.Max(1,itemWidth-(excess/count+1));
             }
+            LayoutTabCloseButtons();
             int top=Math.Max(0,last.Top),buttonHeight=last.Bottom-top;
             // During creation/disposal or a transient zero-size layout, do
             // not place a clickable rectangle over a tab or page. Size and
@@ -163,12 +170,91 @@ internal sealed class BrowserForm : Form
         } finally {_layingOutTabStrip=false;}
     }
 
+    // Native tab header remains a real TabItem with its unabridged title.
+    // Paint an elided title in the remaining space so the button never
+    // obscures text or steals the rest of the tab's native hit area.
+    private (Color Back,Color Text,Color Hover,Color Pressed) TabHeaderColors(bool selected)
+    {
+        if(BrowserAppearance.HighContrastAtStartup && selected)
+            return (SystemColors.Highlight,SystemColors.HighlightText,SystemColors.Highlight,SystemColors.Highlight);
+        return selected
+            ? (_tabChrome.FieldBack,_tabChrome.FieldText,_tabChrome.FieldHover,_tabChrome.FieldPressed)
+            : (_tabChrome.ButtonBack,_tabChrome.ButtonText,_tabChrome.ButtonHover,_tabChrome.ButtonPressed);
+    }
+
+    private void DrawTabHeader(object? sender,DrawItemEventArgs e)
+    {
+        if(e.Index<0||e.Index>=_tabs.TabCount||e.Bounds.Width<=0||e.Bounds.Height<=0)return;
+        var page=_tabs.TabPages[e.Index];
+        bool selected=_tabs.SelectedTab==page;
+        var colors=TabHeaderColors(selected);
+        using var fill=new SolidBrush(colors.Back);
+        e.Graphics.FillRectangle(fill,e.Bounds);
+        using var outline=new Pen(BrowserAppearance.HighContrastAtStartup && selected ? colors.Text : _tabChrome.Border);
+        e.Graphics.DrawRectangle(outline,e.Bounds.Left,e.Bounds.Top,e.Bounds.Width-1,e.Bounds.Height-1);
+        var close=BrowserTabCloseGeometry.CloseBounds(_tabs.GetTabRect(e.Index),_tabs.ClientSize.Width,_tabs.DeviceDpi);
+        var title=Rectangle.Intersect(e.Bounds,BrowserTabCloseGeometry.TitleBounds(e.Bounds,close,_tabs.DeviceDpi));
+        if(title.Width<=0||title.Height<=0)return;
+        TextRenderer.DrawText(e.Graphics,page.Text,_tabs.Font,title,colors.Text,
+            TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|
+            TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping);
+        if(selected&&_tabs.Focused)ControlPaint.DrawFocusRectangle(e.Graphics,title,colors.Text,colors.Back);
+    }
+
+    private void AddTabCloseButton(TabPage page)
+    {
+        var colors=TabHeaderColors(false);
+        var button=new Button {Text="×",Visible=false,AutoSize=false,Margin=System.Windows.Forms.Padding.Empty,
+            Padding=System.Windows.Forms.Padding.Empty,TabStop=true,AccessibleRole=AccessibleRole.PushButton};
+        BrowserTab.StyleGlyph(button,colors.Back,colors.Text,colors.Hover,colors.Pressed,_tabChrome.Border,false);
+        button.TextAlign=ContentAlignment.MiddleCenter;
+        button.Click+=(_,_)=>CloseTab(page,restoreTabFocus:button.Focused);
+        _tabCloseButtons.Add(page,button);
+        _tabCloseTips.SetToolTip(button,"Chiudi scheda");
+        _tabHost.Controls.Add(button);
+        button.BringToFront();
+    }
+
+    private void LayoutTabCloseButtons()
+    {
+        for(int i=0;i<_tabs.TabCount;i++) {
+            var page=_tabs.TabPages[i];
+            if(!_tabCloseButtons.TryGetValue(page,out var button)||button.IsDisposed)continue;
+            var bounds=BrowserTabCloseGeometry.CloseBounds(_tabs.GetTabRect(i),_tabs.ClientSize.Width,_tabs.DeviceDpi);
+            button.Visible=!bounds.IsEmpty;
+            button.TabStop=!bounds.IsEmpty;
+            button.TabIndex=i+1;
+            button.AccessibleName=$"Chiudi scheda {i+1}: {page.Text}";
+            if(bounds.IsEmpty)continue;
+            var colors=TabHeaderColors(_tabs.SelectedTab==page);
+            button.BackColor=colors.Back;button.ForeColor=colors.Text;
+            button.FlatAppearance.MouseOverBackColor=colors.Hover;
+            button.FlatAppearance.MouseDownBackColor=colors.Pressed;
+            bounds.Offset(_tabs.Left,_tabs.Top);
+            if(button.Bounds!=bounds)button.Bounds=bounds;
+            button.BringToFront();
+        }
+        _newTab.TabIndex=_tabs.TabCount+1;
+        _newTab.BringToFront();
+        _tabs.Invalidate();
+    }
+
+    private void RemoveTabCloseButton(TabPage page)
+    {
+        if(!_tabCloseButtons.Remove(page,out var button))return;
+        button.Visible=false;
+        _tabCloseTips.SetToolTip(button,null);
+        _tabHost.Controls.Remove(button);
+        button.Dispose();
+    }
+
     private void AddTab(string? savedPage = null, bool confirmedExternal = false, NexusGitHubFile.Request? publicFile = null,string? progressAnchor=null)
     {
         if (_tabs.TabCount >= MaxTabs || IsDisposed || Disposing) return;
         var page = new TabPage("Nuova scheda") { ToolTipText = "Nuova scheda", AccessibleName = "Nuova scheda" };
         _nexusIds.Add(page, checked(++_nextNexusId));
         MountTab(page, savedPage, confirmedExternal, publicFile,progressAnchor);
+        AddTabCloseButton(page);
         LayoutTabStrip(_tabs.TabCount+1);
         _tabs.TabPages.Add(page);
         _tabs.SelectedTab = page;
@@ -191,6 +277,11 @@ internal sealed class BrowserForm : Form
                 page.Text = value;
                 page.ToolTipText = value;
                 page.AccessibleName = value;
+                if(_tabCloseButtons.TryGetValue(page,out var close) && !close.IsDisposed) {
+                    var index=_tabs.TabPages.IndexOf(page);
+                    if(index>=0)close.AccessibleName=$"Chiudi scheda {index+1}: {value}";
+                    _tabs.Invalidate();
+                }
             }
         };
         page.Controls.Add(browser);
@@ -202,6 +293,7 @@ internal sealed class BrowserForm : Form
         // Dispose the old document instead of hiding a live WebView behind Home.
         if (page.Controls.Count > 0) page.Controls[0].Dispose();
         page.Text = page.ToolTipText = page.AccessibleName = "Nuova scheda";
+        LayoutTabCloseButtons();
         MountTab(page);
         ActivateTab();
     }
@@ -354,16 +446,31 @@ internal sealed class BrowserForm : Form
 
     private void CloseTab()
     {
-        if (_tabs.SelectedTab is not { } page) return;
-        if (page.Controls.Count > 0 && page.Controls[0] is BrowserTab browser &&
-            browser.CanReopenPage is { } recent) _recentClosedPage = recent;
-        var next = _tabs.SelectedIndex;
-        if (_nexusIds.Remove(page, out var serial)) _nexusGroup.Forget(serial);
-        _tabs.TabPages.Remove(page);
-        page.Dispose();
-        if (_tabs.TabCount == 0) AddTab();
-        else _tabs.SelectedIndex = Math.Min(next, _tabs.TabCount - 1);
+        if (_tabs.SelectedTab is { } page) CloseTab(page,restoreTabFocus:false);
+    }
+
+    private void CloseTab(TabPage page,bool restoreTabFocus)
+    {
+        if(_closingTab||IsDisposed||Disposing||page.IsDisposed||!_tabs.TabPages.Contains(page))return;
+        var selected=_tabs.SelectedTab;
+        int next=_tabs.TabPages.IndexOf(page);
+        _closingTab=true;
+        try {
+            if (page.Controls.Count > 0 && page.Controls[0] is BrowserTab browser &&
+                browser.CanReopenPage is { } recent) _recentClosedPage = recent;
+            // Revoke the exact opaque membership, never a new page at its index.
+            _nexusTabEpoch=new();
+            if (_nexusIds.Remove(page, out var serial)) _nexusGroup.Forget(serial);
+            RemoveTabCloseButton(page);
+            _tabs.TabPages.Remove(page);
+            page.Dispose();
+            if (_tabs.TabCount == 0) AddTab();
+            else if(selected!=null&&selected!=page&&_tabs.TabPages.Contains(selected)) {
+                if(_tabs.SelectedTab!=selected)_tabs.SelectedTab=selected;
+            } else _tabs.SelectedIndex=Math.Min(next,_tabs.TabCount-1);
+        } finally {_closingTab=false;}
         ActivateTab();
+        if(restoreTabFocus&&_tabs.CanFocus)_tabs.Focus();
     }
 
     private void ReopenTab()

@@ -60,6 +60,8 @@ public static class SavedSitesSmoke {
         mouse_event(2u,0,0,0,UIntPtr.Zero);
         mouse_event(4u,0,0,0,UIntPtr.Zero);return true;
     }
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    public static int WindowDpi(IntPtr h) { return (int)GetDpiForWindow(h); }
     public static bool HeaderSiblings(IntPtr tabs,IntPtr plus) {
         return tabs!=IntPtr.Zero&&plus!=IntPtr.Zero&&GetParent(tabs)==GetParent(plus)&&FitsParent(plus);
     }
@@ -320,8 +322,22 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until { [SavedSitesSmoke]::AddressLayout($edit,$clear,$star,$plus) } 'compact address chrome remains in bounds'
     if (![SavedSitesSmoke]::SetText($edit,'https://example.net/read/1')) { throw 'Cannot enter synthetic address' }
     if ([SavedSitesSmoke]::Enabled($star)) { throw 'Typed but unvisited URL became favorite eligible' }
-    Invoke-Ui $browser '×'
-    $null=Wait-Until { [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star) } 'in-field clear empties draft without favoriting it'
+    # The tab X and address X intentionally share the familiar glyph. A caption
+    # lookup could close the tab and then mistake its disposed edit for empty.
+    $stripBeforeClear=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'native strip before address clear'
+    $tabsBeforeClear=[SavedSitesSmoke]::TabCount($stripBeforeClear)
+    $legacyClear=[SavedSitesSmoke]::Child($browser,'BUTTON','×')
+    if($legacyClear -ne [IntPtr]::Zero){
+        $legacyName=[Windows.Automation.AutomationElement]::FromHandle($legacyClear).Current.Name
+        Mark ('NATIVE_ADDRESS_X_OLD_CAPTION_TARGET '+$legacyName+' sameAddress='+($legacyClear -eq $clear))
+    }
+    if(![SavedSitesSmoke]::Enabled($clear) -or ![SavedSitesSmoke]::Click($clear)){throw 'Exact accessible address clear dispatch failed'}
+    $null=Wait-Until {
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $edit -and
+        [SavedSitesSmoke]::TabCount($stripBeforeClear) -eq $tabsBeforeClear -and
+        [SavedSitesSmoke]::Text($edit) -ceq '' -and ![SavedSitesSmoke]::Enabled($star)
+    } 'in-field clear empties same native draft without closing tab or favoriting it'
+    Mark 'NATIVE_ADDRESS_X_EXACT_SAME_TAB'
     Mark 'NATIVE_COMPACT_ADDRESS_CHROME'
     function Open-Appearance {
         $menu = Wait-Until { [SavedSitesSmoke]::Child($browser,'BUTTON','⋮') } 'compact main menu'
@@ -414,7 +430,7 @@ Add-Type -TypeDefinition $native
     $null = Wait-Until { [SavedSitesSmoke]::ListCount($member) -eq 2 } 'two selected opaque tab serials'
     if ([SavedSitesSmoke]::ListIndex($member) -ne -1) { throw 'Participant selection must default empty' }
     if ([SavedSitesSmoke]::ListText($member,0) -cne 'Scheda 1' -or
-        [SavedSitesSmoke]::ListText($member,1) -cne 'Scheda 2') { throw 'Unexpected tab identities' }
+        [SavedSitesSmoke]::ListText($member,1) -cne 'Scheda 2') { throw ('Unexpected tab identities: '+[SavedSitesSmoke]::ListText($member,0)+' | '+[SavedSitesSmoke]::ListText($member,1)) }
     Mark 'NATIVE_NEXUS_TWO_OPAQUE_TABS'
     $null = Pick-List $nexus 'Scheda partecipante' 0
     $null = Pick-Combo $nexus 'Etichetta locale' 1
@@ -577,6 +593,87 @@ Add-Type -TypeDefinition $native
         }
         [SavedSitesSmoke]::Child($dialog,'STATIC','Pagina salvata.') -ne [IntPtr]::Zero
     } 'saved page confirmation'
+    function HeaderClose([int]$index,[bool]$focus=$false) {
+        $element=$null
+        $null=Wait-Until {
+            try {
+                $root=[Windows.Automation.AutomationElement]::FromHandle($browser)
+                $condition=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+                $matches=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object{
+                    !$_.Current.IsOffscreen -and $_.Current.Name.StartsWith(('Chiudi scheda '+$index+': '),[StringComparison]::Ordinal)
+                })
+                if($matches.Count -ne 1){return $false}
+                $script:closeNode=$matches[0]
+                return $true
+            } catch [Windows.Automation.ElementNotAvailableException]{return $false}
+        } ('exact visible native X for tab '+$index)
+        $element=$script:closeNode
+        $handle=[IntPtr]$element.Current.NativeWindowHandle
+        if($handle -eq [IntPtr]::Zero -or ![SavedSitesSmoke]::Enabled($handle)){throw 'Close X is not an enabled native control'}
+        if($focus){
+            $null=Wait-Until {
+                try{
+                    $element.SetFocus()
+                    $focused=[Windows.Automation.AutomationElement]::FocusedElement
+                    return $focused -and [IntPtr]$focused.Current.NativeWindowHandle -eq $handle
+                }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+            } 'X actual native focus'
+        }
+        return $handle
+    }
+    function Expect-CloseButtons([int]$count) {
+        $dpi=[SavedSitesSmoke]::WindowDpi($strip)
+        if($dpi -lt 96){throw 'Native strip DPI not measured'}
+        $null=Wait-Until {
+            try{
+                $tabNode=[Windows.Automation.AutomationElement]::FromHandle($strip)
+                $tabCond=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+                $tabItems=@($tabNode.FindAll([Windows.Automation.TreeScope]::Children,$tabCond) | Sort-Object {$_.Current.BoundingRectangle.Left})
+                $root=[Windows.Automation.AutomationElement]::FromHandle($browser)
+                $buttonCond=[Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+                $buttons=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$buttonCond) | Where-Object{
+                    !$_.Current.IsOffscreen -and $_.Current.Name -match '^Chiudi scheda [1-8]: '
+                })
+                if($tabItems.Count -ne $count -or $buttons.Count -ne $count){return $false}
+                $plusBounds=[Windows.Automation.AutomationElement]::FromHandle($plus).Current.BoundingRectangle
+                $editHandle=[SavedSitesSmoke]::Child($browser,'EDIT','')
+                if($editHandle -eq [IntPtr]::Zero){return $false}
+                $editBounds=[Windows.Automation.AutomationElement]::FromHandle($editHandle).Current.BoundingRectangle
+                $maxRightGap=[Math]::Ceiling(9*$dpi/96)
+                for($i=0;$i -lt $count;$i++){
+                    $item=$tabItems[$i]
+                    $expected='Chiudi scheda '+($i+1)+': '+$item.Current.Name
+                    $matching=@($buttons|Where-Object{$_.Current.Name -ceq $expected})
+                    if($matching.Count -ne 1){return $false}
+                    $button=$matching[0];$rect=$button.Current.BoundingRectangle
+                    $tab=$item.Current.BoundingRectangle
+                    $handle=[IntPtr]$button.Current.NativeWindowHandle
+                    if($rect.IsEmpty -or $handle -eq [IntPtr]::Zero -or
+                        ![SavedSitesSmoke]::HeaderSiblings($strip,$handle) -or
+                        !$button.Current.IsEnabled -or !$button.Current.IsKeyboardFocusable -or
+                        [SavedSitesSmoke]::Text($handle) -cne '×' -or
+                        $rect.Left -lt $tab.Left -or $rect.Right -gt $tab.Right -or
+                        $rect.Top -lt $tab.Top -or $rect.Bottom -gt $tab.Bottom -or
+                        $tab.Right-$rect.Right -gt $maxRightGap -or
+                        $rect.Right -gt $plusBounds.Left -or $rect.Bottom -gt $editBounds.Top){
+                        return $false
+                    }
+                }
+                return $true
+            }catch [Windows.Automation.ElementNotAvailableException]{return $false}
+        } ('native per-tab X count/geometry for '+$count+' tabs')
+        Mark ('NATIVE_TAB_CLOSE_GEOMETRY tabs='+$count+' dpi='+$dpi)
+    }
+    function Pointer-Close([int]$index) {
+        $handle=HeaderClose $index $true
+        $bounds=[Windows.Automation.AutomationElement]::FromHandle($handle).Current.BoundingRectangle
+        if(![SavedSitesSmoke]::PointerButton($browser,$handle,[int]($bounds.X+$bounds.Width/2),[int]($bounds.Y+$bounds.Height/2))){
+            throw 'Physical X did not hit intended native button'
+        }
+    }
     Mark 'PACKAGED_SAVE_CONFIRMED'
     Stop-Process -Id $p.Id
     if (!$p.WaitForExit(6000)) { throw 'Candidate did not stop' }
@@ -590,6 +687,19 @@ Add-Type -TypeDefinition $native
     Invoke-Ui $appearance 'Chiudi'
     $null=Wait-Until { [SavedSitesSmoke]::Window($p.Id,'Aspetto') -eq [IntPtr]::Zero } 'appearance return to dark browser'
     Mark 'APPEARANCE_NATIVE_DARK_RELAUNCH_AND_SYSTEM_RESTORE'
+    $strip=Wait-Until {[SavedSitesSmoke]::Child($browser,'SysTabControl32','')} 'dark native tab strip'
+    $plus=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','+')} 'dark native plus'
+    Expect-CloseButtons 1
+    Invoke-Ui $browser '+'
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 2 -and [SavedSitesSmoke]::TabIndex($strip) -eq 1} 'dark second tab'
+    $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'dark second tab ready'
+    Expect-CloseButtons 2
+    $darkEdit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    Pointer-Close 1
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 1 -and [SavedSitesSmoke]::TabIndex($strip) -eq 0 -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $darkEdit} 'dark background X preserves active tab'
+    Expect-CloseButtons 1
+    Mark 'NATIVE_TAB_CLOSE_DARK_RELAUNCH'
     $null = Wait-Until {
         $tile = [SavedSitesSmoke]::Child($browser,'BUTTON','example.net/read/1')
         [SavedSitesSmoke]::Enabled($tile)
@@ -671,6 +781,7 @@ Add-Type -TypeDefinition $native
             } catch [Windows.Automation.ElementNotAvailableException]{return $false}
         } ('exact native + after '+$count+' tabs at '+$width+'x'+$height)
         Mark $script:stripReceipt
+        Expect-CloseButtons $count
     }
     Expect-TabStrip 1 560 420
     if(![SavedSitesSmoke]::Resize($browser,827,594)){throw 'Cannot resize to current ASUS-like window'}
@@ -697,6 +808,30 @@ Add-Type -TypeDefinition $native
     Expect-TabStrip 8 827 594
     if(![SavedSitesSmoke]::Resize($browser,560,420)){throw 'Cannot resize max native tab strip to minimum'}
     Expect-TabStrip 8 560 420
+    $selectedEdit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    Pointer-Close 2
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 7 -and [SavedSitesSmoke]::TabIndex($strip) -eq 6 -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $selectedEdit} 'unselected exact X closes one without switching current browser'
+    Expect-TabStrip 7 560 420
+    Mark 'NATIVE_TAB_CLOSE_BACKGROUND_PRESERVES_ACTIVE'
+    [System.Windows.Forms.SendKeys]::SendWait('^+{TAB}')
+    $null=Wait-Until {[SavedSitesSmoke]::TabIndex($strip) -eq 5} 'selected middle native tab'
+    $null=HeaderClose 6 $true
+    [System.Windows.Forms.SendKeys]::SendWait(' ')
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 6 -and [SavedSitesSmoke]::TabIndex($strip) -eq 5 -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -eq $selectedEdit} 'keyboard X closes exact middle and selects original next browser'
+    Expect-TabStrip 6 560 420
+    Mark 'NATIVE_TAB_CLOSE_KEYBOARD_MIDDLE_NEXT'
+    Pointer-Close 6
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 5 -and [SavedSitesSmoke]::TabIndex($strip) -eq 4} 'selected exact X selects preceding tab'
+    Expect-TabStrip 5 560 420
+    Mark 'NATIVE_TAB_CLOSE_SELECTED_RIGHTMOST'
+    for($count=6;$count -le 8;$count++){
+        Invoke-Ui $browser '+'
+        $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq $count -and [SavedSitesSmoke]::TabIndex($strip) -eq ($count-1)} 'restore native count'
+        $null=Wait-Until {[SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'restored native tab ready'
+    }
+    Expect-TabStrip 8 560 420
     $homeForKeys=Wait-Until {[SavedSitesSmoke]::Child($browser,'BUTTON','Home')} 'native keyboard focus target'
     $homeNode=[Windows.Automation.AutomationElement]::FromHandle($homeForKeys)
     $null=Wait-Until {
@@ -716,6 +851,13 @@ Add-Type -TypeDefinition $native
     }
     Expect-TabStrip 1 560 420
     Mark 'NATIVE_TAB_STRIP_SINGLE_RESTORED_AFTER_CLOSE'
+    $originalEdit=[SavedSitesSmoke]::Child($browser,'EDIT','')
+    Pointer-Close 1
+    $null=Wait-Until {[SavedSitesSmoke]::TabCount($strip) -eq 1 -and [SavedSitesSmoke]::TabIndex($strip) -eq 0 -and
+        [SavedSitesSmoke]::Child($browser,'EDIT','') -ne $originalEdit -and
+        [SavedSitesSmoke]::Enabled([SavedSitesSmoke]::Child($browser,'BUTTON','Apri'))} 'last exact X creates one fresh blank tab'
+    Expect-TabStrip 1 560 420
+    Mark 'NATIVE_TAB_CLOSE_LAST_REPLACEMENT'
     # Existing address and later Nexus tests continue with original blank tab.
     $edit=Wait-Until {[SavedSitesSmoke]::Child($browser,'EDIT','')} 'restored original address'
     $clear=Named-Control $browser 'Cancella indirizzo'
