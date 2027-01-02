@@ -11,10 +11,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if host == "jsc.adskeeper.com" and self.path in ("/site/123456.js", "/site/123456.js?PRIVATE_FIXTURE_SECRET"):
             content = b"/* inert local marker */"
             typ = "application/javascript"
-        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
+        elif host == "manhuaplus.com" and re.fullmatch(r"/proof/(954|955|956|957|958|959|960|961|962|963|964|965|966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982|983|984|985|986|987|988|989|990|991|992|993|994|995|996|997|998|999|1000|login)/(VISIBLE|HIDDEN|INVALID|RETAINED)",self.path):
             print("COSMETIC"+self.path.replace("/", "_"),flush=True)
             self.send_response(204); self.end_headers(); return
-        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path)):
+        elif host == "manhuaplus.com" and (self.path in ("/read/954","/read/955","/read/956","/read/957","/read/958","/read/959","/read/960","/read/961","/login") or re.fullmatch(r"/manga/(reader|other)/chapter-(962|963|964|965)/",self.path) or re.fullmatch(r"/manga/(shadowreader|shadowother)/chapter-(966|967|968|969|970|971|972|973|974|975|976|977|978|979|980|981|982)/",self.path) or re.fullmatch(r"/manga/(creativereader|creativeother)/chapter-(983|984|985|986|987|988|989|990|991|992|993|994)/",self.path) or re.fullmatch(r"/manga/overflowreader/chapter-(995|996|997|998|999|1000)/",self.path)):
             page=self.path.rstrip("/").rsplit("/",1)[1].removeprefix("chapter-")
             slot="999999" if page=="957" else "868490"
             html="""<!doctype html><meta charset="utf-8"><title>Closed cosmetic fixture</title>
@@ -85,7 +85,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     html=html.replace('</button>','</button><div role="alert" id="innernotice">Legitimate error</div>')
                     html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("innernotice").getClientRects().length>0')
 
-            if page in tuple(str(n) for n in range(966,995)):
+            if page in tuple(str(n) for n in range(966,1001)):
                 # Shadow-specific observed topology. Official loader is mapped
                 # to the local INERT comment fixture. The inner shadow script
                 # is created by innerHTML (inert, no execution or request);
@@ -145,13 +145,23 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     #close{top:-22px}
                     </style>''')
                     if page=="985":html=html.replace('#widget{height:auto}', '#widget{height:270px}')
+                    # Retained geometry variants; only the 320px card is selected.
+                    # Positive narrow/overflow shell collapses; fixed residual
+                    # remains and must roll back. Never mutate the outer shell.
+                    if page in ("995","998","999","1000"):
+                        html=html.replace('#widget{height:auto}', '#widget{height:auto;width:1px}').replace('#inner{height:auto}', '#inner{height:auto;width:340px}')
+                    if page in ("996","997"):
+                        html=html.replace('#widget{height:auto}', '#widget{height:auto;left:-20px;width:calc(100vw + 40px)}').replace('#inner{height:auto}', '#inner{height:auto;width:340px;margin-left:60px}')
+                    if page=="997":html=html.replace('#widget{height:auto;left:', '#widget{height:270px;left:')
+                    if page=="998":html=html.replace('#close{top:-22px}', '#close{top:-22px;left:0;right:auto}')
+                    if page=="999":html=html.replace('#widget{height:auto;width:1px}', '#widget{height:auto;width:1px;left:-40px}')
                     # Synthetic opaque context only; no real identifiers or consent values.
                     if page in ("983","988","990","992","993","994"):
                         shadow_markup=shadow_markup.replace('cbuster=1234567890123456789012','cbuster=123&amp;gdpr_consent='+('SYNTHETIC_'*24)+'&amp;uid=TEST_ONLY&amp;unknown=opaque%2Fvalue')
                     if page=="992":shadow_markup=shadow_markup.replace('https://cm.adskeeper.com/i.js?', 'https://cm.adskeeper.com.example/i.js?')
                     if page=="993":shadow_markup=shadow_markup.replace('https://cm.adskeeper.com/i.js?', 'https://cm.adskeeper.com/other.js?')
                     if page=="994":shadow_markup=shadow_markup.replace('unknown=opaque%2Fvalue','unknown='+('x'*2049))
-                    if page=="988":
+                    if page in ("988","1000"):
                         html=html.replace('<div id="notice"', '<div id="extra-consent" role="dialog" style="position:fixed;left:40px;bottom:40px;width:220px;height:110px;background:#ffc;z-index:9999">Independent consent</div><div id="notice"')
                     branding='''<div class="mgheader" data-template-type="header" data-template-placed="before"><div class="mg_addad868490 mglogo" data-template-macros="logo,adchoices" style="display:none!important"><a class="mglogo-link" href="https://widgets.adskeeper.com/?utm_source=synthetic&utm_medium=synthetic&utm_campaign=synthetic&utm_content=synthetic" target="_blank" rel="sponsored nofollow noopener"><svg class="mglogo-icon" style="display:block;max-width:71px;max-height:16px" xmlns="http://www.w3.org/2000/svg" width="71" height="16" viewBox="0 0 660.69 147.62"><g><g><path fill="#7f7e7c" d="M0 0 L1 1 Z"/></g></g></svg></a></div></div>'''
                     if page=="986":branding=branding.replace('<path fill=', '<path onmouseover="void 0" fill=')
@@ -182,7 +192,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                     html=html.replace("const state=valid && w>0 && c>0 && h>0 && k>0?'VISIBLE':valid && w===0 && c===0 && h===0 && k===0?'HIDDEN':'INVALID';",
                       "const card=root.querySelector('.image-with-text'), brand=root.querySelector('.mglogo'), header=root.querySelector('.mgheader'), close=widget.querySelector('button'); const controls=retainedScript.isConnected && root.querySelector('script')===retainedScript && retainedScript.getAttribute('src')===retainedScriptSource && close.getClientRects().length>0 && header.isConnected && brand.isConnected && root.querySelector('.mglogo-link').isConnected && !widget.style.display; const logo=root.querySelector('.mglogo-link'), lr=logo.getBoundingClientRect(); const exposed=getComputedStyle(brand).display!=='none' && brand.getClientRects().length>0 && lr.width>0 && lr.height>0 && logo.contains(root.elementFromPoint(lr.left+lr.width/2,lr.top+lr.height/2)); const state=valid && controls && c>0 && h>0 && k>0?(exposed?'RETAINED':'VISIBLE'):valid && controls && c===0 && h===0 && k===0 && card.getClientRects().length===0 && (widget.getBoundingClientRect().height<=1||exposed)?'HIDDEN':'INVALID';")
                     html=html.replace("&& clicks===0","&& clicks===0 && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://widgets.adskeeper.com/')||r.name.startsWith('https://clck.adskeeper.com/'))")
-                    if page=="988":html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("extra-consent").getClientRects().length>0')
+                    if page in ("988","1000"):html=html.replace('&& clicks===0','&& clicks===0 && document.getElementById("extra-consent").getClientRects().length>0')
 
             content=html.encode("utf-8");typ="text/html; charset=utf-8"
         else:
