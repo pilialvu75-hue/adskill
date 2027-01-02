@@ -54,7 +54,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             self.wfile.flush()
-            print("NEXUS_FILE_BODY_WRITTEN_A" if first else "NEXUS_FILE_BODY_WRITTEN_B", flush=True)
+            print("NEXUS_QA_BODY_WRITTEN_A" if first else "NEXUS_QA_BODY_WRITTEN_B", flush=True)
             return
         # Product inventory UI qualification: exactly three metadata documents.
         # The existing normal profile sentinel is already proven by the driver.
