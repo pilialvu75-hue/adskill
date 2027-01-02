@@ -13,6 +13,11 @@ sealed class Lab(string ordinaryDir,string strictDir,string extensionDir,string 
         A+"/baseline",A+"/restored",A+"/start",B+"/login?state=synthetic",B+"/verify",
         C+"/callback?state=synthetic",A+"/home",C+"/link",A+"/check",A+"/js-start",C+"/js-end"
     };
+    static string RouteLabel(string source)=>source switch{
+        A+"/baseline"=>"baseline",A+"/restored"=>"restored",A+"/start"=>"start",B+"/login?state=synthetic"=>"login",
+        B+"/verify"=>"verify",C+"/callback?state=synthetic"=>"callback",A+"/home"=>"home",C+"/link"=>"link",
+        A+"/check"=>"check",A+"/js-start"=>"js_start",C+"/js-end"=>"js_end",_=>"unknown"
+    }; 
     static readonly HashSet<string> ordinaryFrames=new(StringComparer.Ordinal){C+"/fixture/legit-frame",C+"/fixture/ad-frame"};
     static readonly HashSet<string> strictPages=new(StringComparer.Ordinal){A+"/strict-check",A+"/strict-start"};
     static readonly Dictionary<string,string> unsafePages=new(StringComparer.Ordinal){
@@ -102,10 +107,14 @@ sealed class Lab(string ordinaryDir,string strictDir,string extensionDir,string 
         // validation policy is a separate product concern. No ordinary
         // WebResourceRequested handler or exact origin pinning in this lane.
         c.NavigationStarting+=(_,e)=>{
-            if(ordinaryPages.Contains(e.Uri))return;
+            if(ordinaryPages.Contains(e.Uri)){
+                Console.WriteLine("LANE_ORDINARY_START "+RouteLabel(e.Uri)+" redirect="+(e.IsRedirected?1:0));
+                return;
+            }
             if(unsafePages.TryGetValue(e.Uri,out var kind)){unsafeDenied.Add(kind);Console.WriteLine("LANE_UNSAFE_DENIED "+kind);}
             e.Cancel=true;
         };
+        c.NavigationCompleted+=(_,e)=>Console.WriteLine("LANE_ORDINARY_COMPLETE "+RouteLabel(c.Source)+" success="+(e.IsSuccess?1:0)+" http2xx="+(e.HttpStatusCode is >=200 and <300?1:0));
         c.FrameNavigationStarting+=(_,e)=>{if(!ordinaryFrames.Contains(e.Uri)&&e.Uri!="about:blank")e.Cancel=true;};
         c.NewWindowRequested+=(_,e)=>{e.Handled=true;if(e.Uri==C+"/popup"){ordinaryPopup=true;Console.WriteLine("LANE_ORDINARY_POPUP_DENIED");}};
         var baseline=await Snapshot(c);await Task.Delay(250);

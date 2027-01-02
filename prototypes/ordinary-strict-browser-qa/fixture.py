@@ -5,6 +5,8 @@ _lock=threading.Lock()
 def mark(line):
     with _lock: print(line,flush=True)
 A="reader.example.com"; B="identity.example.net"; C="end.example.org"
+# Only the synthetic form chain's exact fixture endpoints are permitted.
+FORM_CHAIN="https://identity.example.net/verify https://end.example.org/callback https://reader.example.com/home"
 routes={(A,"/baseline"):"baseline",(A,"/restored"):"restored",
         (A,"/start"):"start",(B,"/login?state=synthetic"):"login",
         (B,"/verify"):"verify",(C,"/callback?state=synthetic"):"callback",
@@ -17,14 +19,14 @@ routes={(A,"/baseline"):"baseline",(A,"/restored"):"restored",
         (A,"/js-start"):"js_start",(C,"/js-end"):"js_end"}
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self,*_):pass
-    def output(self,status,body=b"",location=None,cookie=False,mime="text/html; charset=utf-8"):
+    def output(self,status,body=b"",location=None,cookie=False,mime="text/html; charset=utf-8",form_action="'none'"):
         self.send_response(status)
         if location:self.send_header("Location",location)
         if cookie:self.send_header("Set-Cookie","qa_ordinary=1; Path=/; Secure; HttpOnly; SameSite=Lax")
         self.send_header("Content-Type",mime)
         self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline' https://end.example.org; frame-src https://end.example.org https://identity.example.net; form-action https://identity.example.net; base-uri 'none'; object-src 'none'; connect-src 'none'")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline' https://end.example.org; frame-src https://end.example.org https://identity.example.net; form-action "+form_action+"; base-uri 'none'; object-src 'none'; connect-src 'none'")
         self.end_headers();self.wfile.write(body)
     def do_GET(self):self.handle_route("GET")
     def do_POST(self):self.handle_route("POST")
@@ -42,8 +44,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             present="qa_ordinary=1" in self.headers.get("Cookie","").split("; ")
             mark("LANE_COOKIE "+route+" present="+str(int(present)))
         if route=="start":return self.output(302,location="https://"+B+"/login?state=synthetic")
-        if route=="verify":return self.output(303,location="https://"+C+"/callback?state=synthetic")
-        if route=="callback":return self.output(302,location="https://"+A+"/home")
+        if route=="verify":return self.output(303,location="https://"+C+"/callback?state=synthetic",form_action=FORM_CHAIN)
+        if route=="callback":return self.output(302,location="https://"+A+"/home",form_action=FORM_CHAIN)
         if route=="strict_start":return self.output(302,location="https://"+B+"/strict-denied")
         if route in ("strict_denied","strict_child","strict_popup","popup"):
             return self.output(403)
@@ -66,7 +68,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         elif route=="js_start":
             body='<title>Script transition</title><script>setTimeout(()=>location.href="https://'+C+'/js-end",100)</script>'
         else:body='<title>Fixture '+route+'</title><p>Closed synthetic document</p>'
-        return self.output(200,("<!doctype html><meta charset=utf-8>"+body).encode(),cookie=route=="home")
+        return self.output(200,("<!doctype html><meta charset=utf-8>"+body).encode(),cookie=route=="home",form_action=FORM_CHAIN if route=="login" else "'none'")
 class HttpDeny(http.server.BaseHTTPRequestHandler):
     def log_message(self,*_):pass
     def do_GET(self):mark("LANE_UNSAFE_HTTP_WIRE");self.send_response(403);self.end_headers()
