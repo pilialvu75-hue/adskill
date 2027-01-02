@@ -208,9 +208,29 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     }
     // Only the observed vendor metadata, with exact host/path and bounded
     // single numeric cache-buster. No resource fetch or script execution.
+    // The card-only route never suppresses this script or its surrounding
+    // controls. Its exact endpoint is corroboration, not authority to hide.
+    // Unknown query context is syntactically bounded and never interpreted,
+    // copied, persisted or returned. Whole-wrapper proof keeps the old rule.
+    const strictSource=src=>/^https:\/\/cm\.adskeeper\.com\/i\.js\?cbuster=[0-9]{1,22}$/.test(src);
+    const cardContextSource=src=>{
+      const prefix='https://cm.adskeeper.com/i.js?';
+      if(!src.startsWith(prefix)||src.length>4096||/[\x00-\x20\x7f-\uffff]/.test(src))return false;
+      const fields=src.slice(prefix.length).split('&');
+      if(!fields.length||fields.length>32)return false;
+      const names=new Set();
+      for(const field of fields){
+        const i=field.indexOf('='),name=field.slice(0,i),value=field.slice(i+1);
+        if(i<1||!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)||names.has(name)||
+           !/^[A-Za-z0-9._~!$'()*+,;:@/?=%-]{1,2048}$/.test(value)||/%(?![A-Fa-f0-9]{2})/.test(value))return false;
+        names.add(name);
+      }
+      return true;
+    };
+    const source=vendorScript.getAttribute('src')||'';
     if(vendorScript.tagName!=='SCRIPT'||!onlyAttrs(vendorScript,['src','type','charset','async'])||
        vendorScript.getAttribute('type')!=='text/javascript'||vendorScript.getAttribute('charset')!=='utf-8'||
-       !vendorScript.hasAttribute('async')||!/^https:\/\/cm\.adskeeper\.com\/i\.js\?cbuster=[0-9]{1,22}$/.test(vendorScript.getAttribute('src')||'')||
+       !vendorScript.hasAttribute('async')||!(creativeOnly?cardContextSource(source):strictSource(source))||
        !onlyWhitespace(vendorScript)||!notRendered(vendorScript)){
       if(diagnostic){
         const n=vendorScript,src=n.getAttribute('src')||'',prefix='https://cm.adskeeper.com/',route=prefix+'i.js?';
@@ -327,7 +347,7 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     }
     return {reason:'candidate',key:{...key,kind:creativeOnly?'adskeeper-shadow-creative':'adskeeper-shadow'},target:creativeOnly?card:outer,creative:anchors,close,root,marker:node,
       visualNodes:nodes.filter(n=>![styleA,styleB,styleC,vendorScript].includes(n)&&(!creativeOnly||n!==header)),header,
-      ...(creativeOnly?{outer,retained,parents:[outer,inner,node,container,contents,group,teaser]}:{})};
+      ...(creativeOnly?{outer,retained,metadataScript:vendorScript,parents:[outer,inner,node,container,contents,group,teaser]}:{})};
   };
   const resolve = (node,mode='strict') => {
     if(mode==='shadow'){const shadow=shadowProof(node);return shadow.key?shadow:null;}
@@ -451,9 +471,10 @@ function cosmeticPanel(expected, stateKey, command, requested) {
     const points=[];
     for(const a of proof.creative){const r=visibleBox(a);if(r)points.push([r.left+r.width/2,r.top+r.height/2]);}
     for(const x of [.1,.5,.9])for(const y of [.1,.5,.9])points.push([area.left+area.width*x,area.top+area.height*y]);
-    return {area:{left:area.left,top:area.top,right:area.right,bottom:area.bottom},points,watched,values,controlStyles,controlRects,controls};
+    return {area:{left:area.left,top:area.top,right:area.right,bottom:area.bottom},points,watched,values,controlStyles,controlRects,controls,metadataScript:proof.metadataScript};
   };
   const creativePreserved=(proof,snap)=>{
+    if(proof.metadataScript!==snap.metadataScript||!proof.metadataScript.isConnected)return false;
     const controls=independentControls(proof,snap.area,proof.close.getBoundingClientRect());
     if(!controls||controls.length!==snap.controls.length||controls.some((x,i)=>x!==snap.controls[i]||!x.isConnected))return false;
     if(controls.some((n,i)=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].some((x,j)=>Math.abs(x-snap.controlRects[i][j])>1);}))return false;
