@@ -25,6 +25,7 @@ Verify(BrowserCosmeticPanels.Parse("""{"status":"hidden","rule":{"kind":"adskeep
 Verify(BrowserCosmeticPanels.Parse("""{"status":"none","rule":{"kind":"adskeeper","tag":"DIV","slot":"868490"}}""") is null,"unexpected rule on refusal");
 const string diagnostic="""{"status":"diagnostic","loader":"query","count":1,"truncated":false,"rows":[{"marker":"widget","tag":"DIV","position":"static","geometry":"bounded","reject":"loader","protection":"frame","numeric":true,"duplicate":false,"ancestors":[{"tag":"DIV","position":"fixed","neutral":true,"children":"one","protection":"frame"}],"wrapper":"topology","manualWrapper":"topology","shadowWrapper":"shadow_topology","shadowMetadata":"not_applicable","creativeWrapper":"shadow_topology"}]}""";
 var report=BrowserCosmeticPanels.ParseDiagnostic(diagnostic);
+Verify(BrowserCosmeticPanels.ParseDiagnostic(diagnostic.Replace("\"creativeWrapper\":\"shadow_topology\"","\"creativeWrapper\":\"card_geometry\"")) is { } geometryReport && BrowserCosmeticPanels.DiagnosticText(geometryReport).Contains("creative=card_geometry"),"bounded creative card geometry diagnostic");
 Verify(report is not null,"typed read-only diagnostic");
 var detail=BrowserCosmeticPanels.DiagnosticText(report!);
 Verify(detail.Contains("loader=query")&&detail.Contains("DIV/static")&&detail.Contains("DIV/fixed")&&detail.Contains("protection=frame")&&detail.Contains("creative=shadow_topology")&&!detail.Contains("https://"),"enum-only native presentation");

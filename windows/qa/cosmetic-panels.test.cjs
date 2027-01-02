@@ -651,3 +651,37 @@ console.log('PASS: creative-only type-w positive/Undo/recall, AdChoices remains 
  assert.equal(w.remote.attrs.src,'https://cm.adskeeper.com.evil.example/i.js?unknown=opaque');
 }
 console.log('PASS: replaced retained script identity or invalid source disarms and restores the creative without changing script.');
+
+ // Retained shell geometry is not the selected card. Keep full card, pointer,
+ // exact close adjacency and postcondition proofs for this manual-only path.
+ for(const rect of [mockRect(200,200,1,185),mockRect(-20,200,1040,270),mockRect(200,200,0,0)]){
+   const f=manualFixture(),w=creativeShape(f);w.outer.rect=rect;
+   assert.equal(f.act('diagnose').rows[0].creativeWrapper,'shape_ok');
+   assert.equal(f.act('preview').status,'none');
+   assert.equal(f.act('recall',shadowRule).status,'none');
+   assert.equal(f.act('pick',shadowPoint).status,'preview');
+   assert.deepEqual(f.act('hide',creativeRule),{status:'hidden',rule:creativeRule});
+   assert.equal(w.hidden(),true);assert.equal(w.outer.style.getPropertyValue('display'),'');assert.equal(w.brand.attrs.style,'display:none!important;');
+   f.act('undo');assert.equal(w.hidden(),false);
+   assert.equal(f.act('recall',creativeRule).status,'hidden');f.act('undo');assert.equal(w.hidden(),false);
+ }
+ {
+   const f=manualFixture(),w=creativeShape(f,true);w.outer.rect=mockRect(-20,200,1040,270);
+   assert.equal(f.act('pick',shadowPoint).status,'preview');
+   assert.equal(f.act('hide',creativeRule).status,'obstructed');assert.equal(w.hidden(),false);
+   assert.equal(f.act('recall',creativeRule).status,'obstructed');assert.equal(w.hidden(),false);
+ }
+ for(const [reason,alter] of [
+   ['card_geometry',(f,w)=>{w.card.rect=mockRect(-20,230,320,200);}],
+   ['card_geometry',(f,w)=>{w.card.rect=mockRect(0,0,999,699);}],
+   ['outer_geometry',(f,w)=>{w.outer.rect=mockRect(-20,200,999999,270);}],
+   ['close_geometry',(f,w)=>{w.close.rect=mockRect(80,178,25,25);}],
+   ['close_geometry',(f,w)=>{const hit=f.context.document.elementFromPoint;f.context.document.elementFromPoint=(x,y)=>x>=510&&x<=535&&y>=178&&y<=203?f.body:hit(x,y);}],
+   ['protected',(f,w)=>{f.body.append(new Node('DIV',{role:'dialog'}, {},mockRect(210,230,120,100)));}]
+ ]){
+   const f=manualFixture(),w=creativeShape(f);w.outer.rect=mockRect(-20,200,1040,270);alter(f,w);
+   const diagnostic=f.act('diagnose');assert.equal(diagnostic.rows[0].creativeWrapper,reason);
+   assert.ok(!/https:\/\/|868490|ab123|logo,adchoices|synthetic/.test(JSON.stringify(diagnostic)));
+   assert.equal(f.act('pick',shadowPoint).status,'none');assert.equal(f.act('recall',creativeRule).status,'none');assert.equal(w.hidden(),false);
+ }
+ console.log('PASS: bounded creative card independent of retained shell geometry, exact adjacent X hit, residual rollback and protected/partial/unbounded refusals.');
