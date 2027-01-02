@@ -39,6 +39,7 @@ try {
     $allowedReceipts=@(
         'NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only',
         'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs',
+        'NEXUS_ATTACHMENT_UI_RECOPY_EXACT_PENDING',
         'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED',
         'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED',
         'NEXUS_ATTACHMENT_UI_TRANSCRIPT_EXACT_LOCAL',
@@ -71,6 +72,7 @@ try {
     }
     if (@($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_MODAL_OK index+2 parts; native confirmations; picker fixtures only' }).Count -ne 2 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TURNS_OK exact first turn and fresh second recipient; simulated tabs' }).Count -ne 2 -or
+        @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_RECOPY_EXACT_PENDING' }).Count -ne 2 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TAMPER_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_MEMBERSHIP_REVOKED' }).Count -ne 1 -or
         @($lines | Where-Object { $_ -ceq 'NEXUS_ATTACHMENT_UI_TRANSCRIPT_EXACT_LOCAL' }).Count -ne 1 -or

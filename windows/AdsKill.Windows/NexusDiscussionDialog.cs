@@ -70,7 +70,8 @@ internal static class NexusDiscussionDialog
         var preview=Box("Anteprima esatta del turno",NexusDiscussionCase.MaxPacketBytes,130);
         preview.ReadOnly=true;panel.Controls.Add(preview);
         var copy=Button("Conferma copia e apri scheda");var declared=Button("Dichiaro lotto trasferito");
-        panel.Controls.Add(Row(copy,declared));
+        var recopy=Button("Ricopia turno in attesa");recopy.Enabled=false;
+        panel.Controls.Add(Row(copy,recopy,declared));
         var response=Box("Incolla risposta attribuita (max 1536 byte UTF-8)",NexusDiscussionCase.MaxReplyBytes+1,90);panel.Controls.Add(response);
         var import=Button("Importa risposta attribuita");panel.Controls.Add(import);
         var history=Box("Cronologia attribuita e sintesi (non verificata)",int.MaxValue,160);
@@ -119,6 +120,7 @@ internal static class NexusDiscussionDialog
             declareAttachments.Enabled=attachments is not null&&running&&pending is null&&attachmentTicket is not null&&!attachmentReady;
             prepare.Enabled=running&&pending is null&&attachmentReady;
             copy.Enabled=running&&pending is null&&prepared is not null&&discussion!.IsCurrent(prepared);
+            recopy.Enabled=running&&pending is not null&&discussion!.CanRecopy(pending);
             declared.Enabled=running&&pending is not null&&state!.AwaitingTransfer;
             response.Enabled=import.Enabled=running&&pending is not null&&state!.AwaitingReply;
             filter.Enabled=sources.Enabled=selectEvidence.Enabled=running&&archive is not null&&attachments is null&&!sourceFrozen;
@@ -262,6 +264,21 @@ internal static class NexusDiscussionDialog
                 status.Text=request.OpenRecipient(p.Recipient)?
                     "Copia locale verificata; incolla e invia tu. Torna con Nexus per registrare il trasferimento.":
                     "Copia locale verificata, ma scheda non disponibile. Nessun invio.";
+                Refresh();
+            });
+        };
+        recopy.Click+=async (_,_)=>{
+            if(!ReviewReady()||busy||pending is not {} p||!discussion!.CanRecopy(p))return;
+            if(!Confirm(form,"Ricopiare lo stesso turno #"+p.Turn+" per "+NameOf(p.Recipient)+
+                "? Sostituisce gli appunti locali. Nessun nuovo turno, apertura scheda o invio."))return;
+            await WithReceipt(check=>{
+                if(!ReviewReady())return;
+                bool copied=discussion!.RecopyPending(p,true,check,text=>{
+                    Clipboard.SetText(text,TextDataFormat.UnicodeText);
+                    return Clipboard.ContainsText(TextDataFormat.UnicodeText)?Clipboard.GetText(TextDataFormat.UnicodeText):null;
+                });
+                status.Text=copied?"Stesso turno ricopiato e verificato; consegna non dichiarata. Incolla e invia tu.":
+                    "Ricopia non verificato; nessun nuovo turno o invio. Non incollare.";
                 Refresh();
             });
         };

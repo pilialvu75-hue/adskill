@@ -211,6 +211,19 @@ internal sealed class NexusDiscussionCase
             Utf8.GetByteCount(observed)!=packet.Bytes||!IsCurrent(packet))return false;
         _localHandoff=packet;_prepared=null;_transferred=false;return true;
     }
+    // Re-copy is not a new local handoff or a transfer declaration. The
+    // callback may touch the clipboard only after exact case/phase authority
+    // and a fresh one-use attachment check; readback never advances a turn.
+    internal bool CanRecopy(Packet? packet)=>Current()&&packet is not null&&
+        ReferenceEquals(packet,_localHandoff)&&!_transferred;
+    internal bool RecopyPending(Packet? packet,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check,
+        Func<string,string?> copyAndRead) {
+        if(!ownerConfirmed||copyAndRead is null||!CanRecopy(packet)||!CheckAttachments(check)||!CanRecopy(packet))return false;
+        string? actual;
+        try {actual=copyAndRead(packet!.Text);}catch{return false;}
+        return actual is not null&&actual.Equals(packet!.Text,StringComparison.Ordinal)&&
+            (_attachments is null||_attachments.IsLastConsumed(check))&&CanRecopy(packet);
+    }
     internal bool DeclareTransfer(Packet? packet,bool ownerConfirmed,NexusDiscussionAttachmentScope.VerifiedCheck? check=null) {
         if(!Current()||!ownerConfirmed||packet is null||!ReferenceEquals(packet,_localHandoff)||_transferred||
             !CheckAttachments(check))return false;
