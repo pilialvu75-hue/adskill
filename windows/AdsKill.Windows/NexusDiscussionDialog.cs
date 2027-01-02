@@ -75,7 +75,7 @@ internal static class NexusDiscussionDialog
         var import=Button("Importa risposta attribuita");panel.Controls.Add(import);
         var history=Box("Cronologia attribuita e sintesi (non verificata)",int.MaxValue,160);
         history.ReadOnly=true;panel.Controls.Add(history);
-        var saveTranscript=Button("Salva discussione conclusa in locale");panel.Controls.Add(saveTranscript);
+        var saveTranscript=Button("Salva discussione conclusa in locale");saveTranscript.Enabled=false;panel.Controls.Add(saveTranscript);
         var stop=Button("Stop / revoca discussione");var close=Button("Chiudi");close.Click+=(_,_)=>form.Close();
         form.CancelButton=close;panel.Controls.Add(Row(stop,close));
 
