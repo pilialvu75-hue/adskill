@@ -124,7 +124,13 @@ internal sealed class BrowserForm : Form
 
     private void OpenAlternateBrowser() {
         if(IsDisposed||Disposing)return;
-        if(Owner is BrowserForm owner&&!owner.IsDisposed&&owner._ordinaryBrowsing!=_ordinaryBrowsing){owner.Activate();return;}
+        if(Owner is BrowserForm owner&&!owner.IsDisposed&&owner._ordinaryBrowsing!=_ordinaryBrowsing){
+            // An owned form remains above its owner. Explicitly minimize it
+            // before switching; reopening restores this same isolated form.
+            WindowState=FormWindowState.Minimized;
+            if(owner.WindowState==FormWindowState.Minimized)owner.WindowState=FormWindowState.Normal;
+            owner.Activate();return;
+        }
         if(_alternateBrowser is {IsDisposed:false} existing){if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;existing.Activate();return;}
         var alternate=new BrowserForm(ordinaryBrowsing:!_ordinaryBrowsing);
         _alternateBrowser=alternate;

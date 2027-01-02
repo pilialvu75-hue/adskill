@@ -137,12 +137,16 @@ internal sealed partial class BrowserTab
             if(message is not null)_status.Text=message;
             var evidence=_normalDocument.Complete(e.NavigationId,core.Source,_approvedOrigin,e.IsSuccess,e.HttpStatusCode,
                 e.WebErrorStatus==CoreWebView2WebErrorStatus.ConnectionAborted);
-            if(e.NavigationId==_lastTopLevelNavigation&&core.Source==_ordinaryCandidate&&HasApprovedDocument(core)&&
+            bool exactCandidate=string.Equals(core.Source,_ordinaryCandidate,StringComparison.Ordinal);
+            if(e.NavigationId==_lastTopLevelNavigation&&HasApprovedDocument(core)&&
                 OrdinaryBrowserAddress.Denial(core.Source) is null&&
-                (e.IsSuccess||evidence==BrowserNormalDocument.Evidence.PartialHttp)) {
+                (e.IsSuccess||(exactCandidate&&evidence==BrowserNormalDocument.Evidence.PartialHttp))) {
+                // The latest successful approved source owns chrome even if
+                // a same-document replacement changed its full address before
+                // completion. Never promote that presentation to receipts.
                 SetNavigatedAddress(core.Source,preserveDraft:true);
                 _addressDisplay.MarkCompleted();
-                if(evidence!=BrowserNormalDocument.Evidence.None) {
+                if(exactCandidate&&evidence!=BrowserNormalDocument.Evidence.None) {
                     _reopenCandidate=SavedSites.Page(core.Source);
                     if(_reopenCandidate is not null) {
                         _favoriteDocument=core.Source;
@@ -152,10 +156,10 @@ internal sealed partial class BrowserTab
                     }
                     _status.Text=evidence==BrowserNormalDocument.Evidence.PartialHttp?"Pagina HTTPS visibile; caricamento incompleto.":"Pagina HTTPS";
                 }
-                if(e.IsSuccess&&e.HttpStatusCode is >=200 and <300) {
+                if(exactCandidate&&e.IsSuccess&&e.HttpStatusCode is >=200 and <300) {
                     _completedDocument=core.Source;
                     if(BrowserAddress.CommittedPublicHistoryPage(core.Source)==core.Source)_ordinaryLinkDocument=core.Source;
-                } else if(evidence==BrowserNormalDocument.Evidence.KnownHistory&&
+                } else if(exactCandidate&&evidence==BrowserNormalDocument.Evidence.KnownHistory&&
                     BrowserAddress.CommittedPublicHistoryPage(core.Source)==core.Source)_ordinaryLinkDocument=core.Source;
                 UpdatePageTitle(core);
             } else if(e.NavigationId==_lastTopLevelNavigation&&OrdinaryBrowserAddress.TryAddress(core.Source,out var actual)&&
