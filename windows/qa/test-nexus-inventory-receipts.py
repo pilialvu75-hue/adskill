@@ -26,6 +26,30 @@ def request(method,target=None,host="api.github.com"):
     return f"{method} {target or FIXTURE['ROOT']} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii")
 
 class ReceiptTests(unittest.TestCase):
+    def test_normal_control_diagnostic_never_qualifies(self):
+        check=RECEIPTS["diagnose_normal"]
+        missing="NEXUS_INDEX_NORMAL_DIAG state=Missing leg=None reason=None nav=0 request=0 response=0 completed=0 error=None http=None"
+        invalid=missing.replace("state=Missing","state=Invalid")
+        self.assertEqual(check(("Missing","")),missing)
+        self.assertEqual(check(("Invalid","")),invalid)
+        for reason in RECEIPTS["NORMAL_REASONS"]:
+            fields="leg=Seed reason="+reason+" nav=1 request=0 response=0 completed=0 error=None http=None"
+            line="NEXUS_INDEX_NORMAL_FAILURE "+fields
+            self.assertEqual(check(("Observed",line+"\n")),
+                             "NEXUS_INDEX_NORMAL_DIAG state=Observed "+fields)
+        fields="leg=Echo reason=NavigationComplete nav=1 request=1 response=0 completed=0 error=Dns http=Zero"
+        line="NEXUS_INDEX_NORMAL_FAILURE "+fields
+        self.assertEqual(check(("Observed",line+"\r\n")),"NEXUS_INDEX_NORMAL_DIAG state=Observed "+fields)
+        for bad in (line+"\n"+line, line+" extra=1", line+"\nprivate path", line.replace("Dns","<path>"),
+                    line.replace("Echo","https://fixture.invalid"),line.replace("request=1","request=2"),
+                    line.replace("reason=NavigationComplete","reason=UnknownFailure"),line.replace("http=Zero","http=404"),
+                    line.replace("nav=1","nav=1 nav=1"),"private payload",line+" ",line+"\v",line+"\n\n"):
+            self.assertEqual(check(("Observed",bad)),invalid)
+        wire="\n".join(["NEXUS_INDEX_FIXTURE_READY",*RECEIPTS["EXPECTED"],"NEXUS_INDEX_FIXTURE_STOPPED"])
+        self.assertFalse(RECEIPTS["verify"](wire,"NEXUS_INDEX_NATIVE_FAILURE_NormalControl"))
+        self.assertFalse(RECEIPTS["verify"]("NEXUS_INDEX_FIXTURE_READY","NEXUS_INDEX_NATIVE_PASS"))
+        self.assertTrue(RECEIPTS["verify"](wire,"NEXUS_INDEX_NATIVE_PASS"))
+
     def test_real_dispatch(self):
         lines,response=dispatch(request("GET"))
         self.assertEqual(lines,[RECEIPTS["EXPECTED"][2]])

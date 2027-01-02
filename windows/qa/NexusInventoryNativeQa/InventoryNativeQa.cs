@@ -58,71 +58,108 @@ internal static class InventoryNativeQa
     private static async Task<bool> RunNormalPositiveControl(CoreWebView2Environment env,IntPtr parent)
     {
         const string prefix="https://api.github.com/nexus-inventory-normal-";
-        var options=env.CreateCoreWebView2ControllerOptions();
-        options.ProfileName="AdsKillNexusQaNormal-"+Guid.NewGuid().ToString("N");
-        options.IsInPrivateModeEnabled=false;
-        var controller=await env.CreateCoreWebView2ControllerAsync(parent,options);
+        // Failure-only, fixed vocabulary. Native stdout remains the exact
+        // qualification receipt and no address, header or exception text is emitted.
+        string stage="Options", leg="Setup";
+        string? first=null;
+        ulong? nav=null;
+        bool requestSeen=false,responseSeen=false,navigationSeen=false;
+        int Bit(bool value)=>value?1:0;
+        string Http(int status)=>status==0?"Zero":status==200?"OK":"Other";
+        string Error(CoreWebView2WebErrorStatus error)=>error.ToString() switch {
+            "Unknown"=>"Unknown",
+            "HostNameNotResolved"=>"Dns",
+            "CannotConnect" or "ServerUnreachable" or "Disconnected"=>"Connect",
+            "Timeout"=>"Timeout",
+            "ConnectionAborted" or "ConnectionReset" or "OperationCanceled"=>"Aborted",
+            "CertificateCommonNameIsIncorrect" or "CertificateExpired" or
+            "ClientCertificateContainsErrors" or "CertificateRevoked" or "CertificateIsInvalid"=>"Certificate",
+            "RedirectFailed"=>"Redirect",
+            "ValidAuthenticationCredentialsRequired" or "ValidProxyAuthenticationRequired"=>"Auth",
+            _=>"Other"
+        };
+        string SafeHttp(Func<int> status){try{return Http(status());}catch{return "None";}}
+        string SafeError(Func<CoreWebView2WebErrorStatus> status){try{return Error(status());}catch{return "None";}}
+        void Mark(string reason,string error="None",string http="None") {
+            first ??= $"NEXUS_INDEX_NORMAL_FAILURE leg={leg} reason={reason} nav={Bit(nav is not null)} request={Bit(requestSeen)} response={Bit(responseSeen)} completed={Bit(navigationSeen)} error={error} http={http}";
+        }
         try {
-            controller.IsVisible=false;
-            var core=controller.CoreWebView2;
-            if(core.Profile.IsInPrivateModeEnabled||core.Profile.ProfileName!=options.ProfileName)return false;
-            core.Settings.IsScriptEnabled=false;
-            core.Settings.AreHostObjectsAllowed=false;
-            core.Settings.IsWebMessageEnabled=false;
-            core.Settings.AreDevToolsEnabled=false;
-            core.Settings.IsPasswordAutosaveEnabled=false;
-            core.Settings.IsGeneralAutofillEnabled=false;
-            string expected="";
-            ulong? nav=null;
-            bool failed=false,requestSeen=false,responseSeen=false,navigationSeen=false,echo=false;
-            TaskCompletionSource<bool>? completion=null;
-            void Fail(){failed=true;completion?.TrySetResult(false);}
-            void Ready(){if(!failed&&responseSeen&&navigationSeen)completion?.TrySetResult(true);}
-            core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;Fail();};
-            core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;Fail();};
-            core.NewWindowRequested+=(_,e)=>{e.Handled=true;Fail();};
-            core.FrameNavigationStarting+=(_,e)=>{e.Cancel=true;Fail();};
-            core.DownloadStarting+=(_,e)=>{e.Cancel=true;Fail();};
-            core.PermissionRequested+=(_,e)=>{e.State=CoreWebView2PermissionState.Deny;Fail();};
-            core.NavigationStarting+=(_,e)=>{
-                if(failed||nav is not null||e.IsRedirected||e.Uri!=expected){e.Cancel=true;Fail();return;}
-                nav=e.NavigationId;
-            };
-            core.NavigationCompleted+=(_,e)=>{
-                if(failed||nav!=e.NavigationId||core.Source!=expected||!e.IsSuccess||e.HttpStatusCode!=200||navigationSeen){Fail();return;}
-                navigationSeen=true;Ready();
-            };
-            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
-            core.WebResourceRequested+=(_,e)=>{
-                try {
-                    if(!failed&&e.Request.Uri==expected&&nav is not null&&!requestSeen&&e.Request.Method=="GET"&&
-                       e.ResourceContext==CoreWebView2WebResourceContext.Document&&
-                       !e.Request.Headers.Contains("Authorization")&&!e.Request.Headers.Contains("Proxy-Authorization")&&
-                       (echo||!e.Request.Headers.Contains("Cookie"))){requestSeen=true;return;}
-                    if(e.Request.Uri==expected)Fail();
-                }catch{Fail();}
-                e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
-            };
-            core.WebResourceResponseReceived+=(_,e)=>{
-                try {
-                    if(e.Request.Uri!=expected)return;
-                    if(failed||!requestSeen||responseSeen||e.Request.Method!="GET"||e.Response.StatusCode!=200||
-                       e.Request.Headers.Contains("Authorization")||e.Request.Headers.Contains("Proxy-Authorization")||
-                       e.Request.Headers.Contains("Cookie")!=echo){Fail();return;}
-                    responseSeen=true;Ready();
-                }catch{Fail();}
-            };
-            foreach(var kind in new[]{"seed","echo"}) {
-                if(failed)return false;
-                echo=kind=="echo";expected=prefix+kind;
-                nav=null;requestSeen=false;responseSeen=false;navigationSeen=false;
-                completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
-                core.Navigate(expected);
-                try {if(!await completion.Task.WaitAsync(TimeSpan.FromSeconds(10)))return false;}
-                catch(TimeoutException){Fail();return false;}
+            var options=env.CreateCoreWebView2ControllerOptions();
+            options.ProfileName="AdsKillNexusQaNormal-"+Guid.NewGuid().ToString("N");
+            options.IsInPrivateModeEnabled=false;
+            stage="Controller";
+            var controller=await env.CreateCoreWebView2ControllerAsync(parent,options);
+            try {
+                stage="Profile";
+                controller.IsVisible=false;
+                var core=controller.CoreWebView2;
+                if(core.Profile.IsInPrivateModeEnabled||core.Profile.ProfileName!=options.ProfileName){Mark("ProfileMismatch");return false;}
+                stage="Settings";
+                core.Settings.IsScriptEnabled=false;
+                core.Settings.AreHostObjectsAllowed=false;
+                core.Settings.IsWebMessageEnabled=false;
+                core.Settings.AreDevToolsEnabled=false;
+                core.Settings.IsPasswordAutosaveEnabled=false;
+                core.Settings.IsGeneralAutofillEnabled=false;
+                string expected="";
+                bool failed=false,echo=false;
+                TaskCompletionSource<bool>? completion=null;
+                void Fail(string reason,string error="None",string http="None"){Mark(reason,error,http);failed=true;completion?.TrySetResult(false);}
+                void Ready(){if(!failed&&responseSeen&&navigationSeen)completion?.TrySetResult(true);}
+                stage="Events";
+                core.BasicAuthenticationRequested+=(_,e)=>{e.Cancel=true;Fail("BasicAuth");};
+                core.ClientCertificateRequested+=(_,e)=>{e.Cancel=true;e.Handled=true;Fail("ClientCert");};
+                core.NewWindowRequested+=(_,e)=>{e.Handled=true;Fail("NewWindow");};
+                core.FrameNavigationStarting+=(_,e)=>{e.Cancel=true;Fail("Frame");};
+                core.DownloadStarting+=(_,e)=>{e.Cancel=true;Fail("Download");};
+                core.PermissionRequested+=(_,e)=>{e.State=CoreWebView2PermissionState.Deny;Fail("Permission");};
+                core.NavigationStarting+=(_,e)=>{
+                    if(failed||nav is not null||e.IsRedirected||e.Uri!=expected){e.Cancel=true;Fail("NavigationStart");return;}
+                    nav=e.NavigationId;
+                };
+                core.NavigationCompleted+=(_,e)=>{
+                    if(failed||nav!=e.NavigationId||core.Source!=expected||!e.IsSuccess||e.HttpStatusCode!=200||navigationSeen){Fail("NavigationComplete",SafeError(()=>e.WebErrorStatus),SafeHttp(()=>e.HttpStatusCode));return;}
+                    navigationSeen=true;Ready();
+                };
+                core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested+=(_,e)=>{
+                    try {
+                        if(!failed&&e.Request.Uri==expected&&nav is not null&&!requestSeen&&e.Request.Method=="GET"&&
+                           e.ResourceContext==CoreWebView2WebResourceContext.Document&&
+                           !e.Request.Headers.Contains("Authorization")&&!e.Request.Headers.Contains("Proxy-Authorization")&&
+                           (echo||!e.Request.Headers.Contains("Cookie"))){requestSeen=true;return;}
+                        if(e.Request.Uri==expected)Fail("RequestGuard");
+                    }catch{Fail("RequestException");}
+                    e.Response=env.CreateWebResourceResponse(null,403,"Denied","Content-Type: text/plain\r\nCache-Control: no-store\r\n");
+                };
+                core.WebResourceResponseReceived+=(_,e)=>{
+                    try {
+                        if(e.Request.Uri!=expected)return;
+                        if(failed||!requestSeen||responseSeen||e.Request.Method!="GET"||e.Response.StatusCode!=200||
+                           e.Request.Headers.Contains("Authorization")||e.Request.Headers.Contains("Proxy-Authorization")||
+                           e.Request.Headers.Contains("Cookie")!=echo){Fail("ResponseGuard",http:SafeHttp(()=>e.Response.StatusCode));return;}
+                        responseSeen=true;Ready();
+                    }catch{Fail("ResponseException");}
+                };
+                foreach(var kind in new[]{"seed","echo"}) {
+                    if(failed)return false;
+                    echo=kind=="echo";leg=echo?"Echo":"Seed";expected=prefix+kind;
+                    nav=null;requestSeen=false;responseSeen=false;navigationSeen=false;
+                    completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    stage="Navigate";
+                    core.Navigate(expected);
+                    stage="Wait";
+                    try {if(!await completion.Task.WaitAsync(TimeSpan.FromSeconds(10)))return false;}
+                    catch(TimeoutException){Fail("WaitTimeout");return false;}
+                }
+                return !failed;
+            } catch {Mark(stage+"Exception");throw;} finally {
+                // Preserve any original exception stage even if teardown succeeds.
+                try {controller.Close();}
+                catch {Mark("CloseException");throw;}
             }
-            return !failed;
-        } finally {controller.Close();}
+        } catch {Mark(stage+"Exception");throw;}
+        finally {if(first is not null)Console.Error.WriteLine(first);}
     }
 
     private sealed class OffsetZeroStream(byte[] bytes) : MemoryStream(bytes) {
