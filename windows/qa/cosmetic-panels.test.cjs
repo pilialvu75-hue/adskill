@@ -583,3 +583,51 @@ for(const fail of [
  fail(f,w);f.context.tick();assert.equal(w.hidden(),false);assert.equal(f.context[f.stateKey],undefined);
 }
 console.log('PASS: creative-only type-w positive/Undo/recall, AdChoices remains and visibility change restores, residual interception rolls back, exact retained/geometry/protected/foreign/unsafe SVG refusals.');
+
+ // Opaque query context never grants authority by itself, and the original
+ // whole-wrapper path still refuses anything beyond the known numeric field.
+ const longSource='https://cm.adskeeper.com/i.js?cbuster=123&gdpr_consent='+('SYNTHETIC_'.repeat(24))+'&uid=TEST_ONLY&unknown=not_authority%2Fvalue';
+ for(const context of [longSource,'https://cm.adskeeper.com/i.js?unknown=opaque','https://cm.adskeeper.com/i.js?privacy=synthetic&identity=synthetic']){
+   const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=context;
+   const d=f.act('diagnose');assert.equal(d.rows[0].creativeWrapper,'shape_ok');
+   assert.ok(!JSON.stringify(d).includes('SYNTHETIC_'));assert.ok(!JSON.stringify(d).includes('TEST_ONLY'));assert.ok(!JSON.stringify(d).includes('gdpr_consent'));
+   assert.equal(f.act('preview').status,'none');
+   assert.equal(f.act('pick',shadowPoint).status,'preview');
+   assert.deepEqual(f.act('hide',creativeRule),{status:'hidden',rule:creativeRule});
+   assert.equal(w.remote.attrs.src,context);assert.equal(w.remote.isConnected,true);assert.equal(w.brand.attrs.style,'display:none!important;');
+   f.act('undo');assert.equal(w.hidden(),false);assert.equal(w.remote.attrs.src,context);
+   const whole=manualFixture(),sw=shadowShape(whole);sw.remote.attrs.src=context;
+   assert.equal(whole.act('pick',shadowPoint).status,'none');assert.equal(whole.act('recall',shadowRule).status,'none');
+ }
+ for(const source of [
+   'https://cm.adskeeper.com.evil.example/i.js?unknown=opaque',
+   'https://cm.adskeeper.com@evil.example/i.js?unknown=opaque',
+   'https://cm.adskeeper.com:443/i.js?unknown=opaque',
+   'http://cm.adskeeper.com/i.js?unknown=opaque',
+   'https://cm.adskeeper.com/other.js?unknown=opaque',
+   'https://cm.adskeeper.com/i.js?unknown=opaque#fragment',
+   'https://cm.adskeeper.com/i.js?unknown=opaque%2',
+   'https://cm.adskeeper.com/i.js?unknown=opaque\\bad',
+   'https://cm.adskeeper.com/i.js?unknown=opaque\n',
+   'https://cm.adskeeper.com/i.js?unknown=',
+   'https://cm.adskeeper.com/i.js?unknown',
+   'https://cm.adskeeper.com/i.js?unknown=a&unknown=b',
+   'https://cm.adskeeper.com/i.js?unknown='+('x'.repeat(2049)),
+   'https://cm.adskeeper.com/i.js?'+Array.from({length:33},(_,i)=>'k'+i+'=v').join('&'),
+   'https://cm.adskeeper.com/i.js?a='+('x'.repeat(2048))+'&b='+('x'.repeat(2048))
+ ]){
+   const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=source;
+   assert.equal(f.act('pick',shadowPoint).status,'none');assert.equal(f.act('recall',creativeRule).status,'none');assert.equal(w.hidden(),false);
+ }
+ {
+   const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=longSource;
+   f.body.append(new Node('DIV',{role:'dialog'}, {},mockRect(210,230,120,100)));
+   assert.equal(f.act('pick',shadowPoint).status,'none');assert.equal(w.hidden(),false);
+ }
+ {
+   const f=manualFixture(),w=creativeShape(f);w.remote.attrs.src=longSource;
+   w.anchors[0].attrs.href='https://ordinary.example/';
+   assert.equal(f.act('pick',shadowPoint).status,'none');
+ }
+ console.log('PASS: creative-only opaque bounded script context, no query authority or retained script mutation, whole wrapper unchanged and malformed/deceptive/protected cases refused.');
+

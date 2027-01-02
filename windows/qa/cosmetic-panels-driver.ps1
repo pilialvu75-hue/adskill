@@ -699,12 +699,21 @@ Add-Type -TypeDefinition $native
     $null=Wait-Until {[bool]((Test-Path $manualStore) -and (Get-Content $manualStore -Raw).Trim() -ceq $expected)} 'separate creative scope'
     if((Get-Item $store).Length -ne 0){throw 'Creative touched strict store'}
 
-    foreach($page in @(986,987,988,989,991)){
+    foreach($page in @(986,987,988,989,991,992,993,994)){
         $series=if($page -eq 991){'creativeother'}else{'creativereader'}
         Open-Page ('/manga/'+$series+'/chapter-'+$page+'/')
         Proof ('COSMETIC_proof_'+$page+'_VISIBLE')
         Start-Sleep -Milliseconds 5500
         if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0){throw "Creative negative changed: $page"}
+        if($page -in @(992,993,994)){
+            $ad=Pick-Point 'Synthetic creative advertisement'
+            Pick-Manual $ad
+            $diag=Window 'ADS Kill – Diagnosi facoltativa'
+            if(![SavedSitesSmoke]::DefaultsNo($diag) -or ![SavedSitesSmoke]::Choose($diag,7)){throw 'Invalid script context not refused'}
+            $null=Wait-Until {[SavedSitesSmoke]::Window($p.Id,'ADS Kill – Diagnosi facoltativa') -eq [IntPtr]::Zero} 'invalid script context decline closed'
+            Feedback 'Selezione non idonea: nessun riquadro nascosto.'
+            if((Proof-Count ('COSMETIC_proof_'+$page+'_HIDDEN')) -ne 0 -or (Proof-Count ('COSMETIC_proof_'+$page+'_INVALID')) -ne 0 -or (Get-Content $manualStore -Raw).Trim() -cne $expected -or (Get-Item $store).Length -ne 0){throw 'Invalid script context changed content or memory'}
+        }
         if($page -eq 986){
             Invoke-Ui $browser 'ADS Kill'
             $prompt=Window 'ADS Kill – Selezione manuale'
@@ -722,6 +731,7 @@ Add-Type -TypeDefinition $native
             Mark 'COSMETIC_NATIVE_CREATIVE_DIAGNOSTIC_READ_ONLY'
         }
     }
+    Mark 'COSMETIC_NATIVE_CREATIVE_OPAQUE_CONTEXT_BOUNDARY'
     # Vendor exposure of retained AdChoices disarms and restores the card.
     Open-Page '/manga/creativereader/chapter-990/'
     Proof 'COSMETIC_proof_990_HIDDEN'
