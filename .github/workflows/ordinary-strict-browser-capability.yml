@@ -1,0 +1,33 @@
+name: Ordinary and strict browser isolated capability lab
+on:
+  pull_request:
+    paths:
+      - 'prototypes/ordinary-strict-browser-qa/**'
+      - '.github/workflows/ordinary-strict-browser-capability.yml'
+permissions:
+  contents: read
+jobs:
+  ordinary-strict:
+    runs-on: windows-2022
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate closed fixture and exact static extension scope
+        shell: pwsh
+        run: |
+          python -B -c "import ast,json,pathlib; p=pathlib.Path('prototypes/ordinary-strict-browser-qa'); ast.parse((p/'fixture.py').read_text()); m=json.loads((p/'extension/manifest.json').read_text()); r=json.loads((p/'extension/rules.json').read_text()); assert set(m)=={'manifest_version','name','version','permissions','declarative_net_request'} and m['manifest_version']==3 and m['permissions']==['declarativeNetRequest'] and m['declarative_net_request']=={'rule_resources':[{'id':'fixture','enabled':True,'path':'rules.json'}]}; assert len(r)==2 and all(x['action']=={'type':'block'} and x['condition']['initiatorDomains']==['reader.example.com'] and x['condition']['requestDomains']==['end.example.org'] and x['condition']['domainType']=='thirdParty' and x['condition']['requestMethods']==['get'] and set(x['condition'])=={'urlFilter','initiatorDomains','requestDomains','resourceTypes','domainType','requestMethods'} for x in r); assert [x['condition']['urlFilter'] for x in r]==['|https://end.example.org/fixture/ad-frame|','|https://end.example.org/fixture/ad.js|'] and [x['condition']['resourceTypes'] for x in r]==[['sub_frame'],['script']]; print('LANE_DNR_EXACT_SCOPE_PASS')"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          dotnet build prototypes/ordinary-strict-browser-qa/Ordinary.Strict.Browser.Qa.csproj -c Release
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Closed normal and strict navigation, targeted DNR and cleanup
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./prototypes/ordinary-strict-browser-qa/run-hosted.ps1

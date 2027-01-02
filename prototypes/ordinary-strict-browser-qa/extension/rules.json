@@ -1,0 +1,48 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "|https://end.example.org/fixture/ad-frame|",
+      "initiatorDomains": [
+        "reader.example.com"
+      ],
+      "requestDomains": [
+        "end.example.org"
+      ],
+      "resourceTypes": [
+        "sub_frame"
+      ],
+      "domainType": "thirdParty",
+      "requestMethods": [
+        "get"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "|https://end.example.org/fixture/ad.js|",
+      "initiatorDomains": [
+        "reader.example.com"
+      ],
+      "requestDomains": [
+        "end.example.org"
+      ],
+      "resourceTypes": [
+        "script"
+      ],
+      "domainType": "thirdParty",
+      "requestMethods": [
+        "get"
+      ]
+    }
+  }
+]
